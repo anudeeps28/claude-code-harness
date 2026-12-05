@@ -293,10 +293,12 @@ const RESUME = section(SKILL, '## Resume mode');
 const RESUME_D = (RESUME.match(/\*\*d\. Restore[\s\S]*?(?=\n\*\*e\. )/) || [''])[0];
 const RESUME_E = (RESUME.match(/\*\*e\. Re-enter[\s\S]*?(?=\n\*\*f\. )/) || [''])[0];
 const RESUME_FEATURE = section(SKILL, '### Resume a Feature');
-const CHECK_CLAUSE = (t) => {
+// Step 1b holds the rule once; each later step carries the pointer.
+const CHECK_RULE = (t) => {
   const s = flat(t);
-  return /module-lines\.js interface[^.]{0,60}step 1b/.test(s) && /BLOCKED[^.]{0,160}scope-change pause[^.]{0,60}not a relaunch on opus/.test(s);
+  return /module-lines\.js" interface[^.]{0,200}must exit 0/.test(s) && /BLOCKED[^.]{0,160}scope-change pause[^.]{0,60}not a relaunch on opus/.test(s);
 };
+const CHECK_POINTER = (t) => /Interface check: step 1b/.test(flat(t));
 
 test('step 1 starts a story at step=interface when it has an approved interface change, else tests (fix 1)', () => {
   const planted = '1. **Start it.** In a Feature: `feature-state.js set --feature <fid> --story <sid> status=running step=tests base=x`. In a standalone run: write `step: tests`.\n1b. **Interface first.** x';
@@ -356,13 +358,14 @@ test('--no-ship: the Interface files are not staged, and are recorded in every m
 });
 
 test('steps 2, 4, 5 and 6 re-check the approved Interface and route BLOCKED to the scope-change pause (fix 6)', () => {
-  assert.ok(!CHECK_CLAUSE('Run the code job. Set `step=green`.'), 'planted step without the clause must be rejected');
+  assert.ok(!CHECK_POINTER('Run the code job. Set `step=green`.') && !CHECK_RULE('Run the code job. Set `step=green`.'), 'planted step without the clause must be rejected');
+  assert.ok(CHECK_RULE(stepOf(LOOP, '1b')), 'step 1b runs module-lines.js interface (exit 0) and sends a BLOCKED on the approved interface to the scope-change pause');
   for (const n of ['2', '4', '5', '6']) {
     const t = stepOf(LOOP, n);
     assert.ok(t.length > 100, `companion: step ${n} was found`);
-    assert.ok(CHECK_CLAUSE(t), `step ${n} runs module-lines.js interface (exit 0) and sends a BLOCKED on the approved interface to the scope-change pause`);
+    assert.ok(CHECK_POINTER(t), `step ${n} points to the interface check in step 1b`);
   }
-  assert.ok(/fix[^.]{0,200}module-lines\.js interface|module-lines\.js interface[^.]{0,200}fix/.test(flat(stepOf(LOOP, '5'))), 'step 5 ties the check to the fix job');
+  assert.ok(/fix[^.]{0,200}Interface check: step 1b|Interface check: step 1b[^.]{0,200}fix/.test(flat(stepOf(LOOP, '5'))), 'step 5 ties the check to the fix job');
 });
 
 test('step 7 runs the interface check before the cached-path check (fix 7)', () => {
@@ -431,12 +434,12 @@ test('every story-builder spawn carries the front doors (AC2, AC3)', () => {
 test('the three fix sites with no plan story compute the doors with front-doors --files (AC2)', () => {
   const sites = PLACES.filter(([n]) => /^(Rework|Feature panel|Prove it)/.test(n));
   assert.strictEqual(sites.length, 3, 'companion: the three sites were found');
-  assert.ok(!/front-doors --files/.test('the map and the front doors (the modules the changed files belong to)'), 'planted hand-assembly names no command');
+  assert.ok(!/front-doors --(?:files|paths-file)/.test('the map and the front doors (the modules the changed files belong to)'), 'planted hand-assembly names no command');
   for (const [name, scope, startRe, endRe] of sites) {
-    assert.ok(/front-doors --files/.test(slice(scope, startRe, endRe)), `names the command: ${name}`);
+    assert.ok(/front-doors --(?:files|paths-file)/.test(slice(scope, startRe, endRe)), `names the command: ${name}`);
   }
   const sec = slice(LOOP, /\*\*The builder's front doors\.?\*\*/, /\n\d+\. \*\*|\n#{2,3} /);
-  assert.ok(/front-doors --files/.test(sec) && /no plan story|no single plan story|without a plan story/i.test(flat(sec)), 'the section says what to run for a site without a plan story');
+  assert.ok(/front-doors --(?:files|paths-file)/.test(sec) && /no plan story|no single plan story|without a plan story/i.test(flat(sec)), 'the section says what to run for a site without a plan story');
   assert.ok(/Every `story-builder` brief carries them, and each call site points back here/.test(flat(sec)), 'the long enumeration is replaced by one sentence');
   assert.ok(!/steps 1b, 2, 4, 5 and 6 below/.test(flat(sec)), 'the enumeration of sites is gone');
   assert.ok(/neighbours' blocks|large brief/i.test(flat(sec)), 'the section says a story touching /implement gives a large brief');
@@ -500,12 +503,12 @@ test('the session keeps Interface gaps in executor-state.md (AC3)', () => {
 
 // Every front-doors command names the work folder (--root) and its CONTEXT.md (--context); a Feature
 // session runs from the home folder, so an omitted --root reads the Interface blocks from main.
-const FRONT_DOORS = /front-doors (?:--files|<plan>)[^`\n]*/g;
+const FRONT_DOORS = /front-doors (?:--files|--paths-file|<plan>) [^`\n]+/g;
 const namesRoot = (c) => /--root\s+(?:<[^>]*>|\S)+/.test(c) && /--context\s+(?:<[^>]*>|[^\s<])*CONTEXT\.md/.test(c);
 
 test('every front-doors command in SKILL.md passes --root and --context (Feature worktree in a Feature)', () => {
   const cmds = SKILL.match(FRONT_DOORS) || [];
-  assert.ok(cmds.length >= 5, 'companion: the front-doors commands were found, got ' + cmds.length);
+  assert.ok(cmds.length >= 4, 'companion: the front-doors commands were found, got ' + cmds.length);
   for (const c of cmds) assert.ok(namesRoot(c), 'front-doors command lacks --root/--context: ' + c);
   const feature = cmds.filter((c) => /<feature-worktree>/.test(c));
   assert.ok(feature.length >= 2, 'the Feature panel fix loop and Prove it name "<feature-worktree>" as --root');
@@ -711,11 +714,11 @@ test('fix 9: --no-ship stages nothing and registers nothing in 6b', () => {
   assert.ok(registersNone(f), 'under --no-ship no tracker item is registered; gaps are listed in the report');
 });
 
-test('fix 10: 6b registers through .claude/trackers with temp files and single-quoted heredocs', () => {
+test('fix 10: 6b registers through .claude/trackers with temp files, "$(cat <file>)" and no inline heredoc', () => {
   const f = flat(freshStep(LOOP));
   assert.ok(!/\.claude\/trackers\/active\/create-issue\.sh/.test('bash trackers/active/create-issue.sh'), 'planted bare path is rejected');
   assert.ok(/\.claude\/trackers\/active\/create-issue\.sh/.test(f), '6b uses .claude/trackers/active/create-issue.sh');
-  assert.ok(/temp files/.test(f) && /single-quoted heredocs/.test(f), '6b writes title and body to temp files through single-quoted heredocs');
+  assert.ok(/temp files/.test(f) && /"\$\(cat <file>\)"/.test(f) && /never[^.]{0,80}inline heredoc/i.test(f), '6b writes title and body to temp files, passed as "$(cat <file>)", never inline and never in an inline heredoc');
   assert.ok(/tracker-helper/.test(f) && /haiku/.test(f), 'through tracker-helper, model haiku');
 });
 
@@ -726,4 +729,88 @@ test('fix 11: the Feature PR and Phase 3 freshness briefs pass the Modules touch
   assert.ok(/every story's \*\*Modules touched\*\*/.test(flat(FEATURE_PR)), 'the Feature PR passes every story\'s Modules touched line');
   const brief = flat(PHASE_3).slice(flat(PHASE_3).indexOf('Spawn a **`story-pr-agent`**'));
   assert.ok(passes(brief), 'the Phase 3 brief passes the story\'s Modules touched and the Interface files, read-only');
+});
+
+// ── Feature panel fixes, part 1: baselines, heredocs, paths, authorization, accuracy ──
+
+const strayCommands = (t) => [...t.matchAll(/[^\n`]*status --porcelain\s*\|\s*grep -Fxv[^\n`]*/g)].map((m) => m[0]);
+const inWorkFolder = (c) => /git -C "<work folder>" status --porcelain/.test(c);
+
+test('a Feature story gets its own .tree-baseline at step 1, written from the Feature worktree (architecture, BLOCK)', () => {
+  const ok = (t) => { const s = flat(t); return /In a Feature[^.]{0,200}git -C "<feature-worktree>" status --porcelain > "?tasks\/stories\/<sid>\/\.tree-baseline/.test(s)
+    && /standalone run keeps[^.]{0,60}(?:startup|its) baseline/i.test(s); };
+  assert.ok(!ok('1. **Start it.** In a Feature: `feature-state.js set --feature <fid> --story <sid> status=running`. In a standalone run: write `step: tests`.'), 'planted step 1 without a baseline is rejected');
+  assert.ok(stepOf(LOOP, '1').length > 300, 'companion: step 1 was found');
+  assert.ok(ok(stepOf(LOOP, '1')), 'step 1 writes the story\'s baseline in a Feature; a standalone run keeps its startup baseline');
+});
+
+test('every stray-file, touched and 6b path command reads the work folder and stops on a missing baseline (architecture, BLOCK)', () => {
+  const planted = 'git status --porcelain | grep -Fxv -f "tasks/stories/<id>/.tree-baseline"';
+  assert.ok(strayCommands(planted).length === 1 && !inWorkFolder(strayCommands(planted)[0]), 'planted command with no -C is found and rejected');
+  const cmds = strayCommands(SKILL);
+  assert.ok(cmds.length >= 1, 'companion: the stray-file command was found');
+  for (const c of cmds) assert.ok(inWorkFolder(c), 'the command names the work folder with git -C: ' + c.trim());
+  const stop = (t) => /missing[^.]{0,80}baseline[^.]{0,120}\bstop\b[^.]{0,80}never an empty list/i.test(flat(t)) || /baseline[^.]{0,80}missing[^.]{0,120}\bstop\b[^.]{0,80}never an empty list/i.test(flat(t));
+  assert.ok(!stop('Compare against the baseline.'), 'planted text without the stop is rejected');
+  const strayPara = slice(SKILL, /\*\*Stray files\.\*\*/, /\n---\n/);
+  const unlisted = slice(SKILL, /\*\*The unlisted-module check\.\*\*/, /\n\n/);
+  for (const [name, t] of [['Stray files', strayPara], ['the unlisted-module check', unlisted], ['6b', freshStep(LOOP)]]) {
+    assert.ok(t.length > 200, 'companion: found ' + name);
+    assert.ok(inWorkFolder(t) || /stray-file command/.test(t), name + ' takes its paths from the work folder');
+    assert.ok(stop(t), name + ' says a missing baseline is a stop, never an empty list');
+  }
+  assert.ok(inWorkFolder(unlisted) && inWorkFolder(freshStep(LOOP)), 'the unlisted check and 6b name the git -C "<work folder>" command themselves');
+});
+
+test('no SKILL.md tracker call puts a title or body through an inline heredoc (A03)', () => {
+  const bad = (t) => chunks(t).filter((c) => /create-issue\.sh/.test(c) && /heredoc/i.test(c) && !/never[^.]{0,80}inline heredoc/i.test(flat(c)));
+  assert.strictEqual(bad('`create-issue.sh <title> <body>`, the title and body passed through single-quoted heredocs').length, 1, 'planted heredoc advice is found');
+  assert.deepStrictEqual(bad(SKILL), [], 'no create-issue.sh call mentions a heredoc except to forbid it');
+  const calls = chunks(SKILL).filter((c) => /create-issue\.sh <title/.test(c) && /tracker-helper|temp file/i.test(c));
+  assert.ok(calls.length >= 4, 'companion: the tracker calls were found, got ' + calls.length);
+  for (const c of calls) {
+    const f = flat(c);
+    assert.ok(/temp files?/.test(f) && /"\$\(cat <file>\)"/.test(f) && /never[^.]{0,80}inline heredoc/i.test(f), 'temp files, "$(cat <file>)", never an inline heredoc: ' + f.slice(0, 120));
+  }
+});
+
+test('SKILL.md passes changed paths to module-lines.js through --paths-file, never on the command line (A03)', () => {
+  const cmdLine = (t) => /module-lines\.js" touched[^\n`]*-- <paths>|front-doors --files <[^>]*path/.test(t);
+  assert.ok(cmdLine('module-lines.js" touched <plan> --story <sid> -- <paths>'), 'planted command-line paths are found');
+  assert.ok(!cmdLine(SKILL), 'no touched or front-doors command lists the changed paths on the command line');
+  const unlisted = flat(slice(SKILL, /\*\*The unlisted-module check\.\*\*/, /\n\n/));
+  assert.ok(/touched <plan> --story <sid> --context <work folder>\/CONTEXT\.md --paths-file <file>/.test(unlisted), 'the touched command reads --paths-file');
+  assert.ok(/temp file[^.]{0,80}one (?:path )?per line/i.test(unlisted), 'the paths are written one per line to a temp file');
+  const doors = flat(slice(LOOP, /\*\*The builder's front doors\.?\*\*/, /\n\d+\. \*\*|\n#{2,3} /));
+  assert.ok(/front-doors --paths-file <file>/.test(doors) && /one per line/.test(doors), 'the front doors section computes the changed-file doors with --paths-file');
+});
+
+test('6b checks that every hunk of a touched SKILL.md or agent file lies inside its ## Interface block (security)', () => {
+  const guards = (t) => { const s = flat(t); return /every hunk[^.]{0,160}(?:SKILL\.md|agent)[^.]{0,200}`## Interface` block/.test(s) && /\bstop/i.test(s.slice(s.search(/every hunk/))) && /CONTEXT\.md[^.]{0,40}(free|any)/.test(s); };
+  assert.ok(!guards('6b edits only CONTEXT.md and the Interface blocks.'), 'planted 6b without the hunk check is rejected');
+  assert.ok(guards(freshStep(LOOP)), '6b stops on any hunk outside the ## Interface block of a touched SKILL.md or agent file; CONTEXT.md is free');
+});
+
+test('the Interface Outputs line names ## Interface files and the optional docs: commit (Q16)', () => {
+  const outputs = (interfaceOf(REPO_ROOT, 'skills/implement').match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0];
+  const ok = (t) => /## Interface files/.test(t) && /## Interface gaps/.test(t) && /one commit per story/i.test(t) && /`docs:`/.test(t) && !/One commit per story, then the PR\./.test(t);
+  assert.ok(!ok('**Outputs:** one `## Interface gaps` section. One commit per story, then the PR.'), 'planted old Outputs is rejected');
+  assert.ok(outputs.length > 300, 'companion: the Outputs line was found');
+  assert.ok(ok(outputs), 'Outputs names ## Interface files, one commit per story and the optional docs: late-fix commit');
+});
+
+test('the interface-check rule is written once, in step 1b; steps 2, 4, 5 and 6 point to it (complexity)', () => {
+  const rule = (t) => { const s = flat(t); return /module-lines\.js" interface[^.]{0,200}must exit 0/.test(s) && /BLOCKED[^.]{0,200}scope-change pause[^.]{0,80}not a relaunch on opus/.test(s) && /after the tests step[^.]{0,200}code step[^.]{0,120}every fix/i.test(s); };
+  assert.ok(!rule('Run the check.'), 'planted step 1b without the rule is rejected');
+  assert.ok(rule(stepOf(LOOP, '1b')), 'step 1b holds the whole rule: the check, exit 0, when it runs, BLOCKED is the scope-change pause not a relaunch on opus');
+  assert.strictEqual((flat(LOOP).match(/not a relaunch on opus/g) || []).length, 1, 'the sentence appears once in the story loop');
+  for (const n of ['2', '4', '5', '6']) assert.ok(/Interface check: step 1b/.test(stepOf(LOOP, n)), `step ${n} is a pointer: "Interface check: step 1b."`);
+  assert.ok(!/BLOCKED on the approved interface/.test(['2', '4', '5', '6'].map((n) => stepOf(LOOP, n)).join('\n')), 'and does not repeat the rule');
+});
+
+test('a builder never reads another module\'s insides: it uses the Interface only and reports an Interface gap (person\'s answer)', () => {
+  const ok = (t) => { const s = flat(t); return /never reads another module's insides/.test(s) && /Interface only/.test(s) && /DONE_WITH_CONCERNS/.test(s) && /`Interface gap:/.test(s) && !/read them/.test(s); };
+  assert.ok(!ok('A builder that needs another module\'s insides may read them (never edit them), and reports an `Interface gap:` line.'), 'planted "read them (never edit them)" is rejected');
+  assert.ok(ok(slice(LOOP, /\*\*The builder's front doors\.?\*\*/, /\n\d+\. \*\*|\n#{2,3} /)), 'the front doors section says a builder uses the Interface only and reports STATUS: DONE_WITH_CONCERNS with an Interface gap line');
+  assert.ok(!/read them \(never edit/i.test(SKILL), 'no SKILL.md sentence lets a builder read another module\'s insides');
 });

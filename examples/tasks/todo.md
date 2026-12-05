@@ -15,6 +15,11 @@ The plan is one story section (`tasks/stories/9950/plan.md`); the story loop bui
 ```markdown
 ## Story #9950 — Add employer filter to query API
 
+**Modules touched:** none
+**Interface changes:** none
+**New dependencies:** none
+**Never-breaks at risk:** none
+
 **Files:**
 - src/YourProject.Core/Models/QueryFilters.cs — create: the filter record (EmployerCode, PlanYear)
 - src/YourProject.Core/Services/RagQueryService.cs — modify: build the search filter from it

@@ -46,6 +46,10 @@ Route on the status line before reading the rest of the report. The rows below a
 | `STATUS: NEEDS_CONTEXT` | Give the agent what it asked for, from what the run has already read, and relaunch it. If only a person has it, ask (in an autonomous run, this is a pause-anyway trigger in `rules/autonomous-mode.md`). |
 | `STATUS: BLOCKED` | When BLOCKED for missing context, relaunch it on the same model with the context added; when the job needs more reasoning, relaunch it fresh with `model: opus`, told what the first attempt tried. On a second BLOCKED, or when only a person can clear it, stop and ask. |
 
+`/implement` makes two exceptions to the table. A builder BLOCKED on an approved interface is not relaunched:
+it is the scope-change pause (`rules/autonomous-mode.md`). A builder's `Interface gap:` concern is appended to
+`tasks/stories/<id>/executor-state.md` under `## Interface gaps`, not the decisions log.
+
 ## A person agent
 
 An agent with `owner: person` (`build-session`, `review-session`, `chief-operator`) is launched by a person, or

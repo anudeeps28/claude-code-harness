@@ -8,7 +8,7 @@ model: sonnet
 ## Interface
 
 **Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, and the saved state of a run being resumed.
-**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json` and `progress.log`. One commit per story, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
+**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json` and `progress.log`. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
 **Callable parts:** `bin/worktree.js`, `bin/feature-state.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/migration-check.js`, `bin/module-lines.js`, `reference/test-rules.md`.
 **Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session. A build that touches a module the plan's **Modules touched** line does not list stops the story as a scope change.
 
@@ -170,7 +170,7 @@ Parse `$ARGUMENTS`:
      - Plain text description → **no ID given.** Offer to register it first so the work lands in the local task registry:
        > "No task ID given. Create a local task for this so it's tracked? (I'll have tracker-helper run `create-issue.sh` and use the new ID — say "yes", or "skip" to build it ad-hoc without a registry entry.)"
 
-       If YOUR_NAME says **yes**: tracker-helper runs `TRACKER_ITEM_TYPE=<Story|Bug> bash trackers/active/create-issue.sh <title from the description> <empty body> <empty labels>` (`Bug` when the description is a defect), with the description written to a temp file and passed through a single-quoted heredoc, never inside double quotes (`agents/tracker-helper.md`) → capture the new numeric ID from the helper's report and treat it as the task ID from here on. If YOUR_NAME says **skip**: proceed with the plain description and no registry entry — the zero-tracker escape hatch, still fully supported.
+       If YOUR_NAME says **yes**: tracker-helper runs `TRACKER_ITEM_TYPE=<Story|Bug> bash trackers/active/create-issue.sh <title from the description> <empty body> <empty labels>` (`Bug` when the description is a defect), with the description written to a temp file under the system temp directory and passed as `"$(cat <file>)"`, never inline and never in an inline heredoc (`agents/tracker-helper.md`) → capture the new numeric ID from the helper's report and treat it as the task ID from here on. If YOUR_NAME says **skip**: proceed with the plain description and no registry entry — the zero-tracker escape hatch, still fully supported.
    - If the active tracker is `todoist`:
      - Quoted strings or task titles → it's a **Todoist task title** — search for it using `trackers/active/get-sprint-issues.sh` and match by title
      - Numeric IDs without `#` → it's a **Todoist task ID** — fetch via `trackers/active/get-issue.sh <ID>`
@@ -682,7 +682,7 @@ threads on PR #<PR#> and no typed feedback — nothing to rework."** and stop.
 **e. Apply the fixes.** Work through the fix list on the checked-out head branch using the self-answer
 semantics of "## Autonomous mode" above. **The fixes go through `story-builder`** (job `fix`, model:
 `sonnet`, test first: a failing test that reproduces the thread comes first, per **Test-first mode**),
-given the thread text word for word and the map and the front doors (**The builder's front doors**), computed for the changed files with `node "<skill-dir>/bin/module-lines.js" front-doors --files <the changed paths, comma-separated> --context <work folder>/CONTEXT.md --root <work folder>` (a Rework has no plan story), and **`suite-runner`** (model: `sonnet`) shows the scoped set
+given the thread text word for word and the map and the front doors (**The builder's front doors**), computed for the changed files (`front-doors --paths-file`, run as defined there; a Rework has no plan story), and **`suite-runner`** (model: `sonnet`) shows the scoped set
 green before the commit in step g; you never edit code yourself. (As step 0 states, `--rework` is its own explicit autonomous
 entry point per `rules/autonomous-mode.md` — the flag is the signal, so there is no separate flag to
 declare.) Self-answer reversible decisions and take the recommended option, logging each one to the
@@ -791,14 +791,19 @@ node "<skill-dir>/bin/module-lines.js" front-doors <plan> --story <sid> --contex
 Its `Map:` line and the `### <module>` blocks after it go into the brief as `Map:` and `Front doors:`. With no
 `CONTEXT.md` it prints `no architecture map: <path>` and the touched modules it can find by path: the brief then
 says "no CONTEXT.md" and the work carries on, as a notice and not a stop. Every `story-builder` brief carries them, and each call site points back here. A site with no plan story (**Rework
-mode**, the Feature panel's fix loop, **Prove it**) computes them for the changed files instead:
-`node "<skill-dir>/bin/module-lines.js" front-doors --files <path,...> --context <work folder>/CONTEXT.md --root <work folder>`,
-which maps each file to its module through the map (a path in no module is listed as `no module: <path>`) and prints
+mode**, the Feature panel's fix loop, **Prove it**) computes them for the changed files instead (`front-doors --paths-file`).
+The changed paths go one per line into a temp file under the system temp directory, never onto the command line, and
+the command takes that file:
+
+```bash
+node "<skill-dir>/bin/module-lines.js" front-doors --paths-file <file> --context <work folder>/CONTEXT.md --root <work folder>
+```
+
+It maps each file to its module through the map (a path in no module is listed as `no module: <path>`) and prints
 the same blocks. A story that touches `/implement` gives a large brief, its neighbours' blocks as well; that is what
 the rule asks.
-Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.md"). A builder that reports
-`DONE_WITH_CONCERNS` with an `Interface gap: <module> — <what its Interface lacked>` line needed another module's
-insides: append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid>/executor-state.md` under
+Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.md"). A builder never reads another module's insides: it uses that module's Interface only, and when the Interface is not enough it finishes what it can and reports
+`STATUS: DONE_WITH_CONCERNS` with an `Interface gap: <module> — <what its Interface lacked>` line. Append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid>/executor-state.md` under
 `## Interface gaps` (create the section if absent). It is not a decision, so it stays out of the decisions log.
 
 **Build one story:**
@@ -812,7 +817,10 @@ insides: append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid
    `**Interface changes:**` line is not "none", else `tests` (`step=tests`, `step: tests`): a crash before
    step 1b finishes then resumes at the Interface edit. Before each subagent boundary below, overwrite
    `tasks/stories/<sid>/phase.md` per `rules/phase-markers.md` (in a Feature, with the `feature` and `story` keys),
-   with the phase named in the step.
+   with the phase named in the step. **The story's baseline.** In a Feature, write it now, before any job changes a file:
+   `mkdir -p tasks/stories/<sid> && git -C "<feature-worktree>" status --porcelain > tasks/stories/<sid>/.tree-baseline`.
+   A standalone run keeps its startup baseline. Every stray-file, touched and 6b path command below compares
+   against this file.
 1b. **Interface first.** Only when the story's `**Interface changes:**` line is not "none" (never on a flag):
    - Write `phase: coding` with `detail: … story-builder, interface`. The step is already `step: interface` (step 1).
    - Spawn `story-builder` (job `interface`, model: `sonnet`) in the foreground with the approved After lines of
@@ -825,17 +833,17 @@ insides: append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid
      as in step 3), so that the 3-attempt restore (`restore --worktree` through `worktree.js`) brings back the
      approved text and never the old one.
    - Print `event=interface-written` with `progress.js`, then set `step=tests`.
-   - The same check runs again after the code step and after every fix: a non-zero exit means a job changed the
-     approved contract, so stop and report it.
-   - A builder `STATUS: BLOCKED` that says the approved interface cannot be built is the **scope change**
-     pause-anyway trigger, never the ordinary BLOCKED relaunch: the run pauses and asks, the approved block
+   - **Interface check.** The same command runs again after the tests step, after the code step and after every fix
+     (steps 2, 4, 5, 6): a non-zero exit means a job changed the approved contract, so stop and report it.
+   - A builder `STATUS: BLOCKED` that says the approved interface cannot be built is the scope-change pause (the
+     **scope change** pause-anyway trigger), not a relaunch on opus: the run pauses and asks, the approved block
      stays as approved, and nothing re-plans it.
 2. **Tests first.** Write `phase: coding`, then spawn `story-builder` (job `tests`, model: `sonnet`) in
    the foreground with the story's acceptance criteria as AC1, AC2, ..., its `## Story #<sid>` section
    of the plan, the build and test commands, `reference/test-rules.md`, the map and the front doors (**The builder's front doors**), the base
    ref and both folders. Its own rules are in `agents/story-builder.md`; do not restate them. It
    writes the tests from the criteria alone. **A bug's first test reproduces the bug**: it fails on the
-   behaviour that is wrong today, and a bug is fixed test first even with no flag. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after it. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=red`.
+   behaviour that is wrong today, and a bug is fixed test first even with no flag. Interface check: step 1b. Set `step=red`.
 3. **See them red.** Write `phase: testing`. The `suite-runner` is started with the story's scoped
    commands and must show the new tests **red** (model: `sonnet`). You build the `## Red evidence`
    lines yourself in `tasks/stories/<sid>/executor-state.md`, one per test: the test name and
@@ -872,11 +880,11 @@ insides: append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid
    trusts, because `git diff --name-only` still lists a `-N` file.
    Set `step=code`.
 4. **Code.** Write `phase: coding`, then spawn `story-builder` (job `code`, model: `sonnet`), given the map and the front doors (**The builder's front doors**), to turn the
-   named tests green without editing them. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after it. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=green`.
+   named tests green without editing them. Interface check: step 1b. Set `step=green`.
 5. **See them green.** Write `phase: testing`. The `suite-runner` (model: `sonnet`) is started on the
    story's scoped set and must show it **green**. Red goes back to the builder (job `fix`, model:
    `sonnet`) with the failing lines, the map and the front doors (**The builder's front doors**), under the 3-attempt rule (`/debug` after the third; restore the
-   story's code paths before each retry, `rules/wave-execution.md`). When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after each fix. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=review`.
+   story's code paths before each retry, `rules/wave-execution.md`). Interface check: step 1b, after each fix. Set `step=review`.
    **STOP 2 (`--step` only, and not with `--auto`).** Say "The tests are green. Continue to the review?" and wait.
 6. **Review.** Write `phase: reviewing`. There are **at most 5 rounds**:
    - Round 1, the full review: two `story-reviewer` calls in one message, each in the foreground
@@ -893,26 +901,26 @@ insides: append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid
    Before a round's fixes, stage the story's paths (`node "<skill-dir>/bin/worktree.js" git -- -C "<feature-worktree>" add -- <paths>`,
    with `add -N --` for new files; a standalone run leaves the `-C` out; file paths only, a folder expanded
    as in step 3; a `refused:` is a stop to report, never worked around) so that `git -C "<feature-worktree>" diff` is exactly the fix diff. Still open after round 5: **stop and ask**
-   (`event=run-paused`). A fix is followed by a green scoped run before the next round. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after each fix. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. When the
+   (`event=run-paused`). A fix is followed by a green scoped run before the next round. Interface check: step 1b, after each fix. When the
    review is clean, set `step=commit`.
 6b. **Docs fresh.** After a clean review and before the commit, spawn `story-pr-agent` (foreground, model: `sonnet`)
    with `mode: freshness`. Its brief holds:
    the story's diff, the `CONTEXT.md` path, the story's **Modules touched** line, and the story's `## Interface gaps` lines
    from `executor-state.md` (or `none`; a line that carries `| #<id>` is already registered).
    It edits only `CONTEXT.md` and the `## Interface` blocks of the modules in the story's **Modules touched**, and only to
-   describe what the change already does.
+   describe what the change already does, and every hunk of its diff in a touched `SKILL.md` or agent file must lie inside that file's `## Interface` block (`CONTEXT.md` is free). Any hunk outside it is a stop, the same **scope change** pause.
    A needed change to any other module's block is reported as an `Interface gap:` line and never written.
    The blocks listed in `## Interface files` are approved text and read-only to this job.
    The job is safe to run twice (a second run finds nothing left to fix), so a resume may run it again. Then, in order:
-   - List the paths changed since `tasks/stories/<id>/.tree-baseline` that the job produced (the stray-file command) and add them to the
+   - List the paths that `git -C "<work folder>" status --porcelain` shows and `tasks/stories/<id>/.tree-baseline` does not (the stray-file command; if the story's baseline file is missing, that is a stop, never an empty list) that the job produced and add them to the
      story's path set; stage them by path unless `--no-ship` (as in step 1b), so they land in the story's own commit.
    - Run the unlisted-module check (below) on those paths; a hit is the same **scope change** pause. When the story changes an Interface, run
      `node "<skill-dir>/bin/module-lines.js" interface <plan> --story <sid> --root <work folder>`; non-zero is the same stop as after a fix.
    - Read `git diff` of each Interface block the job touched and append one decisions-log line per block edit
      (`#<sid>: freshness edited <module> Interface: <part>`), so each such edit is visible and reviewable.
    - Each `Interface gap:` line it reports goes to a `tracker-helper` call (model: `haiku`) that registers it:
-     `TRACKER_ITEM_TYPE=Task bash .claude/trackers/active/create-issue.sh <title> <body> "deferred"`, the title and body written to temp files
-     and passed through single-quoted heredocs, never inside double quotes (`agents/tracker-helper.md`; `rules/deferrals.md`).
+     `TRACKER_ITEM_TYPE=Task bash .claude/trackers/active/create-issue.sh <title> <body> "deferred"`, the title and body written to temp files under the system temp directory
+     and passed as `"$(cat <file>)"`, never inline and never in an inline heredoc (`agents/tracker-helper.md`; `rules/deferrals.md`).
      The session saves the id as `- <module>: <gap> | #<id>` under `## Interface gaps` in `executor-state.md`, and names it in the PR body,
      never the sentence alone. It never registers a line that carries an id. Under `--no-ship` no tracker item is registered: the gaps are
      listed in the run's report instead (the flag changes nothing outside the story workspace).
@@ -941,7 +949,7 @@ insides: append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid
    `in-progress` (**Moving the card**). Back to the loop. In a standalone run there is no next story:
    write `step: local-test` and print `event=step`, then carry on with Phase 2.5; the card moves in Phase 3.
 
-**The unlisted-module check.** Run it after the tests step (step 2), after the code step (step 4) and after every fix. Each time, run it before the story's review: `node "<skill-dir>/bin/module-lines.js" touched <plan> --story <sid> --context <work folder>/CONTEXT.md -- <paths>`. The paths are the ones the stray-file command prints (the changes since `tasks/stories/<id>/.tree-baseline`) with its status columns stripped, a rename by its new path. They are the paths that really changed, not the Files list of the plan. A non-zero exit prints each `unlisted <module>: <path>` line: report them all and stop the story before its review. This is the **scope change** pause-anyway trigger (`rules/autonomous-mode.md`): it changes what the plan gate approved, so it is never self-answered, in any mode, and the person is asked to keep or undo the change. On undo, restore only the flagged paths as in `rules/wave-execution.md`, "When a job fails: restore before retrying" (through `bin/worktree.js`), and run the step again. On keep, add the module to the story's **Modules touched** line in the plan and log a decisions-log line, then carry on: the next check passes. The story goes on only on their word.
+**The unlisted-module check.** Run it after the tests step (step 2), after the code step (step 4) and after every fix. Each time, run it before the story's review: `node "<skill-dir>/bin/module-lines.js" touched <plan> --story <sid> --context <work folder>/CONTEXT.md --paths-file <file>`: the changed paths go in a temp file under the system temp directory, one per line. The paths are the ones `git -C "<work folder>" status --porcelain` shows that are not in `tasks/stories/<id>/.tree-baseline` (the stray-file command), with its status columns stripped, a rename by its new path. If the story's baseline file is missing, that is a stop, never an empty list. They are the paths that really changed, not the Files list of the plan. A non-zero exit prints each `unlisted <module>: <path>` line: report them all and stop the story before its review. This is the **scope change** pause-anyway trigger (`rules/autonomous-mode.md`): it changes what the plan gate approved, so it is never self-answered, in any mode, and the person is asked to keep or undo the change. On undo, restore only the flagged paths as in `rules/wave-execution.md`, "When a job fails: restore before retrying" (through `bin/worktree.js`), and run the step again. On keep, add the module to the story's **Modules touched** line in the plan and log a decisions-log line, then carry on: the next check passes. The story goes on only on their word.
 
 **Per story, record** `agents=<n> tokens=<n> models=sonnet:<n>,opus:<n>,haiku:<n>` with
 `feature-state.js set` in a Feature, summed from each agent result's usage (`not measured` stays unset, never a
@@ -1341,7 +1349,7 @@ The one full review, run once on the whole Feature branch after every story is c
    the PR.
 6. **The fix loop.** You never edit code yourself. The findings go, word for word, to `story-builder`
    (job `fix`, model: `sonnet`) in the Feature worktree, with the Feature's criteria, the Feature
-   `plan.md` path, the path of `reference/test-rules.md` and the map and the front doors (**The builder's front doors**) of the modules the findings land in (`front-doors --files <the changed paths> --root "<feature-worktree>" --context "<feature-worktree>/CONTEXT.md"`, no single plan story), **test-first when test-first mode is on**: the failing
+   `plan.md` path, the path of `reference/test-rules.md` and the map and the front doors (**The builder's front doors**) of the modules the findings land in (`front-doors --paths-file <file of the changed paths> --root "<feature-worktree>" --context "<feature-worktree>/CONTEXT.md"`, no single plan story), **test-first when test-first mode is on**: the failing
    test that reproduces the finding comes first. Then `suite-runner` (model: `sonnet`) re-checks the
    Feature's build, integration and e2e suites, and the fixes are committed on their own:
    `refactor: address review findings for Feature #<fid>`, never folded into a story's commit.
@@ -1416,7 +1424,7 @@ it proves each criterion, tries a tool on a second case, and breaks each main te
    job `diagnose` (model: `opus`), briefed with the failed criterion's id, its three records
    (intended, built, observed) and what was seen; it compares them and names the cause. The
    fix goes through `story-builder` (job `fix`, model: `sonnet`), the fix loop, with the cause, the
-   criteria, the Feature plan path, `reference/test-rules.md` and the map and the front doors (**The builder's front doors**) (`front-doors --files <the changed paths> --root "<feature-worktree>" --context "<feature-worktree>/CONTEXT.md"`, no single plan story); a lying test is fixed too, then
+   criteria, the Feature plan path, `reference/test-rules.md` and the map and the front doors (**The builder's front doors**) (`front-doors --paths-file <file of the changed paths> --root "<feature-worktree>" --context "<feature-worktree>/CONTEXT.md"`, no single plan story); a lying test is fixed too, then
    broken again to prove the fix. Then that criterion alone is proven again, in job `prove`
    (model: `sonnet`).
    **No blind re-runs.** Three evidence-based attempts that do not go green:
@@ -1455,7 +1463,7 @@ and why: fix it (the fix loop, then Prove it for that criterion), or, for a crit
 met in this Feature, **ask the person** whether to defer it. Only a person defers a criterion — it
 changes what the Feature delivers, so under `--autonomous` too this is a stop (scope change). On a
 yes: register it through tracker-helper (`TRACKER_ITEM_TYPE=<Bug|Task> bash .claude/trackers/active/create-issue.sh <title> <body> deferred`,
-the title and body written to temp files and passed through single-quoted heredocs, never inside double quotes,
+the title and body written to temp files under the system temp directory and passed as `"$(cat <file>)"`, never inline and never in an inline heredoc,
 `agents/tracker-helper.md`; `rules/deferrals.md`), write `deferred #<id>` on its gate line, link `#<id>` in the PR body, and run the
 gate again. The gate also refuses raw evidence in `prove-it.md` or `pr-body.md`, naming the line and
 the kind, never the value. A lying test, a claim with nothing behind it and a relaxed check with no
@@ -1786,8 +1794,10 @@ existing code and works *around* it.
 started** against the story's files, never against a clean tree:
 
 ```bash
-git status --porcelain | grep -Fxv -f "tasks/stories/<id>/.tree-baseline"
+git -C "<work folder>" status --porcelain | grep -Fxv -f "tasks/stories/<id>/.tree-baseline"
 ```
+
+If the story's baseline file is missing, that is a stop, never an empty list.
 
 A newly changed path that no builder reported and the plan's `**Files:**` does not name means an agent
 edited outside its scope: name the file and **stop**. Ignore gitignored paths and the story workspace
@@ -1894,8 +1904,8 @@ sentence below means *survived the fix-or-defer decision as a deferral* — i.e.
 
 **Every deferred finding is registered before the PR is opened**, through tracker-helper —
 `TRACKER_ITEM_TYPE=<Bug|Task> bash .claude/trackers/active/create-issue.sh <title> <body> deferred`
-(`Bug` for a defect, `Task` otherwise — `rules/deferrals.md`; the title and body go to temp files and
-through single-quoted heredocs, never inside double quotes — `agents/tracker-helper.md`) — and the PR's
+(`Bug` for a defect, `Task` otherwise — `rules/deferrals.md`; the title and body go to temp files under the system temp directory and
+are passed as `"$(cat <file>)"`, never inline and never in an inline heredoc — `agents/tracker-helper.md`) — and the PR's
 "Deferred / follow-ups" section references it **by its tracker id**. A deferral bullet with no id is a
 defect in the run, not a record.
 

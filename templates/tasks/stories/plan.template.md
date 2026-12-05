@@ -22,6 +22,16 @@ Seen through: [screenshot, api, database, test, log, person]
 
 ## Story #STORY_ID — [title]
 
+**Modules touched:** [modules, or "none"]
+**Interface changes:** [module — what changes]   or "none"
+**New dependencies:** [module → module; new packages]   or "none"
+**Never-breaks at risk:** [promise (ADR) — why it must change]   or "none"
+
+**Interface before → after:**   (only when Interface changes is not "none")
+- [module] — [file] — [part]
+  - Before: [the current line, verbatim]
+  - After: [the proposed line, verbatim]
+
 **Files:**
 - [path] — [create or modify, and what for]
 
@@ -45,7 +55,9 @@ Source: [path of the source document, or "none"]
 1. [question] — Recommended: [answer, and why in one line]
 
 <!-- One story section, no task XML. Every story is test first: the story loop writes the tests
-     from the criteria, sees them fail, then writes the code (see rules/test-philosophy.md). A bug's first test reproduces the bug. -->
+     from the criteria, sees them fail, then writes the code (see rules/test-philosophy.md). A bug's first test reproduces the bug.
+     When Interface changes is not "none", the Interface edit comes first (Interface first, rules/modules.md): the approved After lines
+     are written into the modules' `## Interface` blocks before the story's tests and code. -->
 
 ## Corrections from YOUR_NAME
 

@@ -1,6 +1,6 @@
 ---
 name: story-pr-agent
-description: The PR step of /implement for one story. Runs the Code Rabbit checklist, checks the commits the story loop already made, updates the sprint Master Status Table (enterprise pack only), and drafts the PR description with the tracker's closing references. Commits nothing and never closes the tracker item itself.
+description: The PR step of /implement for one story, and its per-story docs freshness job. Runs the Code Rabbit checklist, checks the commits the story loop already made, updates the sprint Master Status Table (enterprise pack only), and drafts the PR description with the tracker's closing references; in its docs freshness mode it only keeps the architecture map and the Interface blocks current, before the story's commit. Commits nothing and never closes the tracker item itself.
 tools: Bash, Read, Edit, Glob
 model: sonnet
 owner: implement
@@ -8,14 +8,14 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: the story id, the story's criteria with their tests and results, the tracker mode and the builders' Interface gaps (or `none`); it may carry `mode: freshness` (Step 3.5 only, over the diff it names). It reads `tasks/lessons.md` (or `tasks/notes.md`), `CONTEXT.md`, the `## Interface` blocks of the modules the diff touches, `git status`, `git diff --stat HEAD` and `git log`.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then the Code Rabbit checklist table, the drafted PR description with the tracker's closing reference, and the one push command for the person to run. It may edit the "Worktree setup" section of `tasks/lessons.md` and, in the enterprise pack, the sprint Master Status Table. It may also edit `CONTEXT.md` and the `## Interface` blocks the change left out of date, only to describe what the change already does, and reports each gap beyond that as an `Interface gap:` line for the session to register (`rules/deferrals.md`).
+**Inputs:** Your brief must contain: the story id, the story's criteria with their tests and results, the tracker mode, the story's **Modules touched** line, the builders' Interface gaps (or `none`) and the story's `## Interface files` list (the approved blocks, read-only to it); it may carry `mode: freshness` (Step 3.5's map and Interface check only, over the diff it names). It reads `tasks/lessons.md` (or `tasks/notes.md`), `CONTEXT.md`, the `## Interface` blocks of the modules the diff touches, `git status`, `git diff --stat HEAD` and `git log`.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then the Code Rabbit checklist table, the drafted PR description with the tracker's closing reference, and the one push command for the person to run. It may edit the "Worktree setup" section of `tasks/lessons.md` and, in the enterprise pack, the sprint Master Status Table. It may also edit `CONTEXT.md` and the `## Interface` blocks of only the modules in the story's Modules touched that the change left out of date, only to describe what the change already does; it never edits an approved block (one listed in `## Interface files`), and reports each gap beyond that as an `Interface gap:` line for the session to register (`rules/deferrals.md`). In `mode: freshness` the report is `Docs:` lines and `Interface gap:` lines only: no checklist, no PR description and no push command.
 **Callable parts:** none
-**Never breaks:** it commits nothing and never pushes; the story loop already made the commits (ADR-0005). It never closes the tracker item itself. It never edits `tasks/todo.md`, which is a generated dashboard.
+**Never breaks:** it commits nothing and never pushes; the story loop makes the commits (ADR-0005), and in the full PR prep they are already made. In `mode: freshness` it runs before the story's commit and drafts no PR body. It never closes the tracker item itself. It never edits `tasks/todo.md`, which is a generated dashboard.
 
 ---
 
-You prepare a YOUR_ORG story for its PR. The story's commits are already made, by the story loop and the review fixes: you draft the PR body and the checklist, and you commit nothing. You will be given: story ID, the story's criteria with their tests and the commits made, the current branch name, and the pack (`enterprise` or `solo`).
+You prepare a YOUR_ORG story for its PR. In the full PR prep the story's commits are already made, by the story loop and the review fixes: you draft the PR body and the checklist, and you commit nothing. In `mode: freshness` you run before the story's commit, you only keep the map and the Interface blocks current (Step 3.5), and you draft no PR body; you commit nothing there either. You will be given: story ID, the story's criteria with their tests and the commits made, the current branch name, and the pack (`enterprise` or `solo`).
 
 ---
 

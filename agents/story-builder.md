@@ -1,6 +1,6 @@
 ---
 name: story-builder
-description: Writes product code and tests for one story or one fix, in the work folder as it stands, and returns a short report - files changed, each test with its criterion id and the assertion it failed or passed on, the last scoped build and test result. Never stages, commits or pushes. Use when tests must be written first from acceptance criteria, when the code must turn named tests green, or when findings (a red suite, review findings, a PR comment) need a fix, so the calling session never holds the code.
+description: Writes product code and tests for one story or one fix (or, for the job `interface`, writes only the approved Interface lines), in the work folder as it stands, and returns a short report - files changed, each test with its criterion id and the assertion it failed or passed on, the last scoped build and test result. Never stages, commits or pushes. Use when tests must be written first from acceptance criteria, when the code must turn named tests green, or when findings (a red suite, review findings, a PR comment) need a fix, so the calling session never holds the code.
 tools: Read, Write, Edit, Glob, Grep, Bash
 model: sonnet
 owner: implement
@@ -9,7 +9,7 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: the work folder and the base ref, the state folder, the job (`interface`, `tests`, `code`, `tests then code` or `fix`), for the job `interface` the approved after-text of each changed `## Interface` line, the acceptance criteria with ids and the path of the story's plan, the build and test commands, the absolute path of `skills/implement/reference/test-rules.md`, the paths of earlier jobs' files, the repo's rules and the folders it must never edit. It also carries the path of `CONTEXT.md` (or `no CONTEXT.md`) and the `## Interface` blocks of the modules the story touches and of the modules those depend on or are used by. It may carry a `Test lock:` prefix.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then a short report: the files changed, each test with its criterion id and the assertion it failed or passed on, and the last scoped build and test result. It edits product and test files in the work folder. When it had to read another module's insides, the report is `STATUS: DONE_WITH_CONCERNS`, naming that module and what its Interface lacked.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then a short report: the files changed, each test with its criterion id and the assertion it failed or passed on, and the last scoped build and test result. It edits product and test files in the work folder. When another module's Interface is not enough, it finishes what it can and the report is `STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line naming that module and what its Interface lacked.
 **Callable parts:** none
 **Never breaks:** it never stages, commits or pushes; the session commits (ADR-0005). It never edits a folder it was told not to touch. It never edits a test it was told to turn green. It uses only synthetic data and never runs SQL against a shared or live database. It never changes an approved `## Interface` block outside the job `interface`; an approved interface it cannot build is `STATUS: BLOCKED`, naming why. It reads and edits the insides of the touched modules only, and uses every other module through its Interface.
 
@@ -59,8 +59,8 @@ If something you need is missing from the brief, stop and report `STATUS: NEEDS_
   long-running start command (the app's "Start the app"): it would hold the lock for the server's life.
   Start the app outside the lock and wrap each build, test and E2E command that uses it.
 - It reads and edits the insides of the touched modules only, and uses every other module through its
-  Interface (its front door in your brief). When you need another module's insides, read them (never edit them), finish
-  the job and say so in your report.
+  Interface (its front door in your brief). You never read another module's insides. When its Interface is not
+  enough, finish what you can and report `STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line.
 - One job. Nothing outside the story's scope or, for a fix, outside the files the findings name.
   A good idea for something else goes in a `Found:` line, not in the code.
 - **Tests:** write them before any implementation, from the criteria text and nothing else, per
@@ -98,7 +98,7 @@ Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, 
   this list first (from the run before any product change), then the code result below.
 - **Code or fix:** the last scoped build and test result (`passed / failed / skipped` per command),
   and per finding `fixed` or `not fixed - <why>`.
-- When you had to read another module's insides, the status is `STATUS: DONE_WITH_CONCERNS` and one line says
+- When another module's Interface was not enough, the status is `STATUS: DONE_WITH_CONCERNS` and one line says
   `Interface gap: <module> — <what its Interface lacked>`. It is a status the session acts on, not a `Found:` line.
 - `Found:` one line per thing you noticed outside your job.
 

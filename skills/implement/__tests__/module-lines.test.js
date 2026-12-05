@@ -23,19 +23,23 @@ const section = (sid, over = {}) => {
 };
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'modlines-')); }
+// Runs the script with `args`; { code, out, err }.
+function cli(args) {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
 function run(content, extra = [], map = null) {
   const dir = tmp();
   try {
     const file = path.join(dir, 'plan.md');
     fs.writeFileSync(file, content);
-    const args = [SCRIPT, 'check', file, ...extra];
+    const args = ['check', file, ...extra];
     if (map) {
       const m = path.join(dir, 'CONTEXT.md');
       fs.writeFileSync(m, map);
       args.push('--context', m);
     }
-    const r = spawnSync(process.execPath, args, { encoding: 'utf8' });
-    return { code: r.status, out: r.stdout, err: r.stderr };
+    return cli(args);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -176,9 +180,9 @@ test('module-lines check warns on stderr when the map found by itself cannot be 
     fs.mkdirSync(path.join(dir, 'CONTEXT.md'));
     const file = path.join(dir, 'plan.md');
     fs.writeFileSync(file, section(1));
-    const r = spawnSync(process.execPath, [SCRIPT, 'check', file], { encoding: 'utf8' });
-    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-    assert.ok(/CONTEXT\.md/.test(r.stderr) && /warn|cannot read/i.test(r.stderr), 'one-line warning expected: ' + r.stderr);
+    const r = cli(['check', file]);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(/CONTEXT\.md/.test(r.err) && /warn|cannot read/i.test(r.err), 'one-line warning expected: ' + r.err);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -220,8 +224,7 @@ function runRoot(content, root, extra = []) {
   try {
     const file = path.join(dir, 'plan.md');
     fs.writeFileSync(file, content);
-    const r = spawnSync(process.execPath, [SCRIPT, 'check', file, '--root', root, ...extra], { encoding: 'utf8' });
-    return { code: r.status, out: r.stdout, err: r.stderr };
+    return cli(['check', file, '--root', root, ...extra]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -328,8 +331,7 @@ function runInterface(content, root, extra = ['--story', '1']) {
   try {
     const file = path.join(dir, 'plan.md');
     fs.writeFileSync(file, content);
-    const r = spawnSync(process.execPath, [SCRIPT, 'interface', file, '--root', root, ...extra], { encoding: 'utf8' });
-    return { code: r.status, out: r.stdout, err: r.stderr };
+    return cli(['interface', file, '--root', root, ...extra]);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -429,8 +431,7 @@ function runDoors(touched, root, extra = []) {
   try {
     const file = path.join(dir, 'plan.md');
     fs.writeFileSync(file, section(1, { mt: `**Modules touched:** ${touched}` }));
-    const r = spawnSync(process.execPath, [SCRIPT, 'front-doors', file, '--story', '1', '--context', path.join(root, 'CONTEXT.md'), '--root', root, ...extra], { encoding: 'utf8' });
-    return { code: r.status, out: r.stdout, err: r.stderr };
+    return cli(['front-doors', file, '--story', '1', '--context', path.join(root, 'CONTEXT.md'), '--root', root, ...extra]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -479,8 +480,7 @@ test('module-lines front-doors with no map says so and exits 0 (AC2, AC4, Q13)',
 // `module-lines.js front-doors --files <path,...> [--context <CONTEXT.md>] [--root <dir>]`
 
 function runFiles(files, root, extra = []) {
-  const r = spawnSync(process.execPath, [SCRIPT, 'front-doors', '--files', files, '--context', path.join(root, 'CONTEXT.md'), '--root', root, ...extra], { encoding: 'utf8' });
-  return { code: r.status, out: r.stdout, err: r.stderr };
+  return cli(['front-doors', '--files', files, '--context', path.join(root, 'CONTEXT.md'), '--root', root, ...extra]);
 }
 
 test('module-lines front-doors --files maps a file in a skill folder to its module and neighbours (AC2)', () => {
@@ -517,8 +517,8 @@ test('module-lines front-doors --files lists a file in no module as such and exi
     assert.ok(r.out.includes('no module: docs/notes.md'), 'the path in no module is listed as such: ' + r.out);
     assert.ok(r.out.includes('### /d'), 'companion: the other file still maps: ' + r.out);
     assert.ok(!r.out.includes('no module: skills/d/SKILL.md'), 'a mapped file is not listed as in no module: ' + r.out);
-    const bad = spawnSync(process.execPath, [SCRIPT, 'front-doors', '--files'], { encoding: 'utf8' });
-    assert.strictEqual(bad.status, 2, 'companion: --files with no value is a usage error');
+    const bad = cli(['front-doors', '--files']);
+    assert.strictEqual(bad.code, 2, 'companion: --files with no value is a usage error');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -531,14 +531,13 @@ function runTouched(touched, paths, { map = FMAP, extra = [] } = {}) {
   try {
     const file = path.join(dir, 'plan.md');
     fs.writeFileSync(file, section(1, { mt: `**Modules touched:** ${touched}` }));
-    const args = [SCRIPT, 'touched', file, '--story', '1'];
+    const args = ['touched', file, '--story', '1'];
     if (map) {
       const m = path.join(dir, 'CONTEXT.md');
       fs.writeFileSync(m, map);
       args.push('--context', m);
     }
-    const r = spawnSync(process.execPath, [...args, ...extra, '--', ...paths], { encoding: 'utf8' });
-    return { code: r.status, out: r.stdout, err: r.stderr };
+    return cli([...args, ...extra, '--', ...paths]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -620,13 +619,13 @@ test('module-lines touched is a usage error without --, without --story, or for 
   try {
     const file = path.join(dir, 'plan.md');
     fs.writeFileSync(file, section(1, { mt: '**Modules touched:** /a' }));
-    const go = (...a) => spawnSync(process.execPath, [SCRIPT, 'touched', file, ...a], { encoding: 'utf8' });
-    assert.strictEqual(go('--story', '1').status, 2, 'no -- is a usage error');
-    assert.strictEqual(go('--', 'skills/a/x.js').status, 2, 'no --story is a usage error');
+    const go = (...a) => cli(['touched', file, ...a]);
+    assert.strictEqual(go('--story', '1').code, 2, 'no -- is a usage error');
+    assert.strictEqual(go('--', 'skills/a/x.js').code, 2, 'no --story is a usage error');
     const missing = go('--story', '9', '--', 'skills/a/x.js');
-    assert.strictEqual(missing.status, 2, 'a missing story section is a usage error');
-    assert.ok(/no "## Story #9" section/.test(missing.stderr), missing.stderr);
-    assert.strictEqual(go('--story', '1', '--', 'skills/a/x.js').status, 0, 'companion: the same call with --story 1 passes');
+    assert.strictEqual(missing.code, 2, 'a missing story section is a usage error');
+    assert.ok(/no "## Story #9" section/.test(missing.err), missing.err);
+    assert.strictEqual(go('--story', '1', '--', 'skills/a/x.js').code, 0, 'companion: the same call with --story 1 passes');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -642,4 +641,96 @@ test('module-lines touched with no map says so and exits 0 (AC2, Q13)', () => {
   assert.strictEqual(r.code, 0, r.out + r.err);
   assert.ok(r.out.includes('no architecture map: skills/b/y.js'), r.out);
   assert.ok(!r.out.includes('unlisted'), r.out);
+});
+
+// ── Feature panel fixes: nothing read outside --root (A01), --paths-file (A03), the real map (locality) ──
+
+// A folder D holding the work folder D/root and a file D/outside.md that is not inside it.
+function outsideRoot() {
+  const dir = tmp();
+  const root = path.join(dir, 'root');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(dir, 'outside.md'), ['## Interface', '', '**Inputs:** secret-outside-line', '', '## Body', ''].join('\n'));
+  return { dir, root };
+}
+
+test('module-lines check never reads a file outside --root (A01)', () => {
+  const { dir, root } = outsideRoot();
+  try {
+    const plan = withEntry(section(1, { ic: IC }), entry('**Inputs:** secret-outside-line', '**Inputs:** x').replace(FILE, '../outside.md'));
+    const r = runRoot(plan, root);
+    assert.strictEqual(r.code, 1, r.out + r.err);
+    assert.ok(r.out.includes('outside work folder: ../outside.md'), r.out);
+    assert.ok(!r.out.includes('is not its current Interface line'), 'the file is not read, so its line is not judged: ' + r.out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('module-lines interface never reads a file outside --root (A01)', () => {
+  const { dir, root } = outsideRoot();
+  try {
+    const plan = withEntry(section(1, { ic: IC }), entry('**Inputs:** a', '**Inputs:** secret-outside-line').replace(FILE, '../outside.md'));
+    const r = runInterface(plan, root);
+    assert.strictEqual(r.code, 1, r.out + r.err);
+    assert.ok(r.out.includes('outside work folder: ../outside.md'), r.out);
+    assert.ok(!r.out.includes('does not match the approved After'), r.out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('module-lines front-doors never prints a block from outside --root (A01)', () => {
+  const { dir, root } = outsideRoot();
+  try {
+    const map = FMAP.replace('skills/b/SKILL.md#interface](skills/b/SKILL.md#interface)', '../outside.md#interface](../outside.md#interface)');
+    assert.ok(map.includes('../outside.md'), 'the planted map row is in place');
+    fs.writeFileSync(path.join(root, 'CONTEXT.md'), map);
+    const r = runDoors('/b', root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('outside work folder: ../outside.md'), r.out);
+    assert.ok(!r.out.includes('secret-outside-line'), 'the outside block is never printed: ' + r.out);
+    const guessed = runDoors('../outside', root);
+    assert.ok(!guessed.out.includes('secret-outside-line'), 'a module name from the plan cannot reach outside either: ' + guessed.out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('module-lines front-doors --paths-file reads one path per line (A03)', () => {
+  const root = frontRoot();
+  try {
+    const list = path.join(root, 'paths.txt');
+    fs.writeFileSync(list, 'docs/notes; echo $(id).md\nskills/d/SKILL.md\n\n');
+    const r = cli(['front-doors', '--paths-file', list, '--context', path.join(root, 'CONTEXT.md'), '--root', root]);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('no module: docs/notes; echo $(id).md'), 'a path with odd characters stays one path: ' + r.out);
+    assert.ok(r.out.includes('### /d'), r.out);
+    const missing = cli(['front-doors', '--paths-file', path.join(root, 'nope.txt'), '--root', root]);
+    assert.strictEqual(missing.code, 2, 'an unreadable list is a usage error');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines touched --paths-file reads one path per line and needs no -- (A03)', () => {
+  const dir = tmp();
+  try {
+    const plan = path.join(dir, 'plan.md');
+    fs.writeFileSync(plan, section(1, { mt: '**Modules touched:** /a' }));
+    fs.writeFileSync(path.join(dir, 'CONTEXT.md'), FMAP);
+    const list = path.join(dir, 'paths.txt');
+    fs.writeFileSync(list, 'skills/a/x.js\nskills/b/y; echo $(id).js\n');
+    const r = cli(['touched', plan, '--story', '1', '--context', path.join(dir, 'CONTEXT.md'), '--paths-file', list]);
+    assert.strictEqual(r.code, 1, r.out + r.err);
+    assert.deepStrictEqual(r.out.trim().split('\n'), ['unlisted /b: skills/b/y; echo $(id).js']);
+    const none = cli(['touched', plan, '--story', '1', '--context', path.join(dir, 'CONTEXT.md')]);
+    assert.strictEqual(none.code, 2, 'companion: neither -- nor --paths-file is a usage error');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('module-lines reads the real CONTEXT.md /implement row by column (locality, architecture #5)', () => {
+  const repo = path.join(__dirname, '..', '..', '..');
+  const doors = (file) => cli(['front-doors', '--files', file, '--context', path.join(repo, 'CONTEXT.md'), '--root', repo]).out;
+  const heads = (out) => out.split('\n').filter((l) => l.startsWith('### '));
+  const skill = doors('skills/implement/SKILL.md');
+  assert.ok(skill.includes('### /implement (skills/implement/SKILL.md)'), 'owner row and its Interface link: ' + skill);
+  assert.ok(heads(skill).length > 1, 'Depends on is not empty, so /implement has neighbours: ' + heads(skill));
+  for (const agent of ['story-builder', 'implement-planner-agent']) {
+    const out = doors(`agents/${agent}.md`);
+    assert.ok(heads(out).some((h) => h.startsWith(`### ${agent} `)), `${agent} is named on its own: ` + out);
+    assert.ok(heads(out).length > 1, `${agent} is in the Private agents column of a row, so its neighbours come from that row: ` + out);
+  }
 });

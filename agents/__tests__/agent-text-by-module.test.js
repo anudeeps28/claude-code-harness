@@ -7,7 +7,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { readAgent, flatPlain } = require('./helpers.js');
+const { readAgent, flatPlain, interfaceBlockOf } = require('./helpers.js');
 
 const PLANNER = readAgent('implement-planner-agent.md');
 const LABELS = ['**Modules touched:**', '**Interface changes:**', '**New dependencies:**', '**Never-breaks at risk:**'];
@@ -100,7 +100,7 @@ test('planner plan format has the before → after part (AC1, AC2)', () => {
 
 // ── story #6j2mgpW6QCh94fc2: the builder and the approved Interface (rules/modules.md, "Interface first") ──
 const BUILDER = readAgent('story-builder.md');
-const builderBlock = (t) => (t.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+const builderBlock = interfaceBlockOf;
 
 test('the builder never changes an approved Interface and reports BLOCKED (AC2, AC3)', () => {
   const never = (t) => (builderBlock(t).match(/\*\*Never breaks:\*\*[^\n]*/) || [''])[0];
@@ -173,7 +173,7 @@ test('the builder reports another module\'s insides as DONE_WITH_CONCERNS (AC3)'
 
 test('the reviewer is given the map path and reads the map before judging (AC2)', () => {
   assert.ok(!readsMapFirst('You never read the map before judging a change.'), 'planted negation is rejected');
-  const block = (REVIEWER.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+  const block = interfaceBlockOf(REVIEWER);
   const inputs = (block.match(/\*\*Inputs:\*\*[^\n]*/) || [''])[0];
   assert.ok(inputs.length > 100, 'companion: the Inputs line was found');
   assert.ok(/CONTEXT\.md/.test(inputs), 'Inputs names the path of CONTEXT.md');
@@ -184,7 +184,7 @@ test('the reviewer is given the map path and reads the map before judging (AC2)'
 // "Docs stay current") ──
 
 const PR_AGENT = readAgent('story-pr-agent.md');
-const prBlock = (t) => (t.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+const prBlock = interfaceBlockOf;
 const prLine = (t, label) => (prBlock(t).match(new RegExp('\\*\\*' + label + ':\\*\\*[^\\n]*')) || [''])[0];
 const step35 = (t) => flatPlain(sectionOf(t, 'Step 3.5'));
 
@@ -267,7 +267,7 @@ test('fix 11: in freshness mode only the map and Interface check runs; the repea
 
 const EVALUATOR = readAgent('evaluator-agent.md');
 const ARCHITECT = readAgent('architect-reviewer-agent.md');
-const interfaceBlock = (t) => (t.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+const interfaceBlock = interfaceBlockOf;
 
 // The bullet items (with their wrapped lines) of Step 5.7, the made-false step: not Step 5.6, not the Interface block.
 const madeFalseList = (t) => flatPlain(sectionOf(t, 'Step 5.7').split('\n').filter((l) => /^(?:- |\s+\S)/.test(l)).join('\n'));
@@ -365,4 +365,45 @@ test('a locality failure that is also a boundary violation is one row (AC5, AC9)
   assert.ok(!oneRow(planted), 'planted 3d that invites two rows is rejected');
   assert.ok(guideLine(ARCHITECT, 'BLOCK').length > 20, 'companion: the BLOCK line of the Severity guide was found');
   assert.ok(oneRow(ARCHITECT), '3d says report it once as the 3a finding naming the locality failure; the Severity guide names Locality on both lines');
+});
+
+// ── Feature panel fixes, part 2: the Interface lines describe what the body does ──
+
+test('story-pr-agent Interface describes the body: Modules touched, read-only Interface files, the freshness report', () => {
+  const inputs = (t) => flatPlain(prLine(t, 'Inputs'));
+  const outputs = (t) => flatPlain(prLine(t, 'Outputs'));
+  const ok = (t) => /Modules touched/.test(inputs(t)) && /## Interface files/.test(inputs(t)) && /read-only/.test(inputs(t))
+    && /only the modules in (?:the story's )?Modules touched/i.test(outputs(t)) && /never edits an approved block/i.test(outputs(t))
+    && /mode: freshness/.test(outputs(t)) && /Docs: lines and Interface gap: lines only/.test(outputs(t));
+  const planted = '## Interface\n\n**Inputs:** the story id and mode: freshness, CONTEXT.md, Interface gaps.\n**Outputs:** It may also edit CONTEXT.md and the `## Interface` blocks the change left out of date.\n';
+  assert.ok(!ok(planted), 'planted old Interface is rejected');
+  assert.ok(prLine(PR_AGENT, 'Outputs').length > 200, 'companion: the Outputs line was found');
+  assert.ok(ok(PR_AGENT), 'Inputs names Modules touched and the read-only ## Interface files; Outputs limits the edit to Modules touched, excludes approved blocks and gives the mode: freshness report shape');
+});
+
+test('story-pr-agent says the commits are not yet made in mode: freshness, in the Interface, the intro and the description', () => {
+  const fresh = (s) => /mode: freshness/.test(s) && /before the story's commit/.test(s) && /no PR body/.test(s);
+  const never = flatPlain(prLine(PR_AGENT, 'Never breaks'));
+  assert.ok(!fresh('the story loop already made the commits (ADR-0005)'), 'planted old text is rejected');
+  assert.ok(fresh(never), 'Never breaks: in mode: freshness it runs before the story\'s commit and drafts no PR body');
+  assert.ok(/it commits nothing/.test(never) && /ADR-0005/.test(never), 'Never breaks keeps "commits nothing" and the ADR');
+  const intro = flatPlain(PR_AGENT.split('\n---\n')[2] || '').slice(0, 900);
+  assert.ok(/mode: freshness/.test(intro) && /before the story's commit/.test(intro), 'the intro says so too');
+  const desc = (PR_AGENT.match(/^description:.*$/m) || [''])[0];
+  assert.ok(/docs freshness/i.test(desc), 'the description mentions the per-story docs-freshness job');
+  assert.ok(!/docs freshness/i.test('description: Runs the checklist.'), 'planted description is rejected');
+});
+
+test('story-builder uses another module through its Interface only and reports an Interface gap', () => {
+  const how = flatPlain(sectionOf(BUILDER, 'How you work'));
+  const strict = (s) => !/read them \(never edit them\)/.test(s) && /Interface gap:/.test(s) && /DONE_WITH_CONCERNS/.test(s) && /never reads? (?:another|any other) module's insides/i.test(s);
+  assert.ok(!strict('When you need another module\'s insides, read them (never edit them), finish the job and say so.'), 'planted old text is rejected');
+  assert.ok(strict(how), 'How you work: never reads another module\'s insides; an Interface that is not enough is DONE_WITH_CONCERNS with an Interface gap: line');
+  const outputs = flatPlain((builderBlock(BUILDER).match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0]);
+  assert.ok(!/had to read another module's insides/.test(outputs) && /Interface gap:/.test(outputs), 'Outputs names the Interface gap: line, not a read of another module\'s insides');
+  const report = flatPlain(sectionOf(BUILDER, 'Your report'));
+  assert.ok(!/had to read another module's insides/.test(report), 'the report section no longer says the builder read another module\'s insides');
+  const desc = (BUILDER.match(/^description:.*$/m) || [''])[0];
+  assert.ok(/job `?interface`?|`interface`/.test(desc), 'the description mentions the job interface');
+  assert.ok(!/job interface/.test('description: Writes code and tests.'), 'planted description is rejected');
 });

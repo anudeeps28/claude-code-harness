@@ -22,6 +22,9 @@ function mustMatch(content, re, message) { assert.ok(content && re.test(content)
 
 const ownerOf = (text) => (text.match(/^owner:\s*(\S+)\s*$/m) || [])[1];
 
+// The `## Interface` block of an agent's text: the heading up to the next `## ` heading or `---` rule ('' when absent).
+const interfaceBlockOf = (t) => (t.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+
 // The agents that run build, test or Observe commands in a Feature run: every agent /implement uses (owned by
 // `implement` or `shared`) whose file gives it Bash and says to run the build or the tests. Derived from the
 // agents' own text, so a new such agent is found instead of being forgotten by a hand-kept list.
@@ -38,4 +41,4 @@ function suiteRunningAgents(agentTexts) {
 }
 const allAgentTexts = () => Object.fromEntries(agentFiles().map((f) => [f.slice(0, -3), readAgent(f)]));
 
-module.exports = { AGENTS_DIR, readAgent, agentFiles, flat, flatPlain, mustMatch, ownerOf, suiteRunningAgents, allAgentTexts };
+module.exports = { AGENTS_DIR, readAgent, agentFiles, flat, flatPlain, mustMatch, ownerOf, interfaceBlockOf, suiteRunningAgents, allAgentTexts };

@@ -33,8 +33,15 @@
 //   prints nothing and exits 0.
 //   story <sid>: <file> <part> does not match the approved After                    (exit 1)
 //
+// A file named by plan text, the map's link column or a Modules touched line is read only when it lies
+// inside --root; otherwise "outside work folder: <file>" is printed (check and interface: a problem, exit 1;
+// front-doors: in place of the block) and nothing is read.
+//
 // Usage: node module-lines.js front-doors <plan.md> --story <sid> [--context <CONTEXT.md>] [--root <dir>]
 //        node module-lines.js front-doors --files <path,...> [--context <CONTEXT.md>] [--root <dir>]
+//        node module-lines.js front-doors --paths-file <file> [--context <CONTEXT.md>] [--root <dir>]
+//   --paths-file <file>  the same as --files, the paths read one per line from the file (no quoting needed on a
+//                      command line; the two may be given together).
 //   --root <dir>       the work folder (default: the current directory); --context defaults to <root>/CONTEXT.md
 //                      in the --files mode.
 //   --files            for a fix with no single plan story (Rework, the Feature panel, Prove it): each changed path
@@ -47,6 +54,8 @@
 //   map it prints "no architecture map: <path>" and only the touched modules it can find by path. Exit 0.
 //
 // Usage: node module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] -- <path>...
+//        node module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] --paths-file <file>
+//   --paths-file reads the paths one per line (no `--` needed); both forms may be given together.
 //   The paths a build changed (since .tree-baseline). Each is mapped to its module as in front-doors --files;
 //   prints "unlisted <module>: <path>" for each path whose module the story's Modules touched line does not
 //   list, and exits 1. Each name in Modules touched lists only its own row: a private agent is not its owner
@@ -64,6 +73,23 @@ const LABELS = ['Modules touched', 'Interface changes', 'New dependencies', 'Nev
 const ASKED = ['Interface changes', 'New dependencies', 'Never-breaks at risk'];
 const MAX_MODULES = 3;
 const NONE = /^"?none"?\s*(\.|\(.*\))?\s*$/i;
+
+// A usage error: the message on stderr, exit 2.
+function die(msg) {
+  process.stderr.write(msg + '\n');
+  process.exit(2);
+}
+
+// The path of `file` inside `root`, or null when it lies outside (a ".." climb or an absolute path
+// elsewhere). Every file named by plan text, the map or a Modules touched line is read through this.
+function insideRoot(root, file) {
+  const base = path.resolve(root);
+  const resolved = path.resolve(base, file);
+  const rel = path.relative(base, resolved);
+  return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? null : resolved;
+}
+
+const outsideLine = (file) => `outside work folder: ${file}`;
 
 // The value after "**<label>:**" at the start of a line, or null when the line is absent.
 function lineValue(text, label) {
@@ -154,8 +180,9 @@ function interfaceEntries(text) {
 
 // The lines of a file's "## Interface" block (up to the next "## " heading), trimmed; null if unreadable.
 function interfaceLines(root, file) {
+  const where = insideRoot(root, file);
   let text;
-  try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { return null; }
+  try { text = fs.readFileSync(where, 'utf8'); } catch { return null; }
   const out = [];
   let inBlock = false;
   for (const line of text.replace(/\r/g, '').split('\n')) {
@@ -194,6 +221,10 @@ function checkInterface(sid, text, ctx) {
     problems.push(noEntries(sid));
   }
   for (const e of entries) {
+    if (!insideRoot(ctx.root, e.file)) {
+      problems.push(outsideLine(e.file));
+      continue;
+    }
     if (!beforeIsCurrent(e, ctx)) problems.push(`story ${sid}: Before for ${e.file} ${e.part} is not its current Interface line`);
     if (e.after === null || e.after === '') problems.push(`story ${sid}: After for ${e.file} ${e.part} is missing`);
     else afters.set(afterKey(e), e.after);
@@ -265,6 +296,10 @@ function checkApproved(text, opts = {}) {
   const entries = interfaceEntries(section.text);
   if (!entries.length) return [noEntries(opts.story)];
   for (const e of entries) {
+    if (!insideRoot(root, e.file)) {
+      problems.push(outsideLine(e.file));
+      continue;
+    }
     const lines = interfaceLines(root, e.file);
     const after = e.after === null ? '' : e.after;
     const holdsAfter = Boolean(lines) && after !== '' && lines.includes(after);
@@ -277,8 +312,9 @@ function checkApproved(text, opts = {}) {
 // The "## Interface" block of a file (heading to the next "## " heading or "---" rule), verbatim; null if unreadable
 // or absent.
 function interfaceBlock(root, file) {
+  const where = insideRoot(root, file);
   let text;
-  try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { return null; }
+  try { text = fs.readFileSync(where, 'utf8'); } catch { return null; }
   const out = [];
   let inBlock = false;
   for (const line of text.replace(/\r/g, '').split('\n')) {
@@ -295,7 +331,7 @@ function interfaceBlock(root, file) {
 function guessFile(root, name) {
   const n = name.replace(/^\//, '');
   const candidates = name.startsWith('/') ? [`skills/${n}/SKILL.md`] : [`agents/${n}.md`, `${n}/README.md`, `skills/${n}/SKILL.md`];
-  return candidates.find((c) => fs.existsSync(path.join(root, c))) || candidates[0];
+  return candidates.find((c) => insideRoot(root, c) && fs.existsSync(insideRoot(root, c))) || candidates[0];
 }
 
 // The modules to print: each touched module, then its neighbours, once each, in order. `map` may be null.
@@ -332,7 +368,10 @@ function frontDoorModules(touched, map, root) {
 function printDoors(touched, ctx, map, root, extra = []) {
   const lines = [map ? `Map: ${ctx}` : `no architecture map: ${ctx}`, ...extra];
   for (const m of frontDoorModules(touched, map, root)) {
-    lines.push('', `### ${m.name} (${m.file})`, interfaceBlock(root, m.file) || `(no ## Interface block found in ${m.file})`);
+    const body = insideRoot(root, m.file)
+      ? interfaceBlock(root, m.file) || `(no ## Interface block found in ${m.file})`
+      : outsideLine(m.file);
+    lines.push('', `### ${m.name} (${m.file})`, body);
   }
   process.stdout.write(lines.join('\n') + '\n');
 }
@@ -345,9 +384,7 @@ function findSection(text, sid) {
 // The same, as a usage error (exit 2) when the plan has no such section.
 function storySection(text, sid) {
   const found = findSection(text, sid);
-  if (found) return found;
-  process.stderr.write(`no "## Story #${sid}" section\n`);
-  process.exit(2);
+  return found || die(`no "## Story #${sid}" section`);
 }
 
 function readMap(ctx) {
@@ -355,8 +392,8 @@ function readMap(ctx) {
 }
 
 function mainFrontDoors(argv) {
-  const usageText = 'usage: module-lines.js front-doors <plan.md> --story <sid> | --files <path,...> [--context <CONTEXT.md>] [--root <dir>]';
-  if (argv[1] === '--files') return mainFrontDoorsFiles(argv, usageText);
+  const usageText = 'usage: module-lines.js front-doors <plan.md> --story <sid> | --files <path,...> | --paths-file <file> [--context <CONTEXT.md>] [--root <dir>]';
+  if (argv[1] === '--files' || argv[1] === '--paths-file') return mainFrontDoorsFiles(argv, usageText);
   const { file, text, flags, usage } = readArgs(argv, ['story', 'context', 'root'], usageText);
   if (!flags.story) usage();
   const section = storySection(text, flags.story);
@@ -383,14 +420,22 @@ function moduleOfFile(file, map) {
   return skill ? `/${skill[1]}` : null;
 }
 
-const TOUCHED_USAGE = 'usage: module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] -- <path>...';
+const TOUCHED_USAGE = 'usage: module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] (-- <path>... | --paths-file <file>)';
+
+// One path per line, as the file holds them (a path with spaces or shell characters stays one path).
+function readPathsFile(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch { return die(`cannot read ${file}`); }
+  return text.split('\n').map((l) => l.replace(/\r$/, '')).filter(Boolean);
+}
 
 function touchedArgs(argv, usageText) {
   const dd = argv.indexOf('--');
   const head = dd < 0 ? argv : argv.slice(0, dd);
-  const { file, text, flags, usage } = readArgs(head, ['story', 'context'], usageText);
-  if (!flags.story || dd < 0) usage();
-  return { file, text, flags, paths: argv.slice(dd + 1) };
+  const { file, text, flags, usage } = readArgs(head, ['story', 'context', 'paths-file'], usageText);
+  if (!flags.story || (dd < 0 && !flags['paths-file'])) usage();
+  const listed = flags['paths-file'] ? readPathsFile(flags['paths-file']) : [];
+  return { file, text, flags, paths: [...listed, ...(dd < 0 ? [] : argv.slice(dd + 1))] };
 }
 
 function mainTouched(argv) {
@@ -415,16 +460,15 @@ function mainTouched(argv) {
 }
 
 function mainFrontDoorsFiles(argv, usageText) {
-  const flags = {};
-  for (let i = 1; i < argv.length; i += 2) {
-    const name = (argv[i] || '').replace(/^--/, '');
-    if ((argv[i] || '').startsWith('--') && ['files', 'context', 'root'].includes(name) && argv[i + 1]) flags[name] = argv[i + 1];
-    else { process.stderr.write(usageText + '\n'); process.exit(2); }
-  }
+  const flags = parseFlags(argv, 1, ['files', 'paths-file', 'context', 'root'], usageText);
+  if (!flags.files && !flags['paths-file']) die(usageText);
   const root = flags.root || process.cwd();
   const ctx = flags.context || path.join(root, 'CONTEXT.md');
   const map = readMap(ctx);
-  const files = flags.files.split(',').map((f) => f.trim()).filter(Boolean);
+  const files = [
+    ...(flags.files || '').split(',').map((f) => f.trim()).filter(Boolean),
+    ...(flags['paths-file'] ? readPathsFile(flags['paths-file']) : []),
+  ];
   const touched = [];
   const unmapped = [];
   for (const f of files) {
@@ -434,25 +478,25 @@ function mainFrontDoorsFiles(argv, usageText) {
   printDoors([...new Set(touched)], ctx, map, root, unmapped);
 }
 
-// Reads "<command> <plan.md> [flags]" into { file, text, flags }; flags maps each name in `allowed` to its
-// value (a leading "#" is stripped from --story). A bad argument is a usage error (exit 2).
-function readArgs(argv, allowed, usageText) {
-  const usage = () => {
-    process.stderr.write(usageText + '\n');
-    process.exit(2);
-  };
-  if (!argv[1]) usage();
+// The "--name value" pairs of argv from index `from`: each name must be in `allowed` and carry a value
+// (a leading "#" is stripped from --story). A bad argument is a usage error (exit 2).
+function parseFlags(argv, from, allowed, usageText) {
   const flags = {};
-  for (let i = 2; i < argv.length; i += 2) {
+  for (let i = from; i < argv.length; i += 2) {
     const name = argv[i].replace(/^--/, '');
-    if (argv[i].startsWith('--') && allowed.includes(name) && argv[i + 1]) flags[name] = name === 'story' ? argv[i + 1].replace(/^#/, '') : argv[i + 1];
-    else usage();
+    if (!argv[i].startsWith('--') || !allowed.includes(name) || !argv[i + 1]) die(usageText);
+    flags[name] = name === 'story' ? argv[i + 1].replace(/^#/, '') : argv[i + 1];
   }
+  return flags;
+}
+
+// Reads "<command> <plan.md> [flags]" into { file, text, flags, usage }; `usage()` is the usage error.
+function readArgs(argv, allowed, usageText) {
+  const usage = () => die(usageText);
+  if (!argv[1]) usage();
+  const flags = parseFlags(argv, 2, allowed, usageText);
   let text;
-  try { text = fs.readFileSync(argv[1], 'utf8'); } catch {
-    process.stderr.write(`cannot read ${argv[1]}\n`);
-    process.exit(2);
-  }
+  try { text = fs.readFileSync(argv[1], 'utf8'); } catch { die(`cannot read ${argv[1]}`); }
   return { file: argv[1], text, flags, usage };
 }
 
@@ -466,19 +510,16 @@ function mainInterface(argv) {
   }
 }
 
-function main(argv) {
-  if (argv[0] === 'interface') return mainInterface(argv);
-  if (argv[0] === 'front-doors') return mainFrontDoors(argv);
-  if (argv[0] === 'touched') return mainTouched(argv);
-  const usageText = 'usage: module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>] [--root <dir>]';
-  if (argv[0] !== 'check') { process.stderr.write(usageText + '\n'); process.exit(2); }
-  const { file, text, flags } = readArgs(argv, ['story', 'context', 'root'], usageText);
+const CHECK_USAGE = 'usage: module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>] [--root <dir>]';
+
+function mainCheck(argv) {
+  const { file, text, flags } = readArgs(argv, ['story', 'context', 'root'], CHECK_USAGE);
   const { story = null, context = null, root = null } = flags;
   let map = null;
   const ctx = findContext(file, context);
   if (ctx) {
     try { map = parseMap(fs.readFileSync(ctx, 'utf8')); } catch {
-      if (context) { process.stderr.write(`cannot read ${context}\n`); process.exit(2); }
+      if (context) die(`cannot read ${context}`);
       process.stderr.write(`warning: cannot read ${ctx}; counting comma pieces without the map\n`);
     }
   }
@@ -488,5 +529,12 @@ function main(argv) {
   if (problems.length) process.exit(1);
 }
 
+const COMMANDS = { check: mainCheck, interface: mainInterface, 'front-doors': mainFrontDoors, touched: mainTouched };
+
+function main(argv) {
+  const run = Object.hasOwn(COMMANDS, argv[0]) ? COMMANDS[argv[0]] : null;
+  if (!run) die(CHECK_USAGE);
+  return run(argv);
+}
+
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { check, checkApproved, parseMap, modulesOf };

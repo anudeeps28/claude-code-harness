@@ -83,7 +83,7 @@ is met.
 
 **Building a standalone item.** `/implement 42 --standalone` builds one story or bug on its own
 branch: understand → goal → plan → **plan gate** → build the story (the same loop a Feature's story
-uses: tests, red, code, green, two reviews, a commit) → local tests → four reviewers →
+uses: the approved Interface edit when the plan changes one, tests, red, code, green, two reviews, a docs check of the map and the Interface blocks, a commit) → local tests → four reviewers →
 e2e gate → PR, with one stop for you at the plan gate (a stop at every step with `--step`). A story that belongs to a Feature makes
 `/implement` ask whether you meant the Feature.
 
@@ -526,7 +526,7 @@ branch, and pushes so the PR updates in place.
 |---|---|---|---|
 | `implement-planner-agent` | opus | `/implement` Phase 1c | Plans the story section(s) from brief + goal — one pass |
 | `story-understand-agent` | opus | `/implement` Phase 1 | Reads the whole ticket + docs (and the sprint file on enterprise), produces the brief |
-| `story-pr-agent` | sonnet | `/implement` PR step | The PR description and checklist (commits nothing); the Master Status Table on enterprise |
+| `story-pr-agent` | sonnet | `/implement` PR step | The PR description and checklist (commits nothing); the Master Status Table on enterprise; and, for every story, the docs freshness of the architecture map and the Interface blocks |
 | `evaluator-agent` | opus (Feature panel: sonnet for the complexity and dead-code parts) | `/evaluate`, `/implement` 3 and Feature panel | Adversarial quality check + test coverage, complexity, dead code, and what the change made false (no security/arch overlap) |
 | `acceptance-test-agent` | opus | `/implement` 3 and Feature panel | Verifies every criterion (carried-over and Feature-level too) and asks whether each test could pass with it unmet; claims with nothing behind them |
 | `architect-reviewer-agent` | opus | `/implement` 3 and Feature panel | Architecture drift, NFR compliance, data-flow integrity, migrations on a database that already exists |
@@ -534,7 +534,7 @@ branch, and pushes so the PR updates in place.
 | `coverage-auditor-agent` | opus | `/coverage-audit` | The closing check's reader — every requirement line of a document vs the code, Built / Partly / Missing with file evidence; never reads the plans |
 | `loosened-reviewer-agent` | sonnet | `/implement` Feature panel | Every check, skip or baseline the branch relaxed (with reason, owner, re-check), and what will cost money or change operations |
 | `prover` | sonnet | `/implement` Prove it | Runs each criterion's proof on the real system in a scratch copy, a tool on a second case, breaks each main test once; one line per criterion; fixes nothing. Job `diagnose` (the cause of a failed criterion, also for a standalone story's e2e gate; it needs only the criterion, its three records and what was seen) is called on opus |
-| `story-builder` | sonnet | `/implement` | Writes the tests first from the criteria, the code that turns them green, or a fix; never stages, commits or pushes |
+| `story-builder` | sonnet | `/implement` | Writes the approved Interface lines (job `interface`), the tests first from the criteria, the code that turns them green, or a fix; never stages, commits or pushes |
 | `story-reviewer` | sonnet | `/implement` | Reviews in one named mode (Correctness, Rules and quality, Re-review, Cross-story); findings only, edits nothing |
 | `suite-runner` | sonnet | `/implement` | Runs the build and test commands and returns only exit codes, counts and each failing test's first error line |
 | `tracker-helper` | haiku | `/implement` | Runs the given tracker adapter commands (card moves, deferral items), reads each write back and reports it; never improvises another command |

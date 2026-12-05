@@ -13,7 +13,8 @@ executor any more.)
 
 ## Build agents run in the orchestrator's working directory
 
-The agents that build a story (`story-builder`, `suite-runner`) are spawned in the **foreground with no
+The agents that build a story (`story-builder`, `suite-runner`, and `story-pr-agent` in `mode: freshness`,
+which edits `CONTEXT.md` and Interface blocks there before the story's commit) are spawned in the **foreground with no
 isolation** — they run directly in the orchestrator's working directory, on its branch: the project root
 on `implement/<id>` for a standalone story, the Feature worktree for a Feature's stories. One story is
 in flight at a time, so nothing in the directory is written by two agents at once.
@@ -65,6 +66,10 @@ git status --porcelain | grep -Fxv -f "$RUN_BASELINE"
 
 Only paths that appear **now but were not dirty when the run started** are candidate strays.
 
+In a Feature the baseline is written per story, at step 1 of the story, from the Feature worktree
+(`git -C "<feature-worktree>" status --porcelain`), not once for the run; a standalone run keeps its startup
+baseline.
+
 **Hand that baseline path to every agent that checks the tree** — the acceptance and evaluator agents
 run the same comparison and cannot find the file on their own. It lives under `tasks/stories/<id>/`,
 which is gitignored, so it is invisible to anything that goes looking rather than being told. A real
@@ -83,7 +88,9 @@ with dozens of pre-existing modified files. Comparing the raw `git status` again
 then flags every one of them, so a rule meant to catch a rare scope violation instead orders a
 **stop after every step of every run in a dirty tree**.
 
-Every *newly* changed path should be one a builder reported or the story's `**Files:**` names. A path
+Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, or one the
+docs freshness job (step 6b) edited: `CONTEXT.md` and the Interface blocks of the story's touched modules are
+allowed paths. A path
 that appears here but is named by **neither** means an agent edited outside its scope. Surface it
 loudly, name the file, and **stop**: it will otherwise ship inside the story's diff unnoticed. Ignore
 paths that are gitignored and the story workspace (`tasks/stories/<id>/`); a leftover lock directory
@@ -113,7 +120,8 @@ node "<skill-dir>/bin/worktree.js" git -- [-C "<feature-worktree>"] restore --wo
 `<skill-dir>` is the /implement skill folder, `.claude/skills/implement` in an installed project.)
 
 and delete any untracked files that attempt created. **Never put back a test file the red step
-recorded as evidence**, and never use a blanket `git checkout .` or `git stash`, which would destroy
+recorded as evidence** and never an approved Interface file (a path listed under `## Interface files` in
+`executor-state.md`: it keeps the approved text), and never use a blanket `git checkout .` or `git stash`, which would destroy
 work that is not this story's.
 
 The same holds for a **stuck** story: its own paths, new ones included, go back to `HEAD` in the index
