@@ -581,3 +581,149 @@ test('the Interface Never breaks names the unlisted-module stop (AC1, AC2)', () 
   assert.ok(line.length > 300, 'companion: the Never breaks line was found');
   assert.ok(stops(line), 'Never breaks says a build touching a module Modules touched does not list stops the story as a scope change');
 });
+
+// ── story #6j2mgpx7844x8HgR: the pre-PR step keeps the map and the front doors current ──
+
+const FEATURE_PR = section(SKILL, '### The Feature\'s PR');
+const PHASE_3 = section(SKILL, '## Phase 3');
+const freshStep = (t) => (t.match(/\n\d+b?\. \*\*Docs fresh\.\*\*[\s\S]*?(?=\n\d+b?\. \*\*|\n\*\*Per story|$)/) || [''])[0];
+
+test('the story loop runs the docs freshness job before the commit (AC1)', () => {
+  const before = (t) => { const a = t.indexOf('**Docs fresh.**'); const b = t.indexOf('**Commit.**'); return a > -1 && b > -1 && a < b; };
+  const planted = '7. **Commit.** Stage the paths.\n8. **Docs fresh.** Run mode: freshness after the commit.\n';
+  assert.ok(!before(planted), 'planted freshness step after the commit is rejected');
+  assert.ok(LOOP.length > 2000, 'companion: the story loop was found');
+  assert.ok(before(LOOP), '"**Docs fresh.**" comes before "**Commit.**" in the story loop');
+  const s = flat(freshStep(LOOP));
+  assert.ok(/story-pr-agent/.test(s) && /mode: freshness/.test(s), 'the step spawns story-pr-agent with mode: freshness');
+  assert.ok(/Interface gaps/.test(s), 'the step passes the story\'s ## Interface gaps');
+  assert.ok(/the story's own commit|same commit/i.test(s), 'its edits land in the story\'s own commit');
+});
+
+test('the Feature PR runs the docs freshness job (AC2)', () => {
+  const runs = (t) => { const f = flat(t); const i = f.search(/story-pr-agent[^.]{0,200}mode: freshness|mode: freshness[^.]{0,200}story-pr-agent/); const b = f.indexOf('Build the PR body'); return i > -1 && b > -1 && i < b; };
+  const planted = '### The Feature\'s PR\n\n1. Build the PR body. There is no story-pr-agent step in a Feature.\n';
+  assert.ok(!runs(planted), 'planted text with no freshness job is rejected');
+  assert.ok(FEATURE_PR.length > 1000, 'companion: The Feature\'s PR was found');
+  assert.ok(runs(FEATURE_PR), 'the Feature PR names story-pr-agent with mode: freshness before the PR body is built');
+  assert.ok(/docs:/.test(FEATURE_PR) && /late fix/i.test(FEATURE_PR), 'a late find is one docs: commit named in the PR body as a late fix');
+});
+
+test('an Interface gap is registered as a tracker item with its id in the PR body (AC2, AC6)', () => {
+  const registers = (t) => { const f = flat(t); return /TRACKER_ITEM_TYPE=Task/.test(f) && /"deferred"/.test(f) && /tracker-helper/.test(f) && /\bid\b/.test(f) && /PR body/.test(f); };
+  assert.ok(!registers('Each Interface gap is mentioned as a sentence in the PR body.'), 'planted prose-only gap is rejected');
+  const s = freshStep(LOOP);
+  assert.ok(s.length > 200, 'companion: the Docs fresh step was found');
+  assert.ok(registers(s), 'each Interface gap is registered with TRACKER_ITEM_TYPE=Task and "deferred" through tracker-helper and named by id in the PR body');
+});
+
+test('Phase 3\'s story-pr-agent brief passes the Interface gaps (AC4)', () => {
+  const passes = (t) => /story-pr-agent[\s\S]{0,1500}Interface gaps/.test(t);
+  assert.ok(!passes('Spawn story-pr-agent with the story id and the criteria.'), 'planted brief without the gaps is rejected');
+  assert.ok(/story-pr-agent/.test(PHASE_3), 'companion: Phase 3 spawns story-pr-agent');
+  assert.ok(passes(PHASE_3), 'the brief passes ## Interface gaps');
+});
+
+// ── story #6j2mgpx7844x8HgR: review fixes to the docs freshness job ──
+
+const commitStep = (t) => (t.match(/\n7\. \*\*Commit\.\*\*[\s\S]*?(?=\n\*\*The unlisted-module check)/) || [''])[0];
+const RESUME_COMMIT = (SKILL.match(/\n- `commit` →[^\n]*\n[^\n]*/) || [''])[0];
+
+test('fix 1: step 7 stages the paths the freshness job changed (6b)', () => {
+  const stages = (t) => /Docs fresh|\b6b\b/.test(flat(commitStep(t))) && /path set|union/.test(flat(commitStep(t)));
+  assert.ok(!stages('\n7. **Commit.** Stage the union of the paths the builders reported.\n**The unlisted-module check'), 'planted step 7 without 6b paths is rejected');
+  assert.ok(commitStep(LOOP).length > 500, 'companion: step 7 was found');
+  assert.ok(stages(LOOP), 'step 7 stages the paths 6b produced');
+  const f = flat(freshStep(LOOP));
+  assert.ok(/tree-baseline/.test(f) && /(?:the )story's path set/.test(f), '6b adds the paths changed since .tree-baseline to the story\'s path set');
+});
+
+test('fix 2: the freshness job edits only CONTEXT.md and Modules touched, then the unlisted check runs (6b)', () => {
+  const f = flat(freshStep(LOOP));
+  const limits = (t) => /only `CONTEXT\.md` and the `## Interface` blocks of the modules in the story's \*\*Modules touched\*\*/.test(flat(t));
+  assert.ok(!limits('It edits CONTEXT.md and any Interface block.'), 'planted text is rejected');
+  assert.ok(limits(f), '6b limits edits to CONTEXT.md and the Modules touched blocks');
+  assert.ok(/`Interface gap:`[^.]*never written/.test(f), '6b reports a change to any other module as an Interface gap, never written');
+  assert.ok(/module-lines\.js" touched|unlisted-module check/.test(f), '6b runs the unlisted-module check after the job');
+  assert.ok(/scope.change/i.test(f), 'a hit is the scope-change pause');
+});
+
+test('fix 3: approved Interface files are read-only to the freshness job (6b)', () => {
+  const f = flat(freshStep(LOOP));
+  const readOnly = (t) => /## Interface files/.test(t) && /read-only/.test(t);
+  assert.ok(!readOnly('The job may edit any block.'), 'planted text is rejected');
+  assert.ok(readOnly(f), '6b says the blocks listed in ## Interface files are read-only');
+  assert.ok(/module-lines\.js" interface/.test(f) && /non-zero/.test(f), '6b runs module-lines.js interface after the job; non-zero is a stop');
+});
+
+test('fix 4: every Interface block edit by the freshness job gets a decisions-log line (6b)', () => {
+  const f = flat(freshStep(LOOP));
+  const logs = (t) => /#<sid>: freshness edited <module> Interface: <part>/.test(flat(t));
+  assert.ok(!logs('The session logs nothing.'), 'planted text is rejected');
+  assert.ok(logs(f), '6b appends one decisions-log line per block edit');
+  assert.ok(/git diff/.test(f), '6b reads git diff of each block the job touched');
+});
+
+test('fix 5: the freshness job is safe to run twice and step 7 runs it first on resume (6b, resume)', () => {
+  const f = flat(freshStep(LOOP));
+  const twice = (t) => /safe to run twice/.test(flat(t));
+  assert.ok(!twice('Run it once.'), 'planted text is rejected');
+  assert.ok(twice(f), '6b says it is safe to run twice');
+  assert.ok(/runs 6b first/.test(flat(commitStep(LOOP))), 'step 7 runs 6b first when its report is not yet recorded');
+  assert.ok(/6b/.test(flat(RESUME_COMMIT)) && RESUME_COMMIT.length > 50, 'the resume list line for commit names 6b');
+});
+
+test('fix 6: BLOCKED from the freshness job is routed per rules/agent-handoff.md with a restore (6b, Feature PR)', () => {
+  const f = flat(freshStep(LOOP));
+  assert.ok(!/is a pause, not a deferral/.test('x') && /is a pause, not a deferral/.test('A BLOCKED is a pause, not a deferral.'), 'check can fail: the old wording is detectable');
+  assert.ok(!/is a pause, not a deferral/.test(f), '6b no longer says BLOCKED is a pause, not a deferral');
+  assert.ok(/rules\/agent-handoff\.md/.test(f), '6b routes BLOCKED per rules/agent-handoff.md');
+  assert.ok(/restore before retrying/.test(f) && /worktree\.js/.test(f), '6b puts back CONTEXT.md and Interface edits through worktree.js before relaunching');
+  assert.ok(/contradiction/.test(f), 'a second BLOCKED or a ship-test Yes is the contradiction pause');
+  assert.ok(/rules\/agent-handoff\.md/.test(flat(FEATURE_PR)), 'the Feature PR freshness step routes BLOCKED the same way');
+});
+
+test('fix 7: Phase 3 passes the done freshness check and the session commits a late find as one docs: commit (Phase 3, Feature PR)', () => {
+  const p = flat(PHASE_3);
+  const docsCommit = (t) => /`docs:` commit/.test(flat(t)) && /diff --cached/.test(flat(t));
+  assert.ok(!docsCommit('Anything it finds is left uncommitted.'), 'planted text is rejected');
+  assert.ok(/freshness check is done/.test(p), 'the Phase 3 brief says the freshness check is done');
+  assert.ok(docsCommit(p), 'Phase 3: a late find is one docs: commit, staged by path, diff --cached holding only those paths');
+  assert.ok(/diff --cached/.test(flat(FEATURE_PR)), 'the Feature PR late fix states the same staging rule');
+});
+
+test('fix 8: registered gap ids are saved as `- <module>: <gap> | #<id>` and passed on (6b, Feature PR, Phase 3)', () => {
+  const f = flat(freshStep(LOOP));
+  const line = '- <module>: <gap> | #<id>';
+  assert.ok(!f.includes('x' + line), 'check can fail');
+  assert.ok(f.includes(line) && /## Interface gaps/.test(f), '6b writes the id under ## Interface gaps');
+  assert.ok(/never registers a line that carries an id/.test(f), '6b never registers a line that already has an id');
+  assert.ok(/\| #<id>/.test(flat(FEATURE_PR)), 'the Feature PR brief passes the lines with their ids');
+  assert.ok(/\| #<id>/.test(flat(PHASE_3)), 'the Phase 3 brief passes the lines with their ids');
+});
+
+test('fix 9: --no-ship stages nothing and registers nothing in 6b', () => {
+  const f = flat(freshStep(LOOP));
+  const stagesUnless = (t) => /unless `--no-ship`/.test(flat(t));
+  const registersNone = (t) => /no tracker item is registered/.test(flat(t));
+  assert.ok(!stagesUnless('Stage the edits.') && !registersNone('Register each gap.'), 'planted text is rejected');
+  assert.ok(stagesUnless(f), '6b stages unless --no-ship');
+  assert.ok(registersNone(f), 'under --no-ship no tracker item is registered; gaps are listed in the report');
+});
+
+test('fix 10: 6b registers through .claude/trackers with temp files and single-quoted heredocs', () => {
+  const f = flat(freshStep(LOOP));
+  assert.ok(!/\.claude\/trackers\/active\/create-issue\.sh/.test('bash trackers/active/create-issue.sh'), 'planted bare path is rejected');
+  assert.ok(/\.claude\/trackers\/active\/create-issue\.sh/.test(f), '6b uses .claude/trackers/active/create-issue.sh');
+  assert.ok(/temp files/.test(f) && /single-quoted heredocs/.test(f), '6b writes title and body to temp files through single-quoted heredocs');
+  assert.ok(/tracker-helper/.test(f) && /haiku/.test(f), 'through tracker-helper, model haiku');
+});
+
+test('fix 11: the Feature PR and Phase 3 freshness briefs pass the Modules touched and the Interface files (6b, Feature PR, Phase 3)', () => {
+  const passes = (t) => { const f = flat(t); return /Modules touched/.test(f) && /## Interface files/.test(f) && /read-only/.test(f); };
+  assert.ok(!passes('Spawn story-pr-agent with mode: freshness, the diff and the Interface gaps.'), 'planted brief without them is rejected');
+  assert.ok(passes(flat(FEATURE_PR).slice(flat(FEATURE_PR).indexOf('mode: freshness'), flat(FEATURE_PR).indexOf('Build the PR body'))), 'the Feature PR freshness brief passes every story\'s Modules touched and the Interface files, read-only');
+  assert.ok(/every story's \*\*Modules touched\*\*/.test(flat(FEATURE_PR)), 'the Feature PR passes every story\'s Modules touched line');
+  const brief = flat(PHASE_3).slice(flat(PHASE_3).indexOf('Spawn a **`story-pr-agent`**'));
+  assert.ok(passes(brief), 'the Phase 3 brief passes the story\'s Modules touched and the Interface files, read-only');
+});

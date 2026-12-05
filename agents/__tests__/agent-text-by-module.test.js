@@ -177,3 +177,83 @@ test('the reviewer is given the map path and reads the map before judging (AC2)'
   assert.ok(/CONTEXT\.md/.test(inputs), 'Inputs names the path of CONTEXT.md');
   assert.ok(readsMapFirst(REVIEWER), 'the body says it reads the map before judging a change to any module');
 });
+
+// ── story #6j2mgpx7844x8HgR: the pre-PR step keeps the map and the front doors current (rules/modules.md,
+// "Docs stay current") ──
+
+const PR_AGENT = readAgent('story-pr-agent.md');
+const prBlock = (t) => (t.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+const prLine = (t, label) => (prBlock(t).match(new RegExp('\\*\\*' + label + ':\\*\\*[^\\n]*')) || [''])[0];
+const step35 = (t) => flatPlain(sectionOf(t, 'Step 3.5'));
+
+test('story-pr-agent Step 3.5 checks the map and Interface blocks (AC1, AC2, AC3, AC4)', () => {
+  const checks = (s) => /CONTEXT\.md/.test(s) && /## Interface/.test(s) && /a new module with no row/i.test(s)
+    && /a job that moved/i.test(s) && /an output nobody listed/i.test(s) && /Interface gaps?/.test(s);
+  const planted = '## Step 3.5 — Worktree setup freshness check\n\nOnly the Worktree setup section is checked. The map and the Interface blocks are never read.\n';
+  assert.ok(!checks(step35(planted)), 'planted Step 3.5 without the map checks is rejected');
+  const s = step35(PR_AGENT);
+  assert.ok(s.length > 300, 'companion: Step 3.5 was found');
+  assert.ok(/Worktree setup/.test(s), 'companion: the Worktree setup check is still in Step 3.5');
+  assert.ok(checks(s), 'Step 3.5 names CONTEXT.md, ## Interface, a new module with no row, a job that moved, an output nobody listed and the builders\' Interface gaps');
+});
+
+test('an Interface gap is fixed or registered as a tracker item (AC2, AC6, AC7)', () => {
+  const fixOrReport = (s) => /Interface gap: <module> — <what/.test(s) && /only (?:to describe|describing) what the change already does/i.test(s)
+    && /(?:report|reports)/i.test(s);
+  assert.ok(!fixOrReport(step35('## Step 3.5 — x\n\nFix the Interface however you like.\n')), 'planted unlimited fix is rejected');
+  const s = step35(PR_AGENT);
+  assert.ok(s.length > 300, 'companion: Step 3.5 was found');
+  assert.ok(fixOrReport(s), 'Step 3.5 limits the fix to what the change already does and reports the rest as `Interface gap: <module> — <what>`');
+  assert.ok(/mode: freshness/.test(s), 'Step 3.5 says what mode: freshness does');
+  assert.ok(/Docs:/.test(s), 'Step 3.5 names the Docs: report lines');
+  assert.ok(/BLOCKED/.test(s), 'Step 3.5 says BLOCKED when the change is wrong without the gap fixed');
+});
+
+test('the PR body says which: the description template has a Docs line (AC2, AC6)', () => {
+  const tpl = (t) => (t.match(/## Step 8[\s\S]*$/) || [''])[0];
+  const has = (t) => /^Docs:/m.test(tpl(t)) || /\nDocs:/.test(tpl(t));
+  assert.ok(!has('## Step 8 — Draft\n\n```\n## Summary\nGotchas: none\n```\n'), 'planted template without a Docs line is rejected');
+  assert.ok(tpl(PR_AGENT).length > 500, 'companion: Step 8 was found');
+  assert.ok(has(PR_AGENT), 'the PR description template has a Docs: line');
+});
+
+test('story-pr-agent Interface names gaps and freshness (AC5, AC6, AC7, AC8)', () => {
+  const inputsOk = (t) => /Interface gaps/.test(prLine(t, 'Inputs')) && /mode: freshness/.test(prLine(t, 'Inputs')) && /CONTEXT\.md/.test(prLine(t, 'Inputs'));
+  const outputsOk = (t) => /CONTEXT\.md/.test(prLine(t, 'Outputs')) && /only to describe what the change already does/.test(flatPlain(prLine(t, 'Outputs')))
+    && /Interface gap:/.test(prLine(t, 'Outputs'));
+  const planted = '## Interface\n\n**Inputs:** the story id.\n**Outputs:** It may edit only the "Worktree setup" section.\n**Never breaks:** it commits freely.\n';
+  assert.ok(!inputsOk(planted) && !outputsOk(planted), 'planted old Interface is rejected');
+  assert.ok(prLine(PR_AGENT, 'Inputs').length > 100, 'companion: the Inputs line was found');
+  assert.ok(inputsOk(PR_AGENT), 'Inputs names the builders\' Interface gaps, mode: freshness and CONTEXT.md');
+  assert.ok(outputsOk(PR_AGENT), 'Outputs may edit CONTEXT.md and Interface blocks only to describe what the change already does, and reports `Interface gap:` lines');
+  assert.ok(/it commits nothing/.test(prLine(PR_AGENT, 'Never breaks')), 'Never breaks still says it commits nothing');
+});
+
+test('Step 3.5 never commits and limits the fix in its own body (AC7, AC8)', () => {
+  const commits = (s) => /git commit|git add/.test(s);
+  assert.ok(commits('Then run git commit -m docs.'), 'check can fail: planted commit is detected');
+  const s = step35(PR_AGENT);
+  assert.ok(s.length > 300, 'companion: Step 3.5 was found');
+  assert.ok(!commits(s), 'Step 3.5 has no git commit or git add');
+  assert.ok(/only (?:to describe|describing) what the change already does|already does/i.test(s), 'the limit is in Step 3.5, not only on the Interface line');
+});
+
+test('fix 2, 3: Step 3.5 edits only CONTEXT.md and Modules touched blocks, never approved Interface files', () => {
+  const s = step35(PR_AGENT);
+  assert.ok(!/Modules touched/.test(step35('## Step 3.5 — x\n\nEdit any Interface block.\n')), 'planted text is rejected');
+  assert.ok(/Modules touched/.test(s) && /never written/.test(s), 'Step 3.5 limits edits to Modules touched and reports other modules as Interface gaps, never written');
+  assert.ok(/## Interface files/.test(s) && /read-only/.test(s), 'Step 3.5 treats the blocks in ## Interface files as read-only');
+});
+
+test('fix 8: Step 3.5 names a gap that already has an id and does not report it again', () => {
+  const s = step35(PR_AGENT);
+  assert.ok(!/does not report it again/.test(step35('## Step 3.5 — x\n\nReport every gap.\n')), 'planted text is rejected');
+  assert.ok(/\| #<id>/.test(s) && /does not report it again/.test(s), 'a gap with an id goes in the Docs line and is not reported again');
+});
+
+test('fix 11: in freshness mode only the map and Interface check runs; the repeated sentence is cut', () => {
+  const s = step35(PR_AGENT);
+  assert.ok(!/Worktree setup runs only/.test(step35('## Step 3.5 — x\n\nBoth checks always run.\n')), 'planted text is rejected');
+  assert.ok(/Worktree setup runs only in the full PR prep/.test(s), 'Worktree setup runs only in the full PR prep');
+  assert.ok((s.match(/already does/g) || []).length === 1, 'the self-repeating sentence is cut');
+});

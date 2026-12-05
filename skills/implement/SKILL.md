@@ -895,7 +895,31 @@ insides: append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid
    as in step 3; a `refused:` is a stop to report, never worked around) so that `git -C "<feature-worktree>" diff` is exactly the fix diff. Still open after round 5: **stop and ask**
    (`event=run-paused`). A fix is followed by a green scoped run before the next round. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after each fix. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. When the
    review is clean, set `step=commit`.
-7. **Commit.** Stage the union of the paths the builders reported, by path, never `git add -A` (a
+6b. **Docs fresh.** After a clean review and before the commit, spawn `story-pr-agent` (foreground, model: `sonnet`)
+   with `mode: freshness`. Its brief holds:
+   the story's diff, the `CONTEXT.md` path, the story's **Modules touched** line, and the story's `## Interface gaps` lines
+   from `executor-state.md` (or `none`; a line that carries `| #<id>` is already registered).
+   It edits only `CONTEXT.md` and the `## Interface` blocks of the modules in the story's **Modules touched**, and only to
+   describe what the change already does.
+   A needed change to any other module's block is reported as an `Interface gap:` line and never written.
+   The blocks listed in `## Interface files` are approved text and read-only to this job.
+   The job is safe to run twice (a second run finds nothing left to fix), so a resume may run it again. Then, in order:
+   - List the paths changed since `tasks/stories/<id>/.tree-baseline` that the job produced (the stray-file command) and add them to the
+     story's path set; stage them by path unless `--no-ship` (as in step 1b), so they land in the story's own commit.
+   - Run the unlisted-module check (below) on those paths; a hit is the same **scope change** pause. When the story changes an Interface, run
+     `node "<skill-dir>/bin/module-lines.js" interface <plan> --story <sid> --root <work folder>`; non-zero is the same stop as after a fix.
+   - Read `git diff` of each Interface block the job touched and append one decisions-log line per block edit
+     (`#<sid>: freshness edited <module> Interface: <part>`), so each such edit is visible and reviewable.
+   - Each `Interface gap:` line it reports goes to a `tracker-helper` call (model: `haiku`) that registers it:
+     `TRACKER_ITEM_TYPE=Task bash .claude/trackers/active/create-issue.sh <title> <body> "deferred"`, the title and body written to temp files
+     and passed through single-quoted heredocs, never inside double quotes (`agents/tracker-helper.md`; `rules/deferrals.md`).
+     The session saves the id as `- <module>: <gap> | #<id>` under `## Interface gaps` in `executor-state.md`, and names it in the PR body,
+     never the sentence alone. It never registers a line that carries an id. Under `--no-ship` no tracker item is registered: the gaps are
+     listed in the run's report instead (the flag changes nothing outside the story workspace).
+   - A `STATUS: BLOCKED` from it is routed per `rules/agent-handoff.md`. Before relaunching, put back the job's `CONTEXT.md` and Interface
+     edits (`rules/wave-execution.md`, "When a job fails: restore before retrying", through `bin/worktree.js`). A second BLOCKED, or a ship-test
+     Yes (`rules/deferrals.md`) that cannot be fixed in-run, is the **contradiction** pause.
+7. **Commit.** When the freshness report (6b) is not yet recorded, step 7 runs 6b first. Stage the story's path set (the union of the paths the builders reported and the paths 6b added), by path, never `git add -A` (a
    dirty tree holds work that is not this story's), with `worktree.js git -- -C "<feature-worktree>" add -- <paths>`
    (file paths; a reported folder is expanded to its files first with `git ls-files -o --exclude-standard -- <dir>`
    for new files and `git ls-files -m -- <dir>` for changed ones; a `refused:` from `worktree.js git` is a stop
@@ -1247,7 +1271,7 @@ A running story re-enters **The story loop** at the `step=` saved in `feature-st
 - `code` → the red evidence is checked: spawn the `code` job (step 4).
 - `green` → the code is written: run the `suite-runner` (model: `sonnet`) on the scoped set (step 5).
 - `review` → the set is green: start the review at the round `executor-state.md` records, round 1 if none (step 6).
-- `commit` → the review is clean: stage the story's paths and commit if the scoped set is green (step 7); if
+- `commit` → the review is clean: run the docs freshness job first when its report is not yet recorded (step 6b, safe to run twice), then stage the story's paths and commit if the scoped set is green (step 7); if
   `git log` already holds the story's commit, record it with `set` and move on.
  No saved state means a stop, never a fresh run. Print
 `event=run-resumed` and carry on with **Run the stories**. When every story is already committed, carry
@@ -1443,6 +1467,13 @@ When the gate is open (`feature-state.js set --feature <fid> phase=shipping`):
 
 1. The Feature's checks already ran in the panel (build, tests, `/local-test e2e`), and again after
    every fix.
+   Then the docs check over the whole Feature branch: spawn `story-pr-agent` (foreground, model: `sonnet`) with
+   `mode: freshness`, the branch's diff against the base ref and every story's `## Interface gaps`, every story's **Modules touched** line and the blocks listed under
+   `## Interface files` (read-only), the same job each story ran before its commit; the gap lines are passed with their ids
+   (`- <module>: <gap> | #<id>`), and its edits follow the same limits as step 6b. Anything it still finds is one `docs:` commit made by the session, staged by path with
+   `git -C "<feature-worktree>" diff --cached --name-only` holding only those paths, named in the PR body as a late fix; each
+   `Interface gap:` it reports is registered as in step 6b, and a line that carries an id is never registered again. A
+   `STATUS: BLOCKED` is routed as in step 6b (`rules/agent-handoff.md`), with the job's edits put back before a relaunch.
 2. **Build the PR body** (`tasks/features/<fid>/pr-body.md`, written before the gate): the Feature's
    summary and Demo, then
    `node "<skill-dir>/bin/run-report.js" --feature <fid>` — the run report (time, attempts, findings,
@@ -1901,6 +1932,9 @@ Spawn a **`story-pr-agent`** (foreground, model: `sonnet`) with:
 - Story ID: [issue ID or branch name]
 - The story's criteria and its commits: [the criteria with their tests, from the plan's `## Story #<id>` section, and the commits the loop and the review fixes made]
 - Branch: [current branch]
+- Interface gaps: the contents of `## Interface gaps` in the story's `executor-state.md`, or `none`, each line with its id (`- <module>: <gap> | #<id>`)
+- Modules touched: the story's **Modules touched** line, and the blocks listed under `## Interface files` in its `executor-state.md` (read-only), so the agent knows which blocks it may edit and which are approved text
+- Docs: the freshness check is done (step 6b ran per story), so the brief says so and does not set `mode: freshness`. Anything it still finds the session commits as one `docs:` commit, staged by path, with `git diff --cached --name-only` holding only those paths, as in the Feature PR.
 - Pack: [`enterprise` or `solo`] — its Step 6 updates the sprint file's Master Status Table only on `enterprise`
 - Decisions log (every run past its plan gate; empty only under `--step`): the contents of `tasks/stories/<id>/decisions-log.md` (the shared sink that `/implement` **and** every inherited sub-skill appended to) — the PR body MUST include a **"Decisions made on your behalf"** section rendering this list verbatim, so the reviewer sees every reversible call made without them.
 
