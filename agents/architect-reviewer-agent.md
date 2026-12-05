@@ -9,7 +9,7 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: the story id or branch name. It may also carry the work folder, state folder and base ref (ADR-0004), the path of `ARCHITECTURE.md`, and the scripts folder (`<skill-dir>/bin` of `/implement`, for `migration-check.js`). It reads `ARCHITECTURE.md`, `docs/adr/*.md`, `CONTEXT.md` and the diff.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then its findings on architecture drift, NFR compliance and data-flow integrity.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then its findings on architecture drift (module boundaries and the locality test, `rules/modules.md`), NFR compliance and data-flow integrity.
 **Callable parts:** none
 **Never breaks:** it reports findings only and never fixes anything. It reviews only architecture drift, NFR compliance and data-flow integrity, never code quality, test coverage or security.
 
@@ -107,6 +107,18 @@ Examples:
 - New message queue or event bus
 
 For each: is this a legitimate extension (within the architecture's spirit) or a drift?
+
+### 3d — The locality test
+
+Applies to every change to a module, in any repo that has an architecture map (a `CONTEXT.md` with the map table). The test, from `rules/modules.md`:
+
+> An agent can change one module safely by reading only that module plus the interfaces of the modules it uses and the modules that use it.
+
+For each module the diff changes, ask: **does this change still pass the locality test?** If a safe change to the module now needs a search of the whole repo (it reaches another module's insides, or another module now relies on something its Interface does not say), report a **Locality** finding naming the module and what a safe change would have had to search.
+
+How to judge it: read the changed module's `## Interface` block, the Interface blocks of the modules the map's **Depends on** column lists for it, and the Interface blocks of the modules that use it. If the diff's correctness cannot be judged from those alone, that is the finding; cite the line where the change reaches past an Interface.
+
+One row per defect. When the locality failure is also a 3a boundary violation, report it once, as the Module boundary (3a) finding, and name the locality failure in its Finding cell. A Locality row is for an ADVISORY with no boundary violation; the BLOCK, when there is one, is the 3a row.
 
 ---
 
@@ -212,6 +224,7 @@ Then output in this exact format:
 | 2 | ADR contradiction | [file:line] | BLOCK / ADVISORY | [description] | [ADR-NNNN] |
 | 3 | NFR compliance | [file:line] | BLOCK / ADVISORY | [description] | [NFR from architecture/PRD] |
 | 4 | Data-flow integrity | [file:line] | BLOCK / ADVISORY | [description] | [data flow section] |
+| 5 | Locality | [file:line] | ADVISORY | [module, and what a safe change would have had to search] | [rules/modules.md, "The locality test"] |
 
 #### Existing database
 
@@ -222,8 +235,8 @@ Then output in this exact format:
 Forward migration: [ran `<command>`: pass / fail] or [could not migrate forward: <why>]
 
 **Severity guide:**
-- **BLOCK** — architectural violation that should be fixed before merge (boundary violation, ADR contradiction, regulated data mishandling, a migration that sorts before an applied one or assumes data a real database lacks)
-- **ADVISORY** — potential concern worth discussing (undocumented extension, borderline performance pattern, missing doc update)
+- **BLOCK** — architectural violation that should be fixed before merge (boundary violation, Locality that is also a boundary violation → the 3a BLOCK row, ADR contradiction, regulated data mishandling, a migration that sorts before an applied one or assumes data a real database lacks)
+- **ADVISORY** — potential concern worth discussing (undocumented extension, borderline performance pattern, missing doc update, Locality with no boundary violation)
 
 ---
 

@@ -1,7 +1,9 @@
 'use strict';
-// The planner's own text for story #6j2mgpMp6mV4vcRR: it reads the architecture map and the Interface blocks
-// before it writes the plan, and its plan format carries the four module lines (rules/modules.md, "The plan
-// names the modules"). Reads agents/implement-planner-agent.md, never the dogfood copy under .claude/.
+// The agents' own text for the module-boundary stories (rules/modules.md): the planner reads the map and the
+// Interface blocks and writes the four module lines; story-builder reads the map and reports gaps; story-reviewer
+// is given the map; story-pr-agent's Step 3.5 fixes or registers Interface gaps; the evaluator searches Interface
+// blocks for what a change made false; the architect asks the locality test. Reads the agents/*.md files, never
+// the dogfood copy under .claude/.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -203,6 +205,8 @@ test('an Interface gap is fixed or registered as a tracker item (AC2, AC6, AC7)'
   assert.ok(!fixOrReport(step35('## Step 3.5 — x\n\nFix the Interface however you like.\n')), 'planted unlimited fix is rejected');
   const s = step35(PR_AGENT);
   assert.ok(s.length > 300, 'companion: Step 3.5 was found');
+  assert.ok(/tracker item/.test(s) && /rules\/deferrals\.md/.test(s), 'Step 3.5 registers the gap as a tracker item per rules/deferrals.md');
+  assert.ok(!(/tracker item/.test(step35('## Step 3.5 — x\n\nReport the gap.\n')) && /rules\/deferrals\.md/.test(step35('## Step 3.5 — x\n\nReport the gap.\n'))), 'planted Step 3.5 without the registration is rejected');
   assert.ok(fixOrReport(s), 'Step 3.5 limits the fix to what the change already does and reports the rest as `Interface gap: <module> — <what>`');
   assert.ok(/mode: freshness/.test(s), 'Step 3.5 says what mode: freshness does');
   assert.ok(/Docs:/.test(s), 'Step 3.5 names the Docs: report lines');
@@ -256,4 +260,109 @@ test('fix 11: in freshness mode only the map and Interface check runs; the repea
   assert.ok(!/Worktree setup runs only/.test(step35('## Step 3.5 — x\n\nBoth checks always run.\n')), 'planted text is rejected');
   assert.ok(/Worktree setup runs only in the full PR prep/.test(s), 'Worktree setup runs only in the full PR prep');
   assert.ok((s.match(/already does/g) || []).length === 1, 'the self-repeating sentence is cut');
+});
+
+// ── story #6j2mgq2Xhc8824MR: the reviews check Interface blocks and the locality test (rules/modules.md,
+// "Docs stay current" and "The locality test") ──
+
+const EVALUATOR = readAgent('evaluator-agent.md');
+const ARCHITECT = readAgent('architect-reviewer-agent.md');
+const interfaceBlock = (t) => (t.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+
+// The bullet items (with their wrapped lines) of Step 5.7, the made-false step: not Step 5.6, not the Interface block.
+const madeFalseList = (t) => flatPlain(sectionOf(t, 'Step 5.7').split('\n').filter((l) => /^(?:- |\s+\S)/.test(l)).join('\n'));
+const searchesInterface = (t) => /## Interface/.test(madeFalseList(t));
+
+test('the evaluator\'s made-false step searches Interface blocks (AC1, AC2)', () => {
+  const planted = '## Step 5.6 — Dead code\n\n- a module\'s `## Interface` block\n\n## Step 5.7 — Dead code: what did this change make false?\n\n- a comment describing the old behaviour;\n- a label, a log message;\n\n## Step 6\n';
+  assert.ok(!searchesInterface(planted), 'planted text with Interface only in Step 5.6 must be rejected');
+  assert.ok(!searchesInterface('## Interface\n\n**Never breaks:** ## Interface\n\n## Step 5.7 — x\n\n- a comment;\n'), 'planted Interface outside Step 5.7 must be rejected');
+  assert.ok(madeFalseList(EVALUATOR).length > 200, 'companion: Step 5.7\'s list was found');
+  assert.ok(searchesInterface(EVALUATOR), 'Step 5.7\'s list contains a module\'s ## Interface block');
+  const s = madeFalseList(EVALUATOR);
+  assert.ok(/README\.md/.test(s), 'the item names a code module\'s README.md as well');
+});
+
+// The 3d step of the architect: its heading and body.
+const step3d = (t) => {
+  const lines = t.split('\n');
+  const from = lines.findIndex((l) => /^### 3d\b/.test(l));
+  if (from === -1) return '';
+  let to = lines.length;
+  for (let i = from + 1; i < lines.length; i++) if (/^#{1,3} /.test(lines[i])) { to = i; break; }
+  return lines.slice(from, to).join('\n');
+};
+const asksLocality = (t) => {
+  const s = flatPlain(step3d(t));
+  return /^### 3d\b[^\n]*locality test/i.test(step3d(t))
+    && s.includes('An agent can change one module safely by reading only that module plus the interfaces of the')
+    && s.includes('modules it uses and the modules that use it')
+    && s.includes('does this change still pass the locality test?');
+};
+
+test('the architect asks the locality test (AC2, AC3, AC4, AC6, AC7)', () => {
+  const planted = '### 3c — x\n\ntext\n\n### 3d — The locality test\n\nAn agent can change one module safely by reading related modules.\nDoes it pass?\n\n## Step 4\n';
+  assert.ok(!asksLocality(planted), 'planted paraphrase of the test must be rejected');
+  assert.ok(!asksLocality('### 3d — Other\n\nmodules it uses and the modules that use it\n'), 'planted heading without the locality test is rejected');
+  assert.ok(step3d(ARCHITECT).length > 200, 'companion: the 3d step was found');
+  assert.ok(asksLocality(ARCHITECT), '3d is headed with the locality test, quotes both halves of it and asks "does this change still pass the locality test?"');
+  const s = flatPlain(step3d(ARCHITECT));
+  assert.ok(/architecture map/i.test(s), 'the step says it applies where there is an architecture map');
+  assert.ok(!/(?:only|just) (?:in|for) (?:this|the harness) repo/i.test(s), 'the step is not limited to this repo');
+  const step3 = flatPlain(sectionOf(ARCHITECT, 'Step 3'));
+  assert.ok(/3d/.test(step3), 'Step 3 contains 3d');
+});
+
+const reportsLocality = (t) => {
+  const s = flatPlain(step3d(t));
+  const table = (t.match(/#### Findings\n[\s\S]*?(?=\n####|\n---|$)/) || [''])[0];
+  return /Locality/.test(s) && /ADVISORY/.test(s) && /BLOCK/.test(s) && /a search of the whole repo/.test(s)
+    && /3a/.test(s) && /\|\s*\d+\s*\|\s*Locality\s*\|[^|\n]*\|\s*ADVISORY\s*\|/.test(table);
+};
+
+test('the architect reports a locality failure as a finding (AC2, AC5, AC9)', () => {
+  const planted = '### 3d — The locality test\n\nIf it fails, say so.\n\n## Step 4\n\n#### Findings\n\n| # | Category |\n|---|---|\n| 1 | Module boundary | f | BLOCK / ADVISORY |\n';
+  assert.ok(!reportsLocality(planted), 'planted step without a Locality finding must be rejected');
+  const head = '### 3d — The locality test\n\nA Locality finding is ADVISORY, or BLOCK as the 3a row, after a search of the whole repo.\n\n## Step 4\n\n#### Findings\n\n| # | Category | Location | Severity |\n|---|---|---|---|\n';
+  assert.ok(reportsLocality(head + '| 5 | Locality | f | ADVISORY | x |\n'), 'companion: an ADVISORY-only Locality row is accepted');
+  assert.ok(!reportsLocality(head + '| 5 | Locality | f | BLOCK / ADVISORY | x |\n'), 'planted Locality row reading BLOCK / ADVISORY must be rejected');
+  assert.ok(step3d(ARCHITECT).length > 200, 'companion: the 3d step was found');
+  assert.ok(reportsLocality(ARCHITECT), '3d names a Locality finding (ADVISORY, or BLOCK as the 3a row when it is also a boundary violation) and "a search of the whole repo"; the findings table Locality row has severity ADVISORY alone');
+});
+
+test('architect Interface names the locality test (AC2, AC7)', () => {
+  const outputs = (t) => (interfaceBlock(t).match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0];
+  const names = (t) => /locality test/.test(flatPlain(outputs(t))) && /module boundaries/.test(flatPlain(outputs(t)));
+  assert.ok(!names('## Interface\n\n**Outputs:** Starts with the STATUS line, then its findings on architecture drift, NFR compliance and data-flow integrity.\n'), 'planted old Outputs is rejected');
+  assert.ok(outputs(ARCHITECT).length > 100, 'companion: the Outputs line was found');
+  assert.ok(names(ARCHITECT), 'Outputs names module boundaries and the locality test');
+  assert.ok(/never code quality, test coverage or security/.test(flatPlain(interfaceBlock(ARCHITECT))), 'Never breaks still limits the review to architecture drift, NFR and data flow');
+});
+
+// How 3d judges, and one row per defect.
+const judgesLocality = (t) => {
+  const s = flatPlain(step3d(t));
+  return /## Interface/.test(s) && /Depends on/.test(s) && /modules that use it/.test(s)
+    && /cannot be judged from (?:those|these) alone/.test(s) && /cite the line/i.test(s);
+};
+const guideLine = (t, word) => flatPlain((((t.split('**Severity guide:**')[1] || '').match(new RegExp('^- \\*\\*' + word + '\\*\\*.*(?:\\n  .*)*', 'm'))) || [''])[0]);
+const oneRow = (t) => {
+  const s = flatPlain(step3d(t));
+  return /once, as the Module boundary \(3a\) finding/.test(s) && /names? the locality failure in its Finding cell/.test(s)
+    && /ADVISORY with no boundary violation/.test(s)
+    && /Locality/.test(guideLine(t, 'ADVISORY')) && /Locality that is also a boundary violation/.test(guideLine(t, 'BLOCK')) && /3a/.test(guideLine(t, 'BLOCK'));
+};
+
+test('the architect says how to judge locality: read the Interfaces, cite the line (AC2, AC3)', () => {
+  const planted = '### 3d — The locality test\n\nFor each module the diff changes, ask: does this change still pass the locality test? Report a Locality finding.\n\n## Step 4\n';
+  assert.ok(!judgesLocality(planted), 'planted 3d without the procedure is rejected');
+  assert.ok(step3d(ARCHITECT).length > 200, 'companion: the 3d step was found');
+  assert.ok(judgesLocality(ARCHITECT), '3d reads the changed module\'s ## Interface and those of the Depends on modules and users, makes "cannot be judged from those alone" the finding and cites the line');
+});
+
+test('a locality failure that is also a boundary violation is one row (AC5, AC9)', () => {
+  const planted = '### 3d — The locality test\n\nIt is ADVISORY, or BLOCK when it is also a 3a boundary violation.\n\n**Severity guide:**\n- **BLOCK** — x\n- **ADVISORY** — y\n';
+  assert.ok(!oneRow(planted), 'planted 3d that invites two rows is rejected');
+  assert.ok(guideLine(ARCHITECT, 'BLOCK').length > 20, 'companion: the BLOCK line of the Severity guide was found');
+  assert.ok(oneRow(ARCHITECT), '3d says report it once as the 3a finding naming the locality failure; the Severity guide names Locality on both lines');
 });

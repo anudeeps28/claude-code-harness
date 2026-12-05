@@ -232,6 +232,8 @@ the diff changed, removed or renamed, search outside the diff for statements tha
 
 - a comment describing the old behaviour;
 - a doc, README, ADR, ARCHITECTURE.md or CONTEXT.md line that says how it works;
+- a module's `## Interface` block (a skill's or agent's, or a code module's `README.md`) that says what the module
+  takes, writes, offers or promises;
 - a label, a log message, an error message, an API description, a help text;
 - a written scope — a ticket, a plan, a test name — that now promises something else.
 
