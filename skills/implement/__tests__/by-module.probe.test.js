@@ -381,3 +381,133 @@ test('step 1b is a short list, not one paragraph (fix 8)', () => {
   assert.ok(t.length > 300, 'companion: step 1b was found');
   assert.ok(short(t), 'step 1b has at least five list items and no line over 170 characters');
 });
+
+// ── story #6j2mgpcgg2P3hMMR: every story-builder spawn carries the map and the front doors ──
+// rules/modules.md, "What a builder is given". The six places /implement starts a builder (Q11) are found by
+// section and anchor, so a spawn worded differently (the Rework fix) is still asserted.
+
+const slice = (t, startRe, endRe) => {
+  const m = startRe.exec(t);
+  if (!m) return '';
+  const rest = t.slice(m.index + m[0].length);
+  const e = endRe ? rest.search(endRe) : -1;
+  return m[0] + (e === -1 ? rest : rest.slice(0, e));
+};
+// A text that says the builder's brief carries the front doors (said positively, not "needs no front doors").
+const carriesDoors = (t) => {
+  const f = flat(t);
+  return /front doors/i.test(f) && /\bmap\b/i.test(f)
+    && !/\b(?:no|not|never|without|needs no)\b[^.]{0,30}front doors/i.test(f);
+};
+
+const PHRASE = "the map and the front doors (**The builder's front doors**)";
+const PLACES = [
+  ['story loop, step 1b (job interface)', LOOP, /1b\. \*\*Interface first\.?\*\*/, /\n2\. \*\*Tests first/],
+  ['story loop, step 2 (job tests)', LOOP, /\n2\. \*\*Tests first\.?\*\*/, /\n3\. \*\*See them red/],
+  ['story loop, step 4 (job code)', LOOP, /\n4\. \*\*Code\.?\*\*/, /\n5\. \*\*See them green/],
+  ['story loop, step 6 (review fixes)', LOOP, /Judge every finding; the right ones go to `story-builder`/, /\n\s*\n/],
+  ['Rework, fix step e', section(SKILL, '## Rework mode'), /\*\*e\. Apply the fixes\.\*\*/, /\n\*\*f\./],
+  ['Feature panel, the fix loop', section(SKILL, '### The Feature panel'), /\n6\. \*\*The fix loop\.\*\*/, /\n7\. /],
+  ['Prove it, fixes after a failure', section(SKILL, '### Prove it'), /\n7\. \*\*On a failure, diagnose from evidence\.\*\*/, /\n8\. /],
+  ['story loop, step 6 (rounds 4-5)', LOOP, /Rounds 4–5:/, /\n\s*\n/],
+  ['Phase 3, fix what the findings land on', section(SKILL, '## Phase 3'), /\*\*Fix what the findings land on\.\*\*/, /\n\s*\n/],
+  ['Phase 3, e2e gate fixes', section(SKILL, '## Phase 3'), /\*\*e2e goal gate/, /\n\s*\n/],
+];
+
+test('every story-builder spawn carries the front doors (AC2, AC3)', () => {
+  const planted = 'go, word for word, to `story-builder` (job `fix`, model: `sonnet`), test first. The builder needs no front doors and is given no map.';
+  assert.ok(!carriesDoors(planted), 'planted spawn that denies the front doors is rejected');
+  assert.ok(!carriesDoors('go to `story-builder` (job `fix`) with the failing lines.'), 'planted spawn that never mentions them is rejected');
+  assert.ok(carriesDoors('the brief carries the map and the front doors'), 'the check accepts the positive claim');
+  for (const [name, scope, startRe, endRe] of PLACES) {
+    const p = slice(scope, startRe, endRe);
+    assert.ok(p.length > 80 && /story-builder/.test(p), `companion: the spawn paragraph was found, and it spawns story-builder: ${name}`);
+    assert.ok(carriesDoors(p), `the spawn paragraph names the map and the front doors: ${name}`);
+    assert.ok(flat(p).includes(PHRASE), `the spawn uses the one shared phrase and points at the section: ${name}`);
+  }
+  assert.ok(!flat('with the map and the front doors of the modules.').includes(PHRASE), 'planted free wording without the pointer is rejected');
+});
+
+test('the three fix sites with no plan story compute the doors with front-doors --files (AC2)', () => {
+  const sites = PLACES.filter(([n]) => /^(Rework|Feature panel|Prove it)/.test(n));
+  assert.strictEqual(sites.length, 3, 'companion: the three sites were found');
+  assert.ok(!/front-doors --files/.test('the map and the front doors (the modules the changed files belong to)'), 'planted hand-assembly names no command');
+  for (const [name, scope, startRe, endRe] of sites) {
+    assert.ok(/front-doors --files/.test(slice(scope, startRe, endRe)), `names the command: ${name}`);
+  }
+  const sec = slice(LOOP, /\*\*The builder's front doors\.?\*\*/, /\n\d+\. \*\*|\n#{2,3} /);
+  assert.ok(/front-doors --files/.test(sec) && /no plan story|no single plan story|without a plan story/i.test(flat(sec)), 'the section says what to run for a site without a plan story');
+  assert.ok(/Every `story-builder` brief carries them, and each call site points back here/.test(flat(sec)), 'the long enumeration is replaced by one sentence');
+  assert.ok(!/steps 1b, 2, 4, 5 and 6 below/.test(flat(sec)), 'the enumeration of sites is gone');
+  assert.ok(/neighbours' blocks|large brief/i.test(flat(sec)), 'the section says a story touching /implement gives a large brief');
+});
+
+test('rounds 4-5 relaunch the reviewer with the map path (AC2)', () => {
+  const r = flat(slice(LOOP, /Rounds 4–5:/, /\n\s*\n/));
+  assert.ok(!/map path/.test(flat('Rounds 4–5: relaunch `story-builder` and a `story-reviewer` Re-review (model: `opus`).')), 'planted text without the map path is rejected');
+  assert.ok(/story-reviewer/.test(r) && /map path/.test(r), 'the Re-review in rounds 4-5 carries the map path');
+});
+
+test('the executor-state sections that stay and the template name ## Interface gaps (AC3)', () => {
+  const stays = flat(slice(SKILL, /\*\*1\. Saved state/, /\n```\n/));
+  assert.ok(!/## Interface gaps/.test('the `## Red evidence` and `## Red files` lines and any `sign-off:` lines below them stay'), 'planted list without it is rejected');
+  assert.ok(/## Interface gaps/.test(stays), 'the list of sections that stay names ## Interface gaps');
+  const tpl = slice(SKILL, /# Executor state — story <id>/, /\n```\n/);
+  assert.ok(/## Interface gaps\n\n- <module>: /.test(tpl), 'the template holds an ## Interface gaps section with its line shape');
+});
+
+test('Rework keeps an Interface gap inline and hands it to the push step (AC3)', () => {
+  const e = flat(slice(section(SKILL, '## Rework mode'), /\*\*e\. Apply the fixes\.\*\*/, /\n\*\*f\./));
+  assert.ok(!/Interface gap/.test('keep the decisions log inline in the conversation'), 'planted text without the gap is rejected');
+  assert.ok(/Interface gap/.test(e) && /inline/.test(e.slice(e.indexOf('Interface gap'))), 'an Interface gap is kept inline');
+  assert.ok(/Interface gap[^.]*\(g\)|\(g\)[^.]*Interface gap/.test(e) || /Interface gap[\s\S]{0,200}push\/PR-update step/.test(e), 'and handed to the push/PR-update step');
+});
+
+test('the story loop computes the front doors with module-lines.js front-doors (AC2)', () => {
+  const sec = slice(LOOP, /\*\*The builder's front doors\.?\*\*/, /\n\d+\. \*\*|\n#{2,3} /);
+  assert.ok(!/front-doors/.test('The session assembles the Interface blocks from memory.'), 'planted hand-assembly has no command');
+  assert.ok(sec.length > 150, 'companion: the section "The builder\'s front doors" was found in the story loop');
+  const cmd = fences(sec).find((b) => /bin\/module-lines\.js" front-doors/.test(b)) || '';
+  assert.ok(cmd, 'a bash fence runs module-lines.js front-doors');
+  assert.ok(/--story/.test(cmd) && /--context/.test(cmd) && /CONTEXT\.md/.test(cmd), 'with --story and --context <work folder>/CONTEXT.md');
+  assert.ok(/`Map:`/.test(sec) && /`Front doors:`/.test(sec), 'its output goes into the brief as Map: and Front doors:');
+  assert.ok(/no architecture map|no CONTEXT\.md/.test(sec), 'no map is a notice in the brief, not a stop (Q13)');
+});
+
+test('every story-reviewer brief carries the map path (AC2)', () => {
+  const mapped = (t) => /story-reviewer/.test(t) && /\bmap path\b|path of `?CONTEXT\.md`?/i.test(flat(t))
+    && !/\b(?:no|not|never|without)\b[^.]{0,30}map path/i.test(flat(t));
+  assert.ok(!mapped('two `story-reviewer` calls in one message, without the map path.'), 'planted denial is rejected');
+  const sec = slice(LOOP, /\*\*The builder's front doors\.?\*\*/, /\n\d+\. \*\*|\n#{2,3} /);
+  assert.ok(sec.length > 150, 'companion: the front doors section was found');
+  assert.ok(mapped(sec), 'the front doors section says every story-reviewer brief carries the map path');
+  const review = slice(LOOP, /\n6\. \*\*Review\.?\*\*/, /\n7\. \*\*/);
+  assert.ok(/story-reviewer/.test(review), 'companion: the Review step was found');
+  assert.ok(/\bmap\b/i.test(flat(review)), 'the Review step names the map for its reviewers');
+});
+
+test('the session keeps Interface gaps in executor-state.md (AC3)', () => {
+  const keeps = (t) => /executor-state\.md/.test(t) && /## Interface gaps/.test(t);
+  assert.ok(!keeps('A builder concern goes to the decisions log.'), 'planted text without the section is rejected');
+  const handling = chunks(SKILL).filter((c) => /Interface gap/.test(c) && /DONE_WITH_CONCERNS/.test(c));
+  assert.ok(handling.length > 0, 'companion: SKILL.md has a chunk that handles a builder\'s Interface gap report');
+  assert.ok(handling.some(keeps), 'a chunk appends the gap to executor-state.md under ## Interface gaps');
+  assert.ok(handling.some((c) => /- <module>: <what/.test(c)), 'as `- <module>: <what its Interface lacked>`');
+  const outputs = (interfaceOf(REPO_ROOT, 'skills/implement').match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0];
+  assert.ok(outputs.length > 100, 'companion: the Outputs line of the Interface block was found');
+  assert.ok(/## Interface gaps/.test(outputs), 'the Interface block\'s Outputs names ## Interface gaps');
+});
+
+// Every front-doors command names the work folder (--root) and its CONTEXT.md (--context); a Feature
+// session runs from the home folder, so an omitted --root reads the Interface blocks from main.
+const FRONT_DOORS = /front-doors (?:--files|<plan>)[^`\n]*/g;
+const namesRoot = (c) => /--root\s+(?:<[^>]*>|\S)+/.test(c) && /--context\s+(?:<[^>]*>|[^\s<])*CONTEXT\.md/.test(c);
+
+test('every front-doors command in SKILL.md passes --root and --context (Feature worktree in a Feature)', () => {
+  const cmds = SKILL.match(FRONT_DOORS) || [];
+  assert.ok(cmds.length >= 5, 'companion: the front-doors commands were found, got ' + cmds.length);
+  for (const c of cmds) assert.ok(namesRoot(c), 'front-doors command lacks --root/--context: ' + c);
+  const feature = cmds.filter((c) => /<feature-worktree>/.test(c));
+  assert.ok(feature.length >= 2, 'the Feature panel fix loop and Prove it name "<feature-worktree>" as --root');
+  assert.ok(!namesRoot('front-doors --files <the changed paths>'), 'companion: planted text without them is rejected');
+});

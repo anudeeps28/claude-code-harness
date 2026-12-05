@@ -32,6 +32,19 @@
 //   longer the Before line. Only the block is read, never the body. A story with Interface changes "none"
 //   prints nothing and exits 0.
 //   story <sid>: <file> <part> does not match the approved After                    (exit 1)
+//
+// Usage: node module-lines.js front-doors <plan.md> --story <sid> [--context <CONTEXT.md>] [--root <dir>]
+//        node module-lines.js front-doors --files <path,...> [--context <CONTEXT.md>] [--root <dir>]
+//   --root <dir>       the work folder (default: the current directory); --context defaults to <root>/CONTEXT.md
+//                      in the --files mode.
+//   --files            for a fix with no single plan story (Rework, the Feature panel, Prove it): each changed path
+//                      is mapped to its module (a path inside a module's folder, an agent's agents/<name>.md); a path in
+//                      no module is printed as "no module: <path>". The rest of the output is the story mode's.
+//   The builder's front doors (rules/modules.md, "What a builder is given"): prints "Map: <path>", then for
+//   each module in the story's Modules touched, and each neighbour (the rows it depends on and the rows
+//   whose Depends on names it), "### <module> (<Interface file>)" and that file's "## Interface" block
+//   verbatim. A private agent is named on its own; its neighbours come from its owner skill's row. With no
+//   map it prints "no architecture map: <path>" and only the touched modules it can find by path. Exit 0.
 // Exit 2: usage error.
 
 const fs = require('node:fs');
@@ -64,7 +77,9 @@ function parseMap(text) {
     if (cells.length < 4) continue;
     const name = (cells[0].match(/`([^`]+)`/) || [])[1];
     if (!name) continue;
-    rows.push({ name, agents: [...cells[3].matchAll(/`([^`]+)`/g)].map((m) => m[1]) });
+    const deps = (cells[4] || '').split(',').map((d) => d.replace(/`/g, '').trim()).filter((d) => d && d !== '—');
+    const file = ((cells[5] || '').match(/\]\(([^)#]+)/) || [])[1] || null;
+    rows.push({ name, agents: [...cells[3].matchAll(/`([^`]+)`/g)].map((m) => m[1]), deps, file });
   }
   return rows;
 }
@@ -73,14 +88,18 @@ const bare = (s) => s.replace(/`/g, '').trim().replace(/^\//, '').toLowerCase();
 
 // The modules a "Modules touched" value names: text in parentheses ignored, split on commas, a private
 // agent counted with the skill whose row lists it.
-function modulesOf(value, map) {
+function piecesOf(value) {
   let stripped = value;
   for (let prev = null; prev !== stripped;) {
     prev = stripped;
     stripped = stripped.replace(/\([^()]*\)/g, '');
   }
   const pieces = stripped.split(',').map((p) => p.replace(/`/g, '').trim()).filter(Boolean);
-  if (pieces.length === 1 && NONE.test(pieces[0])) return [];
+  return pieces.length === 1 && NONE.test(pieces[0]) ? [] : pieces;
+}
+
+function modulesOf(value, map) {
+  const pieces = piecesOf(value);
   const owner = new Map();
   for (const r of map || []) {
     owner.set(bare(r.name), r.name);
@@ -246,6 +265,123 @@ function checkApproved(text, opts = {}) {
   return problems;
 }
 
+// The "## Interface" block of a file (heading to the next "## " heading or "---" rule), verbatim; null if unreadable
+// or absent.
+function interfaceBlock(root, file) {
+  let text;
+  try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { return null; }
+  const out = [];
+  let inBlock = false;
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    if (inBlock && (/^## /.test(line) || /^---\s*$/.test(line))) break;
+    if (/^## Interface\s*$/.test(line)) inBlock = true;
+    if (inBlock) out.push(line);
+  }
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return out.length ? out.join('\n') : null;
+}
+
+// Where a touched module's Interface lives when the map does not say: a skill by its name, an agent by
+// its file, a code module by its README.
+function guessFile(root, name) {
+  const n = name.replace(/^\//, '');
+  const candidates = name.startsWith('/') ? [`skills/${n}/SKILL.md`] : [`agents/${n}.md`, `${n}/README.md`, `skills/${n}/SKILL.md`];
+  return candidates.find((c) => fs.existsSync(path.join(root, c))) || candidates[0];
+}
+
+// The modules to print: each touched module, then its neighbours, once each, in order. `map` may be null.
+function frontDoorModules(touched, map, root) {
+  const rows = map || [];
+  const byName = new Map(rows.map((r) => [bare(r.name), r]));
+  const ownerOf = new Map();
+  for (const r of rows) for (const a of r.agents) ownerOf.set(bare(a), r);
+  const seen = new Set();
+  const out = [];
+  const add = (name, file) => {
+    if (seen.has(bare(name))) return;
+    seen.add(bare(name));
+    out.push({ name, file: file || guessFile(root, name) });
+  };
+  const rowOf = (name) => byName.get(bare(name)) || ownerOf.get(bare(name)) || null;
+  for (const t of touched) {
+    const own = byName.get(bare(t));
+    add(own ? own.name : t, own ? own.file : ownerOf.has(bare(t)) ? `agents/${bare(t)}.md` : null);
+  }
+  for (const t of touched) {
+    const row = rowOf(t);
+    if (!row) continue;
+    for (const d of row.deps) {
+      const r = byName.get(bare(d));
+      add(r ? r.name : d, r ? r.file : null);
+    }
+    for (const r of rows) if (r.deps.some((d) => bare(d) === bare(row.name))) add(r.name, r.file);
+  }
+  return out;
+}
+
+// Prints the Map line, any extra lines, then the doors of `touched` and its neighbours. `map` may be null.
+function printDoors(touched, ctx, map, root, extra = []) {
+  const lines = [map ? `Map: ${ctx}` : `no architecture map: ${ctx}`, ...extra];
+  for (const m of frontDoorModules(touched, map, root)) {
+    lines.push('', `### ${m.name} (${m.file})`, interfaceBlock(root, m.file) || `(no ## Interface block found in ${m.file})`);
+  }
+  process.stdout.write(lines.join('\n') + '\n');
+}
+
+function readMap(ctx) {
+  try { return parseMap(fs.readFileSync(ctx, 'utf8')); } catch { return null; }
+}
+
+function mainFrontDoors(argv) {
+  const usageText = 'usage: module-lines.js front-doors <plan.md> --story <sid> | --files <path,...> [--context <CONTEXT.md>] [--root <dir>]';
+  if (argv[1] === '--files') return mainFrontDoorsFiles(argv, usageText);
+  const { file, text, flags, usage } = readArgs(argv, ['story', 'context', 'root'], usageText);
+  if (!flags.story) usage();
+  const sections = storySections(text).filter((s) => s.sid === flags.story);
+  if (!sections.length) {
+    process.stderr.write(`no "## Story #${flags.story}" section\n`);
+    process.exit(2);
+  }
+  const root = flags.root || process.cwd();
+  const ctx = flags.context || findContext(file, null) || path.join(root, 'CONTEXT.md');
+  const value = lineValue(sections[0].text, 'Modules touched') || '';
+  printDoors(piecesOf(value), ctx, readMap(ctx), root);
+}
+
+// The module a changed file belongs to: a path inside a module's folder (the folder of its Interface file),
+// or an agent's agents/<name>.md. Null when it is in no module. With no map, skills/<n>/ and agents/<n>.md.
+function moduleOfFile(file, map) {
+  const f = path.posix.normalize(file.replace(/\\/g, '/'));
+  const agent = f.match(/^agents\/([^/]+)\.md$/);
+  if (agent) return agent[1];
+  if (map) {
+    const row = map.find((r) => r.file && path.posix.dirname(r.file) !== '.' && f.startsWith(path.posix.dirname(r.file) + '/'));
+    return row ? row.name : null;
+  }
+  const skill = f.match(/^skills\/([^/]+)\//);
+  return skill ? `/${skill[1]}` : null;
+}
+
+function mainFrontDoorsFiles(argv, usageText) {
+  const flags = {};
+  for (let i = 1; i < argv.length; i += 2) {
+    const name = (argv[i] || '').replace(/^--/, '');
+    if ((argv[i] || '').startsWith('--') && ['files', 'context', 'root'].includes(name) && argv[i + 1]) flags[name] = argv[i + 1];
+    else { process.stderr.write(usageText + '\n'); process.exit(2); }
+  }
+  const root = flags.root || process.cwd();
+  const ctx = flags.context || path.join(root, 'CONTEXT.md');
+  const map = readMap(ctx);
+  const files = flags.files.split(',').map((f) => f.trim()).filter(Boolean);
+  const touched = [];
+  const unmapped = [];
+  for (const f of files) {
+    const m = moduleOfFile(f, map);
+    if (m) touched.push(m); else unmapped.push(`no module: ${f}`);
+  }
+  printDoors([...new Set(touched)], ctx, map, root, unmapped);
+}
+
 // Reads "<command> <plan.md> [flags]" into { file, text, flags }; flags maps each name in `allowed` to its
 // value (a leading "#" is stripped from --story). A bad argument is a usage error (exit 2).
 function readArgs(argv, allowed, usageText) {
@@ -280,6 +416,7 @@ function mainInterface(argv) {
 
 function main(argv) {
   if (argv[0] === 'interface') return mainInterface(argv);
+  if (argv[0] === 'front-doors') return mainFrontDoors(argv);
   const usageText = 'usage: module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>] [--root <dir>]';
   if (argv[0] !== 'check') { process.stderr.write(usageText + '\n'); process.exit(2); }
   const { file, text, flags } = readArgs(argv, ['story', 'context', 'root'], usageText);

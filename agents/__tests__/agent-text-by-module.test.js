@@ -118,3 +118,62 @@ test('the builder never changes an approved Interface and reports BLOCKED (AC2, 
   assert.ok(/\*?\*?interface\*?\*?[^.]{0,200}verbatim/i.test(brief) && /nothing else/i.test(brief),
     'the brief section describes job interface: the After lines verbatim, nothing else');
 });
+
+// ── story #6j2mgpcgg2P3hMMR: the builder's brief carries the map and the front doors (rules/modules.md,
+// "What a builder is given") ──
+
+const REVIEWER = readAgent('story-reviewer.md');
+const inputsOf = (t) => (builderBlock(t).match(/\*\*Inputs:\*\*[^\n]*/) || [''])[0];
+const NEG = '(?:not|never|no longer|don\'t|do not|without)';
+// "read the map before ..." said positively: the verb is not preceded by a negation.
+const readsMapFirst = (t) => {
+  const f = flatPlain(t);
+  return new RegExp(`(?<!${NEG} )\\bread(?:s)? the (?:architecture )?map before (?:working on|you work on|touching|judging|you judge)`, 'i').test(f);
+};
+const briefHas = (t) => {
+  const f = flatPlain(t);
+  return /CONTEXT\.md/.test(f) && /## Interface/.test(f) && /depend on/i.test(f) && /used by/i.test(f);
+};
+
+test('the builder\'s brief lists the map and the front doors (AC1)', () => {
+  const planted = '## Your brief gives you\n\n- The work folder. The builder is given no map and no Interface blocks.\n';
+  assert.ok(!briefHas(planted), 'planted brief without the map and the blocks is rejected');
+  const brief = sectionOf(BUILDER, 'Your brief gives you');
+  assert.ok(brief.length > 200, 'companion: the section was found');
+  assert.ok(briefHas(brief), '"Your brief gives you" names CONTEXT.md, the ## Interface blocks, the modules they depend on and those used by');
+});
+
+test('the builder reads the map before working on any module (AC1, AC2)', () => {
+  assert.ok(!readsMapFirst('You never read the map before working on a module.'), 'planted negation is rejected');
+  assert.ok(!readsMapFirst('You may skip the map.'), 'planted text without the claim is rejected');
+  assert.ok(readsMapFirst('Read the map before working on any module.'), 'the check accepts the positive claim');
+  const brief = sectionOf(BUILDER, 'Your brief gives you');
+  assert.ok(brief.length > 200, 'companion: the section was found');
+  assert.ok(readsMapFirst(brief), 'the section tells the builder to read the map before working on any module');
+  assert.ok(/CONTEXT\.md/.test(inputsOf(BUILDER)), 'the Interface Inputs line names CONTEXT.md');
+});
+
+test('the builder reports another module\'s insides as DONE_WITH_CONCERNS (AC3)', () => {
+  const gap = (t) => /DONE_WITH_CONCERNS/.test(t) && /^\s*(?:- )?`?Interface gap: <module> — <what[^\n]*/m.test(t);
+  assert.ok(!gap('Found: <module> — its Interface lacked a thing'), 'planted Found: line is rejected');
+  assert.ok(!gap('STATUS: DONE_WITH_CONCERNS for anything.'), 'planted status without the gap line is rejected');
+  const report = sectionOf(BUILDER, 'Your report');
+  assert.ok(report.length > 200, 'companion: "Your report" was found');
+  assert.ok(gap(report), '"Your report" says DONE_WITH_CONCERNS with an `Interface gap: <module> — <what its Interface lacked>` line');
+  const never = (builderBlock(BUILDER).match(/\*\*Never breaks:\*\*[^\n]*/) || [''])[0];
+  const insides = (t) => /reads and edits the insides of the touched modules only/i.test(flatPlain(t)) && /through its Interface/i.test(flatPlain(t));
+  assert.ok(!insides('It reads and edits the insides of any module it likes.'), 'planted wider reading is rejected');
+  assert.ok(insides(never), 'Never breaks: insides of the touched modules only, every other module through its Interface');
+  assert.ok(insides(sectionOf(BUILDER, 'How you work')), 'How you work says the same, not only the Interface line');
+  const outputs = (builderBlock(BUILDER).match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0];
+  assert.ok(/DONE_WITH_CONCERNS/.test(outputs) && /Interface (?:lacked|gap)|what its Interface lacked/i.test(flatPlain(outputs)), 'Outputs names DONE_WITH_CONCERNS and what the Interface lacked');
+});
+
+test('the reviewer is given the map path and reads the map before judging (AC2)', () => {
+  assert.ok(!readsMapFirst('You never read the map before judging a change.'), 'planted negation is rejected');
+  const block = (REVIEWER.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+  const inputs = (block.match(/\*\*Inputs:\*\*[^\n]*/) || [''])[0];
+  assert.ok(inputs.length > 100, 'companion: the Inputs line was found');
+  assert.ok(/CONTEXT\.md/.test(inputs), 'Inputs names the path of CONTEXT.md');
+  assert.ok(readsMapFirst(REVIEWER), 'the body says it reads the map before judging a change to any module');
+});

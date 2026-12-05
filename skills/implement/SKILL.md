@@ -8,7 +8,7 @@ model: sonnet
 ## Interface
 
 **Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, and the saved state of a run being resumed.
-**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json` and `progress.log`. One commit per story, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
+**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json` and `progress.log`. One commit per story, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
 **Callable parts:** `bin/worktree.js`, `bin/feature-state.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/migration-check.js`, `bin/module-lines.js`, `reference/test-rules.md`.
 **Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session.
 
@@ -433,7 +433,7 @@ interface change), `tests`, `red`, `code`,
 and, in a review, the saved `round:`. `/implement --resume` re-enters there.
 
 **1. Saved state — `tasks/stories/<id>/executor-state.md`.** Overwrite the header lines at every
-boundary; the `## Red evidence` and `## Red files` lines and any `sign-off:` lines below them stay:
+boundary; the `## Red evidence`, `## Red files`, `## Interface files` and `## Interface gaps` sections and any `sign-off:` lines below them stay:
 
 ```
 # Executor state — story <id>
@@ -457,6 +457,10 @@ updated: <ISO-8601 UTC now>
 ## Interface files
 
 - <path of an Interface file the approved edit wrote, one per line; saved at step 1b>
+
+## Interface gaps
+
+- <module>: <what its Interface lacked; appended when a builder reports an Interface gap>
 ```
 
 There is no per-task status table: the story is the unit, and a story is done only after its review and
@@ -678,14 +682,15 @@ threads on PR #<PR#> and no typed feedback — nothing to rework."** and stop.
 **e. Apply the fixes.** Work through the fix list on the checked-out head branch using the self-answer
 semantics of "## Autonomous mode" above. **The fixes go through `story-builder`** (job `fix`, model:
 `sonnet`, test first: a failing test that reproduces the thread comes first, per **Test-first mode**),
-given the thread text word for word, and **`suite-runner`** (model: `sonnet`) shows the scoped set
+given the thread text word for word and the map and the front doors (**The builder's front doors**), computed for the changed files with `node "<skill-dir>/bin/module-lines.js" front-doors --files <the changed paths, comma-separated> --context <work folder>/CONTEXT.md --root <work folder>` (a Rework has no plan story), and **`suite-runner`** (model: `sonnet`) shows the scoped set
 green before the commit in step g; you never edit code yourself. (As step 0 states, `--rework` is its own explicit autonomous
 entry point per `rules/autonomous-mode.md` — the flag is the signal, so there is no separate flag to
 declare.) Self-answer reversible decisions and take the recommended option, logging each one to the
 decisions log. A rework run is keyed by PR number and has **no story workspace**, so — per the "no
 story workspace" path in `rules/autonomous-mode.md` — keep the decisions log **inline in the
 conversation** and hand it to the push/PR-update step (g), rather than writing to a
-`tasks/stories/<id>/` file. Pause only on a pause-anyway trigger: a contradiction, an irreversible
+`tasks/stories/<id>/` file. A builder's `Interface gap` line has no story workspace to go to either: keep it
+inline too and hand it to the push/PR-update step (g), as the decisions log is. Pause only on a pause-anyway trigger: a contradiction, an irreversible
 action, a scope change, or the 3-failed-attempts rule (route to `/debug`, as in the rest of this
 skill).
 
@@ -774,6 +779,28 @@ Who tunes the waits: the person who owns the project's test setup, through `TEST
 `TEST_LOCK_GRACE_MS` in the sessions' environment (defaults in the header of `bin/test-lock.js`). Revisit
 `TEST_LOCK_TIMEOUT_MS` when a suite on this project runs longer than the wait.
 
+**The builder's front doors.** A builder is given the map and the `## Interface` block of every module the
+story touches and of every module those depend on or are used by (`rules/modules.md`, "What a builder is
+given"). The session computes them from the plan and the map, never from memory, before the story's first
+builder is started:
+
+```bash
+node "<skill-dir>/bin/module-lines.js" front-doors <plan> --story <sid> --context <work folder>/CONTEXT.md --root <work folder>
+```
+
+Its `Map:` line and the `### <module>` blocks after it go into the brief as `Map:` and `Front doors:`. With no
+`CONTEXT.md` it prints `no architecture map: <path>` and the touched modules it can find by path: the brief then
+says "no CONTEXT.md" and the work carries on, as a notice and not a stop. Every `story-builder` brief carries them, and each call site points back here. A site with no plan story (**Rework
+mode**, the Feature panel's fix loop, **Prove it**) computes them for the changed files instead:
+`node "<skill-dir>/bin/module-lines.js" front-doors --files <path,...> --context <work folder>/CONTEXT.md --root <work folder>`,
+which maps each file to its module through the map (a path in no module is listed as `no module: <path>`) and prints
+the same blocks. A story that touches `/implement` gives a large brief, its neighbours' blocks as well; that is what
+the rule asks.
+Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.md"). A builder that reports
+`DONE_WITH_CONCERNS` with an `Interface gap: <module> — <what its Interface lacked>` line needed another module's
+insides: append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid>/executor-state.md` under
+`## Interface gaps` (create the section if absent). It is not a decision, so it stays out of the decisions log.
+
 **Build one story:**
 
 1. **Start it.** In a Feature: `feature-state.js set --feature <fid> --story <sid> status=running step=<first>
@@ -789,7 +816,7 @@ Who tunes the waits: the person who owns the project's test setup, through `TEST
 1b. **Interface first.** Only when the story's `**Interface changes:**` line is not "none" (never on a flag):
    - Write `phase: coding` with `detail: … story-builder, interface`. The step is already `step: interface` (step 1).
    - Spawn `story-builder` (job `interface`, model: `sonnet`) in the foreground with the approved After lines of
-     the story's `**Interface before → after:**` part, verbatim, and the work folder. It writes them into the
+     the story's `**Interface before → after:**` part, verbatim, the map and the front doors (**The builder's front doors**), and the work folder. It writes them into the
      named `## Interface` blocks and nothing else.
    - Run `node "<skill-dir>/bin/module-lines.js" interface <plan> --story <sid> --root <work folder>`, which must exit 0.
    - In every mode, `--no-ship` included, save the Interface paths as `- <path>` lines under `## Interface files`
@@ -805,7 +832,7 @@ Who tunes the waits: the person who owns the project's test setup, through `TEST
      stays as approved, and nothing re-plans it.
 2. **Tests first.** Write `phase: coding`, then spawn `story-builder` (job `tests`, model: `sonnet`) in
    the foreground with the story's acceptance criteria as AC1, AC2, ..., its `## Story #<sid>` section
-   of the plan, the build and test commands, `reference/test-rules.md`, the base
+   of the plan, the build and test commands, `reference/test-rules.md`, the map and the front doors (**The builder's front doors**), the base
    ref and both folders. Its own rules are in `agents/story-builder.md`; do not restate them. It
    writes the tests from the criteria alone. **A bug's first test reproduces the bug**: it fails on the
    behaviour that is wrong today, and a bug is fixed test first even with no flag. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after it. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=red`.
@@ -844,22 +871,22 @@ Who tunes the waits: the person who owns the project's test setup, through `TEST
    report, never worked around. The list, not the index, is what the resume
    trusts, because `git diff --name-only` still lists a `-N` file.
    Set `step=code`.
-4. **Code.** Write `phase: coding`, then spawn `story-builder` (job `code`, model: `sonnet`) to turn the
+4. **Code.** Write `phase: coding`, then spawn `story-builder` (job `code`, model: `sonnet`), given the map and the front doors (**The builder's front doors**), to turn the
    named tests green without editing them. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after it. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=green`.
 5. **See them green.** Write `phase: testing`. The `suite-runner` (model: `sonnet`) is started on the
    story's scoped set and must show it **green**. Red goes back to the builder (job `fix`, model:
-   `sonnet`) with the failing lines, under the 3-attempt rule (`/debug` after the third; restore the
+   `sonnet`) with the failing lines, the map and the front doors (**The builder's front doors**), under the 3-attempt rule (`/debug` after the third; restore the
    story's code paths before each retry, `rules/wave-execution.md`). When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after each fix. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=review`.
    **STOP 2 (`--step` only, and not with `--auto`).** Say "The tests are green. Continue to the review?" and wait.
 6. **Review.** Write `phase: reviewing`. There are **at most 5 rounds**:
    - Round 1, the full review: two `story-reviewer` calls in one message, each in the foreground
-     (model: `sonnet`): Correctness, and Rules and quality (given `reference/test-rules.md`).
-   - Rounds 2–3: one `story-reviewer` Re-review over the fix diff only (model: `sonnet`).
-   - Rounds 4–5: relaunch `story-builder` (job `fix`, model: `opus`) and a `story-reviewer` Re-review
-     (model: `opus`).
+     (model: `sonnet`): Correctness, and Rules and quality (given `reference/test-rules.md`), each with the map path.
+   - Rounds 2–3: one `story-reviewer` Re-review over the fix diff only (model: `sonnet`), with the map path.
+   - Rounds 4–5: relaunch `story-builder` (job `fix`, model: `opus`), given the map and the front doors (**The builder's front doors**), and a `story-reviewer`
+     Re-review (model: `opus`), with the map path.
 
    Judge every finding; the right ones go to `story-builder` (job `fix`, model: `sonnet` in rounds 1–3),
-   verbatim. A fix after the build is test first too: the failing test that reproduces the finding comes
+   verbatim, with the map and the front doors (**The builder's front doors**). A fix after the build is test first too: the failing test that reproduces the finding comes
    first. At the start of each round, write `round: <n>` into the story's `executor-state.md`, so
    a resume at review starts at that round. The phase marker follows the agent: `phase: reviewing`
    before a reviewer, `phase: coding` before a fix builder, `phase: testing` before the green run.
@@ -1288,7 +1315,7 @@ The one full review, run once on the whole Feature branch after every story is c
    the PR.
 6. **The fix loop.** You never edit code yourself. The findings go, word for word, to `story-builder`
    (job `fix`, model: `sonnet`) in the Feature worktree, with the Feature's criteria, the Feature
-   `plan.md` path and the path of `reference/test-rules.md`, **test-first when test-first mode is on**: the failing
+   `plan.md` path, the path of `reference/test-rules.md` and the map and the front doors (**The builder's front doors**) of the modules the findings land in (`front-doors --files <the changed paths> --root "<feature-worktree>" --context "<feature-worktree>/CONTEXT.md"`, no single plan story), **test-first when test-first mode is on**: the failing
    test that reproduces the finding comes first. Then `suite-runner` (model: `sonnet`) re-checks the
    Feature's build, integration and e2e suites, and the fixes are committed on their own:
    `refactor: address review findings for Feature #<fid>`, never folded into a story's commit.
@@ -1363,7 +1390,7 @@ it proves each criterion, tries a tool on a second case, and breaks each main te
    job `diagnose` (model: `opus`), briefed with the failed criterion's id, its three records
    (intended, built, observed) and what was seen; it compares them and names the cause. The
    fix goes through `story-builder` (job `fix`, model: `sonnet`), the fix loop, with the cause, the
-   criteria, the Feature plan path and `reference/test-rules.md`; a lying test is fixed too, then
+   criteria, the Feature plan path, `reference/test-rules.md` and the map and the front doors (**The builder's front doors**) (`front-doors --files <the changed paths> --root "<feature-worktree>" --context "<feature-worktree>/CONTEXT.md"`, no single plan story); a lying test is fixed too, then
    broken again to prove the fix. Then that criterion alone is proven again, in job `prove`
    (model: `sonnet`).
    **No blind re-runs.** Three evidence-based attempts that do not go green:
@@ -1795,7 +1822,7 @@ Wait for **all four** to return — never write the summary while one is still o
 
 **Fix what the findings land on.** For every finding you are going to fix — a hard gate, a NOT
 ACCEPTED criterion, a BLOCK, or anything YOUR_NAME (or the self-answer rule) says to fix — the findings
-go, word for word, to `story-builder` (job `fix`, model: `sonnet`), test first: the failing test that
+go, word for word, to `story-builder` (job `fix`, model: `sonnet`) with the map and the front doors (**The builder's front doors**), test first: the failing test that
 reproduces the finding comes first, as the loop does. Then `suite-runner` (model: `sonnet`) shows the
 story's scoped set and the project's build green. The fixes are committed on their own,
 `refactor: address review findings`, never folded into the story's commit (the same rules as step 7 of **The
@@ -1840,7 +1867,7 @@ defect in the run, not a record.
 When the review has passed — every finding you chose to fix is fixed and re-reviewed — write the
 **step record**: `step: e2e-gate`.
 
-**e2e goal gate (skipped only with `--quick`):** Before PR, run the feature's e2e gate — the goal defined in Phase 1.5 and the story's criteria. Run `/local-test e2e` (with the story id, so it reads the Goal from `tasks/stories/<id>/brief.md`, and the `Test lock:` line under `verify-lock: global`) for an automated modality, or for a no-oracle feature surface the actual behavior (per the observability plan) as evidence for YOUR_NAME's sign-off, carried into the PR (`needs-person`, Phase 1c) rather than waited for. **NOT SET UP is a red gate**, exactly like a FAIL: no e2e command in Observe means nobody has seen the Demo happen. Add the command (or build it as part of the story) and re-run; never treat it as skipped. **"Done" is goal-met, not "compiles."** If the gate fails, do NOT blind-retry: observe the actual state → compare intended vs built vs observed → root-cause: a failed criterion goes to the `prover` (job `diagnose`, model: `opus`), briefed with the criterion, its three records (intended, built, observed) and what was seen (no Feature id and no scratch copy; it needs nothing else in its brief but the `Test lock:` line under `verify-lock: global`), and a build or runtime failure goes to `/debug` → the fix goes through `story-builder` (job `fix`, model: `sonnet`), test first → re-run. Three evidence-based re-approaches without a green gate → STOP and invoke `/debug`; do not attempt a 4th (a blind repeat doesn't count as a re-approach). The gate blocks the PR until green; a sign-off criterion goes to the PR as `needs-person`.
+**e2e goal gate (skipped only with `--quick`):** Before PR, run the feature's e2e gate — the goal defined in Phase 1.5 and the story's criteria. Run `/local-test e2e` (with the story id, so it reads the Goal from `tasks/stories/<id>/brief.md`, and the `Test lock:` line under `verify-lock: global`) for an automated modality, or for a no-oracle feature surface the actual behavior (per the observability plan) as evidence for YOUR_NAME's sign-off, carried into the PR (`needs-person`, Phase 1c) rather than waited for. **NOT SET UP is a red gate**, exactly like a FAIL: no e2e command in Observe means nobody has seen the Demo happen. Add the command (or build it as part of the story) and re-run; never treat it as skipped. **"Done" is goal-met, not "compiles."** If the gate fails, do NOT blind-retry: observe the actual state → compare intended vs built vs observed → root-cause: a failed criterion goes to the `prover` (job `diagnose`, model: `opus`), briefed with the criterion, its three records (intended, built, observed) and what was seen (no Feature id and no scratch copy; it needs nothing else in its brief but the `Test lock:` line under `verify-lock: global`), and a build or runtime failure goes to `/debug` → the fix goes through `story-builder` (job `fix`, model: `sonnet`) with the map and the front doors (**The builder's front doors**), test first → re-run. Three evidence-based re-approaches without a green gate → STOP and invoke `/debug`; do not attempt a 4th (a blind repeat doesn't count as a re-approach). The gate blocks the PR until green; a sign-off criterion goes to the PR as `needs-person`.
 
 **The closing check (only when this story completes a coverage table).** When the story's source
 lines name a coverage table and every other item it maps to is already closed, run

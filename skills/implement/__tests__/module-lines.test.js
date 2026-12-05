@@ -400,3 +400,124 @@ test('module-lines interface rejects an Interface changes line with no before �
     assert.strictEqual(none.code, 0, 'companion: "none" with no entries stays exit 0: ' + none.out + none.err);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// ── story #6j2mgpcgg2P3hMMR: the builder's front doors (rules/modules.md, "What a builder is given") ──
+// `module-lines.js front-doors <plan> --story <sid> [--context <CONTEXT.md>] [--root <dir>]`: the map path,
+// then the `## Interface` block of each touched module and of each neighbour (depends on / used by).
+
+const frow = (mod, agents, deps) => `| \`${mod}\` | skill | owns | ${agents} | ${deps} | [skills${mod}/SKILL.md#interface](skills${mod}/SKILL.md#interface) |`;
+const FMAP = [
+  '## Architecture map', '',
+  '| Module | Kind | Owns | Private agents | Depends on | Interface |',
+  '|---|---|---|---|---|---|',
+  frow('/a', '`x-agent`', '/b'), frow('/b', '—', '—'), frow('/c', '—', '/a'), frow('/d', '—', '—'), '',
+].join('\n');
+
+// A work folder with CONTEXT.md and one SKILL.md per module, each block holding a line unique to it.
+function frontRoot(withMap = true) {
+  const root = tmp();
+  for (const m of ['a', 'b', 'c', 'd']) {
+    fs.mkdirSync(path.join(root, 'skills', m), { recursive: true });
+    fs.writeFileSync(path.join(root, 'skills', m, 'SKILL.md'),
+      ['---', `name: ${m}`, '---', '', '## Interface', '', `**Inputs:** door-line-of-${m}`, '', '## Body', '', `body-secret-of-${m}`, ''].join('\n'));
+  }
+  if (withMap) fs.writeFileSync(path.join(root, 'CONTEXT.md'), FMAP);
+  return root;
+}
+function runDoors(touched, root, extra = []) {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'plan.md');
+    fs.writeFileSync(file, section(1, { mt: `**Modules touched:** ${touched}` }));
+    const r = spawnSync(process.execPath, [SCRIPT, 'front-doors', file, '--story', '1', '--context', path.join(root, 'CONTEXT.md'), '--root', root, ...extra], { encoding: 'utf8' });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('module-lines front-doors prints the touched modules and their neighbours (AC2, AC4, AC5, AC6)', () => {
+  const root = frontRoot();
+  try {
+    const r = runDoors('/a', root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('Map: ' + path.join(root, 'CONTEXT.md')), 'the Map line names the map path: ' + r.out);
+    assert.ok(r.out.includes('### /a'), 'touched module: ' + r.out);
+    assert.ok(r.out.includes('### /b'), 'a module /a depends on: ' + r.out);
+    assert.ok(r.out.includes('### /c'), 'a module that depends on /a: ' + r.out);
+    for (const m of ['a', 'b', 'c']) assert.ok(r.out.includes(`**Inputs:** door-line-of-${m}`), `the Interface block text of /${m}: ` + r.out);
+    assert.ok(!r.out.includes('### /d'), 'an unrelated module is not printed: ' + r.out);
+    assert.ok(!r.out.includes('door-line-of-d'), 'nor its block: ' + r.out);
+    assert.ok(!r.out.includes('body-secret-of-'), 'only the Interface block, never the body: ' + r.out);
+    const solo = runDoors('/d', root);
+    assert.ok(solo.out.includes('### /d') && !solo.out.includes('### /a'), 'companion: /d has no neighbours, the output follows the plan: ' + solo.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines front-doors resolves a private agent to its owner\'s row (AC1)', () => {
+  const root = frontRoot();
+  try {
+    const r = runDoors('x-agent', root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('### x-agent'), 'the agent is named on its own: ' + r.out);
+    assert.ok(r.out.includes('### /b') && r.out.includes('**Inputs:** door-line-of-b'), 'neighbour from the owner\'s Depends on: ' + r.out);
+    assert.ok(r.out.includes('### /c') && r.out.includes('**Inputs:** door-line-of-c'), 'neighbour from the owner\'s users: ' + r.out);
+    assert.ok(!r.out.includes('### /d'), 'companion: the unrelated module stays out: ' + r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines front-doors with no map says so and exits 0 (AC2, AC4, Q13)', () => {
+  const root = frontRoot(false);
+  try {
+    const r = runDoors('/a', root);
+    assert.strictEqual(r.code, 0, 'never a stop: ' + r.out + r.err);
+    assert.ok(r.out.includes('no architecture map: ' + path.join(root, 'CONTEXT.md')), r.out);
+    assert.ok(!/^Map: /m.test(r.out), 'no Map: line for a map that is not there: ' + r.out);
+    assert.ok(r.out.includes('**Inputs:** door-line-of-a'), 'the touched module it can find by path is still printed: ' + r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// ── front-doors --files: the doors for changed files, when a fix has no single plan story ──
+// `module-lines.js front-doors --files <path,...> [--context <CONTEXT.md>] [--root <dir>]`
+
+function runFiles(files, root, extra = []) {
+  const r = spawnSync(process.execPath, [SCRIPT, 'front-doors', '--files', files, '--context', path.join(root, 'CONTEXT.md'), '--root', root, ...extra], { encoding: 'utf8' });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+test('module-lines front-doors --files maps a file in a skill folder to its module and neighbours (AC2)', () => {
+  const root = frontRoot();
+  try {
+    const r = runFiles('skills/a/bin/tool.js', root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('Map: ' + path.join(root, 'CONTEXT.md')), 'the Map line: ' + r.out);
+    assert.ok(r.out.includes('### /a'), 'the module the file lies in: ' + r.out);
+    assert.ok(r.out.includes('### /b') && r.out.includes('### /c'), 'its neighbours both ways: ' + r.out);
+    assert.ok(r.out.includes('**Inputs:** door-line-of-a'), 'the Interface block: ' + r.out);
+    assert.ok(!r.out.includes('### /d') && !r.out.includes('body-secret-of-'), 'nothing unrelated, no body: ' + r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines front-doors --files maps an agent file through its owner row (AC2)', () => {
+  const root = frontRoot();
+  try {
+    fs.mkdirSync(path.join(root, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'agents', 'x-agent.md'), ['---', 'name: x-agent', '---', '', '## Interface', '', '**Inputs:** door-line-of-x-agent', '', '## Body', ''].join('\n'));
+    const r = runFiles('agents/x-agent.md', root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('### x-agent') && r.out.includes('**Inputs:** door-line-of-x-agent'), 'the agent on its own: ' + r.out);
+    assert.ok(r.out.includes('### /b') && r.out.includes('### /c'), 'the owner skill\'s neighbours: ' + r.out);
+    assert.ok(!r.out.includes('### /d'), 'companion: the unrelated module stays out: ' + r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines front-doors --files lists a file in no module as such and exits 0 (AC2)', () => {
+  const root = frontRoot();
+  try {
+    const r = runFiles('docs/notes.md,skills/d/SKILL.md', root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('no module: docs/notes.md'), 'the path in no module is listed as such: ' + r.out);
+    assert.ok(r.out.includes('### /d'), 'companion: the other file still maps: ' + r.out);
+    assert.ok(!r.out.includes('no module: skills/d/SKILL.md'), 'a mapped file is not listed as in no module: ' + r.out);
+    const bad = spawnSync(process.execPath, [SCRIPT, 'front-doors', '--files'], { encoding: 'utf8' });
+    assert.strictEqual(bad.status, 2, 'companion: --files with no value is a usage error');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
