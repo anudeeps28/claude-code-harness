@@ -1,0 +1,80 @@
+'use strict';
+// The planner's own text for story #6j2mgpMp6mV4vcRR: it reads the architecture map and the Interface blocks
+// before it writes the plan, and its plan format carries the four module lines (rules/modules.md, "The plan
+// names the modules"). Reads agents/implement-planner-agent.md, never the dogfood copy under .claude/.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { readAgent, flatPlain } = require('./helpers.js');
+
+const PLANNER = readAgent('implement-planner-agent.md');
+const LABELS = ['**Modules touched:**', '**Interface changes:**', '**New dependencies:**', '**Never-breaks at risk:**'];
+
+// The text of the level-2 section whose heading starts with `start`; a "## " line inside a code fence
+// does not end it.
+const sectionOf = (text, start) => {
+  const lines = text.split('\n');
+  const from = lines.findIndex((l) => l.startsWith(`## ${start}`));
+  if (from === -1) return '';
+  let fence = false;
+  let to = lines.length;
+  for (let i = from + 1; i < lines.length; i++) {
+    if (lines[i].startsWith('```')) fence = !fence;
+    else if (!fence && lines[i].startsWith('## ')) { to = i; break; }
+  }
+  return lines.slice(from, to).join('\n');
+};
+const stepIndex = (text, re) => text.search(re);
+
+// The first fenced block of the Plan format section that holds a story section.
+const planBlock = (text) => {
+  const fmt = sectionOf(text, 'Plan format');
+  const blocks = [...fmt.matchAll(/```markdown\n([\s\S]*?)```/g)].map((m) => m[1]);
+  return blocks.find((b) => b.includes('## Story #<sid>')) || '';
+};
+const fourBeforeFiles = (block) => {
+  const files = block.indexOf('**Files:**');
+  return files > -1 && LABELS.every((l) => { const i = block.indexOf(l); return i > -1 && i < files; });
+};
+
+test('planner reads CONTEXT.md and the Interface blocks before writing the plan (AC2, AC12)', () => {
+  const planted = '## Step 2b — Read\n\nRead the code.\n\n## Step 4 — Produce\n\n## Step 5 — Save\n\nAfterwards read CONTEXT.md and the ## Interface blocks.\n';
+  const check = (t) => {
+    const m = t.match(/^## Step 2b[^\n]*\n[\s\S]*?(?=^## )/m);
+    const s = m ? flatPlain(m[0]) : '';
+    return !!m && t.indexOf(m[0]) < stepIndex(t, /^## Step 4/m)
+      && /CONTEXT\.md/.test(s) && /## Interface/.test(s) && /ADRs?/.test(s) && /cite/.test(s);
+  };
+  assert.ok(!check(planted), 'planted text with the reading after the plan must be rejected');
+  assert.ok(PLANNER.length > 2000, 'companion: the planner file was read');
+  assert.ok(stepIndex(PLANNER, /^## Step 4/m) > -1, 'companion: Step 4 exists');
+  assert.ok(/^## Step 2b — Read the map and the front doors/m.test(PLANNER), 'a "Step 2b — Read the map and the front doors" heading exists');
+  assert.ok(check(PLANNER), 'Step 2b sits before Step 4 and names CONTEXT.md, ## Interface and the ADRs they cite');
+  const s = flatPlain(sectionOf(PLANNER, 'Step 2b'));
+  assert.ok(/Depends on/.test(s), 'the step reads the neighbours through the map\'s Depends on column');
+  assert.ok(/no `?CONTEXT\.md`?|without a `?CONTEXT\.md`?|has no `?CONTEXT\.md`?|CONTEXT\.md (is|does) (missing|not exist)/i.test(s), 'the step says what to do with no CONTEXT.md');
+});
+
+test('planner plan format has the four module lines before Files (AC1, AC3, AC12)', () => {
+  const planted = '```markdown\n## Story #<sid> — t\n\n**Files:**\n- x\n\n**Modules touched:** a\n**Interface changes:** b\n**New dependencies:** c\n**Never-breaks at risk:** d\n```';
+  assert.ok(!fourBeforeFiles(planted.replace(/^```markdown\n|```$/g, '')), 'planted lines after Files must be rejected');
+  const block = planBlock(PLANNER);
+  assert.ok(block.length > 200, 'companion: the Plan format code block was found');
+  assert.ok(block.includes('**Files:**'), 'companion: the block holds the Files line');
+  assert.ok(fourBeforeFiles(block), 'the four labels all appear inside the code block, before **Files:**');
+  assert.ok(/none/.test(block.slice(0, block.indexOf('**Files:**'))), 'the block shows "none" as the way to say no change');
+  const fmt = flatPlain(sectionOf(PLANNER, 'Plan format'));
+  assert.ok(/"none" is written out/i.test(fmt) && /blank (line )?is rejected/i.test(fmt), 'the bullets say "none" is written out and a blank line is rejected');
+  const hard = flatPlain(sectionOf(PLANNER, 'Hard rules'));
+  assert.ok(/four module lines/i.test(hard) && /never blank/i.test(hard), 'Hard rules: every story section carries the four module lines, never blank');
+});
+
+test('planner Interface names the map and the four lines (AC3, AC12)', () => {
+  const block = (PLANNER.match(/^## Interface\n[\s\S]*?(?=^## )/m) || [''])[0];
+  assert.ok(block.includes('**Inputs:**') && block.includes('**Outputs:**'), 'companion: the Interface block was read');
+  const inputs = (block.match(/\*\*Inputs:\*\*[^\n]*/) || [''])[0];
+  const outputs = (block.match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0];
+  assert.ok(inputs.includes('CONTEXT.md'), 'Inputs names CONTEXT.md');
+  assert.ok(/`## Interface` block/.test(inputs), 'Inputs names the Interface blocks it reads');
+  for (const l of LABELS) assert.ok(outputs.includes(l), `Outputs names ${l}`);
+});

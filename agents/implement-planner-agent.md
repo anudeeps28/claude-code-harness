@@ -8,8 +8,8 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature.
+**Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. Before it writes the plan it reads `CONTEXT.md` (the architecture map), the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`.
 **Callable parts:** none
 **Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
 
@@ -86,6 +86,19 @@ cd "<work folder>" && git status && git log --oneline -5
 Then Glob and Grep for files related to the task. Read ONLY the files that will be touched or that you need to understand to make changes. Don't read everything.
 
 Also read `<state folder>/notes.md` (or `<state folder>/lessons.md`) if it exists — it contains known fixes, conventions, and project decisions.
+
+---
+
+## Step 2b — Read the map and the front doors
+
+Before you write any plan, read `CONTEXT.md`, the architecture map (`rules/modules.md`). Find the
+modules the work involves, then read the `## Interface` block of each one and of its neighbours: the
+modules the map's **Depends on** column lists for it, and the modules that list it, so both directions. Read
+the ADRs those Interface blocks cite (`docs/adr/`). Read module insides only for the modules the work
+touches. A private agent is named on its own but counts with its owner skill.
+
+If the project has no `CONTEXT.md`, there is no map to read: name modules by top-level folder, say so in the
+brief, and still write the four module lines. This is never a stop.
 
 ---
 
@@ -330,6 +343,11 @@ Seen through: <the Feature ticket's kinds, plus any you add>
 
 ## Story #<sid> — <title>
 
+**Modules touched:** <modules, or "none">
+**Interface changes:** <module — what changes>   or "none"
+**New dependencies:** <module → module; new packages>   or "none"
+**Never-breaks at risk:** <promise (ADR) — why it must change>   or "none"
+
 **Files:**
 - <path> — <create or modify, and what for>
 
@@ -357,7 +375,12 @@ Source: <path of the source document>
   it. Restate the ticket's Demo, more precise and never weaker.
 - **`## Probes`** holds one `- Build the probe: <entry>` line per `Probes to build:` line you were given,
   and is left out when there are none. `observe-check.js --plan` reads these lines.
-- **One `## Story #<sid> — <title>` section per story, in build order**, each with all six parts above,
+- **The four module lines open every story section**, before `**Files:**`, written after Step 2b:
+  `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`.
+  "none" is written out; a blank line is rejected (`bin/module-lines.js check`). When Interface changes is not
+  "none", the section shows the exact before → after of that module's `## Interface` block. A story that
+  touches more than three modules is flagged at the plan gate as one that probably should be split.
+- **One `## Story #<sid> — <title>` section per story, in build order**, each with the four module lines and all six parts above,
   as written: `**Files:**`, `**Tests to write first:**`, `**Acceptance criteria and their proofs:**`,
   `**Source requirements:**`, `**Commands:**` and `**Open questions:**` ("none" when empty). The checks
   (`proof-check.js`, `source-lines.js compare --story <sid>`) read each section on its own: a criterion's
@@ -389,6 +412,7 @@ and none of them lets you drop or narrow a source requirement line or criterion:
 
 ## Hard rules
 
+- Every story section carries the four module lines, written after reading the map and the Interface blocks; never blank.
 - Keep it tight — solo devs don't need 8 points of analysis. Brief + plan in one pass.
 - Don't over-decompose — a 2-file change is one story section with a short file list.
 - Be specific in `**Files:**` and `**Tests to write first:**` — method names, exact field names, the assertion each test fails on.
