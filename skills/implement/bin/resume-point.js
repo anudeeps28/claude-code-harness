@@ -9,6 +9,7 @@
 //   next:       the step to run now: the step the run re-enters (the same as `step:`, since the saved step
 //               is the one in flight). Not printed when the step is `done`: a finished run says so instead.
 //   round:      only when the step is `review`: the saved review round, 1 when none was saved
+//   interface-file: one line per path listed under `## Interface files` (the approved Interface edit).
 //   red-file:   one line per path listed under `## Red files` (the red set saved at the red step): a
 //               resume at `code` restores nothing in this list
 //
@@ -73,13 +74,15 @@ function main() {
     return;
   }
   out.push(`next: ${step}`);
-  // The red set (tests and stubs) saved at the red step, one `- path` per line under "## Red files".
-  // A resume at `code` must not restore these.
-  let inRed = false;
+  // The red set (tests and stubs) and the approved Interface files, one `- path` per line under
+  // "## Red files" and "## Interface files". A resume at `code` must not restore either.
+  const lists = { 'red files': 'red-file', 'interface files': 'interface-file' };
+  let prefix = null;
   for (const line of stateText.split('\n')) {
-    if (/^#{1,6}\s/.test(line)) { inRed = /^#{1,6}\s+Red files\s*$/i.test(line); continue; }
-    const m = inRed && line.match(/^- (\S.*?)\s*$/);
-    if (m) out.push(`red-file: ${m[1]}`);
+    const h = line.match(/^#{1,6}\s+(.*?)\s*$/);
+    if (h) { prefix = lists[h[1].toLowerCase()] || null; continue; }
+    const m = prefix && line.match(/^- (\S.*?)\s*$/);
+    if (m) out.push(`${prefix}: ${m[1]}`);
   }
   if (step === 'review') {
     const round = Number(key('round'));

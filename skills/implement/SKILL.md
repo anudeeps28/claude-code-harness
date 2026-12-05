@@ -10,7 +10,7 @@ model: sonnet
 **Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, and the saved state of a run being resumed.
 **Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json` and `progress.log`. One commit per story, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
 **Callable parts:** `bin/worktree.js`, `bin/feature-state.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/migration-check.js`, `bin/module-lines.js`, `reference/test-rules.md`.
-**Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. It never reads a requirement more narrowly than written. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session.
+**Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session.
 
 ---
 
@@ -398,7 +398,7 @@ Evidence for the frontmatter `model:`: the Claude Code docs, skills page, frontm
 | `story-understand-agent` | Phase 1: the pre-planning brief | opus |
 | `implement-planner-agent` | Phase 1c: the plan | opus |
 | `Explore` | Phase 1b, `--research`: reusable code | opus |
-| `story-builder` | tests and code for a story or a fix | sonnet |
+| `story-builder` | the approved Interface edit, tests and code for a story or a fix | sonnet |
 | `story-builder` | fix rounds 4–5 | opus |
 | `suite-runner` | a whole suite, run once | sonnet |
 | `story-reviewer` | the reviews of one story | sonnet |
@@ -426,7 +426,8 @@ progress line. Together they are the **step record**. A run that stops at any po
 closed terminal, a compaction — loses at most the step in flight, because the record of every earlier
 step is already on disk.
 
-**The steps**, in order: `understand`, `goal`, `plan`, then The story loop's `tests`, `red`, `code`,
+**The steps**, in order: `understand`, `goal`, `plan`, then The story loop's `interface` (only with an approved
+interface change), `tests`, `red`, `code`,
 `green`, `review` and `commit`, then `local-test`, `panel` (the Phase 3 reviewers and their fixes),
 `e2e-gate`, `pr`, and `done` once the PR is open. The position is the saved `step:` — the step in flight, which a resume starts again —
 and, in a review, the saved `round:`. `/implement --resume` re-enters there.
@@ -452,6 +453,10 @@ updated: <ISO-8601 UTC now>
 ## Red files
 
 - <path of a test or stub file of the red set, one per line; saved at the red step>
+
+## Interface files
+
+- <path of an Interface file the approved edit wrote, one per line; saved at step 1b>
 ```
 
 There is no per-task status table: the story is the unit, and a story is done only after its review and
@@ -502,7 +507,7 @@ It reads `executor-state.md` and checks `plan.md` exists, and prints `run-mode`,
 `next` (the step to run now: the saved `step`, which a resume starts again; the saved file has no `next:`
 line) and, when the step is `review`, the saved `round` (1 when none was saved). A saved `step: done`
 prints that the run is finished, with no `next`: say so and stop.
-It also prints one `red-file:` line per path saved under `## Red files`.
+It also prints one `red-file:` line per path saved under `## Red files` and one `interface-file:` line per path saved under `## Interface files`.
 If it exits non-zero, either there is **no saved state** (or no plan) for that id, or the run stopped
 at `understand`, `goal` or `plan`, before its plan was approved (it prints "re-run /implement <id>"):
 say which, and **stop**. Never start a fresh run in its place — the person asked to continue something,
@@ -518,16 +523,16 @@ Before its step starts again, put them back (`rules/wave-execution.md`, "Restore
 for `code`, the product files changed since the red run, never the test files, which are the red
 evidence; for `tests`, the story's test files. The loop stages the tests (and the stub) at the red
 step and saves its paths under `## Red files` (`resume-point.js` prints them as `red-file:` lines), so
-for `code` restore the files in `git diff --name-only` **that are not in that list**, with
+for `code` restore the files in `git diff --name-only` **that are not in that list and not listed under `## Interface files`** (`interface-file:` lines: the approved Interface edit is never restored to the old text, also under `--no-ship`, where it is not staged), with
 `restore --worktree -- <paths>` run through `worktree.js` (`node "<skill-dir>/bin/worktree.js" git -- [-C "<feature-worktree>"] restore --worktree -- <paths>`; in a Feature the `-C` names the Feature worktree), plus the untracked files in neither that list nor
 `tasks/stories/<id>/.tree-baseline`, which you delete. The red set stays as it is, so the stub the
 tests builder wrote is not reverted (a `git add -N` file still shows in `git diff --name-only`, which is
-why the list decides). The same under `--no-ship`, where nothing is staged and the list is the only
-record. Never a blanket `git checkout .` or `git stash`. The other steps change no story file before they finish.
+why the list decides). The restore never restores a path listed under `## Interface files` either. The same under `--no-ship`, where nothing is staged and the list is the only
+record. Never a blanket `git checkout .` or `git stash`. For `interface` nothing is restored: the job runs again from its verbatim After text and `module-lines.js interface` judges the result. Every other step changes no story file before it finishes.
 
 **e. Re-enter.** Print `event=run-resumed` with the `step` as the detail, then carry on at **The story
-loop**: `tests`, `red`, `code`, `green`, `review` (at the saved `round`, round 1 when none) and `commit`
-are the loop's steps 2–7 (`commit` checks `git log` for the story's commit first); `local-test` →
+loop**: `interface` (the job runs again; `module-lines.js` checks its output, so a second run is a no-op when the text is already there), `tests`, `red`, `code`, `green`, `review` (at the saved `round`, round 1 when none) and `commit`
+are the loop's steps 1b–7 (`commit` checks `git log` for the story's commit first); `local-test` →
 Phase 2.5; `panel` or `e2e-gate` → Phase 3 (a panel interrupted part-way is run again whole);
 `pr` → the PR step. A run that stopped before its plan was approved (`step` is `understand`, `goal` or `plan`) has no
 plan to build from, so `resume-point.js` exits non-zero: the person runs `/implement <id>` again, and
@@ -563,7 +568,7 @@ mid-build it is a pause (`rules/autonomous-mode.md`).
 **Pause-anyway triggers** (an autonomous run stops and asks the human on any of these):
 - a **contradiction** — the task, brief, or code conflict in a way you cannot reconcile with a recommendation;
 - an **irreversible action** — anything destructive or hard to undo (deleting data, force-push, etc.);
-- a **scope change** — the work turns out materially larger or different than the approved brief/goal;
+- a **scope change** — the work turns out materially larger or different than the approved brief/goal, or an approved interface cannot be built;
 - **scope narrowing** — a requirement would be read more narrowly than written, done in part, or read one of two ways;
 - a **missing dependency** — a named agent, skill or script is not installed;
 - the **3-failed-attempts** rule fires (route to `/debug` as usual).
@@ -771,20 +776,39 @@ Who tunes the waits: the person who owns the project's test setup, through `TEST
 
 **Build one story:**
 
-1. **Start it.** In a Feature: `feature-state.js set --feature <fid> --story <sid> status=running step=tests
+1. **Start it.** In a Feature: `feature-state.js set --feature <fid> --story <sid> status=running step=<first>
    base=<git rev-parse HEAD in the Feature worktree> started=<now>`. For the first story of the run
    (or a resumed one), its own call: one `tracker-helper` call (model: `haiku`) moves its card to `in-progress`
    (**Moving the card**); every later story's card was already moved by the previous story's step 7.
-   Print `event=story-started`. In a standalone run: write `step: tests` and `base: <git rev-parse HEAD>` in
-   `executor-state.md`. Before each subagent boundary below, overwrite
+   Print `event=story-started`. In a standalone run: write `step: <first>` and `base: <git rev-parse HEAD>` in
+   `executor-state.md`. `<first>` is `interface` (`step=interface`, `step: interface`) when the story's
+   `**Interface changes:**` line is not "none", else `tests` (`step=tests`, `step: tests`): a crash before
+   step 1b finishes then resumes at the Interface edit. Before each subagent boundary below, overwrite
    `tasks/stories/<sid>/phase.md` per `rules/phase-markers.md` (in a Feature, with the `feature` and `story` keys),
    with the phase named in the step.
+1b. **Interface first.** Only when the story's `**Interface changes:**` line is not "none" (never on a flag):
+   - Write `phase: coding` with `detail: … story-builder, interface`. The step is already `step: interface` (step 1).
+   - Spawn `story-builder` (job `interface`, model: `sonnet`) in the foreground with the approved After lines of
+     the story's `**Interface before → after:**` part, verbatim, and the work folder. It writes them into the
+     named `## Interface` blocks and nothing else.
+   - Run `node "<skill-dir>/bin/module-lines.js" interface <plan> --story <sid> --root <work folder>`, which must exit 0.
+   - In every mode, `--no-ship` included, save the Interface paths as `- <path>` lines under `## Interface files`
+     in `executor-state.md` (replace the section): a resume never restores them (**Resume mode**, d).
+   - Stage the Interface files by path unless the run is `--no-ship` (`worktree.js git -- [-C "<feature-worktree>"] add -- <paths>`,
+     as in step 3), so that the 3-attempt restore (`restore --worktree` through `worktree.js`) brings back the
+     approved text and never the old one.
+   - Print `event=interface-written` with `progress.js`, then set `step=tests`.
+   - The same check runs again after the code step and after every fix: a non-zero exit means a job changed the
+     approved contract, so stop and report it.
+   - A builder `STATUS: BLOCKED` that says the approved interface cannot be built is the **scope change**
+     pause-anyway trigger, never the ordinary BLOCKED relaunch: the run pauses and asks, the approved block
+     stays as approved, and nothing re-plans it.
 2. **Tests first.** Write `phase: coding`, then spawn `story-builder` (job `tests`, model: `sonnet`) in
    the foreground with the story's acceptance criteria as AC1, AC2, ..., its `## Story #<sid>` section
    of the plan, the build and test commands, `reference/test-rules.md`, the base
    ref and both folders. Its own rules are in `agents/story-builder.md`; do not restate them. It
    writes the tests from the criteria alone. **A bug's first test reproduces the bug**: it fails on the
-   behaviour that is wrong today, and a bug is fixed test first even with no flag. Set `step=red`.
+   behaviour that is wrong today, and a bug is fixed test first even with no flag. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after it. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=red`.
 3. **See them red.** Write `phase: testing`. The `suite-runner` is started with the story's scoped
    commands and must show the new tests **red** (model: `sonnet`). You build the `## Red evidence`
    lines yourself in `tasks/stories/<sid>/executor-state.md`, one per test: the test name and
@@ -821,11 +845,11 @@ Who tunes the waits: the person who owns the project's test setup, through `TEST
    trusts, because `git diff --name-only` still lists a `-N` file.
    Set `step=code`.
 4. **Code.** Write `phase: coding`, then spawn `story-builder` (job `code`, model: `sonnet`) to turn the
-   named tests green without editing them. Set `step=green`.
+   named tests green without editing them. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after it. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=green`.
 5. **See them green.** Write `phase: testing`. The `suite-runner` (model: `sonnet`) is started on the
    story's scoped set and must show it **green**. Red goes back to the builder (job `fix`, model:
    `sonnet`) with the failing lines, under the 3-attempt rule (`/debug` after the third; restore the
-   story's code paths before each retry, `rules/wave-execution.md`). Set `step=review`.
+   story's code paths before each retry, `rules/wave-execution.md`). When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after each fix. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. Set `step=review`.
    **STOP 2 (`--step` only, and not with `--auto`).** Say "The tests are green. Continue to the review?" and wait.
 6. **Review.** Write `phase: reviewing`. There are **at most 5 rounds**:
    - Round 1, the full review: two `story-reviewer` calls in one message, each in the foreground
@@ -842,13 +866,15 @@ Who tunes the waits: the person who owns the project's test setup, through `TEST
    Before a round's fixes, stage the story's paths (`node "<skill-dir>/bin/worktree.js" git -- -C "<feature-worktree>" add -- <paths>`,
    with `add -N --` for new files; a standalone run leaves the `-C` out; file paths only, a folder expanded
    as in step 3; a `refused:` is a stop to report, never worked around) so that `git -C "<feature-worktree>" diff` is exactly the fix diff. Still open after round 5: **stop and ask**
-   (`event=run-paused`). A fix is followed by a green scoped run before the next round. When the
+   (`event=run-paused`). A fix is followed by a green scoped run before the next round. When the story changes an Interface, run the `module-lines.js interface` check (step 1b) after each fix. It must exit 0. A builder BLOCKED on the approved interface is the scope-change pause (step 1b), not a relaunch on opus. When the
    review is clean, set `step=commit`.
 7. **Commit.** Stage the union of the paths the builders reported, by path, never `git add -A` (a
    dirty tree holds work that is not this story's), with `worktree.js git -- -C "<feature-worktree>" add -- <paths>`
    (file paths; a reported folder is expanded to its files first with `git ls-files -o --exclude-standard -- <dir>`
    for new files and `git ls-files -m -- <dir>` for changed ones; a `refused:` from `worktree.js git` is a stop
    to report, never worked around).
+   Run `node "<skill-dir>/bin/module-lines.js" interface <plan> --story <sid> --root <work folder>` (only when the story's Interface
+   changes is not "none"): it must exit 0, so the committed state is the approved one.
    Before the commit, `git -C "<feature-worktree>" diff --cached --name-only`
    must hold only that story's paths: anything else in the index (a stuck story's leftovers, someone
    else's staging) is a stop, never committed. Commit only when the scoped set is green on the
@@ -1186,6 +1212,7 @@ with no progress: **pause** and ask the person whether to retry the step or mark
 A running story re-enters **The story loop** at the `step=` saved in `feature-state.md`, reading
 `tasks/stories/<sid>/executor-state.md` for what is already done:
 
+- `interface` → the approved Interface edit is not finished: run the `interface` job again (step 1b); `module-lines.js interface` judges the result.
 - `tests` → the tests are not finished: check what the builder left, then spawn the `tests` job (step 2).
 - `red` → the tests are written: run the `suite-runner` red run (model: `sonnet`) and save the `## Red evidence` (step 3).
 - `code` → the red evidence is checked: spawn the `code` job (step 4).
@@ -1525,7 +1552,7 @@ Capture the inventory verbatim. It will be passed to the planner.
 **Write the phase marker** before spawning: `schemaVersion: 1`, `phase: planning` (the planning phase,
 displayed as Navigator), `role: builder`, `updated: <ISO-8601 UTC now>`, `skill: implement`,
 `detail: Phase 1c — implement-planner-agent`. When the plan is approved at **the plan gate** below,
-write the **step record**: `step: tests`, and `run-mode: autonomous` (unless `--step`).
+write the **step record**: `step: interface` when the story's Interface changes is not "none", else `step: tests`, and `run-mode: autonomous` (unless `--step`).
 
 Spawn an **`implement-planner-agent`** (foreground, model: `opus`) with the Phase 1 brief as input:
 

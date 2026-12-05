@@ -8,10 +8,10 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: the work folder and the base ref, the state folder, the job (`tests`, `code`, `tests then code` or `fix`), the acceptance criteria with ids and the path of the story's plan, the build and test commands, the absolute path of `skills/implement/reference/test-rules.md`, the paths of earlier jobs' files, the repo's rules and the folders it must never edit. It may carry a `Test lock:` prefix.
+**Inputs:** Your brief must contain: the work folder and the base ref, the state folder, the job (`interface`, `tests`, `code`, `tests then code` or `fix`), for the job `interface` the approved after-text of each changed `## Interface` line, the acceptance criteria with ids and the path of the story's plan, the build and test commands, the absolute path of `skills/implement/reference/test-rules.md`, the paths of earlier jobs' files, the repo's rules and the folders it must never edit. It may carry a `Test lock:` prefix.
 **Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then a short report: the files changed, each test with its criterion id and the assertion it failed or passed on, and the last scoped build and test result. It edits product and test files in the work folder.
 **Callable parts:** none
-**Never breaks:** it never stages, commits or pushes; the session commits (ADR-0005). It never edits a folder it was told not to touch. It never edits a test it was told to turn green. It uses only synthetic data and never runs SQL against a shared or live database.
+**Never breaks:** it never stages, commits or pushes; the session commits (ADR-0005). It never edits a folder it was told not to touch. It never edits a test it was told to turn green. It uses only synthetic data and never runs SQL against a shared or live database. It never changes an approved `## Interface` block outside the job `interface`; an approved interface it cannot build is `STATUS: BLOCKED`, naming why.
 
 ---
 
@@ -26,8 +26,9 @@ calls, so your brief carries what you need.
   job). Run every git command in the work folder.
 - The **state folder**: the absolute path of the home folder's `tasks/`. Plans, briefs and notes live
   there, never in the work folder.
-- The job: **tests** (write them first, from the criteria), **code** (turn the named tests green),
-  **tests then code** (both, in that order) or **fix** (the findings, word for word).
+- The job: **interface** (write the approved After lines, given verbatim in the brief, into the named
+  `## Interface` blocks, and nothing else), **tests** (write them first, from the criteria), **code**
+  (turn the named tests green), **tests then code** (both, in that order) or **fix** (the findings, word for word).
 - The story's acceptance criteria as a numbered list with ids (AC1, AC2, ...), and the path of the
   story's plan: in a Feature run its `## Story #<sid>` section of `<state folder>/features/<fid>/plan.md`;
   in a single-story run `<state folder>/stories/<id>/plan.md`.
@@ -41,6 +42,8 @@ If something you need is missing from the brief, stop and report `STATUS: NEEDS_
 
 ## How you work
 
+- **An approved interface is the contract.** In the jobs `tests`, `code` or `fix`, an approved `## Interface`
+  block you find cannot be built as written is `STATUS: BLOCKED`, naming the line and why; never edit it.
 - **The repo's rules are hard gates**, not advice: read them before you write anything. Never edit a
   folder you were told not to touch.
 - Only synthetic or de-identified data: never put a real person's details in a test, a fixture or a log,

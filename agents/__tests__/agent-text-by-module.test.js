@@ -95,3 +95,26 @@ test('planner plan format has the before → after part (AC1, AC2)', () => {
   const outputs = (((PLANNER.match(/^## Interface\n[\s\S]*?(?=^## )/m) || [''])[0]).match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0];
   assert.ok(outputs.includes('**Interface before → after:**'), 'the Interface Outputs names the part');
 });
+
+// ── story #6j2mgpW6QCh94fc2: the builder and the approved Interface (rules/modules.md, "Interface first") ──
+const BUILDER = readAgent('story-builder.md');
+const builderBlock = (t) => (t.match(/^## Interface\n[\s\S]*?(?=^## |^---$)/m) || [''])[0];
+
+test('the builder never changes an approved Interface and reports BLOCKED (AC2, AC3)', () => {
+  const never = (t) => (builderBlock(t).match(/\*\*Never breaks:\*\*[^\n]*/) || [''])[0];
+  const planted = '## Interface\n\n**Never breaks:** it never stages. It may edit an approved `## Interface` block when the code needs it.\n';
+  const holds = (t) => /never changes an approved `?## Interface`? block/.test(flatPlain(never(t))) && /STATUS: BLOCKED/.test(never(t));
+  assert.ok(!holds(planted), 'planted text allowing the edit must be rejected');
+  assert.ok(never(BUILDER).length > 100, 'companion: the Never breaks line was found');
+  assert.ok(holds(BUILDER), 'Never breaks says it never changes an approved block and names STATUS: BLOCKED');
+  const inputs = (builderBlock(BUILDER).match(/\*\*Inputs:\*\*[^\n]*/) || [''])[0];
+  assert.ok(/the job \(`interface`, `tests`, `code`, `tests then code` or `fix`\)/.test(inputs), 'Inputs lists the job interface');
+  assert.ok(/approved after-text/i.test(inputs), 'Inputs names the approved after-text for the job interface');
+  const how = flatPlain(sectionOf(BUILDER, 'How you work'));
+  assert.ok(/approved interface is the contract/i.test(how), 'How you work calls an approved interface the contract');
+  assert.ok(/`?tests`?, `?code`? or `?fix`?[^.]{0,200}(cannot|can not|can.t) be built[^.]{0,120}STATUS: BLOCKED/i.test(how),
+    'How you work: for jobs tests, code and fix an interface that cannot be built is STATUS: BLOCKED');
+  const brief = flatPlain(sectionOf(BUILDER, 'Your brief gives you'));
+  assert.ok(/\*?\*?interface\*?\*?[^.]{0,200}verbatim/i.test(brief) && /nothing else/i.test(brief),
+    'the brief section describes job interface: the After lines verbatim, nothing else');
+});

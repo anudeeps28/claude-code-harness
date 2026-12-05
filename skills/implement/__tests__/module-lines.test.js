@@ -318,3 +318,85 @@ test('an all-"none" plan has nothing to ask (AC2, AC7)', () => {
     assert.strictEqual(asks.code, 1, 'companion: a non-"none" Interface changes is what makes the check demand more: ' + asks.out);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// ── story #6j2mgpW6QCh94fc2: the story loop writes the approved Interface first ──
+// `module-lines.js interface <plan> --story <sid> --root <dir>`: the file's `## Interface` block holds the
+// After line and no longer the Before line.
+
+function runInterface(content, root, extra = ['--story', '1']) {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'plan.md');
+    fs.writeFileSync(file, content);
+    const r = spawnSync(process.execPath, [SCRIPT, 'interface', file, '--root', root, ...extra], { encoding: 'utf8' });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+const IFACE_PLAN = withEntry(section(1, { ic: IC }), entry('**Inputs:** a', '**Inputs:** a --d'));
+
+test('module-lines interface accepts the approved After (AC1)', () => {
+  const root = rootWith('**Inputs:** a --d');
+  try {
+    const r = runInterface(IFACE_PLAN, root);
+    assert.strictEqual(r.code, 0, 'a block holding the After line must exit 0: ' + r.out + r.err);
+    assert.strictEqual(r.out, '', 'nothing is printed on success: ' + r.out);
+    const stale = runInterface(IFACE_PLAN, rootWith('**Inputs:** a'));
+    assert.strictEqual(stale.code, 1, 'companion: the check can fail, a block still holding the Before exits 1');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines interface rejects a block that does not match (AC1, AC2)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const r = runInterface(IFACE_PLAN, root);
+    assert.strictEqual(r.code, 1, 'a block still holding the Before line must exit 1: ' + r.out + r.err);
+    assert.ok(r.out.includes('story 1: skills/z/SKILL.md Inputs does not match the approved After'), r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines interface rejects a block holding both the After and the old Before line (AC2)', () => {
+  const root = rootWith('**Inputs:** a\n**Inputs:** a --d');
+  try {
+    const r = runInterface(IFACE_PLAN, root);
+    assert.strictEqual(r.code, 1, 'a duplicate part line (After present, Before still there) must exit 1: ' + r.out + r.err);
+    assert.ok(r.out.includes('story 1: skills/z/SKILL.md Inputs does not match the approved After'), r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines interface reads only the Interface block, never the body (AC2)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    // The After line sits in the body only; the Interface block still holds the Before.
+    fs.appendFileSync(path.join(root, FILE), '\n**Inputs:** a --d\n');
+    const r = runInterface(IFACE_PLAN, root);
+    assert.strictEqual(r.code, 1, 'an After line outside the block does not count: ' + r.out + r.err);
+    assert.ok(r.out.includes('does not match the approved After'), r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines interface checks a story with Interface changes none and prints nothing (AC4)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const r = runInterface(section(1, { mt: '**Modules touched:** /z' }), root);
+    assert.strictEqual(r.code, 0, 'no approved change means exit 0: ' + r.out + r.err);
+    assert.strictEqual(r.out, '', 'nothing printed: ' + r.out);
+    const two = IFACE_PLAN + '\n' + section(2, { mt: '**Modules touched:** /z' });
+    const other = runInterface(two, rootWith('**Inputs:** a'), ['--story', '2']);
+    assert.strictEqual(other.code, 0, 'only the named story is checked: ' + other.out + other.err);
+    const named = runInterface(two, rootWith('**Inputs:** a'), ['--story', '1']);
+    assert.strictEqual(named.code, 1, 'companion: story 1 of the same plan, same block, fails: ' + named.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines interface rejects an Interface changes line with no before → after (fix 10)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const r = runInterface(section(1, { ic: IC }), root);
+    assert.strictEqual(r.code, 1, 'a non-"none" Interface changes with no entries must exit 1: ' + r.out + r.err);
+    assert.ok(r.out.includes('story 1: "Interface changes" is not "none" but there is no "Interface before → after"'), r.out);
+    const none = runInterface(section(1, { mt: '**Modules touched:** /z' }), root);
+    assert.strictEqual(none.code, 0, 'companion: "none" with no entries stays exit 0: ' + none.out + none.err);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

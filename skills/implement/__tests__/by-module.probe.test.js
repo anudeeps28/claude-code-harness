@@ -206,3 +206,178 @@ test('README names an interface change in the self-approval rule (Q22, AC4)', ()
   assert.ok(/interface change/i.test(bullet), 'the --autonomous bullet names an interface change');
   assert.ok(/interface change/i.test(para), 'the --autonomous section names an interface change');
 });
+
+// ── story #6j2mgpW6QCh94fc2: the story loop writes the approved Interface first (rules/modules.md, "Interface first") ──
+
+const LOOP = section(SKILL, '## The story loop');
+const stepAt = (t, re) => t.search(re);
+// An "Interface first" step that comes before "Tests first" and names the job, the step and the progress line.
+const interfaceFirst = (t) => {
+  const f = flat(t);
+  const i = stepAt(t, /\*\*Interface first\.?\*\*/);
+  const tf = stepAt(t, /\*\*Tests first\.?\*\*/);
+  const body = i > -1 && tf > i ? flat(t.slice(i, tf)) : '';
+  return i > -1 && tf > -1 && i < tf && f.length > 0
+    && /job `interface`/.test(body) && /step: interface/.test(body) && /event=interface-written/.test(body);
+};
+
+test('the story loop writes the approved Interface before the tests step (AC1, AC4)', () => {
+  const after = '1. **Start it.** x\n2. **Tests first.** write the tests, job `tests`.\n3. **Interface first.** job `interface`, `step: interface`, `event=interface-written`.\n';
+  const absent = '1. **Start it.** x\n2. **Tests first.** write the tests.\n';
+  assert.ok(!interfaceFirst(after), 'planted text with the interface step after Tests first must be rejected');
+  assert.ok(!interfaceFirst(absent), 'planted text with no interface step must be rejected');
+  assert.ok(LOOP.length > 3000, 'companion: the story loop was found');
+  assert.ok(stepAt(LOOP, /\*\*Tests first\.\*\*/) > -1, 'companion: the Tests first step was found');
+  assert.ok(interfaceFirst(LOOP), 'a step "Interface first." before "Tests first." names job `interface`, `step: interface` and `event=interface-written`');
+  const i = flat(LOOP.slice(stepAt(LOOP, /\*\*Interface first\.?\*\*/), stepAt(LOOP, /\*\*Tests first\.?\*\*/)));
+  assert.ok(/Interface changes:\*{0,2} is not "none"|not "none"/.test(i), 'the step runs when the story\'s Interface changes line is not "none", not on a flag');
+  assert.ok(!/--interface/.test(i), 'no flag switches it on');
+  assert.ok(/module-lines\.js" interface/.test(LOOP), 'the step runs module-lines.js interface');
+});
+
+test('the steps list has interface before tests (AC1)', () => {
+  const stepsLine = (t) => (t.match(/\*\*The steps\*\*[\s\S]*?\n\n/) || [''])[0];
+  const ok = (t) => { const s = flat(t); const a = s.indexOf('`interface`'); const b = s.indexOf('`tests`'); return a > -1 && b > -1 && a < b; };
+  assert.ok(!ok('**The steps**, in order: `understand`, `goal`, `plan`, then `tests`, `red`, `interface`.\n\n'), 'planted order tests before interface must be rejected');
+  assert.ok(!ok('**The steps**, in order: `understand`, `tests`.\n\n'), 'planted list without interface must be rejected');
+  assert.ok(stepsLine(SKILL).length > 100, 'companion: The steps paragraph was found');
+  assert.ok(ok(stepsLine(SKILL)), 'The steps list has `interface` before `tests`');
+  assert.ok(/only with an approved\s+interface change/i.test(flat(stepsLine(SKILL))), 'the list says interface runs only with an approved interface change');
+  const resume = flat(section(SKILL, '## Resume mode'));
+  assert.ok(/`interface`[^.]{0,250}(again|no-op)/i.test(resume), 'Resume mode says a resume at interface runs the job again');
+});
+
+test('an unworkable approved interface is a scope change pause (AC2, AC3, AC5)', () => {
+  const planted = 'A builder BLOCKED on the interface is relaunched on opus like any BLOCKED. Nothing else happens.';
+  const says = (t) => { const s = flat(t); return /BLOCKED[^.]{0,200}approved interface[^.]{0,200}scope change/i.test(s) || /approved interface[^.]{0,200}BLOCKED[^.]{0,200}scope change/i.test(s); };
+  assert.ok(!says(planted), 'planted ordinary-BLOCKED text must be rejected');
+  const loop = flat(LOOP);
+  assert.ok(says(LOOP), 'the story loop routes a builder BLOCKED on the approved interface to the scope change pause');
+  assert.ok(/stays as approved|stays as it was approved/i.test(loop), 'the approved block stays as approved');
+  assert.ok(/nothing re-plans it|never re-plan/i.test(loop), 'nothing re-plans it');
+  const auto = flat(section(SKILL, '## Autonomous mode'));
+  assert.ok(/scope change[^.]{0,300}(approved interface|interface cannot be built|cannot be built)/i.test(auto), 'the Autonomous mode scope change trigger names an unbuildable approved interface');
+  const rerun = (t) => /after (the )?(step 4|code)[^.]{0,200}(every|each) fix/i.test(flat(t)) && /module-lines\.js" interface/.test(t);
+  assert.ok(!rerun('Run module-lines.js interface once, after the interface job.'), 'planted once-only text must be rejected');
+  assert.ok(rerun(LOOP), 'the interface check runs again after the code step and after every fix');
+  assert.ok(/non-zero[^.]{0,200}(changed|contract)[^.]{0,100}stop/i.test(loop), 'a non-zero exit is a stop');
+});
+
+test('the approved Interface edit is staged before the tests (AC3, AC5)', () => {
+  const staged = (t) => {
+    const i = stepAt(t, /\*\*Interface first\.?\*\*/);
+    const tf = stepAt(t, /\*\*Tests first\.?\*\*/);
+    const b = i > -1 && tf > i ? flat(t.slice(i, tf)) : '';
+    return /stage[^.]{0,120}by path/i.test(b) && /restore/i.test(b);
+  };
+  assert.ok(!staged('2. **Interface first.** write it. 3. **Tests first.** stage it later.'), 'planted text without the staging must be rejected');
+  assert.ok(staged(LOOP), 'the Interface-first step stages the Interface files by path and says why (the restore)');
+  const b = flat(LOOP.slice(stepAt(LOOP, /\*\*Interface first\.?\*\*/), stepAt(LOOP, /\*\*Tests first\.?\*\*/)));
+  assert.ok(/interface-written/.test(b) && b.search(/stage/i) < b.search(/event=interface-written/), 'the staging comes before the interface-written line');
+});
+
+test('the Never breaks line of /implement says the approved Interface is written first (AC1, AC2)', () => {
+  const iface = (SKILL.match(/^## Interface\n[\s\S]*?(?=\n## )/m) || [''])[0];
+  const never = flat((iface.match(/\*\*Never breaks:\*\*[\s\S]*?(?=\n\n|$)/) || [''])[0]);
+  const holds = (t) => /An approved Interface edit is written first in its story, before its tests, and no later job changes it\./.test(t);
+  assert.ok(!holds('Every story is built test first.'), 'planted text without the promise must be rejected');
+  assert.ok(never.length > 300, 'companion: the Never breaks line was found');
+  assert.ok(holds(never), 'Never breaks says the approved Interface edit is written first and no later job changes it');
+  assert.ok(never.indexOf('An approved Interface edit') < never.indexOf('Every story is built test first'), 'it sits before the test-first promise');
+});
+
+// ── story #6j2mgpW6QCh94fc2: review fixes (resume, --no-ship, re-check, readability) ──
+
+const stepOf = (t, label) => (t.match(new RegExp('\\n' + label + '\\. \\*\\*[\\s\\S]*?(?=\\n\\d+b?\\. \\*\\*|\\n\\*\\*Per story|$)')) || [''])[0];
+const RESUME = section(SKILL, '## Resume mode');
+const RESUME_D = (RESUME.match(/\*\*d\. Restore[\s\S]*?(?=\n\*\*e\. )/) || [''])[0];
+const RESUME_E = (RESUME.match(/\*\*e\. Re-enter[\s\S]*?(?=\n\*\*f\. )/) || [''])[0];
+const RESUME_FEATURE = section(SKILL, '### Resume a Feature');
+const CHECK_CLAUSE = (t) => {
+  const s = flat(t);
+  return /module-lines\.js interface[^.]{0,60}step 1b/.test(s) && /BLOCKED[^.]{0,160}scope-change pause[^.]{0,60}not a relaunch on opus/.test(s);
+};
+
+test('step 1 starts a story at step=interface when it has an approved interface change, else tests (fix 1)', () => {
+  const planted = '1. **Start it.** In a Feature: `feature-state.js set --feature <fid> --story <sid> status=running step=tests base=x`. In a standalone run: write `step: tests`.\n1b. **Interface first.** x';
+  const ok = (t) => {
+    const s = flat(stepOf(t, '1'));
+    return /step=interface/.test(s) && /step: interface/.test(s) && /step=tests/.test(s) && /step: tests/.test(s)
+      && /not "none"/.test(s) && !/status=running step=tests/.test(s) && !/starts at `step=interface`/.test(s);
+  };
+  assert.ok(!ok(planted), 'planted unconditional step=tests must be rejected');
+  assert.ok(stepOf(LOOP, '1').length > 300, 'companion: step 1 was found');
+  assert.ok(ok(LOOP), 'step 1 records step=interface / step: interface when Interface changes is not "none", else step=tests');
+  const rec = flat((PHASE_1C.match(/write the \*\*step record\*\*[\s\S]*?(?=\n\n)/) || [''])[0]);
+  const conditional = (t) => /`step: interface`[^.]{0,200}not "none"|not "none"[^.]{0,200}`step: interface`/.test(t) && /`step: tests`/.test(t);
+  assert.ok(!conditional('write the **step record**: `step: tests`, and `run-mode: autonomous`'), 'planted unconditional record must be rejected');
+  assert.ok(conditional(rec),
+    'the Phase 1c plan-approval step record is step: interface when Interface changes is not "none", else step: tests');
+});
+
+test('Resume a Feature lists the interface step (fix 2)', () => {
+  const has = (t) => /- `interface` →[^\n]*step 1b/.test(flat(t).replace(/ - `/g, '\n- `'));
+  assert.ok(!has('- `tests` → the tests are not finished (step 2).'), 'planted list without interface must be rejected');
+  assert.ok(RESUME_FEATURE.length > 1000, 'companion: Resume a Feature was found');
+  assert.ok(has(RESUME_FEATURE), 'the per-step list names `interface` → run the interface job again (step 1b)');
+  assert.ok(/module-lines\.js interface[^.]{0,40}judges/.test(flat(RESUME_FEATURE)), 'and says module-lines.js interface judges the result');
+  assert.ok(RESUME_FEATURE.indexOf('- `interface` →') < RESUME_FEATURE.indexOf('- `tests` →'), 'interface comes before tests');
+});
+
+test('Resume mode d restores nothing for interface and names the Interface files list (fix 3, 5)', () => {
+  const planted = 'The other steps change no story file before they finish.';
+  const ok = (t) => { const s = flat(t); return /`interface`[^.]{0,120}nothing is restored/.test(s) && /verbatim After/.test(s) && /module-lines\.js interface[^.]{0,60}judges/.test(s)
+    && !/The other steps change no story file before they finish/.test(s); };
+  assert.ok(!ok(planted), 'planted unconditional sentence must be rejected');
+  assert.ok(RESUME_D.length > 500, 'companion: Resume mode d was found');
+  assert.ok(ok(RESUME_D), 'for `interface` nothing is restored; the job runs again from its verbatim After text; module-lines.js interface judges it');
+  const s = flat(RESUME_D);
+  assert.ok(/## Interface files/.test(s) && /never restore[^.]{0,120}(listed|in that list|## Interface files)|never restores[^.]{0,120}(listed|## Interface files)/.test(s), 'it never restores a path listed under ## Interface files');
+  assert.ok(/interface-file:/.test(flat(RESUME)), 'Resume mode names the interface-file: lines resume-point.js prints');
+});
+
+test('Resume mode e counts interface as step 1b, not 2-7 (fix 4)', () => {
+  const bad = '`interface` (the job runs again), `tests`, `red` are the loop\'s steps 2–7';
+  const ok = (t) => { const s = flat(t); return /steps 1b–7/.test(s) && !/steps 2–7/.test(s); };
+  assert.ok(!ok(bad), 'planted 2–7 text must be rejected');
+  assert.ok(RESUME_E.length > 300, 'companion: Resume mode e was found');
+  assert.ok(ok(RESUME_E), 'the loop steps are named 1b–7');
+});
+
+test('--no-ship: the Interface files are not staged, and are recorded in every mode (fix 5)', () => {
+  const b = flat(stepOf(LOOP, '1b'));
+  const planted = 'Stage the Interface files by path, then print event=interface-written.';
+  const ok = (t) => /unless the run is `--no-ship`/.test(t) && /## Interface files/.test(t) && /every mode|also under `--no-ship`|even under `--no-ship`/.test(t);
+  assert.ok(!ok(planted), 'planted unconditional staging must be rejected');
+  assert.ok(b.length > 300, 'companion: step 1b was found');
+  assert.ok(ok(b), 'step 1b stages unless --no-ship and records the paths under ## Interface files in every mode');
+  const layout = SKILL.slice(SKILL.indexOf('\n## Red files'), SKILL.indexOf('\n## Red files') + 600);
+  assert.ok(/## Interface files/.test(layout), 'the layout block holds ## Interface files next to ## Red files');
+});
+
+test('steps 2, 4, 5 and 6 re-check the approved Interface and route BLOCKED to the scope-change pause (fix 6)', () => {
+  assert.ok(!CHECK_CLAUSE('Run the code job. Set `step=green`.'), 'planted step without the clause must be rejected');
+  for (const n of ['2', '4', '5', '6']) {
+    const t = stepOf(LOOP, n);
+    assert.ok(t.length > 100, `companion: step ${n} was found`);
+    assert.ok(CHECK_CLAUSE(t), `step ${n} runs module-lines.js interface (exit 0) and sends a BLOCKED on the approved interface to the scope-change pause`);
+  }
+  assert.ok(/fix[^.]{0,200}module-lines\.js interface|module-lines\.js interface[^.]{0,200}fix/.test(flat(stepOf(LOOP, '5'))), 'step 5 ties the check to the fix job');
+});
+
+test('step 7 runs the interface check before the cached-path check (fix 7)', () => {
+  const ok = (t) => { const a = t.search(/module-lines\.js"? interface/); const b = t.search(/diff --cached --name-only/); return a > -1 && b > -1 && a < b; };
+  assert.ok(!ok('Stage the paths. diff --cached --name-only must hold only that story\'s paths.'), 'planted step without the check must be rejected');
+  const t = stepOf(LOOP, '7');
+  assert.ok(t.length > 500, 'companion: step 7 was found');
+  assert.ok(ok(t), 'step 7 runs module-lines.js interface before diff --cached --name-only');
+});
+
+test('step 1b is a short list, not one paragraph (fix 8)', () => {
+  const short = (t) => { const lines = t.split('\n'); return lines.filter((l) => /^ {3}- /.test(l)).length >= 5 && lines.every((l) => l.length <= 170); };
+  const old = '1b. **Interface first.** ' + 'word '.repeat(150) + '\n2. **Tests first.**';
+  assert.ok(!short(old), 'planted one-paragraph step must be rejected');
+  const t = stepOf(LOOP, '1b');
+  assert.ok(t.length > 300, 'companion: step 1b was found');
+  assert.ok(short(t), 'step 1b has at least five list items and no line over 170 characters');
+});

@@ -25,6 +25,13 @@
 //   ask: story <sid>: <label> — <value>                                            (exit 0)
 //   ask: story <sid>: Interface change — <module> <part>                           (exit 0)
 //   split: story <sid> touches <n> modules (<list>) — probably should be split     (exit 0)
+//
+// Usage: node module-lines.js interface <plan.md> --story <sid> [--root <dir>]
+//   After the approved Interface edit is written (and again after the code step and every fix): for each
+//   Before → After entry of that story, the file's "## Interface" block must hold the After line and no
+//   longer the Before line. Only the block is read, never the body. A story with Interface changes "none"
+//   prints nothing and exits 0.
+//   story <sid>: <file> <part> does not match the approved After                    (exit 1)
 // Exit 2: usage error.
 
 const fs = require('node:fs');
@@ -130,6 +137,11 @@ function interfaceLines(root, file) {
   return out;
 }
 
+// Whether an "Interface changes" value (undefined or null when the line is absent) names a change.
+const changesInterface = (value) => typeof value === 'string' && !NONE.test(value);
+
+const noEntries = (sid) => `story ${sid}: "Interface changes" is not "none" but there is no "Interface before → after"`;
+
 // The key of one changed part of one file, shared by every place that chains Befores to Afters.
 const afterKey = (e) => `${e.file}\n${e.part}`;
 
@@ -151,7 +163,7 @@ function checkInterface(sid, text, ctx) {
   const afters = new Map();
   const entries = interfaceEntries(text);
   if (!entries.length) {
-    problems.push(`story ${sid}: "Interface changes" is not "none" but there is no "Interface before → after"`);
+    problems.push(noEntries(sid));
   }
   for (const e of entries) {
     if (!beforeIsCurrent(e, ctx)) problems.push(`story ${sid}: Before for ${e.file} ${e.part} is not its current Interface line`);
@@ -182,7 +194,7 @@ function checkSection(sid, text, map, ctx) {
     }
   }
   let afters = new Map();
-  if ('Interface changes' in values && !NONE.test(values['Interface changes'])) {
+  if (changesInterface(values['Interface changes'])) {
     const r = checkInterface(sid, text, ctx);
     problems.push(...r.problems);
     notes.push(...r.notes);
@@ -215,27 +227,63 @@ function check(text, opts = {}) {
   return { problems, notes };
 }
 
-function main(argv) {
+// Checks that the work folder holds each approved After of one story; returns the problems.
+function checkApproved(text, opts = {}) {
+  const sections = storySections(text).filter((s) => s.sid === opts.story);
+  if (!sections.length) return [`no "## Story #${opts.story}" section`];
+  const root = opts.root || process.cwd();
+  const problems = [];
+  if (!changesInterface(lineValue(sections[0].text, 'Interface changes'))) return problems;
+  const entries = interfaceEntries(sections[0].text);
+  if (!entries.length) return [noEntries(opts.story)];
+  for (const e of entries) {
+    const lines = interfaceLines(root, e.file);
+    const after = e.after === null ? '' : e.after;
+    const holdsAfter = Boolean(lines) && after !== '' && lines.includes(after);
+    const holdsBefore = Boolean(lines) && e.before && e.before !== after && lines.includes(e.before);
+    if (!holdsAfter || holdsBefore) problems.push(`story ${opts.story}: ${e.file} ${e.part} does not match the approved After`);
+  }
+  return problems;
+}
+
+// Reads "<command> <plan.md> [flags]" into { file, text, flags }; flags maps each name in `allowed` to its
+// value (a leading "#" is stripped from --story). A bad argument is a usage error (exit 2).
+function readArgs(argv, allowed, usageText) {
   const usage = () => {
-    process.stderr.write('usage: module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>] [--root <dir>]\n');
+    process.stderr.write(usageText + '\n');
     process.exit(2);
   };
-  if (argv[0] !== 'check' || !argv[1]) usage();
-  const file = argv[1];
-  let story = null;
-  let context = null;
-  let root = null;
+  if (!argv[1]) usage();
+  const flags = {};
   for (let i = 2; i < argv.length; i += 2) {
-    if (argv[i] === '--story' && argv[i + 1]) story = argv[i + 1].replace(/^#/, '');
-    else if (argv[i] === '--context' && argv[i + 1]) context = argv[i + 1];
-    else if (argv[i] === '--root' && argv[i + 1]) root = argv[i + 1];
+    const name = argv[i].replace(/^--/, '');
+    if (argv[i].startsWith('--') && allowed.includes(name) && argv[i + 1]) flags[name] = name === 'story' ? argv[i + 1].replace(/^#/, '') : argv[i + 1];
     else usage();
   }
   let text;
-  try { text = fs.readFileSync(file, 'utf8'); } catch {
-    process.stderr.write(`cannot read ${file}\n`);
+  try { text = fs.readFileSync(argv[1], 'utf8'); } catch {
+    process.stderr.write(`cannot read ${argv[1]}\n`);
     process.exit(2);
   }
+  return { file: argv[1], text, flags, usage };
+}
+
+function mainInterface(argv) {
+  const { text, flags, usage } = readArgs(argv, ['story', 'root'], 'usage: module-lines.js interface <plan.md> --story <sid> [--root <dir>]');
+  if (!flags.story) usage();
+  const problems = checkApproved(text, { story: flags.story, root: flags.root });
+  if (problems.length) {
+    process.stdout.write(problems.join('\n') + '\n');
+    process.exit(1);
+  }
+}
+
+function main(argv) {
+  if (argv[0] === 'interface') return mainInterface(argv);
+  const usageText = 'usage: module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>] [--root <dir>]';
+  if (argv[0] !== 'check') { process.stderr.write(usageText + '\n'); process.exit(2); }
+  const { file, text, flags } = readArgs(argv, ['story', 'context', 'root'], usageText);
+  const { story = null, context = null, root = null } = flags;
   let map = null;
   const ctx = findContext(file, context);
   if (ctx) {
@@ -251,4 +299,4 @@ function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2));
-module.exports = { check, parseMap, modulesOf };
+module.exports = { check, checkApproved, parseMap, modulesOf };
