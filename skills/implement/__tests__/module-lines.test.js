@@ -521,3 +521,125 @@ test('module-lines front-doors --files lists a file in no module as such and exi
     assert.strictEqual(bad.status, 2, 'companion: --files with no value is a usage error');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+// ── story #6j2mgppXMMv3Rqv2: flag a build that touches an unlisted module (rules/modules.md [L137]) ──
+// `module-lines.js touched <plan> --story <sid> [--context <CONTEXT.md>] -- <paths...>`: prints
+// `unlisted <module>: <path>` for each path in a module the story's Modules touched line does not list, exit 1.
+
+function runTouched(touched, paths, { map = FMAP, extra = [] } = {}) {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'plan.md');
+    fs.writeFileSync(file, section(1, { mt: `**Modules touched:** ${touched}` }));
+    const args = [SCRIPT, 'touched', file, '--story', '1'];
+    if (map) {
+      const m = path.join(dir, 'CONTEXT.md');
+      fs.writeFileSync(m, map);
+      args.push('--context', m);
+    }
+    const r = spawnSync(process.execPath, [...args, ...extra, '--', ...paths], { encoding: 'utf8' });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('module-lines touched flags a file in an unlisted module (AC1)', () => {
+  const r = runTouched('/a', ['skills/a/x.js', 'skills/b/y.js']);
+  assert.strictEqual(r.code, 1, 'an unlisted module must exit 1: ' + r.out + r.err);
+  assert.ok(r.out.includes('unlisted /b: skills/b/y.js'), r.out);
+  assert.ok(!r.out.includes('skills/a/x.js'), 'the listed module is not named: ' + r.out);
+});
+
+test('module-lines touched passes a diff of listed modules only (AC2)', () => {
+  const r = runTouched('/a', ['skills/a/x.js', 'skills/a/SKILL.md']);
+  assert.strictEqual(r.code, 0, r.out + r.err);
+  assert.strictEqual(r.out, '', 'nothing is printed: ' + r.out);
+  const bad = runTouched('/a', ['skills/a/x.js', 'skills/c/SKILL.md']);
+  assert.strictEqual(bad.code, 1, 'companion: the same call with a file of /c is flagged');
+});
+
+test('module-lines touched never flags files of no module (AC2)', () => {
+  const free = ['rules/r.md', 'docs/d.md', 'CONTEXT.md', 'README.md', 'tasks/t.md', 'agents/__tests__/t.test.js'];
+  const r = runTouched('/a', free);
+  assert.strictEqual(r.code, 0, r.out + r.err);
+  assert.strictEqual(r.out, '', 'nothing is printed: ' + r.out);
+  const more = runTouched('/a', ['templates/t.md', 'examples/e.md']);
+  assert.strictEqual(more.code, 0, 'templates/ and examples/ map to no module: ' + more.out);
+  const bad = runTouched('/a', [...free, 'skills/b/y.js']);
+  assert.strictEqual(bad.code, 1, 'companion: a module file among them is still flagged');
+  assert.ok(bad.out.includes('unlisted /b: skills/b/y.js'), bad.out);
+});
+
+test('module-lines touched flags a private agent not listed (AC1, AC2, Q7)', () => {
+  const r = runTouched('/a', ['agents/x-agent.md']);
+  assert.strictEqual(r.code, 1, 'x-agent is private to /a but only /a is listed: ' + r.out + r.err);
+  assert.ok(r.out.includes('unlisted x-agent: agents/x-agent.md'), r.out);
+  const ok = runTouched('/a, x-agent', ['agents/x-agent.md']);
+  assert.strictEqual(ok.code, 0, 'companion: listing the agent passes: ' + ok.out);
+});
+
+test('module-lines touched does not let a listed private agent list its whole owner skill (AC1, AC2)', () => {
+  const r = runTouched('x-agent', ['skills/a/y.js']);
+  assert.strictEqual(r.code, 1, r.out + r.err);
+  assert.ok(r.out.includes('unlisted /a: skills/a/y.js'), r.out);
+  const ok = runTouched('x-agent', ['agents/x-agent.md']);
+  assert.strictEqual(ok.code, 0, 'companion: the agent itself is listed: ' + ok.out);
+});
+
+// A map that HAS agent rows, as the real one does: an agent row's Interface file is agents/<n>.md.
+const AMAP = FMAP + '| `x-agent` | agent (private) | owns | — | — | [agents/x-agent.md#interface](agents/x-agent.md#interface) |\n'
+  + '| `z-agent` | agent (shared) | owns | — | — | [agents/z-agent.md#interface](agents/z-agent.md#interface) |\n';
+
+test('module-lines touched maps only agents/<name>.md to an agent row, never a deeper path (AC2)', () => {
+  const r = runTouched('/b', ['agents/__tests__/t.test.js', 'agents/helper.js'], { map: AMAP });
+  assert.strictEqual(r.code, 0, 'a path under agents/ that is not agents/<name>.md is in no module: ' + r.out + r.err);
+  assert.strictEqual(r.out, '', r.out);
+  const bad = runTouched('/b', ['agents/z-agent.md'], { map: AMAP });
+  assert.strictEqual(bad.code, 1, 'companion: an agent file is still flagged');
+  assert.ok(bad.out.includes('unlisted z-agent: agents/z-agent.md'), bad.out);
+});
+
+test('module-lines front-doors --files maps agents/ paths as touched does (AC2)', () => {
+  const root = frontRoot();
+  try {
+    fs.writeFileSync(path.join(root, 'CONTEXT.md'), AMAP);
+    const r = runFiles('agents/__tests__/t.test.js', root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('no module: agents/__tests__/t.test.js'), r.out);
+    assert.ok(!r.out.includes('### x-agent'), 'not the first agent row: ' + r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines touched counts an unreadable --context as no map (AC2, Q13)', () => {
+  const r = runTouched('/a', ['skills/b/y.js'], { map: null, extra: ['--context', path.join(os.tmpdir(), 'no-such-dir-xyz', 'CONTEXT.md')] });
+  assert.strictEqual(r.code, 0, r.out + r.err);
+  assert.ok(r.out.includes('no architecture map: skills/b/y.js'), r.out);
+});
+
+test('module-lines touched is a usage error without --, without --story, or for a missing story (AC1)', () => {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'plan.md');
+    fs.writeFileSync(file, section(1, { mt: '**Modules touched:** /a' }));
+    const go = (...a) => spawnSync(process.execPath, [SCRIPT, 'touched', file, ...a], { encoding: 'utf8' });
+    assert.strictEqual(go('--story', '1').status, 2, 'no -- is a usage error');
+    assert.strictEqual(go('--', 'skills/a/x.js').status, 2, 'no --story is a usage error');
+    const missing = go('--story', '9', '--', 'skills/a/x.js');
+    assert.strictEqual(missing.status, 2, 'a missing story section is a usage error');
+    assert.ok(/no "## Story #9" section/.test(missing.stderr), missing.stderr);
+    assert.strictEqual(go('--story', '1', '--', 'skills/a/x.js').status, 0, 'companion: the same call with --story 1 passes');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('module-lines touched names every unlisted path, one line each (AC1)', () => {
+  const r = runTouched('/a', ['skills/b/y.js', 'skills/d/z.js', 'skills/b/w.js']);
+  assert.strictEqual(r.code, 1);
+  const lines = r.out.trim().split('\n');
+  assert.deepStrictEqual(lines, ['unlisted /b: skills/b/y.js', 'unlisted /d: skills/d/z.js', 'unlisted /b: skills/b/w.js']);
+});
+
+test('module-lines touched with no map says so and exits 0 (AC2, Q13)', () => {
+  const r = runTouched('/a', ['skills/b/y.js'], { map: null });
+  assert.strictEqual(r.code, 0, r.out + r.err);
+  assert.ok(r.out.includes('no architecture map: skills/b/y.js'), r.out);
+  assert.ok(!r.out.includes('unlisted'), r.out);
+});

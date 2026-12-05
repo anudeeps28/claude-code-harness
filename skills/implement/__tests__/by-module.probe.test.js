@@ -511,3 +511,73 @@ test('every front-doors command in SKILL.md passes --root and --context (Feature
   assert.ok(feature.length >= 2, 'the Feature panel fix loop and Prove it name "<feature-worktree>" as --root');
   assert.ok(!namesRoot('front-doors --files <the changed paths>'), 'companion: planted text without them is rejected');
 });
+
+// ── story #6j2mgppXMMv3Rqv2: a build that touches an unlisted module stops the story (rules/modules.md [L137]) ──
+
+const runsTouched = (t) => /module-lines\.js" touched/.test(t);
+// The chunks of a text that run the touched check.
+const touchedChunks = (t) => chunks(t).filter((c) => /module-lines\.js" touched/.test(c));
+const stopsAsScopeChange = (t) => /scope change/i.test(t) && /\bstop/i.test(flat(t))
+  && !/never stops|does not stop|not a stop|only logged|logs? it and (?:goes|carries) on/i.test(flat(t));
+
+test('the story loop stops on an unlisted module before review (AC1, AC2)', () => {
+  const planted = 'Run module-lines.js touched and log what it prints, then go on to the review. It is not a stop.';
+  assert.ok(!(runsTouched(planted) && stopsAsScopeChange(planted)), 'planted text that logs and goes on is rejected');
+  assert.ok(LOOP.length > 1000, 'companion: the story loop was found');
+  const hits = touchedChunks(LOOP);
+  assert.ok(hits.length >= 1, 'the story loop runs module-lines.js touched');
+  const all = flat(hits.join(' '));
+  assert.ok(/--story/.test(all) && /--context/.test(all) && /CONTEXT\.md/.test(all), 'with --story and --context <work folder>/CONTEXT.md');
+  assert.ok(/tree-baseline/.test(all), 'on the paths changed since .tree-baseline, not on the plan\'s Files list');
+  assert.ok(!/(?:on|for) the plan'?s? `?\*?\*?Files/i.test(all), 'never run on the plan\'s Files list');
+  assert.ok(/unlisted/.test(all), 'each unlisted line is reported');
+  assert.ok(stopsAsScopeChange(all), 'a hit is the scope change pause: it stops the story');
+  assert.ok(/before (?:its |the )?review/i.test(all), 'and stops it before the review');
+});
+
+const afterTests = (t) => /tests step|step 2|after the tests/i.test(t);
+
+test('the unlisted-module check runs after the tests step, the code step and every fix (AC1, AC2, Q15)', () => {
+  const all = flat(touchedChunks(LOOP).join(' '));
+  assert.ok(all.length > 100, 'companion: the touched chunks were found');
+  assert.ok(afterTests(all), 'after the tests step');
+  assert.ok(/code step|step 4|after the code/i.test(all), 'after the code step');
+  assert.ok(/every fix|each fix|after a fix/i.test(all), 'after every fix');
+  assert.ok(!afterTests('Run it only after the code step and every fix.'), 'companion: planted wording that skips the tests step is rejected');
+});
+
+test('an unlisted module is never self-answered, in any mode (AC2, Q15)', () => {
+  const planted = 'An unlisted module is a reversible call: take the recommended option and log it.';
+  const never = (t) => /scope change/i.test(t) && /never self-answer|not self-answer|never answered by the run/i.test(flat(t));
+  assert.ok(!never(planted), 'planted self-answer text is rejected');
+  const all = flat(touchedChunks(LOOP).join(' '));
+  assert.ok(never(all), 'the touched check says it is never self-answered');
+  assert.ok(/keep|undo/i.test(all), 'the person is asked to keep or undo the change');
+});
+
+test('the unlisted-module pause says what keep and undo do (AC2)', () => {
+  const undoes = (t) => /\bundo\b/i.test(t) && /worktree\.js/.test(t) && /restore before retrying/i.test(t) && /only the flagged paths/i.test(t) && /(?:run|runs) the step again/i.test(t);
+  const keeps = (t) => /\bkeep\b/i.test(t) && /add the module to the story's \*\*Modules touched\*\* line/i.test(t) && /decisions-log/.test(t);
+  const planted = 'The person is asked to keep or undo the change. The story goes on only on their word.';
+  assert.ok(!undoes(planted) && !keeps(planted), 'planted text with no outcome is rejected');
+  const all = flat(touchedChunks(LOOP).join(' '));
+  assert.ok(undoes(all), 'undo restores only the flagged paths through worktree.js and runs the step again');
+  assert.ok(keeps(all), 'keep adds the module to Modules touched and logs a decisions-log line');
+});
+
+test('the stray-files check names the unlisted-module check next to it (AC1)', () => {
+  const sec = slice(SKILL, /\*\*Stray files\.\*\*/, /\n---\n/);
+  const names = (t) => /module-lines\.js|unlisted-module check/i.test(t);
+  assert.ok(!names('Stray files: compare git status with the baseline. Any unlisted module in the tree is noted.'), 'planted text without the check is rejected');
+  assert.ok(sec.length > 200, 'companion: the Stray files paragraph was found');
+  assert.ok(names(sec), 'it names the touched check next to the stray-file check');
+});
+
+test('the Interface Never breaks names the unlisted-module stop (AC1, AC2)', () => {
+  const never = (t) => (t.match(/\*\*Never breaks:\*\*[^\n]*/) || [''])[0];
+  const stops = (t) => /Modules touched/.test(t) && /scope change/i.test(t) && /\bstops?\b/i.test(t);
+  assert.ok(!stops(never('**Never breaks:** it never pushes to main. A build may touch any module.')), 'planted line without it is rejected');
+  const line = never(interfaceOf(REPO_ROOT, 'skills/implement'));
+  assert.ok(line.length > 300, 'companion: the Never breaks line was found');
+  assert.ok(stops(line), 'Never breaks says a build touching a module Modules touched does not list stops the story as a scope change');
+});

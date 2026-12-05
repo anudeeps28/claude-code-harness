@@ -45,6 +45,15 @@
 //   whose Depends on names it), "### <module> (<Interface file>)" and that file's "## Interface" block
 //   verbatim. A private agent is named on its own; its neighbours come from its owner skill's row. With no
 //   map it prints "no architecture map: <path>" and only the touched modules it can find by path. Exit 0.
+//
+// Usage: node module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] -- <path>...
+//   The paths a build changed (since .tree-baseline). Each is mapped to its module as in front-doors --files;
+//   prints "unlisted <module>: <path>" for each path whose module the story's Modules touched line does not
+//   list, and exits 1. Each name in Modules touched lists only its own row: a private agent is not its owner
+//   skill, and the skill does not list its agents. Paths in no module (rules/, docs/, ...) are never flagged.
+//   Only agents/<name>.md belongs to an agent; any other path under agents/ is in no module.
+//   Without --context there is no map; it does not search for CONTEXT.md; an unreadable --context counts the
+//   same. With no map it prints "no architecture map: <path>" per path and exits 0.
 // Exit 2: usage error.
 
 const fs = require('node:fs');
@@ -248,12 +257,12 @@ function check(text, opts = {}) {
 
 // Checks that the work folder holds each approved After of one story; returns the problems.
 function checkApproved(text, opts = {}) {
-  const sections = storySections(text).filter((s) => s.sid === opts.story);
-  if (!sections.length) return [`no "## Story #${opts.story}" section`];
+  const section = findSection(text, opts.story);
+  if (!section) return [`no "## Story #${opts.story}" section`];
   const root = opts.root || process.cwd();
   const problems = [];
-  if (!changesInterface(lineValue(sections[0].text, 'Interface changes'))) return problems;
-  const entries = interfaceEntries(sections[0].text);
+  if (!changesInterface(lineValue(section.text, 'Interface changes'))) return problems;
+  const entries = interfaceEntries(section.text);
   if (!entries.length) return [noEntries(opts.story)];
   for (const e of entries) {
     const lines = interfaceLines(root, e.file);
@@ -328,6 +337,19 @@ function printDoors(touched, ctx, map, root, extra = []) {
   process.stdout.write(lines.join('\n') + '\n');
 }
 
+// The "## Story #<sid>" section of a plan, or undefined.
+function findSection(text, sid) {
+  return storySections(text).find((s) => s.sid === sid);
+}
+
+// The same, as a usage error (exit 2) when the plan has no such section.
+function storySection(text, sid) {
+  const found = findSection(text, sid);
+  if (found) return found;
+  process.stderr.write(`no "## Story #${sid}" section\n`);
+  process.exit(2);
+}
+
 function readMap(ctx) {
   try { return parseMap(fs.readFileSync(ctx, 'utf8')); } catch { return null; }
 }
@@ -337,29 +359,59 @@ function mainFrontDoors(argv) {
   if (argv[1] === '--files') return mainFrontDoorsFiles(argv, usageText);
   const { file, text, flags, usage } = readArgs(argv, ['story', 'context', 'root'], usageText);
   if (!flags.story) usage();
-  const sections = storySections(text).filter((s) => s.sid === flags.story);
-  if (!sections.length) {
-    process.stderr.write(`no "## Story #${flags.story}" section\n`);
-    process.exit(2);
-  }
+  const section = storySection(text, flags.story);
   const root = flags.root || process.cwd();
   const ctx = flags.context || findContext(file, null) || path.join(root, 'CONTEXT.md');
-  const value = lineValue(sections[0].text, 'Modules touched') || '';
+  const value = lineValue(section.text, 'Modules touched') || '';
   printDoors(piecesOf(value), ctx, readMap(ctx), root);
 }
 
 // The module a changed file belongs to: a path inside a module's folder (the folder of its Interface file),
 // or an agent's agents/<name>.md. Null when it is in no module. With no map, skills/<n>/ and agents/<n>.md.
+// Any other path under agents/ is in no module: an agent row's Interface file sits in agents/, which is
+// never a module folder.
 function moduleOfFile(file, map) {
   const f = path.posix.normalize(file.replace(/\\/g, '/'));
   const agent = f.match(/^agents\/([^/]+)\.md$/);
   if (agent) return agent[1];
+  if (f.startsWith('agents/')) return null;
   if (map) {
-    const row = map.find((r) => r.file && path.posix.dirname(r.file) !== '.' && f.startsWith(path.posix.dirname(r.file) + '/'));
+    const row = map.find((r) => r.file && !/^agents\/[^/]+$/.test(r.file) && path.posix.dirname(r.file) !== '.' && f.startsWith(path.posix.dirname(r.file) + '/'));
     return row ? row.name : null;
   }
   const skill = f.match(/^skills\/([^/]+)\//);
   return skill ? `/${skill[1]}` : null;
+}
+
+const TOUCHED_USAGE = 'usage: module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] -- <path>...';
+
+function touchedArgs(argv, usageText) {
+  const dd = argv.indexOf('--');
+  const head = dd < 0 ? argv : argv.slice(0, dd);
+  const { file, text, flags, usage } = readArgs(head, ['story', 'context'], usageText);
+  if (!flags.story || dd < 0) usage();
+  return { file, text, flags, paths: argv.slice(dd + 1) };
+}
+
+function mainTouched(argv) {
+  const { text, flags, paths } = touchedArgs(argv, TOUCHED_USAGE);
+  const section = storySection(text, flags.story);
+  const map = flags.context ? readMap(flags.context) : null;
+  if (!map) {
+    process.stdout.write(paths.map((p) => `no architecture map: ${p}`).join('\n') + (paths.length ? '\n' : ''));
+    return;
+  }
+  // Each name in Modules touched lists its own row only; the owner merge is for the split count and front doors.
+  const listed = new Set(piecesOf(lineValue(section.text, 'Modules touched') || '').map(bare));
+  const out = [];
+  for (const p of paths) {
+    const m = moduleOfFile(p, map);
+    if (m && !listed.has(bare(m))) out.push(`unlisted ${m}: ${p}`);
+  }
+  if (out.length) {
+    process.stdout.write(out.join('\n') + '\n');
+    process.exitCode = 1;
+  }
 }
 
 function mainFrontDoorsFiles(argv, usageText) {
@@ -417,6 +469,7 @@ function mainInterface(argv) {
 function main(argv) {
   if (argv[0] === 'interface') return mainInterface(argv);
   if (argv[0] === 'front-doors') return mainFrontDoors(argv);
+  if (argv[0] === 'touched') return mainTouched(argv);
   const usageText = 'usage: module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>] [--root <dir>]';
   if (argv[0] !== 'check') { process.stderr.write(usageText + '\n'); process.exit(2); }
   const { file, text, flags } = readArgs(argv, ['story', 'context', 'root'], usageText);
