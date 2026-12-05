@@ -4,13 +4,26 @@
 // show: each non-"none" Interface changes, New dependencies and Never-breaks at risk line, and a story
 // that touches more than three modules.
 //
-// Usage: node module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>]
+// A non-"none" Interface changes line also needs an "**Interface before → after:**" part: one entry per
+// changed part ("- <module> — <file> — <part>" with "  - Before:" and "  - After:" lines). Each Before must
+// be a whole line of that file's "## Interface" block in the work folder, or an earlier section's After for
+// the same file and part.
+//
+// Usage: node module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>] [--root <dir>]
 //   --story <sid>      check only that story's section; a missing section is a problem
 //   --context <file>   the architecture map (default: the CONTEXT.md found above the plan, else the cwd's)
+//   --root <dir>       the work folder the Before lines are read from (default: the cwd)
+//
+// Run it at plan time, before any Interface edit lands: a Before is checked against the Interface block
+// as it is now (or the earlier story's After), so re-running it after a story is built reports that
+// story's Before as not current.
 //
 // Prints, one per line:
 //   story <sid>: "<label>" is missing | is blank — write the change or "none"      (exit 1)
+//   story <sid>: "Interface changes" is not "none" but there is no "Interface before → after"   (exit 1)
+//   story <sid>: Before for <file> <part> is not its current Interface line                 (exit 1)
 //   ask: story <sid>: <label> — <value>                                            (exit 0)
+//   ask: story <sid>: Interface change — <module> <part>                           (exit 0)
 //   split: story <sid> touches <n> modules (<list>) — probably should be split     (exit 0)
 // Exit 2: usage error.
 
@@ -84,7 +97,72 @@ function findContext(planFile, given) {
   return fs.existsSync(c) ? c : null;
 }
 
-function checkSection(sid, text, map) {
+// The entries of a section's "**Interface before → after:**" part: { module, file, part, before, after }.
+function interfaceEntries(text) {
+  const entries = [];
+  let inPart = false;
+  let fenced = false;
+  let cur = null;
+  for (const line of text.split('\n')) {
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
+    if (fenced) continue;
+    if (/^\*\*Interface before → after:\*\*/.test(line)) { inPart = true; continue; }
+    if (!inPart) continue;
+    if (/^\*\*.+?:\*\*/.test(line) || /^#{1,6} /.test(line)) break;
+    const head = line.match(/^- (.+?) — (.+?) — (.+?)\s*$/);
+    const side = line.match(/^\s+- (Before|After): ?(.*)$/);
+    if (head) { cur = { module: head[1].trim(), file: head[2].replace(/`/g, '').trim(), part: head[3].replace(/`/g, '').trim(), before: null, after: null }; entries.push(cur); }
+    else if (side && cur) cur[side[1].toLowerCase()] = side[2].trim();
+  }
+  return entries;
+}
+
+// The lines of a file's "## Interface" block (up to the next "## " heading), trimmed; null if unreadable.
+function interfaceLines(root, file) {
+  let text;
+  try { text = fs.readFileSync(path.join(root, file), 'utf8'); } catch { return null; }
+  const out = [];
+  let inBlock = false;
+  for (const line of text.replace(/\r/g, '').split('\n')) {
+    if (/^## /.test(line)) { inBlock = /^## Interface\s*$/.test(line); continue; }
+    if (inBlock && line.trim()) out.push(line.trim());
+  }
+  return out;
+}
+
+// The key of one changed part of one file, shared by every place that chains Befores to Afters.
+const afterKey = (e) => `${e.file}\n${e.part}`;
+
+// Whether Before is the line the story may start from: the earlier After for that file and part when
+// there is one, else a line of the file's Interface block that starts with "**<part>:**".
+function beforeIsCurrent(e, ctx) {
+  const before = e.before === null ? '' : e.before;
+  if (before === '') return false;
+  if (ctx.afters.has(afterKey(e))) return ctx.afters.get(afterKey(e)) === before;
+  const current = interfaceLines(ctx.root, e.file);
+  return Boolean(current) && current.some((l) => l === before && l.startsWith(`**${e.part}:**`));
+}
+
+// Checks a section's Interface before → after entries; returns the problems, the ask lines and the
+// Afters it adds (the caller merges them, so a later section chains to them).
+function checkInterface(sid, text, ctx) {
+  const problems = [];
+  const notes = [];
+  const afters = new Map();
+  const entries = interfaceEntries(text);
+  if (!entries.length) {
+    problems.push(`story ${sid}: "Interface changes" is not "none" but there is no "Interface before → after"`);
+  }
+  for (const e of entries) {
+    if (!beforeIsCurrent(e, ctx)) problems.push(`story ${sid}: Before for ${e.file} ${e.part} is not its current Interface line`);
+    if (e.after === null || e.after === '') problems.push(`story ${sid}: After for ${e.file} ${e.part} is missing`);
+    else afters.set(afterKey(e), e.after);
+    notes.push(`ask: story ${sid}: Interface change — ${e.module} ${e.part}`);
+  }
+  return { problems, notes, afters };
+}
+
+function checkSection(sid, text, map, ctx) {
   const problems = [];
   const notes = [];
   const values = {};
@@ -103,7 +181,14 @@ function checkSection(sid, text, map) {
       notes.push(`split: story ${sid} touches ${mods.length} modules (${mods.join(', ')}) — probably should be split`);
     }
   }
-  return { problems, notes };
+  let afters = new Map();
+  if ('Interface changes' in values && !NONE.test(values['Interface changes'])) {
+    const r = checkInterface(sid, text, ctx);
+    problems.push(...r.problems);
+    notes.push(...r.notes);
+    afters = r.afters;
+  }
+  return { problems, notes, afters };
 }
 
 function check(text, opts = {}) {
@@ -114,26 +199,36 @@ function check(text, opts = {}) {
   }
   const problems = [];
   const notes = [];
-  for (const s of sections) {
-    const r = checkSection(s.sid, s.text, opts.map);
+  // Afters of the sections before this one count as current, so a plan can chain its stories. With
+  // --story, the earlier sections still feed it.
+  const ctx = { root: opts.root || process.cwd(), afters: new Map() };
+  for (const s of all) {
+    if (opts.story && s.sid !== opts.story) {
+      for (const e of interfaceEntries(s.text)) if (e.after) ctx.afters.set(afterKey(e), e.after);
+      continue;
+    }
+    const r = checkSection(s.sid, s.text, opts.map, ctx);
     problems.push(...r.problems);
     notes.push(...r.notes);
+    for (const [k, v] of r.afters) ctx.afters.set(k, v);
   }
   return { problems, notes };
 }
 
 function main(argv) {
   const usage = () => {
-    process.stderr.write('usage: module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>]\n');
+    process.stderr.write('usage: module-lines.js check <plan.md> [--story <sid>] [--context <CONTEXT.md>] [--root <dir>]\n');
     process.exit(2);
   };
   if (argv[0] !== 'check' || !argv[1]) usage();
   const file = argv[1];
   let story = null;
   let context = null;
+  let root = null;
   for (let i = 2; i < argv.length; i += 2) {
     if (argv[i] === '--story' && argv[i + 1]) story = argv[i + 1].replace(/^#/, '');
     else if (argv[i] === '--context' && argv[i + 1]) context = argv[i + 1];
+    else if (argv[i] === '--root' && argv[i + 1]) root = argv[i + 1];
     else usage();
   }
   let text;
@@ -149,7 +244,7 @@ function main(argv) {
       process.stderr.write(`warning: cannot read ${ctx}; counting comma pieces without the map\n`);
     }
   }
-  const { problems, notes } = check(text, { story, map });
+  const { problems, notes } = check(text, { story, map, root });
   const out = [...problems, ...notes];
   if (out.length) process.stdout.write(out.join('\n') + '\n');
   if (problems.length) process.exit(1);

@@ -10,7 +10,7 @@ model: sonnet
 **Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, and the saved state of a run being resumed.
 **Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json` and `progress.log`. One commit per story, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
 **Callable parts:** `bin/worktree.js`, `bin/feature-state.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/migration-check.js`, `bin/module-lines.js`, `reference/test-rules.md`.
-**Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate. It never reads a requirement more narrowly than written. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session.
+**Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. It never reads a requirement more narrowly than written. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session.
 
 ---
 
@@ -22,7 +22,7 @@ model: sonnet
 
 You are the implementation orchestrator for YOUR_PROJECT_NAME. You will build: **$ARGUMENTS**
 
-Run these phases in order — **Understand (1)** → **Goal Definition (1.5)** → Plan → **the plan gate** → Build the story → Local Verify → Evaluate → PR. Understand, Goal and Plan run back to back, gathering every open question as they go; **the plan gate is the one stop**: it shows the plan, the coverage of the source requirement lines, and every question with a recommended answer. **Do not build anything until YOUR_NAME approves it.** After approval the run goes straight to the PR under `rules/autonomous-mode.md`, stopping only on a pause-anyway trigger: a contradiction, an irreversible action, a scope change, scope narrowing, the 3-attempt rule, a missing dependency, or a FAIL/BLOCKED it cannot pass. `--step` brings back a stop after the brief, the goal, green and before the push; `--autonomous` lets an empty gate approve itself (**Autonomous mode** below).
+Run these phases in order — **Understand (1)** → **Goal Definition (1.5)** → Plan → **the plan gate** → Build the story → Local Verify → Evaluate → PR. Understand, Goal and Plan run back to back, gathering every open question as they go; **the plan gate is the one stop**: it shows the plan, the coverage of the source requirement lines, and every question with a recommended answer. **Do not build anything until YOUR_NAME approves it.** After approval the run goes straight to the PR under `rules/autonomous-mode.md`, stopping only on a pause-anyway trigger: a contradiction, an irreversible action, a scope change, scope narrowing, the 3-attempt rule, a missing dependency, or a FAIL/BLOCKED it cannot pass. `--step` brings back a stop after the brief, the goal, green and before the push; `--autonomous` lets an empty gate approve itself, never over an interface change (**Autonomous mode** below).
 
 **Never shrink scope.** Reading a requirement more narrowly than written, doing part of it, or choosing between two readings is never a self-answered decision, in any mode: ask it at the plan gate, or pause if it surfaces mid-build (`rules/autonomous-mode.md`).
 
@@ -159,7 +159,7 @@ Parse `$ARGUMENTS`:
    - `--full` → sugar for `--discuss` + `--research` (does NOT imply `--quick`)
    - `--resume <id>` → carry on a stopped run from its saved step (and review round); a committed story is never redone (mode selector — see step 0 and **Resume mode**). For a Feature id, see **Resume a Feature**
    - `--standalone` → build a story or bug that has no parent Feature on its own (see **Which mode**)
-   - `--autonomous` → fully unattended: the plan gate approves itself when it has **nothing to ask** (no open question, no unmapped source line) and logs that; with anything to ask it stops like any run. After the gate it is the same as every run (see **Autonomous mode** below).
+   - `--autonomous` → fully unattended: the plan gate approves itself when it has **nothing to ask** (no open question, no unmapped source line, and no `ask:` or `split:` line (an interface change, a new dependency, a promise at risk or a story touching more than three modules is always one)) and logs that. With anything to ask it stops like any run. After the gate it is the same as every run (see **Autonomous mode** below).
 
    `--full`, `--quick`, `--auto`, `--tdd`, `--no-ship` and `--autonomous` are orthogonal and may be combined; `--step` combines with all but `--autonomous` (one asks for more stops, the other for fewer: refuse the pair and say so). Before proceeding, expand `--full` into its underlying two flags. `--autonomous` does NOT imply `--quick` — evaluation, acceptance testing, and the e2e goal gate still run.
 
@@ -545,8 +545,9 @@ stop; any other run has not passed its plan gate yet, and shows it when it gets 
 Once YOUR_NAME approves the plan gate, the rest of the run — Build the story → Local Verify → Evaluate → fix
 loop → PR — goes **without stopping at any human checkpoint**: that approval is the signal
 (`rules/autonomous-mode.md`). `--autonomous` adds one thing: an **empty** plan gate (no open question,
-no unmapped source line) approves itself, logged as "plan self-approved: [N] criteria"; a gate with
-anything to ask stops anyway. Autonomy changes *only* whether the flow pauses; it changes nothing about
+no unmapped source line, and no `ask:` or `split:` line (an interface change, a new dependency, a promise at risk or a story touching more than three modules is always one)) approves itself, logged as "plan self-approved: [N] criteria".
+A gate with anything to ask stops anyway. An interface change is always something to ask, `--autonomous` included.
+Autonomy changes *only* whether the flow pauses; it changes nothing about
 *what work is done* — every phase (including Goal Definition and all safety machinery) still runs.
 Under `--step` there is no autonomy: every stop stays.
 
@@ -989,7 +990,7 @@ TITLE_END
    node "<skill-dir>/bin/proof-check.js" tasks/features/<fid>/plan.md --story <sid>
    node "<skill-dir>/bin/observe-check.js" --demo tasks/features/<fid>/plan.md --plan tasks/features/<fid>/plan.md
    node "<skill-dir>/bin/source-lines.js" compare tasks/stories/<sid>/ticket.md tasks/features/<fid>/plan.md --story <sid>
-   node "<skill-dir>/bin/module-lines.js" check tasks/features/<fid>/plan.md --story <sid>
+   node "<skill-dir>/bin/module-lines.js" check tasks/features/<fid>/plan.md --story <sid> --root "<home>"
    ```
 
    Run `proof-check.js`, `source-lines.js` and `module-lines.js` once for every story in `stories.json`, so a mistyped
@@ -1010,7 +1011,9 @@ TITLE_END
      looks too big to do whole (`rules/autonomous-mode.md`, "Never shrink scope");
    - **module lines** — each `ask:` line and each `split:` line `module-lines.js` printed is its own item,
      with a recommended answer: a non-"none" Interface changes, New dependencies or Never-breaks at risk
-     line, and a story that touches more than three modules ("probably should be split").
+     line, and a story that touches more than three modules ("probably should be split"). Each interface
+     change is shown as "Interface change — <module>" with its Before and After lines in full. Approving
+     the gate approves that interface text.
 
    Say "none" under the heading when it is empty. Then **STOP**: "Approve this plan to build all
    [N] stories through to one PR by running `/implement --resume <fid>` (answers as recommended
@@ -1025,9 +1028,10 @@ TITLE_END
    built is a pause-anyway trigger, reported as BLOCKED and put to the person, never re-planned and never
    answered by you.
 
-   *(In `--autonomous`: when the "I need" list is empty and every line is mapped, skip the stop and
-   log "Feature plan self-approved: [N] stories" in `tasks/features/<fid>/decisions-log.md`. When it
-   is not empty, stop anyway — those are questions only a person can answer.)*
+   *(In `--autonomous`: when the "I need" list is empty (no open question, no unmapped source line, and no `ask:` or `split:` line (an interface change, a new dependency, a promise at risk or a story touching more than three modules is always one)) and every line is mapped, skip the stop and
+   log "Feature plan self-approved: [N] stories" in `tasks/features/<fid>/decisions-log.md`.
+   An interface change is always something to ask, `--autonomous` included. When the list is
+   not empty, stop anyway — those are questions only a person can answer.)*
 
    On approval: `feature-state.js set --feature <fid> plan-approved=yes phase=coding`, move the
    Feature's card to `in-progress` (through tracker-helper, as in **Moving the card**), and print `event=run-started` with
@@ -1604,9 +1608,12 @@ Phase 1 extracted them. With no source lines it prints nothing.)
    reword one of the lines the work was traced to — the same rule as the Demo.
 5. **Every story carries the four module lines**, none blank (`**Modules touched:**`, `**Interface
    changes:**`, `**New dependencies:**`, `**Never-breaks at risk:**`; "none" is written out). A missing or
-   blank line fails the check. `module-lines.js` also prints an `ask:` line for each non-"none" Interface
-   changes, New dependencies or Never-breaks at risk line, and a `split:` line for a story touching more than
-   three modules; they exit 0 and are shown at the plan gate.
+   blank line fails the check. A non-"none" Interface changes line needs an `**Interface before → after:**` part.
+   Its Before is a whole current line of that `## Interface` block (`--root <dir>`, default the cwd). Or it is an earlier story's After for the same part. Else the check fails.
+   Run the check at plan time, before any Interface edit lands. Run again after a story is built, it reports that story's Before as not current.
+   `module-lines.js` also prints an `ask:` line for each non-"none" Interface changes, New dependencies or Never-breaks at risk line.
+   It prints one `ask: story <sid>: Interface change — <module> <part>` per before → after entry.
+   It prints a `split:` line for a story touching more than three modules. These exit 0 and are shown at the plan gate.
 
 A plan failing any check is **rejected**: send it back to the planner with the printed lines, as a
 plan revision (the stall detection below applies). Never show a failing plan at the plan gate.
@@ -1621,7 +1628,7 @@ instead of `done`, and the PR body says which criterion is waiting for whom.
 
 The run's one stop (with `--step`, its third). Show, in this order:
 
-1. **The plan** — the Demo, each criterion with its proof, the files and the tests to write first.
+1. **The plan** — the Demo, each criterion with its proof, the files and the tests to write first, and each story's four module lines with its `**Interface before → after:**` shown verbatim.
 2. **Coverage** — one line per source requirement line: `[<id>] <line> → criterion <n>`. Lines Phase 1
    extracted from a document (the ticket named one but carried none) are marked **extracted — confirm**:
    approving the gate confirms them as the finish line; say which to add or drop. "No source lines"
@@ -1632,7 +1639,7 @@ The run's one stop (with `--step`, its third). Show, in this order:
    requirement that could be read narrowly or broadly, or two ways, or looks too big to do whole. The
    recommendation for a scope reading is the full, literal reading unless you say why not. Also the
    **module lines**: each `ask:` line and each `split:` line from `module-lines.js` is its own item here,
-   with a recommended answer. "None" when empty.
+   with a recommended answer. Each interface change is shown as "Interface change — <module>" with its Before and After lines in full. Approving the gate approves that interface text. "None" when empty.
 4. **Needs a person** — the sign-off criteria above.
 
 Then say **exactly:**
@@ -1642,7 +1649,7 @@ Then say **exactly:**
 
 *To keep the build on Sonnet, run `/model sonnet` before you reply to approve: a skill's `model:` lasts only the current turn, so your reply (the next prompt) would otherwise go back to the session's own model.*
 
-*(In `--autonomous`: when "Before I finalize this plan I need" is empty and no line is extracted or unmapped, the gate approves itself — log "plan self-approved: [N] criteria". Otherwise stop anyway: those are questions only a person can answer.)*
+*(In `--autonomous`: when "Before I finalize this plan I need" is empty, the gate approves itself — log "plan self-approved: [N] criteria". Empty means no open question, no line extracted or unmapped, and no `ask:` or `split:` line (an interface change, a new dependency, a promise at risk or a story touching more than three modules is always one). An interface change is always something to ask, `--autonomous` included. Otherwise stop anyway: those are questions only a person can answer.)*
 
 ---
 
@@ -1921,7 +1928,7 @@ from the wording of the description (`agents/implement-planner-agent.md`).
 - In Feature mode the full panel runs once, after every story is committed: seven calls in one message, each with its model passed explicitly, on `<base>...feature/<fid>` (the base recorded in `feature-state.md`), with the tree committed first and left untouched until the last one returns; only the reviewers whose areas a fix touched are re-run
 - No Feature PR until `pr-gate.js` prints `gate: open`: every criterion met and its test turned red when its line was broken, or needs a person, or deferred by the person to a tracker item linked from the PR. Only a person defers a criterion, under `--autonomous` too
 - Prove it runs in a scratch copy (`worktree.js scratch`), never in the Feature worktree, and records evidence by shape only
-- Never build before the plan gate is approved (or, under `--autonomous`, approves itself because it has nothing to ask); after it, never stop except on a contradiction, an irreversible action, a scope change, scope narrowing, a missing dependency, the 3-attempt rule, or a FAIL/BLOCKED it cannot pass
+- Never build before the plan gate is approved (or, under `--autonomous`, approves itself because it has nothing to ask: an interface change is always something to ask); after it, never stop except on a contradiction, an irreversible action, a scope change, scope narrowing, a missing dependency, the 3-attempt rule, or a FAIL/BLOCKED it cannot pass
 - Never skip Phase 1 (understand) — the brief grounds planning in what the codebase actually looks like
 - Never skip Phase 1.5 (goal definition) — the goal is the input to planning and the terminal condition; the only way past the e2e gate is the "skip gate — no runtime impact" escape hatch, approved at the plan gate
 - The commits are made by the loop (the story, then the review fixes), by path and never on red; `story-pr-agent` commits nothing, and the main session never edits story code itself
@@ -1940,7 +1947,7 @@ from the wording of the description (`agents/implement-planner-agent.md`).
 - **"Done" is goal-met, not "compiles"** — outside `--quick`, the feature ships only when acceptance criteria are met and the e2e gate is green (or human-accepted for no-oracle features)
 - `--discuss` and `--research` are additive, opt-in, and never change the plan gate — they run *before* Phase 1.5, not instead of it
 - `--full` expands to `--discuss --research` at parse time; it does NOT imply `--quick`, so `--full --quick` is a valid, meaningful combo
-- `--autonomous` only lets an empty plan gate approve itself — it NEVER skips a phase, the goal definition, the evaluator/acceptance/e2e gate, local tests, a failure pause, or a question the gate has to ask; it does NOT imply `--quick`. `--step` and `--autonomous` are refused together
+- `--autonomous` only lets an empty plan gate approve itself, never over an interface change — it NEVER skips a phase, the goal definition, the evaluator/acceptance/e2e gate, local tests, a failure pause, or a question the gate has to ask; it does NOT imply `--quick`. `--step` and `--autonomous` are refused together
 - Every self-answered decision after the plan gate is logged and surfaced in the PR under "Decisions made on your behalf"; the PR is opened non-draft as the human gate at the end
 - After the plan gate the mode propagates to invoked sub-skills and agents, which **inherit** it (no flag of their own) per `rules/autonomous-mode.md` — via invocation context plus a `run-mode: autonomous` marker in `executor-state.md`; `/local-test` and the review agents are no-ops, and `/debug` self-drives
 - `--auto` is kept for old commands: the build does not pause by default, so it only matters with `--step`, where it drops the green stop (STOP 2)

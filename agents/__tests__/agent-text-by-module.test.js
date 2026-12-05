@@ -78,3 +78,20 @@ test('planner Interface names the map and the four lines (AC3, AC12)', () => {
   assert.ok(/`## Interface` block/.test(inputs), 'Inputs names the Interface blocks it reads');
   for (const l of LABELS) assert.ok(outputs.includes(l), `Outputs names ${l}`);
 });
+
+// ── story #6j2mgpPg5jc5MmF2: the plan format carries the exact before → after of each interface change ──
+
+test('planner plan format has the before → after part (AC1, AC2)', () => {
+  const check = (block) => block.includes('**Interface before → after:**') && /^\s*-?\s*Before:/m.test(block) && /^\s*-?\s*After:/m.test(block);
+  assert.ok(!check('**Files:**\n- x\n\n**Modules touched:** a\n'), 'planted block without the part is rejected');
+  const block = planBlock(PLANNER);
+  assert.ok(block.length > 200, 'companion: the Plan format code block was found');
+  assert.ok(check(block), 'the Plan format block has **Interface before → after:**, Before: and After:');
+  const files = block.indexOf('**Files:**');
+  assert.ok(block.indexOf('**Interface before → after:**') < files, 'the part sits before **Files:**, after the four lines');
+  const fmt = flatPlain(sectionOf(PLANNER, 'Plan format'));
+  assert.ok(/contract text itself|never a summary/i.test(fmt), 'the bullet says it is the contract text itself, never a summary');
+  assert.ok(/earlier story'?s After/i.test(fmt), 'the bullet says a later story\'s Before is an earlier story\'s After');
+  const outputs = (((PLANNER.match(/^## Interface\n[\s\S]*?(?=^## )/m) || [''])[0]).match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0];
+  assert.ok(outputs.includes('**Interface before → after:**'), 'the Interface Outputs names the part');
+});

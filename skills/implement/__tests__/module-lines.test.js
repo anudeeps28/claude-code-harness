@@ -124,8 +124,13 @@ test('module-lines check prints an ask line per non-"none" line (AC5, AC7)', () 
 });
 
 test('module-lines check asks about Interface changes and Never-breaks at risk too (AC7)', () => {
-  const r = run(section(1, { ic: '**Interface changes:** /a — Inputs gains x', nb: '**Never-breaks at risk:** one commit per story (ADR-0005) — changes' }));
-  assert.strictEqual(r.code, 0);
+  const root = rootWith('**Inputs:** a');
+  let r;
+  try {
+    const sec = section(1, { ic: '**Interface changes:** /a — Inputs gains x', nb: '**Never-breaks at risk:** one commit per story (ADR-0005) — changes' });
+    r = runRoot(withEntry(sec, entry('**Inputs:** a', '**Inputs:** a x').replace('- /z —', '- /a —')), root);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  assert.strictEqual(r.code, 0, r.out + r.err);
   assert.ok(r.out.includes('ask: story 1: Interface changes — /a — Inputs gains x'), r.out);
   assert.ok(r.out.includes('ask: story 1: Never-breaks at risk — one commit per story (ADR-0005) — changes'), r.out);
 });
@@ -193,4 +198,123 @@ test('module-lines check without a map counts the comma pieces (AC2, Q13)', () =
   const r = run(section(1, { mt: '**Modules touched:** a, b, c, d' }));
   assert.strictEqual(r.code, 0);
   assert.ok(r.out.includes('split: story 1 touches 4 modules'), r.out);
+});
+
+// ── story #6j2mgpPg5jc5MmF2: the plan gate shows interface changes (rules/modules.md, "Interface first") ──
+
+const FILE = 'skills/z/SKILL.md';
+const IC = '**Interface changes:** /z — Inputs gain --d';
+// A work folder whose skills/z/SKILL.md has an Interface block; `inputs` is its Inputs line.
+function rootWith(inputs) {
+  const root = tmp();
+  fs.mkdirSync(path.join(root, 'skills', 'z'), { recursive: true });
+  fs.writeFileSync(path.join(root, FILE), ['---', 'name: z', '---', '', '## Interface', '', inputs, '**Outputs:** a report', '', '## Body', '', 'text', ''].join('\n'));
+  return root;
+}
+const entry = (before, after, part = 'Inputs') => [
+  `- /z — ${FILE} — ${part}`, `  - Before: ${before}`, `  - After: ${after}`,
+].join('\n');
+const withEntry = (sec, e) => sec.replace('**Files:**', `**Interface before → after:**\n${e}\n\n**Files:**`);
+function runRoot(content, root, extra = []) {
+  const dir = tmp();
+  try {
+    const file = path.join(dir, 'plan.md');
+    fs.writeFileSync(file, content);
+    const r = spawnSync(process.execPath, [SCRIPT, 'check', file, '--root', root, ...extra], { encoding: 'utf8' });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('module-lines check rejects an interface change with no before → after (AC1, AC6)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const r = runRoot(section(1, { ic: IC }), root);
+    assert.strictEqual(r.code, 1, 'an interface change with no before → after must exit 1: ' + r.out);
+    assert.ok(r.out.includes('story 1: "Interface changes" is not "none" but there is no "Interface before → after"'), r.out);
+    const ok = runRoot(withEntry(section(1, { ic: IC }), entry('**Inputs:** a', '**Inputs:** a --d')), root);
+    assert.strictEqual(ok.code, 0, 'companion: with the part it passes: ' + ok.out + ok.err);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines check rejects a Before that is not the current Interface line (AC2)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const r = runRoot(withEntry(section(1, { ic: IC }), entry('Inputs gain a flag', '**Inputs:** a --d')), root);
+    assert.strictEqual(r.code, 1, 'a summary as Before must exit 1: ' + r.out);
+    assert.ok(r.out.includes('story 1: Before for skills/z/SKILL.md Inputs is not its current Interface line'), r.out);
+    const other = runRoot(withEntry(section(1, { ic: IC }), entry('**Inputs:** something else', '**Inputs:** a --d')), root);
+    assert.strictEqual(other.code, 1, 'a whole line that is not in the block must exit 1: ' + other.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines check accepts a Before equal to an earlier story\'s After (AC3)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const one = withEntry(section(1, { ic: IC }), entry('**Inputs:** a', '**Inputs:** a --d'));
+    const two = withEntry(section(2, { ic: IC }), entry('**Inputs:** a --d', '**Inputs:** a --d --e'));
+    const r = runRoot(one + '\n' + two, root);
+    assert.strictEqual(r.code, 0, 'a chained plan must exit 0: ' + r.out + r.err);
+    assert.ok(r.out.includes('ask: story 2: Interface change — /z Inputs'), r.out);
+    const reversed = runRoot(two + '\n' + one, root);
+    assert.strictEqual(reversed.code, 1, 'companion: the later story first is not chained: ' + reversed.out);
+    assert.ok(reversed.out.includes('Before for skills/z/SKILL.md Inputs is not its current Interface line'), reversed.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines check holds story 2 to the After of story 1, not to the original line (AC3)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const one = withEntry(section(1, { ic: IC }), entry('**Inputs:** a', '**Inputs:** a --d'));
+    const stale = withEntry(section(2, { ic: IC }), entry('**Inputs:** a', '**Inputs:** a --e'));
+    const r = runRoot(one + '\n' + stale, root);
+    assert.strictEqual(r.code, 1, 'a Before that is the original line after story 1 rewrote it must exit 1: ' + r.out);
+    assert.ok(r.out.includes('story 2: Before for skills/z/SKILL.md Inputs is not its current Interface line'), r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines check does not take an Outputs line as the Before of an Inputs entry (AC2)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const r = runRoot(withEntry(section(1, { ic: IC }), entry('**Outputs:** a report', '**Inputs:** a --d')), root);
+    assert.strictEqual(r.code, 1, 'an Outputs line as the Before of an Inputs entry must exit 1: ' + r.out);
+    assert.ok(r.out.includes('story 1: Before for skills/z/SKILL.md Inputs is not its current Interface line'), r.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines check --story still feeds the earlier sections\' Afters (AC3)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const one = withEntry(section(1, { ic: IC }), entry('**Inputs:** a', '**Inputs:** a --d'));
+    const two = withEntry(section(2, { ic: IC }), entry('**Inputs:** a --d', '**Inputs:** a --d --e'));
+    const r = runRoot(one + '\n' + two, root, ['--story', '2']);
+    assert.strictEqual(r.code, 0, 'story 2 of the chained plan must exit 0: ' + r.out + r.err);
+    const alone = runRoot(two, root, ['--story', '2']);
+    assert.strictEqual(alone.code, 1, 'companion: story 2 alone has no earlier After: ' + alone.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines check prints one ask line per interface change (AC4)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const r = runRoot(withEntry(section(1, { ic: IC }), entry('**Inputs:** a', '**Inputs:** a --d')), root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.ok(r.out.includes('ask: story 1: Interface change — /z Inputs'), r.out);
+    const two = entry('**Inputs:** a', '**Inputs:** a --d') + '\n' + entry('**Outputs:** a report', '**Outputs:** a report and x', 'Outputs');
+    const m = runRoot(withEntry(section(1, { ic: IC }), two), root);
+    assert.strictEqual(m.code, 0, m.out + m.err);
+    assert.strictEqual((m.out.match(/ask: story 1: Interface change — /g) || []).length, 2, 'one ask line per entry: ' + m.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('an all-"none" plan has nothing to ask (AC2, AC7)', () => {
+  const root = rootWith('**Inputs:** a');
+  try {
+    const r = runRoot(section(1, { mt: '**Modules touched:** /z' }), root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    assert.strictEqual(r.out, '', 'one module and four "none" lines print nothing: ' + r.out);
+    const asks = runRoot(section(1, { mt: '**Modules touched:** /z', ic: IC }), root);
+    assert.strictEqual(asks.code, 1, 'companion: a non-"none" Interface changes is what makes the check demand more: ' + asks.out);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

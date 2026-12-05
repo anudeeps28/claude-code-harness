@@ -9,7 +9,7 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. Before it writes the plan it reads `CONTEXT.md` (the architecture map), the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block.
 **Callable parts:** none
 **Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
 
@@ -348,6 +348,11 @@ Seen through: <the Feature ticket's kinds, plus any you add>
 **New dependencies:** <module → module; new packages>   or "none"
 **Never-breaks at risk:** <promise (ADR) — why it must change>   or "none"
 
+**Interface before → after:**   (only when Interface changes is not "none")
+- <module> — <file> — <part>
+  - Before: <the current line, verbatim>
+  - After: <the proposed line, verbatim>
+
 **Files:**
 - <path> — <create or modify, and what for>
 
@@ -378,7 +383,12 @@ Source: <path of the source document>
 - **The four module lines open every story section**, before `**Files:**`, written after Step 2b:
   `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`.
   "none" is written out; a blank line is rejected (`bin/module-lines.js check`). When Interface changes is not
-  "none", the section shows the exact before → after of that module's `## Interface` block. A story that
+  "none", the section shows the exact before → after of that module's `## Interface` block, under
+  `**Interface before → after:**` (after the four lines, before `**Files:**`), one entry per changed part:
+  `- <module> — <file> — <part>`, then `  - Before: <the current line, verbatim>` and
+  `  - After: <the proposed line, verbatim>`. It is the contract text itself, never a summary. A Before is a
+  whole current line of that file's `## Interface` block, or an earlier story's After for the same file and
+  part (`module-lines.js check` verifies it). A story that
   touches more than three modules is flagged at the plan gate as one that probably should be split.
 - **One `## Story #<sid> — <title>` section per story, in build order**, each with the four module lines and all six parts above,
   as written: `**Files:**`, `**Tests to write first:**`, `**Acceptance criteria and their proofs:**`,
