@@ -508,6 +508,8 @@ const namesRoot = (c) => /--root\s+(?:<[^>]*>|\S)+/.test(c) && /--context\s+(?:<
 
 test('every front-doors command in SKILL.md passes --root and --context (Feature worktree in a Feature)', () => {
   const cmds = SKILL.match(FRONT_DOORS) || [];
+  // 4, not 5: d09000d turned the Rework spawn's own inline command into a pointer ("run as defined there"), so the
+  // full commands are the story loop's (--files-less plan form and --paths-file), and the two Feature fix sites.
   assert.ok(cmds.length >= 4, 'companion: the front-doors commands were found, got ' + cmds.length);
   for (const c of cmds) assert.ok(namesRoot(c), 'front-doors command lacks --root/--context: ' + c);
   const feature = cmds.filter((c) => /<feature-worktree>/.test(c));
@@ -736,14 +738,8 @@ test('fix 11: the Feature PR and Phase 3 freshness briefs pass the Modules touch
 const strayCommands = (t) => [...t.matchAll(/[^\n`]*status --porcelain\s*\|\s*grep -Fxv[^\n`]*/g)].map((m) => m[0]);
 const inWorkFolder = (c) => /git -C "<work folder>" status --porcelain/.test(c);
 
-test('a Feature story gets its own .tree-baseline at step 1, written from the Feature worktree (architecture, BLOCK)', () => {
-  const ok = (t) => { const s = flat(t); return /In a Feature[^.]{0,200}git -C "<feature-worktree>" status --porcelain > "?tasks\/stories\/<sid>\/\.tree-baseline/.test(s)
-    && /standalone run keeps[^.]{0,60}(?:startup|its) baseline/i.test(s); };
-  assert.ok(!ok('1. **Start it.** In a Feature: `feature-state.js set --feature <fid> --story <sid> status=running`. In a standalone run: write `step: tests`.'), 'planted step 1 without a baseline is rejected');
-  assert.ok(stepOf(LOOP, '1').length > 300, 'companion: step 1 was found');
-  assert.ok(ok(stepOf(LOOP, '1')), 'step 1 writes the story\'s baseline in a Feature; a standalone run keeps its startup baseline');
-});
-
+// Superseded by 'the startup command no longer writes the baseline; step 1 does, in both modes' (below): the old test
+// pinned a Feature-only baseline at step 1 and "a standalone run keeps its startup baseline", which d09000d got wrong.
 test('every stray-file, touched and 6b path command reads the work folder and stops on a missing baseline (architecture, BLOCK)', () => {
   const planted = 'git status --porcelain | grep -Fxv -f "tasks/stories/<id>/.tree-baseline"';
   assert.ok(strayCommands(planted).length === 1 && !inWorkFolder(strayCommands(planted)[0]), 'planted command with no -C is found and rejected');
@@ -808,9 +804,121 @@ test('the interface-check rule is written once, in step 1b; steps 2, 4, 5 and 6 
   assert.ok(!/BLOCKED on the approved interface/.test(['2', '4', '5', '6'].map((n) => stepOf(LOOP, n)).join('\n')), 'and does not repeat the rule');
 });
 
-test('a builder never reads another module\'s insides: it uses the Interface only and reports an Interface gap (person\'s answer)', () => {
-  const ok = (t) => { const s = flat(t); return /never reads another module's insides/.test(s) && /Interface only/.test(s) && /DONE_WITH_CONCERNS/.test(s) && /`Interface gap:/.test(s) && !/read them/.test(s); };
-  assert.ok(!ok('A builder that needs another module\'s insides may read them (never edit them), and reports an `Interface gap:` line.'), 'planted "read them (never edit them)" is rejected');
-  assert.ok(ok(slice(LOOP, /\*\*The builder's front doors\.?\*\*/, /\n\d+\. \*\*|\n#{2,3} /)), 'the front doors section says a builder uses the Interface only and reports STATUS: DONE_WITH_CONCERNS with an Interface gap line');
-  assert.ok(!/read them \(never edit/i.test(SKILL), 'no SKILL.md sentence lets a builder read another module\'s insides');
+// ── Second panel review of d09000d ──
+
+// 1. The story's baseline is written by story-loop step 1 in both modes, never at startup, only when absent,
+// and before the saved step is set (a crash then leaves a baseline, a resume never overwrites it).
+test('the startup command no longer writes the baseline; step 1 does, in both modes (second panel, BLOCK)', () => {
+  const startup = section(SKILL, '## Before you start');
+  assert.ok(startup.length > 1000, 'companion: the startup section was found');
+  const writes = (t) => /status --porcelain\s*>\s*"?[^\s"]*\.tree-baseline/.test(t);
+  assert.ok(writes('git status --porcelain > "tasks/stories/<id>/.tree-baseline" 2>/dev/null'), 'companion: a baseline write is detected');
+  assert.ok(!writes(startup), 'the startup command does not write .tree-baseline (the story folder does not exist yet)');
+  const one = flat(stepOf(LOOP, '1'));
+  const base = one.slice(one.indexOf("The story's baseline"));
+  assert.ok(base.length > 100, 'companion: step 1 has "The story\'s baseline"');
+  assert.ok(/mkdir -p tasks\/stories\/<s?id>/.test(base) && /git -C "<work folder>" status --porcelain > "?tasks\/stories\/<s?id>\/\.tree-baseline/.test(base), 'step 1 writes it with mkdir -p of the story folder and git -C "<work folder>" status --porcelain > .../.tree-baseline, in both modes');
+  assert.ok(!/standalone run keeps/i.test(one), 'a standalone run no longer "keeps its startup baseline"');
+  assert.ok(/only (?:when|if)[^.]{0,80}(?:absent|missing|does not (?:yet )?exist)/i.test(base), 'it is written only when the file is absent, so a resume never overwrites it');
+  const at = (re) => one.search(re);
+  assert.ok(at(/\.tree-baseline/) > -1 && at(/\.tree-baseline/) < at(/status=running|step: <first>/), 'the baseline is written BEFORE the saved step is set');
+});
+
+// 2. The 6b brief carries everything story-pr-agent's Interface Inputs lists.
+test('the 6b brief names the story id, criteria, tracker mode, Modules touched, Interface files and Interface gaps (second panel)', () => {
+  const brief = flat(slice(freshStep(LOOP), /Its brief holds:/, /It edits only/));
+  assert.ok(brief.length > 100, 'companion: the 6b brief was found');
+  const need = { 'story id': /(?:<sid>|story's id|the story id)/i, criteria: /criteria/i, 'tracker mode': /tracker mode/i,
+    'Modules touched': /Modules touched/, '## Interface files': /## Interface files/, '## Interface gaps': /## Interface gaps/ };
+  for (const [name, re] of Object.entries(need)) assert.ok(re.test(brief), `the 6b brief names ${name}`);
+});
+
+// 3. Every progress event progress.js accepts is in SKILL.md's list.
+test('the list of progress events names every event progress.js accepts (second panel)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'bin', 'progress.js'), 'utf8');
+  const events = [...src.slice(src.indexOf('const EVENTS'), src.indexOf(']);', src.indexOf('const EVENTS'))).matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
+  assert.ok(events.length >= 10 && events.includes('interface-written'), 'companion: the events were read from progress.js');
+  const list = flat((SKILL.match(/Events: `run-started`[\s\S]*?Phases:/) || [''])[0]);
+  assert.ok(list.length > 100, 'companion: the Events list was found');
+  // tracker-error is documented where the tracker calls are (not in this list), so only the story-flow events are required here.
+  for (const e of events.filter((x) => x !== 'tracker-error')) assert.ok(list.includes('`' + e + '`'), `the Events list names \`${e}\``);
+});
+
+// 5. The restore wording in "On failure".
+test('the restore in the 3-attempt rule says "since the story started" and never puts back the Interface files (second panel)', () => {
+  const p = flat(slice(SKILL, /\*\*On failure — the 3-attempt rule\.\*\*/, /\*\*Stray files\.\*\*/));
+  assert.ok(p.length > 300, 'companion: the paragraph was found');
+  assert.ok(/since the story started/.test(p), 'the paths are the ones changed "since the story started" (its baseline)');
+  assert.ok(!/since the\s+run started/.test(p), 'not "since the run started"');
+  assert.ok(/never[^.]{0,200}## Interface files|## Interface files[^.]{0,200}never/.test(p), 'a restore never puts back the files listed in ## Interface files');
+});
+
+// 6. Tracker and feature-state titles and bodies never go through an inline heredoc.
+test('EVERY create-issue.sh call in SKILL.md passes its free text as temp files and "$(cat <file>)" (second panel)', () => {
+  const calls = chunks(SKILL).filter((c) => /bash [^\s`]*trackers\/active\/create-issue\.sh/.test(c));
+  assert.ok(calls.length >= 5, 'companion: the create-issue.sh calls were found, got ' + calls.length);
+  for (const c of calls) {
+    const f = flat(c);
+    assert.ok(/temp files?/.test(f) && /"\$\(cat <file>\)"/.test(f) && /never[^.]{0,80}inline heredoc/i.test(f), 'temp files, "$(cat <file>)", never an inline heredoc: ' + f.slice(0, 160));
+  }
+});
+
+test('a title heredoc stays only on the deferred gh pr create commands; feature-state init takes its title from a temp file (second panel)', () => {
+  const blocks = [...SKILL.matchAll(/```[a-z]*\n[\s\S]*?```/g)].map((m) => ({ at: m.index, end: m.index + m[0].length, text: m[0] }));
+  const heredocs = blocks.filter((b) => /<<'TITLE_END'/.test(b.text));
+  assert.ok(heredocs.length >= 2, 'companion: the title heredoc blocks were found, got ' + heredocs.length);
+  for (const b of heredocs) assert.ok(/gh pr create/.test(b.text), 'only a gh pr create block (deferred to #6j7JcvR6r7W3WG7R) may use <<\'TITLE_END\': ' + b.text.slice(0, 80));
+  const init = blocks.find((b) => /feature-state\.js" init --feature <fid> --title/.test(b.text));
+  assert.ok(init, 'companion: the feature-state init command was found');
+  assert.ok(/--title "\$\(cat <[^>]*file[^>]*>\)"/.test(init.text), 'the Feature title is passed as "$(cat <file>)" from a temp file');
+  const claims = [...SKILL.matchAll(/single-quoted heredoc/g)].filter((m) => {
+    const prev = blocks.filter((b) => b.end <= m.index).pop();
+    return prev && !/gh pr create/.test(prev.text);
+  });
+  assert.strictEqual(claims.length, 0, 'no sentence after a non-gh-pr-create command says the title goes in through a single-quoted heredoc');
+});
+
+// 8. The reversed rule: a builder may read another module's insides (never edit), finishes, and reports the gap.
+const STRICT = /never reads? (?:another|any other|other) module'?s? insides|finish(?:es)? what (?:it|you) can|Interface only\b|you never read another module|stops short/i;
+
+test('SKILL.md: a builder may read another module\'s insides (never edit), finishes the whole job and reports the Interface gap (person\'s ruling)', () => {
+  const doors = flat(slice(LOOP, /\*\*The builder's front doors\.?\*\*/, /\n\d+\. \*\*|\n#{2,3} /));
+  const rule = (t) => /may read[^.]{0,120}never edit/i.test(t) && /finish(?:es)? the (?:whole )?job/i.test(t) && /DONE_WITH_CONCERNS/.test(t) && /`Interface gap:/.test(t);
+  assert.ok(!rule('A builder never reads another module\'s insides: it uses that module\'s Interface only, and finishes what it can.'), 'planted strict text is rejected');
+  assert.ok(rule(doors), 'the front doors section: a builder may read (never edit) another module\'s insides, finishes the whole job and reports STATUS: DONE_WITH_CONCERNS with an Interface gap: line');
+  assert.ok(STRICT.test('finishes what it can') && !STRICT.test('it finishes the whole job'), 'companion: the strict wording is detected');
+  assert.ok(!STRICT.test(flat(SKILL)), 'no SKILL.md sentence says a builder never reads another module\'s insides, uses the Interface only or finishes what it can');
+});
+
+test('step 6b lets story-pr-agent add the missing line for a named Interface gap and list it under "Front doors repaired" (person\'s ruling)', () => {
+  const s = flat(freshStep(LOOP));
+  assert.ok(/(?:may )?add[^.]{0,250}(?:module )?named in an `?Interface gap:`? line[^.]{0,250}(?:missing line|line describing)/i.test(s), '6b: besides Modules touched it may add to the block of a module named in an Interface gap: line the missing line describing what it already does');
+  assert.ok(/Front doors repaired/.test(s), '6b: the PR description lists each such edit under "Front doors repaired"');
+  assert.ok(/## Interface files/.test(s) && /\| #<id>/.test(s), 'companion: the read-only Interface files and the tracker ids are still there for a gap it cannot repair');
+});
+
+test('the files d09000d wrote the strict rule into say the new rule: rules/, root docs, templates, SKILL.md (person\'s ruling)', () => {
+  // Each read names its file as a literal, so the boundary check can see it (check 5): rules/, root docs, templates.
+  const lf = (t) => t.replace(/\r\n/g, '\n');
+  const files = {
+    'rules/modules.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'rules', 'modules.md'), 'utf8')),
+    'rules/agent-handoff.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'rules', 'agent-handoff.md'), 'utf8')),
+    'rules/wave-execution.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'rules', 'wave-execution.md'), 'utf8')),
+    'rules/autonomous-mode.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'rules', 'autonomous-mode.md'), 'utf8')),
+    'README.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8')),
+    'CONTRIBUTING.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'CONTRIBUTING.md'), 'utf8')),
+    'ARCHITECTURE.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'ARCHITECTURE.md'), 'utf8')),
+    'CONTEXT.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'CONTEXT.md'), 'utf8')),
+    'templates/tasks/stories/executor-state.template.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'templates', 'tasks', 'stories', 'executor-state.template.md'), 'utf8')),
+    'templates/tasks/stories/plan.template.md': lf(fs.readFileSync(path.join(REPO_ROOT, 'templates', 'tasks', 'stories', 'plan.template.md'), 'utf8')),
+    'skills/implement/SKILL.md': SKILL,
+  };
+  assert.ok(Object.values(files).every((t) => t.length > 200), 'companion: every file was read');
+  const hits = Object.keys(files).filter((f) => STRICT.test(flat(files[f])));
+  assert.deepStrictEqual(hits, [], 'no file words the builder as never reading another module\'s insides or finishing what it can');
+  const builderGiven = flat(slice(files['rules/modules.md'], /## What a builder is given/, /\n## /));
+  assert.ok(builderGiven.length > 300, 'companion: "What a builder is given" was found');
+  assert.ok(/may read[^.]{0,120}never edit/i.test(builderGiven) && /finish(?:es)?/i.test(builderGiven) && /report/i.test(builderGiven),
+    'rules/modules.md "What a builder is given": it may read (never edit) another module\'s insides when the Interface is not enough, finishes, and says so in its report');
+  assert.ok(!/reads and edits the insides of the touched modules only/.test(flat(builderGiven)), 'and no longer says it reads the touched modules only');
 });

@@ -85,12 +85,13 @@ When the check passes, print the first progress line (`event=run-started`) and s
 it.
 
 ```bash
-cd YOUR_PROJECT_ROOT && git status --porcelain > "tasks/stories/<id>/.tree-baseline" 2>/dev/null; git status && git branch --show-current
+cd YOUR_PROJECT_ROOT && git status && git branch --show-current
 ```
 
-**That baseline file is not optional.** Every stray-file check compares against it rather
-than against a clean tree, and every review agent needs the path handed to it explicitly — it lives
-under a gitignored directory, so nothing finds it by looking. See `rules/wave-execution.md`, "The run's starting tree".
+**The story's baseline file is not optional.** It is written by the story loop's step 1, not here (the story folder
+does not exist yet). Every stray-file check compares against it rather than against a clean tree, and every review
+agent needs the path handed to it explicitly — it lives under a gitignored directory, so nothing finds it by
+looking. See `rules/wave-execution.md`, "The run's starting tree".
 
 **Act on that output — do not just print it.** Per `rules/wave-execution.md`, treat it as possible foreign work when the tree is dirty **and** any of these hold:
 
@@ -483,8 +484,7 @@ which prints, for example:
 ```
 
 Events: `run-started`, `run-resumed`, `run-paused`, `run-finished`, `phase` (entering a phase), `step`
-(a step finished), `review-done`, `pr-opened`, and, in a Feature, `story-started`, `story-committed` and
-`story-stuck`. Phases:
+(a step finished), `review-done`, `pr-opened`, and, in a Feature, `story-started`, `story-committed`, `story-stuck` and `interface-written` (the approved Interface edit is written and checked). Phases:
 the five ids in `rules/phase-markers.md`. Always go through the script — it strips newlines and
 control characters, replaces `"` and cuts the detail to 200 characters, the same rules as `phase.md`'s
 `detail` — never `echo` a line by hand. The detail never carries secrets or PHI.
@@ -802,13 +802,19 @@ node "<skill-dir>/bin/module-lines.js" front-doors --paths-file <file> --context
 It maps each file to its module through the map (a path in no module is listed as `no module: <path>`) and prints
 the same blocks. A story that touches `/implement` gives a large brief, its neighbours' blocks as well; that is what
 the rule asks.
-Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.md"). A builder never reads another module's insides: it uses that module's Interface only, and when the Interface is not enough it finishes what it can and reports
+Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.md"). A builder uses every module it does not edit through its Interface; when that Interface is not enough it may read (never edit) that module's insides, finishes the whole job and reports
 `STATUS: DONE_WITH_CONCERNS` with an `Interface gap: <module> — <what its Interface lacked>` line. Append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid>/executor-state.md` under
 `## Interface gaps` (create the section if absent). It is not a decision, so it stays out of the decisions log.
 
 **Build one story:**
 
-1. **Start it.** In a Feature: `feature-state.js set --feature <fid> --story <sid> status=running step=<first>
+1. **Start it.** **The story's baseline.** First, in both modes, before any job changes a file and before the saved
+   step or status is set (a crash then leaves a baseline, and a resume never overwrites it): create the story folder
+   and record the tree as it stands now, from the work folder (in the state folder), only when the file is absent:
+   `mkdir -p tasks/stories/<sid>` and then, if `tasks/stories/<sid>/.tree-baseline` does not exist,
+   `git -C "<work folder>" status --porcelain > "tasks/stories/<sid>/.tree-baseline"`. (`<sid>` is the story's id; a
+   standalone run's `<id>`.) Every stray-file, touched and 6b path command below compares against this file.
+   Then, in a Feature: `feature-state.js set --feature <fid> --story <sid> status=running step=<first>
    base=<git rev-parse HEAD in the Feature worktree> started=<now>`. For the first story of the run
    (or a resumed one), its own call: one `tracker-helper` call (model: `haiku`) moves its card to `in-progress`
    (**Moving the card**); every later story's card was already moved by the previous story's step 7.
@@ -817,10 +823,7 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    `**Interface changes:**` line is not "none", else `tests` (`step=tests`, `step: tests`): a crash before
    step 1b finishes then resumes at the Interface edit. Before each subagent boundary below, overwrite
    `tasks/stories/<sid>/phase.md` per `rules/phase-markers.md` (in a Feature, with the `feature` and `story` keys),
-   with the phase named in the step. **The story's baseline.** In a Feature, write it now, before any job changes a file:
-   `mkdir -p tasks/stories/<sid> && git -C "<feature-worktree>" status --porcelain > tasks/stories/<sid>/.tree-baseline`.
-   A standalone run keeps its startup baseline. Every stray-file, touched and 6b path command below compares
-   against this file.
+   with the phase named in the step.
 1b. **Interface first.** Only when the story's `**Interface changes:**` line is not "none" (never on a flag):
    - Write `phase: coding` with `detail: … story-builder, interface`. The step is already `step: interface` (step 1).
    - Spawn `story-builder` (job `interface`, model: `sonnet`) in the foreground with the approved After lines of
@@ -905,12 +908,15 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    review is clean, set `step=commit`.
 6b. **Docs fresh.** After a clean review and before the commit, spawn `story-pr-agent` (foreground, model: `sonnet`)
    with `mode: freshness`. Its brief holds:
-   the story's diff, the `CONTEXT.md` path, the story's **Modules touched** line, and the story's `## Interface gaps` lines
+   the story's id (`<sid>`), its criteria with their tests and results, the tracker mode, the story's diff, the `CONTEXT.md` path,
+   the story's **Modules touched** line, the story's `## Interface files` list (read-only to the job) and the story's `## Interface gaps` lines
    from `executor-state.md` (or `none`; a line that carries `| #<id>` is already registered).
    It edits only `CONTEXT.md` and the `## Interface` blocks of the modules in the story's **Modules touched**, and only to
-   describe what the change already does, and every hunk of its diff in a touched `SKILL.md` or agent file must lie inside that file's `## Interface` block (`CONTEXT.md` is free). Any hunk outside it is a stop, the same **scope change** pause.
-   A needed change to any other module's block is reported as an `Interface gap:` line and never written.
+   describe what the change already does. Besides those it may add to the block of a module named in an `Interface gap:` line the missing line describing what that module already does, never changing behaviour,
+   and every hunk of its diff in a touched `SKILL.md` or agent file must lie inside that file's `## Interface` block (`CONTEXT.md` is free). Any hunk outside it is a stop, the same **scope change** pause.
+   A needed change to any other module's block, or one it cannot make in scope, is reported as an `Interface gap:` line and never written, and the session registers it as a tracker item (`| #<id>`).
    The blocks listed in `## Interface files` are approved text and read-only to this job.
+   Each block it repaired for a gap is listed under "Front doors repaired" in the full PR description.
    The job is safe to run twice (a second run finds nothing left to fix), so a resume may run it again. Then, in order:
    - List the paths that `git -C "<work folder>" status --porcelain` shows and `tasks/stories/<id>/.tree-baseline` does not (the stray-file command; if the story's baseline file is missing, that is a stop, never an empty list) that the job produced and add them to the
      story's path set; stage them by path unless `--no-ship` (as in step 1b), so they land in the story's own commit.
@@ -1039,13 +1045,10 @@ guess means two sessions writing one Feature. A session id that is empty or not 
 2. **Order them and write the state:**
 
    ```bash
-   node "<skill-dir>/bin/feature-state.js" init --feature <fid> --title "$(cat <<'TITLE_END'
-<feature title>
-TITLE_END
-)" --stories tasks/features/<fid>/stories.json --run-mode <interactive|autonomous> --base <base branch>
+   node "<skill-dir>/bin/feature-state.js" init --feature <fid> --title "$(cat <title-file>)" --stories tasks/features/<fid>/stories.json --run-mode <interactive|autonomous> --base <base branch>
    ```
 
-   The title is ticket text: it goes in through the single-quoted heredoc, never inside double quotes.
+   The title is ticket text: write it to a temp file under the system temp directory first (`<title-file>`) and pass it as `"$(cat <title-file>)"`, never inline and never inside a heredoc.
 
    `<base branch>` is the branch the Feature starts from: `main`, or `trunk`/`master` when that is the
    repo's default branch. It is saved in `feature-state.md` as `base:`, and the Feature worktree and
@@ -1333,7 +1336,7 @@ The one full review, run once on the whole Feature branch after every story is c
      it, a relaxed check with no reason, a migration that breaks an existing database.
    - **Asks for more than the criteria** (a case they do not name, wider reach, extra hardening): not
      built here. Register it as a follow-up Feature
-     (tracker-helper runs `TRACKER_ITEM_TYPE=Feature bash .claude/trackers/active/create-issue.sh ...`) and link it in the
+     (tracker-helper runs `TRACKER_ITEM_TYPE=Feature bash .claude/trackers/active/create-issue.sh <title> <body> deferred`, the title and body written to temp files under the system temp directory and passed as `"$(cat <file>)"`, never inline and never in an inline heredoc, `agents/tracker-helper.md`) and link it in the
      PR's Review section. This Feature is still done when its criteria are.
    - **Two reviewers that found the same thing independently** ran without seeing each other: weight
      it up — fix it, whatever label each gave it.
@@ -1784,9 +1787,9 @@ contract in "Autonomous mode" above). After the commit of step 7, go on to Phase
 context, twice; after the third failed attempt **STOP**, say "3-attempt rule. Invoking /debug." and invoke `/debug`.
 Before every retry, **restore** what the failed attempt left half-done in the working directory
 (the rules for a shared working directory, "Restore before retrying"): the story's own paths that were changed since the
-run started (compare with `tasks/stories/<id>/.tree-baseline`), with `node "<skill-dir>/bin/worktree.js" git -- restore --worktree -- <tracked paths>` (with `-C "<feature-worktree>"` first in a Feature),
+story started (compare with its baseline, `tasks/stories/<id>/.tree-baseline`), with `node "<skill-dir>/bin/worktree.js" git -- restore --worktree -- <tracked paths>` (with `-C "<feature-worktree>"` first in a Feature),
 deleting the untracked files that attempt created — but a green test the builder must not edit is
-never one of the paths put back, and never a blanket `git checkout .` or `git stash`, which would
+never one of the paths put back, a restore never puts back the files listed in `## Interface files` (the approved Interface edit), and never a blanket `git checkout .` or `git stash`, which would
 destroy work that is not this story's. Without it, attempt 2 reads attempt 1's wreckage as if it were
 existing code and works *around* it.
 
@@ -1965,7 +1968,7 @@ when the PR is open," and wait for YOUR_NAME. The run then carries on with what 
 `event=pr-opened` line) and never pushes a second time.
 
 Write the body from `story-pr-agent` to a temp file; the title is ticket text, so it goes in through the
-single-quoted heredoc, never inside double quotes. Without `--step`, the run runs these two commands itself
+quoted `TITLE_END` heredoc in the command below, never inside double quotes. Without `--step`, the run runs these two commands itself
 (the push, then `gh pr create`); under `--step` they are the person's, shown above and not run:
 
 ```bash

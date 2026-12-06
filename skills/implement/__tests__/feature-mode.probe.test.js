@@ -407,7 +407,9 @@ test('Quoting_MessagesAndTitlesNeverGoInsideDoubleQuotes', () => {
   assert.deepEqual(inQuotes(IMPLEMENT), [], 'no --title, --body or create-issue.sh template in SKILL.md puts ticket text in double quotes');
   const opens = (IMPLEMENT.match(/<<'TITLE_END'/g) || []).length;
   const closes = (IMPLEMENT.replace(/\r/g, '').match(/^TITLE_END$/gm) || []).length;
-  assert.ok(opens >= 3, `the Feature init, the Feature PR and the single-story PR titles use the TITLE_END heredoc (${opens})`);
+  // Two, not three: the Feature init title now goes through a temp file ("$(cat <title-file>)"), pinned in
+  // by-module.probe.test.js; the two gh pr create titles follow under tracker item #6j7JcvR6r7W3WG7R.
+  assert.ok(opens >= 2, `the Feature PR and the single-story PR titles use the TITLE_END heredoc (${opens})`);
   assert.equal(closes, opens, 'each heredoc is closed by TITLE_END at column 0, or the shell never ends it');
   assert.ok((IMPLEMENT.match(/written by the run itself/g) || []).length >= 2, 'progress.js detail and feature-state.js stuck --reason are values the run writes, never ticket or tool output');
   // What tracker-helper's own file says about quoting is asserted in agents/__tests__/agent-text.test.js

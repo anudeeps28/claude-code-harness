@@ -126,3 +126,19 @@ test('git-worktrees: the Worktree setup check runs only in the full PR prep (AC1
   assert.ok(!/Docs freshness check/.test('the story-pr-agent\'s pre-PR freshness check (Step 3.5)'), 'planted old text is rejected');
   assert.ok(/Docs freshness check/.test(t) && /mode: freshness/.test(t) && /skips Worktree setup/.test(t), 'Step 3.5 is the Docs freshness check, and mode: freshness skips Worktree setup');
 });
+
+// ── Second panel review of d09000d: the starting-tree rule matches step 1 of the story loop ──
+
+test('wave-execution: the baseline commands use git -C "<work folder>" and the baseline is written per story at step 1, in both modes', () => {
+  const body = sec(readRule('wave-execution.md'), '## The run\'s starting tree');
+  assert.ok(body.length > 1500, 'companion: the section was found');
+  const cmds = [...body.matchAll(/^[^\n]*status --porcelain[^\n]*$/gm)].map((m) => m[0]).filter((l) => /^git |^\(?`?git /.test(l.trim()) || /^git/.test(l));
+  assert.ok(cmds.length >= 2, 'companion: the record and compare commands were found, got ' + cmds.length);
+  for (const c of cmds) assert.ok(/git -C "<work folder>" status --porcelain/.test(c), 'the command names the work folder: ' + c.trim());
+  const s = flat(body);
+  assert.ok(!/At startup, before the first builder/.test(s), 'the baseline is no longer recorded "at startup, before the first builder"');
+  assert.ok(/per story[^.]{0,80}step 1|step 1[^.]{0,80}per story/i.test(s), 'it is written per story, at step 1 of the story loop');
+  assert.ok(!/standalone run keeps its startup/i.test(s), 'a standalone run does not keep a startup baseline: both modes write it at step 1');
+  const pattern = flat(readRule('wave-execution.md').split('## One-line pattern for skills')[1] || '');
+  assert.ok(/baseline/.test(pattern) && /per story|step 1/.test(pattern), 'the one-line pattern says the story\'s baseline is written per story at step 1');
+});

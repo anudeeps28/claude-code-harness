@@ -80,13 +80,26 @@ function die(msg) {
   process.exit(2);
 }
 
-// The path of `file` inside `root`, or null when it lies outside (a ".." climb or an absolute path
-// elsewhere). Every file named by plan text, the map or a Modules touched line is read through this.
+// The real path of `file`: of the file itself, or of its nearest existing parent with the missing tail added back.
+// A symlink anywhere on the way is followed, so a link cannot make an outside file look inside.
+function realPathOf(file) {
+  const parent = path.dirname(file);
+  try { return fs.realpathSync(file); } catch { /* missing, or a dangling link: look at the parent */ }
+  return parent === file ? file : path.join(realPathOf(parent), path.basename(file));
+}
+
+const isInside = (base, target) => {
+  const rel = path.relative(base, target);
+  return !(rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel));
+};
+
+// The path of `file` inside `root`, or null when it lies outside (a ".." climb, an absolute path elsewhere, or a
+// symlink whose real path is elsewhere). Every file named by plan text, the map or a Modules touched line is read
+// through this. Both sides are resolved to real paths (on macOS /var is itself a link to /private/var).
 function insideRoot(root, file) {
   const base = path.resolve(root);
   const resolved = path.resolve(base, file);
-  const rel = path.relative(base, resolved);
-  return rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) ? null : resolved;
+  return isInside(base, resolved) && isInside(realPathOf(base), realPathOf(resolved)) ? resolved : null;
 }
 
 const outsideLine = (file) => `outside work folder: ${file}`;

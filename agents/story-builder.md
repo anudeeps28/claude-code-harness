@@ -9,9 +9,9 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: the work folder and the base ref, the state folder, the job (`interface`, `tests`, `code`, `tests then code` or `fix`), for the job `interface` the approved after-text of each changed `## Interface` line, the acceptance criteria with ids and the path of the story's plan, the build and test commands, the absolute path of `skills/implement/reference/test-rules.md`, the paths of earlier jobs' files, the repo's rules and the folders it must never edit. It also carries the path of `CONTEXT.md` (or `no CONTEXT.md`) and the `## Interface` blocks of the modules the story touches and of the modules those depend on or are used by. It may carry a `Test lock:` prefix.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then a short report: the files changed, each test with its criterion id and the assertion it failed or passed on, and the last scoped build and test result. It edits product and test files in the work folder. When another module's Interface is not enough, it finishes what it can and the report is `STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line naming that module and what its Interface lacked.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then a short report: the files changed, each test with its criterion id and the assertion it failed or passed on, and the last scoped build and test result. It edits product and test files in the work folder. When it had to read another module's insides, it finishes the job and the report is `STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line naming that module and what its Interface lacked.
 **Callable parts:** none
-**Never breaks:** it never stages, commits or pushes; the session commits (ADR-0005). It never edits a folder it was told not to touch. It never edits a test it was told to turn green. It uses only synthetic data and never runs SQL against a shared or live database. It never changes an approved `## Interface` block outside the job `interface`; an approved interface it cannot build is `STATUS: BLOCKED`, naming why. It reads and edits the insides of the touched modules only, and uses every other module through its Interface.
+**Never breaks:** it never stages, commits or pushes; the session commits (ADR-0005). It never edits a folder it was told not to touch. It never edits a test it was told to turn green. It uses only synthetic data and never runs SQL against a shared or live database. It never changes an approved `## Interface` block outside the job `interface`; an approved interface it cannot build is `STATUS: BLOCKED`, naming why. It edits the touched modules only; it may read, never edit, another module's insides.
 
 ---
 
@@ -58,9 +58,10 @@ If something you need is missing from the brief, stop and report `STATUS: NEEDS_
   A compound command (`a && b`) is not wrapped by it: wrap each command on its own. Never wrap a
   long-running start command (the app's "Start the app"): it would hold the lock for the server's life.
   Start the app outside the lock and wrap each build, test and E2E command that uses it.
-- It reads and edits the insides of the touched modules only, and uses every other module through its
-  Interface (its front door in your brief). You never read another module's insides. When its Interface is not
-  enough, finish what you can and report `STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line.
+- You edit the touched modules only, and use every other module through its Interface (its front door in
+  your brief). When that Interface is not enough, you may read (never edit) its insides, finish the whole job
+  and report `STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line naming the module and what its
+  Interface lacked.
 - One job. Nothing outside the story's scope or, for a fix, outside the files the findings name.
   A good idea for something else goes in a `Found:` line, not in the code.
 - **Tests:** write them before any implementation, from the criteria text and nothing else, per

@@ -734,3 +734,105 @@ test('module-lines reads the real CONTEXT.md /implement row by column (locality,
     assert.ok(heads(out).length > 1, `${agent} is in the Private agents column of a row, so its neighbours come from that row: ` + out);
   }
 });
+
+// ── Second panel review, N1: a symlink inside --root whose real path is outside it is outside (security) ──
+// insideRoot must compare real paths, so a link in the work folder cannot be used to read or print a file
+// from elsewhere. `touched` reads no file under --root (it maps path text to modules), so it has no read to refuse.
+
+const SECRET = 'secret-outside-line';
+// D/root (the work folder), D/outside.md (a file with an Interface block) and D/outside-dir/{z,b}/SKILL.md.
+function linkWorld() {
+  const dir = tmp();
+  const root = path.join(dir, 'root');
+  fs.mkdirSync(root);
+  const block = ['## Interface', '', `**Inputs:** ${SECRET}`, '', '## Body', ''].join('\n');
+  fs.writeFileSync(path.join(dir, 'outside.md'), block);
+  for (const m of ['z', 'b']) {
+    fs.mkdirSync(path.join(dir, 'outside-dir', m), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'outside-dir', m, 'SKILL.md'), block);
+  }
+  return { dir, root };
+}
+// Makes `link` point at `target`; false when the platform refuses symlinks (the test is then skipped).
+function symlinkOrSkip(t, target, link) {
+  try { fs.mkdirSync(path.dirname(link), { recursive: true }); fs.symlinkSync(target, link); return true; } catch { t.skip('symlinks are not available here'); return false; }
+}
+const Z_BEFORE = entry(`**Inputs:** ${SECRET}`, '**Inputs:** x');
+
+test('module-lines check refuses a file that is a symlink to outside --root (N1)', (t) => {
+  const { dir, root } = linkWorld();
+  try {
+    if (!symlinkOrSkip(t, path.join(dir, 'outside.md'), path.join(root, FILE))) return;
+    const r = runRoot(withEntry(section(1, { ic: IC }), Z_BEFORE), root);
+    assert.strictEqual(r.code, 1, r.out + r.err);
+    assert.ok(r.out.includes(`outside work folder: ${FILE}`), r.out);
+    assert.ok(!r.out.includes('is not its current Interface line'), 'the linked file is not read: ' + r.out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('module-lines check refuses a file under a symlinked directory that leads outside --root (N1)', (t) => {
+  const { dir, root } = linkWorld();
+  try {
+    if (!symlinkOrSkip(t, path.join(dir, 'outside-dir'), path.join(root, 'skills'))) return;
+    const r = runRoot(withEntry(section(1, { ic: IC }), Z_BEFORE), root);
+    assert.strictEqual(r.code, 1, r.out + r.err);
+    assert.ok(r.out.includes(`outside work folder: ${FILE}`), r.out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('module-lines interface refuses a symlinked file and a symlinked directory leading outside --root (N1)', (t) => {
+  const plan = withEntry(section(1, { ic: IC }), entry('**Inputs:** a', `**Inputs:** ${SECRET}`));
+  const a = linkWorld();
+  const b = linkWorld();
+  try {
+    if (!symlinkOrSkip(t, path.join(a.dir, 'outside.md'), path.join(a.root, FILE))) return;
+    const file = runInterface(plan, a.root);
+    assert.strictEqual(file.code, 1, file.out + file.err);
+    assert.ok(file.out.includes(`outside work folder: ${FILE}`), file.out);
+    assert.ok(!file.out.includes('does not match the approved After'), 'the linked file is not read: ' + file.out);
+    if (!symlinkOrSkip(t, path.join(b.dir, 'outside-dir'), path.join(b.root, 'skills'))) return;
+    const dirLink = runInterface(plan, b.root);
+    assert.strictEqual(dirLink.code, 1, dirLink.out + dirLink.err);
+    assert.ok(dirLink.out.includes(`outside work folder: ${FILE}`), dirLink.out);
+  } finally { for (const w of [a, b]) fs.rmSync(w.dir, { recursive: true, force: true }); }
+});
+
+test('module-lines front-doors never prints a block through a symlink that leads outside --root (N1)', (t) => {
+  const { dir, root } = linkWorld();
+  try {
+    const r0 = frontRoot();
+    fs.cpSync(r0, root, { recursive: true });
+    fs.rmSync(r0, { recursive: true, force: true });
+    fs.rmSync(path.join(root, 'skills', 'b', 'SKILL.md'));
+    if (!symlinkOrSkip(t, path.join(dir, 'outside.md'), path.join(root, 'skills', 'b', 'SKILL.md'))) return;
+    const file = runDoors('/b', root);
+    assert.strictEqual(file.code, 0, file.out + file.err);
+    assert.ok(file.out.includes('outside work folder: skills/b/SKILL.md'), file.out);
+    assert.ok(!file.out.includes(SECRET), 'the outside block is never printed: ' + file.out);
+    fs.rmSync(path.join(root, 'skills', 'b'), { recursive: true, force: true });
+    if (!symlinkOrSkip(t, path.join(dir, 'outside-dir', 'b'), path.join(root, 'skills', 'b'))) return;
+    const dirLink = runDoors('/b', root);
+    assert.ok(dirLink.out.includes('outside work folder: skills/b/SKILL.md'), dirLink.out);
+    assert.ok(!dirLink.out.includes(SECRET), 'a symlinked directory leaks nothing either: ' + dirLink.out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('module-lines front-doors --files and --paths-file never print a block through a symlink (N1)', (t) => {
+  const { dir, root } = linkWorld();
+  try {
+    const r0 = frontRoot();
+    fs.cpSync(r0, root, { recursive: true });
+    fs.rmSync(r0, { recursive: true, force: true });
+    fs.rmSync(path.join(root, 'skills', 'b', 'SKILL.md'));
+    if (!symlinkOrSkip(t, path.join(dir, 'outside.md'), path.join(root, 'skills', 'b', 'SKILL.md'))) return;
+    const list = path.join(dir, 'paths.txt');
+    fs.writeFileSync(list, 'skills/b/SKILL.md\n');
+    const ctx = path.join(root, 'CONTEXT.md');
+    for (const args of [['--files', 'skills/b/SKILL.md'], ['--paths-file', list]]) {
+      const r = cli(['front-doors', ...args, '--context', ctx, '--root', root]);
+      assert.strictEqual(r.code, 0, r.out + r.err);
+      assert.ok(r.out.includes('outside work folder: skills/b/SKILL.md'), args[0] + ': ' + r.out);
+      assert.ok(!r.out.includes(SECRET), args[0] + ' prints nothing from outside --root: ' + r.out);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

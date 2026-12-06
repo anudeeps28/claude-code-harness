@@ -555,7 +555,7 @@ const PROMISES = {
       'planted double-quoted create-issue template must be found',
       'companion: the skill was read',
       'no --title, --body or create-issue.sh template in SKILL.md puts ticket text in double quotes',
-      'the Feature init, the Feature PR and the single-story PR titles use the TITLE_END heredoc (${opens})',
+      'the Feature PR and the single-story PR titles use the TITLE_END heredoc (${opens})',
       'each heredoc is closed by TITLE_END at column 0, or the shell never ends it',
       'progress.js detail and feature-state.js stuck --reason are values the run writes, never ticket or tool output',
       'the impossible rule is gone',

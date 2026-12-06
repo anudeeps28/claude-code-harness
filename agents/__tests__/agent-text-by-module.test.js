@@ -163,9 +163,13 @@ test('the builder reports another module\'s insides as DONE_WITH_CONCERNS (AC3)'
   assert.ok(report.length > 200, 'companion: "Your report" was found');
   assert.ok(gap(report), '"Your report" says DONE_WITH_CONCERNS with an `Interface gap: <module> — <what its Interface lacked>` line');
   const never = (builderBlock(BUILDER).match(/\*\*Never breaks:\*\*[^\n]*/) || [''])[0];
-  const insides = (t) => /reads and edits the insides of the touched modules only/i.test(flatPlain(t)) && /through its Interface/i.test(flatPlain(t));
-  assert.ok(!insides('It reads and edits the insides of any module it likes.'), 'planted wider reading is rejected');
-  assert.ok(insides(never), 'Never breaks: insides of the touched modules only, every other module through its Interface');
+  // Person's ruling (second panel review, tasks/features/6j2mgjwMgrvf3fwR/brief.md): a builder may READ another
+  // module's insides, never edit them. The old text "reads and edits the insides of the touched modules only"
+  // forbade the read, so the check now pins the edit limit and the read allowance.
+  const insides = (t) => /(?:edits? (?:the insides of )?the touched modules only|never edits?[^.]{0,80}(?:another|any other|an untouched|any untouched|other) module)/i.test(flatPlain(t))
+    && !/reads and edits the insides of the touched modules only/i.test(flatPlain(t));
+  assert.ok(!insides('It reads and edits the insides of the touched modules only, and uses every other module through its Interface.'), 'planted old text is rejected');
+  assert.ok(insides(never), 'Never breaks: edits the touched modules only; it may read, never edit, another module\'s insides');
   assert.ok(insides(sectionOf(BUILDER, 'How you work')), 'How you work says the same, not only the Interface line');
   const outputs = (builderBlock(BUILDER).match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0];
   assert.ok(/DONE_WITH_CONCERNS/.test(outputs) && /Interface (?:lacked|gap)|what its Interface lacked/i.test(flatPlain(outputs)), 'Outputs names DONE_WITH_CONCERNS and what the Interface lacked');
@@ -373,7 +377,7 @@ test('story-pr-agent Interface describes the body: Modules touched, read-only In
   const inputs = (t) => flatPlain(prLine(t, 'Inputs'));
   const outputs = (t) => flatPlain(prLine(t, 'Outputs'));
   const ok = (t) => /Modules touched/.test(inputs(t)) && /## Interface files/.test(inputs(t)) && /read-only/.test(inputs(t))
-    && /only the modules in (?:the story's )?Modules touched/i.test(outputs(t)) && /never edits an approved block/i.test(outputs(t))
+    && /(?:only|besides[^.]{0,40}) the modules in (?:the story's )?Modules touched/i.test(outputs(t)) && /never edits an approved block/i.test(outputs(t))
     && /mode: freshness/.test(outputs(t)) && /Docs: lines and Interface gap: lines only/.test(outputs(t));
   const planted = '## Interface\n\n**Inputs:** the story id and mode: freshness, CONTEXT.md, Interface gaps.\n**Outputs:** It may also edit CONTEXT.md and the `## Interface` blocks the change left out of date.\n';
   assert.ok(!ok(planted), 'planted old Interface is rejected');
@@ -394,16 +398,32 @@ test('story-pr-agent says the commits are not yet made in mode: freshness, in th
   assert.ok(!/docs freshness/i.test('description: Runs the checklist.'), 'planted description is rejected');
 });
 
-test('story-builder uses another module through its Interface only and reports an Interface gap', () => {
+// Person's ruling (second panel review; brief.md "Corrections from Anudeep", last line): this test used to pin the
+// strict rule (a builder never reads another module's insides, it finishes what it can). It now pins the reversed
+// rule: it may READ another module's insides (never edit them), finishes the whole job, and reports the gap.
+test('story-builder may read another module\'s insides, finishes the whole job and reports an Interface gap (person\'s ruling)', () => {
   const how = flatPlain(sectionOf(BUILDER, 'How you work'));
-  const strict = (s) => !/read them \(never edit them\)/.test(s) && /Interface gap:/.test(s) && /DONE_WITH_CONCERNS/.test(s) && /never reads? (?:another|any other) module's insides/i.test(s);
-  assert.ok(!strict('When you need another module\'s insides, read them (never edit them), finish the job and say so.'), 'planted old text is rejected');
-  assert.ok(strict(how), 'How you work: never reads another module\'s insides; an Interface that is not enough is DONE_WITH_CONCERNS with an Interface gap: line');
+  const rule = (s) => /may read[^.]{0,120}never edit/i.test(s) && /finish(?:es)? (?:the whole|the) job/i.test(s) && /Interface gap:/.test(s) && /DONE_WITH_CONCERNS/.test(s);
+  assert.ok(!rule('You never read another module\'s insides. When its Interface is not enough, finish what you can and report DONE_WITH_CONCERNS with an Interface gap: line.'), 'planted strict text is rejected');
+  assert.ok(rule(how), 'How you work: when another module\'s Interface is not enough it may read (never edit) its insides, finishes the whole job and reports DONE_WITH_CONCERNS with an Interface gap: line');
   const outputs = flatPlain((builderBlock(BUILDER).match(/\*\*Outputs:\*\*[^\n]*/) || [''])[0]);
-  assert.ok(!/had to read another module's insides/.test(outputs) && /Interface gap:/.test(outputs), 'Outputs names the Interface gap: line, not a read of another module\'s insides');
-  const report = flatPlain(sectionOf(BUILDER, 'Your report'));
-  assert.ok(!/had to read another module's insides/.test(report), 'the report section no longer says the builder read another module\'s insides');
+  assert.ok(/When it had to read another module's insides, it finishes the job and the report is STATUS: DONE_WITH_CONCERNS with an Interface gap: line naming that module and what its Interface lacked/.test(outputs), 'Outputs: "When it had to read another module\'s insides, it finishes the job and the report is STATUS: DONE_WITH_CONCERNS with an Interface gap: line naming that module and what its Interface lacked."');
+  const stops = (s) => /finish(?:es)? what (?:it|you) can|never reads? (?:another|any other) module's insides|you never read another module|stops short/i.test(s);
+  assert.ok(stops('finish what you can'), 'companion: the stop-short phrasing is detected');
+  assert.ok(!stops(flatPlain(BUILDER)), 'no text in story-builder.md says it stops short, finishes what it can or never reads another module\'s insides');
   const desc = (BUILDER.match(/^description:.*$/m) || [''])[0];
   assert.ok(/job `?interface`?|`interface`/.test(desc), 'the description mentions the job interface');
   assert.ok(!/job interface/.test('description: Writes code and tests.'), 'planted description is rejected');
+});
+
+test('story-pr-agent may add the missing line to the block of a module named in an Interface gap: line (person\'s ruling)', () => {
+  const outputs = flatPlain(prLine(PR_AGENT, 'Outputs'));
+  const okOut = (s) => /may add[^.]{0,200}Interface gap: line[^.]{0,200}(?:missing line|line describing)[^.]{0,200}already does/i.test(s)
+    && /never changing behaviour/i.test(s) && /## Interface files/.test(s) && /Front doors repaired/.test(s);
+  assert.ok(!okOut('It never edits an approved block, and reports each gap beyond that as an Interface gap: line.'), 'planted old Outputs is rejected');
+  assert.ok(okOut(outputs), 'Outputs: besides the blocks in Modules touched it may add to the block of a module named in an Interface gap: line the missing line describing what that module already does (never changing behaviour, never an approved block in ## Interface files); the PR description lists each edit under "Front doors repaired"');
+  const s = step35(PR_AGENT);
+  assert.ok(/may add/.test(s) && /Interface gap:/.test(s) && /Front doors repaired/.test(s), 'Step 3.5 says the same: may add the missing line for a named gap, listed under "Front doors repaired"');
+  assert.ok(/tracker item/.test(s) && /\| #<id>/.test(s), 'a gap it cannot repair in scope is still registered as a tracker item (| #<id>)');
+  assert.ok(/Front doors repaired/.test((PR_AGENT.match(/## Step 8[\s\S]*$/) || [''])[0]), 'the PR description template (Step 8) has a "Front doors repaired" heading');
 });
