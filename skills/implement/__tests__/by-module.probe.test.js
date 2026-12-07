@@ -934,7 +934,7 @@ test('round 3, item 1: 6b passes the gap modules to touched and applies the hunk
   const passesGaps = (t) => /touched[^.]{0,300}--gaps/.test(t);
   assert.ok(!passesGaps('Run touched on the paths.'), 'planted text without --gaps is rejected');
   assert.ok(passesGaps(f), '6b passes the gap modules to `touched` with --gaps');
-  assert.ok(/--gaps/.test(u) && /Interface gaps/.test(u), 'the unlisted-module check names --gaps and the story\'s ## Interface gaps');
+  // Round 4, item 1 (changed): the general check no longer passes --gaps; see the round-4 tests below.
   assert.ok(/README\.md/.test(f) && /SKILL\.md/.test(f) && /agent file/.test(f), 'the hunk rule names SKILL.md, the agent file and a code module\'s README.md');
   assert.ok(/gap module/i.test(f) && /hunk[^.]{0,300}(?:gap module|Interface gap)/i.test(f), 'the hunk rule covers the gap modules\' files too');
   assert.ok(/not unlisted|is not reported|never unlisted/i.test(u + f), 'a gap module\'s Interface-block change is not unlisted');
@@ -999,4 +999,48 @@ test('round 3, item 4: rules/deferrals.md registers with temp files and "$(cat <
   assert.ok(reg.length > 300, 'companion: the Registration section was found');
   assert.ok(!/create-issue\.sh "<title>" "<body>" "deferred"/.test(reg), 'no inline "<title>" "<body>"');
   assert.ok(/create-issue\.sh[^\n]*"\$\(cat <[^>]*file[^>]*>\)"/.test(reg) && /temp file/i.test(reg), 'the call passes "$(cat <file>)" from temp files');
+});
+
+// ── round 4 ──
+
+test('round 4, item 1: only step 6b\'s touched call passes --gaps; the general check does not and says why', () => {
+  const u = flat(slice(SKILL, /\*\*The unlisted-module check\.\*\*/, /\n\n/));
+  assert.ok(u.length > 300, 'companion: the unlisted-module check was found');
+  const passes = (t) => /--gaps <[^>]*>/.test(t);
+  assert.ok(passes('Run touched with --gaps <the gap modules>.'), 'companion: a planted call that passes --gaps is detected');
+  assert.ok(!passes(u), 'the general unlisted-module check does not pass --gaps');
+  assert.ok(/never passes? `?--gaps`?|does not pass `?--gaps`?|without `?--gaps`?/i.test(u), 'the general check says it does not pass --gaps');
+  assert.ok(/builder never edits a gap module|never edits a gap module/i.test(u) && /6b/.test(u) && /hunk/i.test(u), 'it says a builder never edits a gap module; only the 6b job repairs its block, under the hunk rule');
+  assert.ok(!/a change only inside its `## Interface` block/.test(u), 'it no longer claims the script judges "inside its ## Interface block"');
+  assert.ok(/--gaps/.test(flat(freshStep(LOOP))), 'companion: step 6b still passes --gaps');
+});
+
+test('round 4, item 3: story-started and interface-written print in both modes; story-committed and story-stuck are Feature-only', () => {
+  const ev = flat(slice(SKILL, /Events: `run-started`/, /Phases:/));
+  assert.ok(ev.length > 100, 'companion: the events list was found');
+  assert.ok(/`story-started`[^.]{0,200}`interface-written`[^.]{0,120}(?:both modes|standalone run and a Feature|Feature and a standalone run)/.test(ev), 'story-started and interface-written are said to print in both modes');
+  assert.ok(/`story-committed`[^.]{0,80}`story-stuck`[^.]{0,120}(?:Feature only|only in a Feature|Feature-only|in a Feature only)/i.test(ev), 'story-committed and story-stuck are said to be Feature-only');
+  assert.ok(!/`story-started`, `story-committed`, `story-stuck` and `interface-written`[^.]*(?:alike)/.test(ev), 'the four are no longer lumped together as "alike"');
+});
+
+test('round 4, item 4: "Front doors repaired" draws only the freshness lines of modules in a story\'s ## Interface gaps (Feature PR and standalone brief)', () => {
+  const feat = flat(slice(FEATURE_PR, /\*\*Build the PR body\*\*/, /\n3\. \*\*Push/));
+  const brief = flat(slice(PHASE_3, /Spawn a \*\*`story-pr-agent`\*\*/, /Output the PR preparation report/));
+  const limited = (t) => /Front doors repaired[^.]{0,400}## Interface gaps/.test(t) || /## Interface gaps[^.]{0,400}Front doors repaired/.test(t);
+  assert.ok(!limited('a "Front doors repaired" section, drawn from the decisions-log `freshness edited <module> Interface` lines'), 'planted unlimited text is rejected');
+  assert.ok(limited(feat), 'Feature PR body: only lines whose module is in a story\'s ## Interface gaps');
+  assert.ok(/ordinary|not (?:a )?repairs?|other freshness edits/i.test(feat), 'Feature PR body: ordinary freshness edits to Modules-touched blocks are not repairs');
+  const fd = (brief.match(/- Front doors repaired:[^]*?(?= - Docs:)/) || [''])[0];
+  assert.ok(fd.length > 50, 'companion: the Front doors repaired item was found');
+  assert.ok(/## Interface gaps/.test(fd), 'standalone brief: only the lines whose module is in the story\'s ## Interface gaps');
+  assert.ok(/ordinary|not (?:a )?repairs?|other freshness edits/i.test(fd), 'standalone brief: ordinary freshness edits are not repairs');
+});
+
+test('round 4, item 5: the Feature-branch docs check names the may-change-only list, the hunk rule, touched --gaps and the freshness edited line', () => {
+  const d = flat(slice(FEATURE_PR, /Then the docs check over the whole Feature branch/, /\n2\. \*\*Build the PR body/));
+  assert.ok(d.length > 300, 'companion: the Feature docs check was found');
+  assert.ok(/may change only/i.test(d) && /CONTEXT\.md/.test(d), 'it names the may-change-only list');
+  assert.ok(/hunk rule/i.test(d), 'it names the hunk rule');
+  assert.ok(/touched[^.]{0,200}--gaps/.test(d), 'it names `touched --gaps` (the unlisted check of the late commit)');
+  assert.ok(/freshness edited <module> Interface/.test(d) && /decisions.log/.test(d), 'it names the `freshness edited` decisions-log line, so its repairs reach "Front doors repaired"');
 });

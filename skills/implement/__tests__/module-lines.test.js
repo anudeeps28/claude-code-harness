@@ -888,3 +888,22 @@ test('module-lines touched keeps --paths-file working next to --gaps (round 3, i
     assert.ok(r.out.includes('unlisted /c: skills/c/y.js') && !r.out.includes('skills/b/SKILL.md'), r.out);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ── round 4, item 2: --gaps names match the map's exact name (a skill `/foo` and an agent `foo` are two modules) ──
+
+const FOOMAP = FMAP + '| `/foo` | skill | owns | — | — | [skills/foo/SKILL.md#interface](skills/foo/SKILL.md#interface) |\n'
+  + '| `foo` | agent (shared) | owns | — | — | [agents/foo.md#interface](agents/foo.md#interface) |\n';
+
+test('module-lines touched --gaps foo (an agent) does not free the skill /foo\'s SKILL.md (round 4, item 2)', () => {
+  const r = runTouched('/a', ['skills/foo/SKILL.md', 'agents/foo.md'], { map: FOOMAP, extra: ['--gaps', 'foo'] });
+  assert.strictEqual(r.code, 1, 'the skill /foo is not in --gaps: ' + r.out + r.err);
+  assert.ok(r.out.includes('unlisted /foo: skills/foo/SKILL.md'), r.out);
+  assert.ok(!r.out.includes('agents/foo.md'), 'companion: the agent foo is free: ' + r.out);
+});
+
+test('module-lines touched --gaps /foo (a skill) does not free agents/foo.md (round 4, item 2)', () => {
+  const r = runTouched('/a', ['skills/foo/SKILL.md', 'agents/foo.md'], { map: FOOMAP, extra: ['--gaps', '/foo'] });
+  assert.strictEqual(r.code, 1, 'the agent foo is not in --gaps: ' + r.out + r.err);
+  assert.ok(r.out.includes('unlisted foo: agents/foo.md'), r.out);
+  assert.ok(!r.out.includes('skills/foo/SKILL.md'), 'companion: the skill /foo is free: ' + r.out);
+});

@@ -436,3 +436,14 @@ test('round 3, item 2: story-pr-agent Step 3.5 may change only CONTEXT.md and tw
   assert.ok(only(s), 'Step 3.5: it may change only CONTEXT.md, the Interface file of a module in Modules touched, the Interface file of a gap module');
   assert.ok(/any other path[^.]{0,300}(?:stop|scope.change)/i.test(s), 'Step 3.5: a change to any other path (rules/, package.json, a workflow) is a stop, not a repair');
 });
+
+test('round 4, item 6: Step 3.5\'s "may change only ... any other path is a stop" is scoped to the map and Interface check, not Worktree setup', () => {
+  const s = step35(PR_AGENT);
+  const idx = s.search(/may change only/i);
+  assert.ok(idx > -1, 'companion: the may-change-only sentence exists');
+  const scoped = (t) => /(?:in the map and (?:the )?Interface (?:check|blocks)|for the map and (?:the )?Interface check|this check)[^.]{0,200}may change only|may change only[^.]{0,500}(?:in this check|for this check|map and Interface check)/i.test(t);
+  assert.ok(!scoped('You may change only CONTEXT.md. Any other path you changed is a stop.'), 'planted unscoped text is rejected');
+  assert.ok(scoped(s.slice(Math.max(0, idx - 300), idx + 900)), 'the sentence says it covers the map and Interface check only');
+  assert.ok(/Worktree setup[^.]{0,300}(?:not covered|does not apply|is not (?:a )?(?:stop|limited)|outside this (?:limit|list))|(?:not covered|does not apply)[^.]{0,200}Worktree setup/i.test(s)
+    || /tasks\/lessons\.md[^.]{0,200}(?:not covered|still|also allowed|is allowed)/i.test(s), 'it says the Worktree-setup update of tasks/lessons.md / tasks/notes.md is not forbidden by it');
+});

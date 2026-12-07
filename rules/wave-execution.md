@@ -91,7 +91,7 @@ then flags every one of them, so a rule meant to catch a rare scope violation in
 
 Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, or one the
 docs freshness job (step 6b) edited: `CONTEXT.md`, the Interface blocks of the story's touched modules and the
-`## Interface` block of a module listed in the story's `## Interface gaps` are allowed paths. A path
+`## Interface` block of a module listed in the story's `## Interface gaps` are allowed paths for that 6b job only (a builder never edits a gap module). A path
 that appears here but is named by **neither** means an agent edited outside its scope. Surface it
 loudly, name the file, and **stop**: it will otherwise ship inside the story's diff unnoticed. Ignore
 paths that are gitignored and the story workspace (`tasks/stories/<id>/`); a leftover lock directory

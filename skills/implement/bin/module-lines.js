@@ -438,6 +438,9 @@ function moduleOfFile(file, map) {
 
 const TOUCHED_USAGE = 'usage: module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] [--gaps <module,...>] (-- <path>... | --paths-file <file>)';
 
+// A module's exact name in the map: the `/` of a skill stays, so a skill `/foo` and an agent `foo` differ.
+const exactName = (s) => s.replace(/`/g, '').trim().toLowerCase();
+
 // Whether `file` is the Interface file of module `name`: an agent's own .md, or the file the map's row links.
 function isInterfaceFile(file, name, map) {
   const f = path.posix.normalize(file.replace(/\\/g, '/'));
@@ -472,11 +475,11 @@ function mainTouched(argv) {
   }
   // Each name in Modules touched lists its own row only; the owner merge is for the split count and front doors.
   const listed = new Set(piecesOf(lineValue(section.text, 'Modules touched') || '').map(bare));
-  const gaps = new Set((flags.gaps || '').split(',').map(bare).filter(Boolean));
+  const gaps = new Set((flags.gaps || '').split(',').map(exactName).filter(Boolean));
   const out = [];
   for (const p of paths) {
     const m = moduleOfFile(p, map);
-    if (m && gaps.has(bare(m)) && isInterfaceFile(p, m, map)) continue;
+    if (m && gaps.has(exactName(m)) && isInterfaceFile(p, m, map)) continue;
     if (m && !listed.has(bare(m))) out.push(`unlisted ${m}: ${p}`);
   }
   if (out.length) {
