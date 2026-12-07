@@ -922,3 +922,81 @@ test('the files d09000d wrote the strict rule into say the new rule: rules/, roo
     'rules/modules.md "What a builder is given": it may read (never edit) another module\'s insides when the Interface is not enough, finishes, and says so in its report');
   assert.ok(!/reads and edits the insides of the touched modules only/.test(flat(builderGiven)), 'and no longer says it reads the touched modules only');
 });
+
+// ── round-3 review: the gap repair, the 6b allow-list, "Front doors repaired" in both PRs, stale sentences ──
+
+const WAVE = fs.readFileSync(path.join(REPO_ROOT, 'rules', 'wave-execution.md'), 'utf8').replace(/\r\n/g, '\n');
+const DEFERRALS = fs.readFileSync(path.join(REPO_ROOT, 'rules', 'deferrals.md'), 'utf8').replace(/\r\n/g, '\n');
+
+test('round 3, item 1: 6b passes the gap modules to touched and applies the hunk rule to SKILL.md, agent file and README', () => {
+  const f = flat(freshStep(LOOP));
+  const u = flat(slice(SKILL, /\*\*The unlisted-module check\.\*\*/, /\n\n/));
+  const passesGaps = (t) => /touched[^.]{0,300}--gaps/.test(t);
+  assert.ok(!passesGaps('Run touched on the paths.'), 'planted text without --gaps is rejected');
+  assert.ok(passesGaps(f), '6b passes the gap modules to `touched` with --gaps');
+  assert.ok(/--gaps/.test(u) && /Interface gaps/.test(u), 'the unlisted-module check names --gaps and the story\'s ## Interface gaps');
+  assert.ok(/README\.md/.test(f) && /SKILL\.md/.test(f) && /agent file/.test(f), 'the hunk rule names SKILL.md, the agent file and a code module\'s README.md');
+  assert.ok(/gap module/i.test(f) && /hunk[^.]{0,300}(?:gap module|Interface gap)/i.test(f), 'the hunk rule covers the gap modules\' files too');
+  assert.ok(/not unlisted|is not reported|never unlisted/i.test(u + f), 'a gap module\'s Interface-block change is not unlisted');
+  assert.ok(/(?:its code|any other path)[^.]{0,200}unlisted|still (?:prints|reports|flags)[^.]{0,80}unlisted/i.test(u + f), 'anything else of it still prints unlisted');
+});
+
+test('round 3, item 1: rules/wave-execution.md allows the Interface block of a gap module', () => {
+  const allowed = flat(slice(WAVE, /Every \*newly\* changed path/, /\n\n/));
+  assert.ok(allowed.length > 200, 'companion: the allowed-paths paragraph was found');
+  assert.ok(/## Interface gaps/.test(allowed) && /## Interface/.test(allowed), 'the allowed paths include the ## Interface block of a module in the story\'s ## Interface gaps');
+});
+
+test('round 3, item 2: 6b may change only CONTEXT.md and two kinds of Interface file; any other path is a stop', () => {
+  const f = flat(freshStep(LOOP));
+  const only = (t) => /may change only[^.]{0,500}CONTEXT\.md[^.]{0,500}Modules touched[^.]{0,300}gap/i.test(t);
+  assert.ok(!only('It edits CONTEXT.md and the blocks.'), 'planted text is rejected');
+  assert.ok(only(f), '6b: the job may change only CONTEXT.md, the Interface file of a module in Modules touched, the Interface file of a gap module');
+  assert.ok(/any other path[^.]{0,300}(?:stop|scope.change)[^.]{0,200}never staged/i.test(f), '6b: any other path the job changed is a stop (scope-change pause), never staged');
+});
+
+test('round 3, item 3: the Feature PR body has a "Front doors repaired" section from the decisions-log lines', () => {
+  const body = flat(slice(FEATURE_PR, /\*\*Build the PR body\*\*/, /\n3\. \*\*Push/));
+  assert.ok(body.length > 300, 'companion: the Feature PR body step was found');
+  assert.ok(/Front doors repaired/.test(body), 'the Feature PR body has a "Front doors repaired" section');
+  assert.ok(/freshness edited <module> Interface/.test(body) && /decisions-log/.test(body), 'drawn from the decisions-log `freshness edited <module> Interface` lines');
+});
+
+test('round 3, item 3: the standalone full-PR brief passes the repaired blocks and no longer limits edits to Modules touched', () => {
+  const brief = flat(slice(PHASE_3, /Spawn a \*\*`story-pr-agent`\*\*/, /Output the PR preparation report/));
+  assert.ok(brief.length > 500, 'companion: the standalone brief was found');
+  assert.ok(/Front doors repaired/.test(brief) && /freshness edited/.test(brief), 'the brief passes the repaired blocks (the freshness edited lines)');
+  const mt = (brief.match(/- Modules touched:[^]*?(?= - Docs:)/) || [''])[0];
+  assert.ok(mt.length > 50, 'companion: the Modules touched item was found');
+  assert.ok(!/which blocks it may edit/.test(mt), 'the Modules touched item no longer says those are the only blocks it may edit');
+});
+
+test('round 3, item 4: "Stray files" counts changes since the story started, not the run', () => {
+  const p = flat(slice(SKILL, /\*\*Stray files\.\*\*/, /\n\n/));
+  assert.ok(p.length > 100, 'companion: the Stray files paragraph was found');
+  assert.ok(!/since this run started/.test(p), 'no "since this run started"');
+  assert.ok(/since the story started/.test(p), 'says "since the story started"');
+});
+
+test('round 3, item 4: the events list prints story-started and interface-written in both modes', () => {
+  const ev = flat(slice(SKILL, /Events: `run-started`/, /Phases:/));
+  assert.ok(ev.length > 100, 'companion: the events list was found');
+  assert.ok(!/in a Feature, `story-started`[^.]*`interface-written`/.test(ev), 'story-started and interface-written are not listed under "in a Feature" only');
+  assert.ok(/`story-started`/.test(ev) && /`interface-written`/.test(ev), 'companion: both events are still named');
+});
+
+test('round 3, item 4: rules/wave-execution.md frames the baseline as the story\'s, keeping its heading', () => {
+  assert.ok(/^## The run's starting tree$/m.test(WAVE), 'the heading "The run\'s starting tree" stays');
+  const head = flat(WAVE.split('\n').slice(0, 12).join('\n'));
+  assert.ok(!/what the run's starting tree is/.test(head) && !/the run's starting tree/.test(head), 'the opening paragraph no longer calls the baseline the run\'s');
+  assert.ok(!/already dirty at startup/.test(WAVE), 'no "already dirty at startup"');
+  assert.ok(!/is not evidence about this run either way/.test(WAVE), 'no "about this run"');
+  assert.ok(/already dirty when the story started/.test(flat(WAVE)), 'says "already dirty when the story started"');
+});
+
+test('round 3, item 4: rules/deferrals.md registers with temp files and "$(cat <file>)", not inline text', () => {
+  const reg = slice(DEFERRALS, /## Registration/, /\n## What a deferral record/);
+  assert.ok(reg.length > 300, 'companion: the Registration section was found');
+  assert.ok(!/create-issue\.sh "<title>" "<body>" "deferred"/.test(reg), 'no inline "<title>" "<body>"');
+  assert.ok(/create-issue\.sh[^\n]*"\$\(cat <[^>]*file[^>]*>\)"/.test(reg) && /temp file/i.test(reg), 'the call passes "$(cat <file>)" from temp files');
+});

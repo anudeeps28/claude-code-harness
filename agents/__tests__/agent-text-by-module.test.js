@@ -427,3 +427,12 @@ test('story-pr-agent may add the missing line to the block of a module named in 
   assert.ok(/tracker item/.test(s) && /\| #<id>/.test(s), 'a gap it cannot repair in scope is still registered as a tracker item (| #<id>)');
   assert.ok(/Front doors repaired/.test((PR_AGENT.match(/## Step 8[\s\S]*$/) || [''])[0]), 'the PR description template (Step 8) has a "Front doors repaired" heading');
 });
+
+test('round 3, item 2: story-pr-agent Step 3.5 may change only CONTEXT.md and two kinds of Interface file; any other path is a stop', () => {
+  const s = step35(PR_AGENT);
+  const only = (t) => /may change only[^.]{0,500}CONTEXT\.md[^.]{0,500}Modules touched[^.]{0,300}Interface gap/i.test(t);
+  assert.ok(!only('## Step 3.5 — x\n\nEdit CONTEXT.md and the blocks.\n'), 'planted text is rejected');
+  assert.ok(s.length > 300, 'companion: Step 3.5 was found');
+  assert.ok(only(s), 'Step 3.5: it may change only CONTEXT.md, the Interface file of a module in Modules touched, the Interface file of a gap module');
+  assert.ok(/any other path[^.]{0,300}(?:stop|scope.change)/i.test(s), 'Step 3.5: a change to any other path (rules/, package.json, a workflow) is a stop, not a repair');
+});

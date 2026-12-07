@@ -484,7 +484,7 @@ which prints, for example:
 ```
 
 Events: `run-started`, `run-resumed`, `run-paused`, `run-finished`, `phase` (entering a phase), `step`
-(a step finished), `review-done`, `pr-opened`, and, in a Feature, `story-started`, `story-committed`, `story-stuck` and `interface-written` (the approved Interface edit is written and checked). Phases:
+(a step finished), `review-done`, `pr-opened`, `story-started`, `story-committed`, `story-stuck` and `interface-written` (the approved Interface edit is written and checked), in a Feature and in a standalone run alike. Phases:
 the five ids in `rules/phase-markers.md`. Always go through the script — it strips newlines and
 control characters, replaces `"` and cuts the detail to 200 characters, the same rules as `phase.md`'s
 `detail` — never `echo` a line by hand. The detail never carries secrets or PHI.
@@ -911,16 +911,16 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    the story's id (`<sid>`), its criteria with their tests and results, the tracker mode, the story's diff, the `CONTEXT.md` path,
    the story's **Modules touched** line, the story's `## Interface files` list (read-only to the job) and the story's `## Interface gaps` lines
    from `executor-state.md` (or `none`; a line that carries `| #<id>` is already registered).
-   It edits only `CONTEXT.md` and the `## Interface` blocks of the modules in the story's **Modules touched**, and only to
-   describe what the change already does. Besides those it may add to the block of a module named in an `Interface gap:` line the missing line describing what that module already does, never changing behaviour,
-   and every hunk of its diff in a touched `SKILL.md` or agent file must lie inside that file's `## Interface` block (`CONTEXT.md` is free). Any hunk outside it is a stop, the same **scope change** pause.
+   It may change only `CONTEXT.md` and the `## Interface` blocks of the modules in the story's **Modules touched** (the Interface file of each), and only to
+   describe what the change already does, plus the Interface file of a gap module: it may add to the block of a module named in an `Interface gap:` line the missing line describing what that module already does, never changing behaviour.
+   Any other path that job changed is a stop, the same **scope change** pause, and is never staged; and every hunk of its diff in a touched agent file or a gap module's file must lie inside that file's `## Interface` block, as in a touched `SKILL.md` or code-module `README.md` (`CONTEXT.md` is free). Any hunk outside it is a stop, the same **scope change** pause.
    A needed change to any other module's block, or one it cannot make in scope, is reported as an `Interface gap:` line and never written, and the session registers it as a tracker item (`| #<id>`).
    The blocks listed in `## Interface files` are approved text and read-only to this job.
    Each block it repaired for a gap is listed under "Front doors repaired" in the full PR description.
    The job is safe to run twice (a second run finds nothing left to fix), so a resume may run it again. Then, in order:
    - List the paths that `git -C "<work folder>" status --porcelain` shows and `tasks/stories/<id>/.tree-baseline` does not (the stray-file command; if the story's baseline file is missing, that is a stop, never an empty list) that the job produced and add them to the
      story's path set; stage them by path unless `--no-ship` (as in step 1b), so they land in the story's own commit.
-   - Run the unlisted-module check (below) on those paths; a hit is the same **scope change** pause. When the story changes an Interface, run
+   - Run `touched` with `--gaps <the gap modules, comma list as named in the map>` (the unlisted-module check, below) on those paths; a hit is the same **scope change** pause. When the story changes an Interface, run
      `node "<skill-dir>/bin/module-lines.js" interface <plan> --story <sid> --root <work folder>`; non-zero is the same stop as after a fix.
    - Read `git diff` of each Interface block the job touched and append one decisions-log line per block edit
      (`#<sid>: freshness edited <module> Interface: <part>`), so each such edit is visible and reviewable.
@@ -955,7 +955,7 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    `in-progress` (**Moving the card**). Back to the loop. In a standalone run there is no next story:
    write `step: local-test` and print `event=step`, then carry on with Phase 2.5; the card moves in Phase 3.
 
-**The unlisted-module check.** Run it after the tests step (step 2), after the code step (step 4) and after every fix. Each time, run it before the story's review: `node "<skill-dir>/bin/module-lines.js" touched <plan> --story <sid> --context <work folder>/CONTEXT.md --paths-file <file>`: the changed paths go in a temp file under the system temp directory, one per line. The paths are the ones `git -C "<work folder>" status --porcelain` shows that are not in `tasks/stories/<id>/.tree-baseline` (the stray-file command), with its status columns stripped, a rename by its new path. If the story's baseline file is missing, that is a stop, never an empty list. They are the paths that really changed, not the Files list of the plan. A non-zero exit prints each `unlisted <module>: <path>` line: report them all and stop the story before its review. This is the **scope change** pause-anyway trigger (`rules/autonomous-mode.md`): it changes what the plan gate approved, so it is never self-answered, in any mode, and the person is asked to keep or undo the change. On undo, restore only the flagged paths as in `rules/wave-execution.md`, "When a job fails: restore before retrying" (through `bin/worktree.js`), and run the step again. On keep, add the module to the story's **Modules touched** line in the plan and log a decisions-log line, then carry on: the next check passes. The story goes on only on their word.
+**The unlisted-module check.** Run it after the tests step (step 2), after the code step (step 4) and after every fix. Each time, run it before the story's review: `node "<skill-dir>/bin/module-lines.js" touched <plan> --story <sid> --context <work folder>/CONTEXT.md --paths-file <file>`: the changed paths go in a temp file under the system temp directory, one per line. The paths are the ones `git -C "<work folder>" status --porcelain` shows that are not in `tasks/stories/<id>/.tree-baseline` (the stray-file command), with its status columns stripped, a rename by its new path. If the story's baseline file is missing, that is a stop, never an empty list. They are the paths that really changed, not the Files list of the plan. A module the story's `## Interface gaps` names (a builder reported an `Interface gap:` for it) goes in `--gaps <comma list of module names as in the map>`: a change only inside its `## Interface` block (its `SKILL.md`, agent file or `README.md`) is not reported, and any other path of it still prints `unlisted`. A non-zero exit prints each `unlisted <module>: <path>` line: report them all and stop the story before its review. This is the **scope change** pause-anyway trigger (`rules/autonomous-mode.md`): it changes what the plan gate approved, so it is never self-answered, in any mode, and the person is asked to keep or undo the change. On undo, restore only the flagged paths as in `rules/wave-execution.md`, "When a job fails: restore before retrying" (through `bin/worktree.js`), and run the step again. On keep, add the module to the story's **Modules touched** line in the plan and log a decisions-log line, then carry on: the next check passes. The story goes on only on their word.
 
 **Per story, record** `agents=<n> tokens=<n> models=sonnet:<n>,opus:<n>,haiku:<n>` with
 `feature-state.js set` in a Feature, summed from each agent result's usage (`not measured` stays unset, never a
@@ -1495,7 +1495,9 @@ When the gate is open (`feature-state.js set --feature <fid> phase=shipping`):
    criterion its status and break result, shape only; **"Costs money or changes operations"** from the
    loosened review, in its plain words; a **Coverage audit** section when the closing check ran (counts
    Built / Partly / Missing, and each open line by id with what was proposed for it); and every
-   deferral by its tracker id, and anything that needs a person. No PHI in the body (ARCHITECTURE.md §4).
+   deferral by its tracker id; a **"Front doors repaired"** section, drawn from the decisions-log
+   `freshness edited <module> Interface` lines (one per repaired block, with its story id); and anything
+   that needs a person. No PHI in the body (ARCHITECTURE.md §4).
 3. **Push the Feature branch and open one PR:**
 
    ```bash
@@ -1793,7 +1795,7 @@ never one of the paths put back, a restore never puts back the files listed in `
 destroy work that is not this story's. Without it, attempt 2 reads attempt 1's wreckage as if it were
 existing code and works *around* it.
 
-**Stray files.** After the code step and after every fix, compare what changed **since this run
+**Stray files.** After the code step and after every fix, compare what changed **since the story
 started** against the story's files, never against a clean tree:
 
 ```bash
@@ -1946,7 +1948,8 @@ Spawn a **`story-pr-agent`** (foreground, model: `sonnet`) with:
 - The story's criteria and its commits: [the criteria with their tests, from the plan's `## Story #<id>` section, and the commits the loop and the review fixes made]
 - Branch: [current branch]
 - Interface gaps: the contents of `## Interface gaps` in the story's `executor-state.md`, or `none`, each line with its id (`- <module>: <gap> | #<id>`)
-- Modules touched: the story's **Modules touched** line, and the blocks listed under `## Interface files` in its `executor-state.md` (read-only), so the agent knows which blocks it may edit and which are approved text
+- Modules touched: the story's **Modules touched** line, and the blocks listed under `## Interface files` in its `executor-state.md` (read-only), so the agent knows which blocks are approved text
+- Front doors repaired: the `#<sid>: freshness edited <module> Interface: <part>` lines of the story's decisions log (or `none`); the PR description lists them under a "Front doors repaired" heading
 - Docs: the freshness check is done (step 6b ran per story), so the brief says so and does not set `mode: freshness`. Anything it still finds the session commits as one `docs:` commit, staged by path, with `git diff --cached --name-only` holding only those paths, as in the Feature PR.
 - Pack: [`enterprise` or `solo`] — its Step 6 updates the sprint file's Master Status Table only on `enterprise`
 - Decisions log (every run past its plan gate; empty only under `--step`): the contents of `tasks/stories/<id>/decisions-log.md` (the shared sink that `/implement` **and** every inherited sub-skill appended to) — the PR body MUST include a **"Decisions made on your behalf"** section rendering this list verbatim, so the reviewer sees every reversible call made without them.

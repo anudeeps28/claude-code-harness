@@ -836,3 +836,55 @@ test('module-lines front-doors --files and --paths-file never print a block thro
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ── Interface gaps: `touched --gaps <comma list of modules>` (round-3 review, item 1) ──
+// A module a builder reported an `Interface gap:` for may have its Interface file changed (a skill's SKILL.md,
+// an agent's .md, a code module's README.md) without being "unlisted". Any other path of it, and any module
+// not in --gaps, is still flagged. The script judges by path; the hunk rule is 6b's (SKILL.md).
+
+const GMAP = AMAP + '| `hooks` | code | owns | — | — | [hooks/README.md#interface](hooks/README.md#interface) |\n';
+
+test('module-lines touched --gaps lets a gap module\'s Interface file through (round 3, item 1)', () => {
+  const r = runTouched('/a', ['skills/b/SKILL.md'], { extra: ['--gaps', '/b'] });
+  assert.strictEqual(r.code, 0, 'the Interface file of a gap module is not unlisted: ' + r.out + r.err);
+  assert.strictEqual(r.out, '', r.out);
+  const bad = runTouched('/a', ['skills/b/SKILL.md']);
+  assert.strictEqual(bad.code, 1, 'companion: without --gaps the same path is flagged');
+});
+
+test('module-lines touched --gaps covers an agent file and a code-module README (round 3, item 1)', () => {
+  const r = runTouched('/a', ['agents/z-agent.md', 'hooks/README.md'], { map: GMAP, extra: ['--gaps', 'z-agent,hooks'] });
+  assert.strictEqual(r.code, 0, r.out + r.err);
+  assert.strictEqual(r.out, '', r.out);
+  const bad = runTouched('/a', ['agents/z-agent.md', 'hooks/README.md'], { map: GMAP });
+  assert.strictEqual(bad.code, 1, 'companion: without --gaps both are flagged: ' + bad.out);
+});
+
+test('module-lines touched --gaps still flags other paths of a gap module (round 3, item 1)', () => {
+  const r = runTouched('/a', ['skills/b/SKILL.md', 'skills/b/bin/x.js'], { extra: ['--gaps', '/b'] });
+  assert.strictEqual(r.code, 1, 'the gap module\'s code is still unlisted: ' + r.out + r.err);
+  assert.ok(r.out.includes('unlisted /b: skills/b/bin/x.js'), r.out);
+  assert.ok(!r.out.includes('skills/b/SKILL.md'), 'its Interface file is not named: ' + r.out);
+});
+
+test('module-lines touched --gaps does not free a module that is not in the list (round 3, item 1)', () => {
+  const r = runTouched('/a', ['skills/b/SKILL.md', 'skills/c/SKILL.md'], { extra: ['--gaps', '/b'] });
+  assert.strictEqual(r.code, 1, r.out + r.err);
+  assert.ok(r.out.includes('unlisted /c: skills/c/SKILL.md'), r.out);
+  assert.ok(!r.out.includes('skills/b/SKILL.md'), 'companion: /b, in --gaps, is free: ' + r.out);
+});
+
+test('module-lines touched keeps --paths-file working next to --gaps (round 3, item 1)', () => {
+  const dir = tmp();
+  try {
+    const plan = path.join(dir, 'plan.md');
+    fs.writeFileSync(plan, section(1, { mt: '**Modules touched:** /a' }));
+    const ctx = path.join(dir, 'CONTEXT.md');
+    fs.writeFileSync(ctx, FMAP);
+    const list = path.join(dir, 'paths.txt');
+    fs.writeFileSync(list, 'skills/b/SKILL.md\nskills/c/y.js\n');
+    const r = cli(['touched', plan, '--story', '1', '--context', ctx, '--gaps', '/b', '--paths-file', list]);
+    assert.strictEqual(r.code, 1, r.out + r.err);
+    assert.ok(r.out.includes('unlisted /c: skills/c/y.js') && !r.out.includes('skills/b/SKILL.md'), r.out);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

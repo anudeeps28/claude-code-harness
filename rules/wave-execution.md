@@ -2,7 +2,7 @@
 
 This file is the **single source of truth** for how a build run shares its working directory with
 everything else that writes to it: where the build agents run, what is checked before each story, what
-the run's starting tree is, and what happens to a failed attempt's edits. (The file keeps its old name,
+the story's starting tree is, and what happens to a failed attempt's edits. (The file keeps its old name,
 `rules/wave-execution.md`, from before the story executor was retired; nothing in it concerns that
 executor any more.)
 
@@ -78,9 +78,9 @@ review agent reported the baseline "does not exist on disk" while it sat at exac
 fell back to its own snapshot; it reached the right answer by luck of a careful fallback.
 
 **Known limit: this check is per-path, not per-hunk.** It cannot see a change made *inside* a file
-that was already dirty at startup, so an edit there is neither flagged nor exonerated. In a real run
+that was already dirty when the story started, so an edit there is neither flagged nor exonerated. In a real run
 an evaluator attributed a pre-existing edit to the story on exactly this basis. When the tree starts
-dirty, the diff of an already-dirty file is not evidence about this run either way — say so rather
+dirty, the diff of an already-dirty file is not evidence about this story either way — say so rather
 than reasoning from it.
 
 This baseline is not a nicety. The startup check below deliberately allows a dirty tree — "a dirty
@@ -90,8 +90,8 @@ then flags every one of them, so a rule meant to catch a rare scope violation in
 **stop after every step of every run in a dirty tree**.
 
 Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, or one the
-docs freshness job (step 6b) edited: `CONTEXT.md` and the Interface blocks of the story's touched modules are
-allowed paths. A path
+docs freshness job (step 6b) edited: `CONTEXT.md`, the Interface blocks of the story's touched modules and the
+`## Interface` block of a module listed in the story's `## Interface gaps` are allowed paths. A path
 that appears here but is named by **neither** means an agent edited outside its scope. Surface it
 loudly, name the file, and **stop**: it will otherwise ship inside the story's diff unnoticed. Ignore
 paths that are gitignored and the story workspace (`tasks/stories/<id>/`); a leftover lock directory

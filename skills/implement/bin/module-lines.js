@@ -53,13 +53,16 @@
 //   verbatim. A private agent is named on its own; its neighbours come from its owner skill's row. With no
 //   map it prints "no architecture map: <path>" and only the touched modules it can find by path. Exit 0.
 //
-// Usage: node module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] -- <path>...
-//        node module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] --paths-file <file>
+// Usage: node module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] [--gaps <module,...>] -- <path>...
+//        node module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] [--gaps <module,...>] --paths-file <file>
 //   --paths-file reads the paths one per line (no `--` needed); both forms may be given together.
 //   The paths a build changed (since .tree-baseline). Each is mapped to its module as in front-doors --files;
 //   prints "unlisted <module>: <path>" for each path whose module the story's Modules touched line does not
 //   list, and exits 1. Each name in Modules touched lists only its own row: a private agent is not its owner
 //   skill, and the skill does not list its agents. Paths in no module (rules/, docs/, ...) are never flagged.
+//   --gaps <module,...>  the modules (as named in the map) a builder reported an "Interface gap:" for, from the
+//   story's "## Interface gaps": the Interface file of such a module (a skill's SKILL.md, an agent's .md, a code
+//   module's README.md) is not reported; its other paths, and every module not in the list, still are.
 //   Only agents/<name>.md belongs to an agent; any other path under agents/ is in no module.
 //   Without --context there is no map; it does not search for CONTEXT.md; an unreadable --context counts the
 //   same. With no map it prints "no architecture map: <path>" per path and exits 0.
@@ -433,7 +436,15 @@ function moduleOfFile(file, map) {
   return skill ? `/${skill[1]}` : null;
 }
 
-const TOUCHED_USAGE = 'usage: module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] (-- <path>... | --paths-file <file>)';
+const TOUCHED_USAGE = 'usage: module-lines.js touched <plan.md> --story <sid> [--context <CONTEXT.md>] [--gaps <module,...>] (-- <path>... | --paths-file <file>)';
+
+// Whether `file` is the Interface file of module `name`: an agent's own .md, or the file the map's row links.
+function isInterfaceFile(file, name, map) {
+  const f = path.posix.normalize(file.replace(/\\/g, '/'));
+  if (f === `agents/${bare(name)}.md`) return true;
+  const row = map.find((r) => bare(r.name) === bare(name));
+  return Boolean(row && row.file && path.posix.normalize(row.file) === f);
+}
 
 // One path per line, as the file holds them (a path with spaces or shell characters stays one path).
 function readPathsFile(file) {
@@ -445,7 +456,7 @@ function readPathsFile(file) {
 function touchedArgs(argv, usageText) {
   const dd = argv.indexOf('--');
   const head = dd < 0 ? argv : argv.slice(0, dd);
-  const { file, text, flags, usage } = readArgs(head, ['story', 'context', 'paths-file'], usageText);
+  const { file, text, flags, usage } = readArgs(head, ['story', 'context', 'paths-file', 'gaps'], usageText);
   if (!flags.story || (dd < 0 && !flags['paths-file'])) usage();
   const listed = flags['paths-file'] ? readPathsFile(flags['paths-file']) : [];
   return { file, text, flags, paths: [...listed, ...(dd < 0 ? [] : argv.slice(dd + 1))] };
@@ -461,9 +472,11 @@ function mainTouched(argv) {
   }
   // Each name in Modules touched lists its own row only; the owner merge is for the split count and front doors.
   const listed = new Set(piecesOf(lineValue(section.text, 'Modules touched') || '').map(bare));
+  const gaps = new Set((flags.gaps || '').split(',').map(bare).filter(Boolean));
   const out = [];
   for (const p of paths) {
     const m = moduleOfFile(p, map);
+    if (m && gaps.has(bare(m)) && isInterfaceFile(p, m, map)) continue;
     if (m && !listed.has(bare(m))) out.push(`unlisted ${m}: ${p}`);
   }
   if (out.length) {
