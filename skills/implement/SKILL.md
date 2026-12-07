@@ -920,7 +920,7 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    The job is safe to run twice (a second run finds nothing left to fix), so a resume may run it again. Then, in order:
    - List the paths that `git -C "<work folder>" status --porcelain` shows and `tasks/stories/<id>/.tree-baseline` does not (the stray-file command; if the story's baseline file is missing, that is a stop, never an empty list) that the job produced and add them to the
      story's path set; stage them by path unless `--no-ship` (as in step 1b), so they land in the story's own commit.
-   - Run `touched` with `--gaps <the gap modules, comma list as named in the map>` (the unlisted-module check, below) on those paths; a hit is the same **scope change** pause. When the story changes an Interface, run
+   - Run `touched` with `--gaps <the gap modules, comma list as named in the map>` (the `touched` script of the unlisted-module check, below; 6b is the one step that passes `--gaps`) on those paths; a hit is the same **scope change** pause. When the story changes an Interface, run
      `node "<skill-dir>/bin/module-lines.js" interface <plan> --story <sid> --root <work folder>`; non-zero is the same stop as after a fix.
    - Read `git diff` of each Interface block the job touched and append one decisions-log line per block edit
      (`#<sid>: freshness edited <module> Interface: <part>`), so each such edit is visible and reviewable.
@@ -1481,7 +1481,7 @@ When the gate is open (`feature-state.js set --feature <fid> phase=shipping`):
    Then the docs check over the whole Feature branch: spawn `story-pr-agent` (foreground, model: `sonnet`) with
    `mode: freshness`, the branch's diff against the base ref and every story's `## Interface gaps`, every story's **Modules touched** line and the blocks listed under
    `## Interface files` (read-only), the same job each story ran before its commit; the gap lines are passed with their ids
-   (`- <module>: <gap> | #<id>`), and its edits follow the same limits as step 6b: it may change only `CONTEXT.md`, the Interface file of a module in a story's **Modules touched** and the Interface file of a gap module, under the hunk rule. The session runs `touched --gaps <the gap modules>` on the paths it produced, as in step 6b, and logs each block it repaired as a `freshness edited <module> Interface` line in the decisions log. Anything it still finds is one `docs:` commit made by the session, staged by path with
+   (`- <module>: <gap> | #<id>`), and its edits follow the same limits as step 6b: it may change only `CONTEXT.md`, the Interface file of a module in a story's **Modules touched** and the Interface file of a gap module, under the hunk rule. The session runs `touched --gaps <the gap modules>` on the paths it produced, as in step 6b, once per story (`--story <sid>`): a path is a hit only when every story's run prints it `unlisted`, because the branch holds every story's modules. It logs each block it repaired as a `freshness edited <module> Interface` line in the decisions log, with no `#<sid>:` prefix (a late repair belongs to the Feature, not to one story). Anything it still finds is one `docs:` commit made by the session, staged by path with
    `git -C "<feature-worktree>" diff --cached --name-only` holding only those paths, named in the PR body as a late fix; each
    `Interface gap:` it reports is registered as in step 6b, and a line that carries an id is never registered again. A
    `STATUS: BLOCKED` is routed as in step 6b (`rules/agent-handoff.md`), with the job's edits put back before a relaunch.
@@ -1496,7 +1496,7 @@ When the gate is open (`feature-state.js set --feature <fid> phase=shipping`):
    loosened review, in its plain words; a **Coverage audit** section when the closing check ran (counts
    Built / Partly / Missing, and each open line by id with what was proposed for it); and every
    deferral by its tracker id; a **"Front doors repaired"** section, drawn from the decisions-log
-   `freshness edited <module> Interface` lines whose module is in a story's `## Interface gaps` (one per repaired block, with its story id); other freshness edits (ordinary ones to a Modules-touched block) are not repairs and stay out; and anything
+   `freshness edited <module> Interface` lines whose module is in a story's `## Interface gaps` (one per repaired block, with its story id, or "Feature branch" for a late repair that carries no `#<sid>:`); other freshness edits (ordinary ones to a Modules-touched block) are not repairs and stay out; and anything
    that needs a person. No PHI in the body (ARCHITECTURE.md §4).
 3. **Push the Feature branch and open one PR:**
 
