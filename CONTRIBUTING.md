@@ -136,7 +136,7 @@ Your agent instructions here...
 - End with a structured output format so the orchestrating skill can parse results
 - Include a `## Hard rules` section at the bottom
 - Don't hardcode stack-specific conventions — reference `tasks/lessons.md`
-- **Planning agents** (agents that produce plans): must output, per story, the acceptance criteria with their proofs, the tests to write first and the build and test commands, which must include running tests. Every story is test first; see `rules/test-philosophy.md`.
+- **Planning agents** (agents that produce plans): must output, per story, the acceptance criteria with their proofs, the tests to write first and the build and test commands, which must include running tests. Every story is test first; see `rules/test-philosophy.md`. Each story section also carries the four module lines (**Modules touched**, **Interface changes**, **New dependencies**, **Never-breaks at risk**; "none" written out), see `rules/modules.md`, "The plan names the modules".
 - **Builder agents** (agents that write code): run the story's tests, not just a build, and never edit a test they were told to turn green
 
 ---

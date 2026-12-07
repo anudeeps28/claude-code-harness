@@ -110,3 +110,11 @@ test('Progress_StoryCommittedEvent_IsAccepted', () => withRoot((root) => {
 test('Progress_BadFeatureId_IsRefused', () => withRoot((root) => {
   assert.notEqual(run(root, ['--feature', '../x', '2', 'step', 'coding', 'x']).code, 0);
 }));
+
+test('Progress_InterfaceWrittenEvent_IsAcceptedAndPrinted (step 1b prints event=interface-written)', () => withRoot((root) => {
+  const r = run(root, ['42', 'interface-written', 'coding', 'Interface edit written']);
+  assert.equal(r.code, 0, r.err);
+  const m = r.out.trimEnd().match(LINE_RE);
+  assert.ok(m, `line does not match the contract: ${r.out}`);
+  assert.deepEqual(m.slice(1), ['42', 'interface-written', 'coding', 'Interface edit written']);
+}));

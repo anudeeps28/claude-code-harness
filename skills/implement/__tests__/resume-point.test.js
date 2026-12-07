@@ -220,3 +220,30 @@ test('Resume_StoryIdWithPathCharacters_IsRefused', () => {
     assert.equal(run(root, '../7').code, 1);
   });
 });
+
+test('resume-point resumes a story saved at step interface (AC1)', () => {
+  withStory({ stateText: state({ step: 'interface' }) }, (root) => {
+    const r = run(root);
+    assert.equal(r.code, 0, r.err + r.out);
+    assert.equal(r.fields.step, 'interface');
+    assert.equal(r.fields.next, 'interface', 'a resume at interface runs the interface job again');
+    const tests = withStory({ stateText: state({ step: 'tests' }) }, (r2) => run(r2));
+    assert.equal(tests.fields.next, 'tests', 'companion: the next field follows the saved step');
+  });
+});
+
+// The Interface files of a story with an approved Interface change are saved under "## Interface files"
+// so a resume at `code` never restores them to the old text.
+test('Resume_InterfaceFilesSaved_ArePrintedOnePerLine', () => {
+  const text = `${state({ step: 'code' })}\n## Red files\n\n- src/a.test.js\n\n## Interface files\n\n- skills/z/SKILL.md\n- agents/z.md\n\n## Blockers\n\n- src/not-an-interface-file.js\n`;
+  withStory({ stateText: text }, (root) => {
+    const r = spawnSync(process.execPath, [SCRIPT, '--root', root, '7'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const lines = r.stdout.split('\n').filter((l) => l.startsWith('interface-file: '));
+    assert.deepEqual(lines, ['interface-file: skills/z/SKILL.md', 'interface-file: agents/z.md']);
+    assert.ok(!/red-file: skills\/z/.test(r.stdout), 'companion: they are not red files');
+  });
+  withStory({ stateText: state({ step: 'code' }) }, (root) => {
+    assert.doesNotMatch(run(root).out, /interface-file/);
+  });
+});

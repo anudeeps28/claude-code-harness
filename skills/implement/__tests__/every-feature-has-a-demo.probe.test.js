@@ -75,7 +75,7 @@ test('Observe_PlannerBuildsTheProbes', () => {
 // own file: they live in agents/__tests__/agent-text.test.js.
 
 test('Proof_PlanApprovalRunsAllThreeChecks', () => {
-  // Phase 1c runs to Phase 2; it has subheadings of its own ("### Implementation plan").
+  // Phase 1c runs to Phase 2; it has subheadings of its own ("#### Implementation plan").
   // F73 #83: Phase 2 is "Build the story", and a story's plan is one "## Story #<id>" section of
   // plan.md (no test-strategy.md), so the proof check reads that section.
   assert.ok(IMPLEMENT.includes('## Phase 2 — Build the story'), 'SKILL.md has "## Phase 2 — Build the story"');

@@ -9,8 +9,9 @@ step: tests
 updated: YYYY-MM-DDTHH:MM:SSZ
 
 <!-- `step` is the step in flight, the one `/implement --resume` starts again: understand, goal, plan,
-     tests, red, code, green, review, commit, local-test, panel, e2e-gate, pr, and done once the PR
-     is open. While `step` is review,
+     interface, tests, red, code, green, review,
+     commit, local-test, panel, e2e-gate, pr, and done once the PR
+     is open (interface runs only with an approved Interface change). While `step` is review,
      a `round: <n>` line says which review round (1 to 5). There is no per-task table: the story is
      the unit. The orchestrator overwrites the header at every step boundary. -->
 
@@ -24,3 +25,17 @@ updated: YYYY-MM-DDTHH:MM:SSZ
      line. A resume at `code` restores nothing listed here. -->
 
 - [path/to/test-or-stub-file]
+
+## Interface files
+
+<!-- The files the approved Interface edit wrote, saved at the interface step: one path per line. A
+     restore never puts these back to the old text. -->
+
+- <path>
+
+## Interface gaps
+
+<!-- A builder's report that it needed another module's insides, one line each, appended by the session;
+     `| #<id>` is added once the gap is registered as a tracker item. -->
+
+- <module>: <gap> | #<id>

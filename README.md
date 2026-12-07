@@ -55,7 +55,7 @@ while a criterion is unmet. Every step is saved, so `/implement --resume <id>` c
 
 AI coding tools are powerful — but unstructured. You start a task, the model edits 12 files, and you're not sure what happened or why. There's no plan to review, no evaluation to catch mistakes, and no way to know if the change actually matches what was asked for.
 
-**This harness adds the structure.** Every feature is understood and planned first, and nothing is built until you approve the plan — at one gate where the run asks all its questions at once. Then it builds, checks and opens the PR, and never quietly narrows what you asked for. Not an autonomous agent. A supervised one. (`--autonomous` lets a plan with nothing to ask approve itself — see [Autonomous mode](#autonomous-mode---autonomous) below; `--step` brings back a stop at every phase.)
+**This harness adds the structure.** Every feature is understood and planned first, and nothing is built until you approve the plan — at one gate where the run asks all its questions at once. Then it builds, checks and opens the PR, and never quietly narrows what you asked for. Not an autonomous agent. A supervised one. (`--autonomous` lets a plan with nothing to ask (an interface change always counts) approve itself — see [Autonomous mode](#autonomous-mode---autonomous) below; `--step` brings back a stop at every phase.)
 
 **If you're on a team**, it goes further. Context switching costs you 20 minutes every session re-reading the story, the architecture doc, and the last PR. Code review bots leave 15 threads and you fix them one at a time, push, wait, repeat. Sprint status lives in your head. And management doesn't trust AI-generated code because nobody can prove a human approved the plan before code was written. The harness handles all of that — tracker integration, PR review loops, sprint files, and the audit trail your team needs.
 
@@ -83,7 +83,7 @@ is met.
 
 **Building a standalone item.** `/implement 42 --standalone` builds one story or bug on its own
 branch: understand → goal → plan → **plan gate** → build the story (the same loop a Feature's story
-uses: tests, red, code, green, two reviews, a commit) → local tests → four reviewers →
+uses: the approved Interface edit when the plan changes one, tests, red, code, green, two reviews, a docs check of the map and the Interface blocks, a commit) → local tests → four reviewers →
 e2e gate → PR, with one stop for you at the plan gate (a stop at every step with `--step`). A story that belongs to a Feature makes
 `/implement` ask whether you meant the Feature.
 
@@ -96,7 +96,7 @@ e2e gate → PR, with one stop for you at the plan gate (a stop at every step wi
 /implement #42 --full             ← --discuss + --research (max understanding)
 /implement #42 --step             ← stop after the brief, the goal, green and before the push, the old way
 /implement #42 --full --quick     ← max understanding, skip post-build evaluation
-/implement #42 --autonomous       ← unattended: a plan with nothing to ask approves itself
+/implement #42 --autonomous       ← unattended: a plan with nothing to ask (an interface change always counts) approves itself
 /implement --rework 58 "also rename the flag"   ← re-enter a rejected PR, fix on the same branch, push
 /implement --resume 42            ← carry on a stopped run (a story or a whole Feature)
 /plan                             ← prioritize your open issues
@@ -109,7 +109,7 @@ e2e gate → PR, with one stop for you at the plan gate (a stop at every step wi
 - `--step` — the old step-by-step run: a stop after the brief, the goal, the tests green and before the push, as well as at the plan gate
 - `--auto` — kept for old commands; the build no longer pauses, so it only matters with `--step` (drops the green stop)
 - `--full` — sugar for `--discuss --research`; orthogonal to `--quick`
-- `--autonomous` — fully unattended: the plan gate approves itself when it has nothing to ask; with any question (a scope reading above all) it stops like any run. NOT `--quick`.
+- `--autonomous` — fully unattended: the plan gate approves itself when it has nothing to ask; an interface change is always something to ask, so with any question (a scope reading or an interface change above all) it stops like any run. NOT `--quick`.
 - `--rework <PR#>` — mode selector (not additive): re-enter an already-open, rejected PR, merge its review comments with optional typed feedback, fix on the same branch, and push so the PR updates. Its own explicit autonomous entry point.
 - `--resume <id>` — carry on a stopped run from its saved step (and review round); a committed story is never redone.
 - `--standalone` — build a story or bug that has no parent Feature.
@@ -119,7 +119,7 @@ e2e gate → PR, with one stop for you at the plan gate (a stop at every step wi
 ### Enterprise teams
 ```
 /implement 9950             ← the same build; also keeps the sprint file's Master Status Table in step
-/implement 9950 --autonomous ← a plan with nothing to ask approves itself
+/implement 9950 --autonomous ← a plan with nothing to ask (an interface change always counts) approves itself
 /sprint-plan 8              ← reads tracker, creates sprint file, surfaces gaps
 /babysit-pr 163             ← loops PR reviews until zero threads remain
 ```
@@ -490,7 +490,8 @@ At each point that would once have been a stop, the run takes the recommended op
 is reversible, and logs one line to `tasks/stories/<id>/decisions-log.md`.
 
 **`--autonomous`** is for fully unattended runs: the plan gate approves itself when it has nothing to
-ask. With any question it stops like any run. It does NOT imply `--quick`: evaluation, acceptance
+ask (no open question, no unmapped source line, and no `ask:` or `split:` line (an interface change, a new dependency, a promise at risk or a story touching more than three modules is always one)).
+An interface change is always something to ask. With any question it stops like any run. It does NOT imply `--quick`: evaluation, acceptance
 testing and the e2e goal gate still run.
 
 **Never shrink scope.** Reading a requirement more narrowly than written, doing part of it, or
@@ -525,7 +526,7 @@ branch, and pushes so the PR updates in place.
 |---|---|---|---|
 | `implement-planner-agent` | opus | `/implement` Phase 1c | Plans the story section(s) from brief + goal — one pass |
 | `story-understand-agent` | opus | `/implement` Phase 1 | Reads the whole ticket + docs (and the sprint file on enterprise), produces the brief |
-| `story-pr-agent` | sonnet | `/implement` PR step | The PR description and checklist (commits nothing); the Master Status Table on enterprise |
+| `story-pr-agent` | sonnet | `/implement` PR step | The PR description and checklist (commits nothing); the Master Status Table on enterprise; and, for every story, the docs freshness of the architecture map and the Interface blocks |
 | `evaluator-agent` | opus (Feature panel: sonnet for the complexity and dead-code parts) | `/evaluate`, `/implement` 3 and Feature panel | Adversarial quality check + test coverage, complexity, dead code, and what the change made false (no security/arch overlap) |
 | `acceptance-test-agent` | opus | `/implement` 3 and Feature panel | Verifies every criterion (carried-over and Feature-level too) and asks whether each test could pass with it unmet; claims with nothing behind them |
 | `architect-reviewer-agent` | opus | `/implement` 3 and Feature panel | Architecture drift, NFR compliance, data-flow integrity, migrations on a database that already exists |
@@ -533,7 +534,7 @@ branch, and pushes so the PR updates in place.
 | `coverage-auditor-agent` | opus | `/coverage-audit` | The closing check's reader — every requirement line of a document vs the code, Built / Partly / Missing with file evidence; never reads the plans |
 | `loosened-reviewer-agent` | sonnet | `/implement` Feature panel | Every check, skip or baseline the branch relaxed (with reason, owner, re-check), and what will cost money or change operations |
 | `prover` | sonnet | `/implement` Prove it | Runs each criterion's proof on the real system in a scratch copy, a tool on a second case, breaks each main test once; one line per criterion; fixes nothing. Job `diagnose` (the cause of a failed criterion, also for a standalone story's e2e gate; it needs only the criterion, its three records and what was seen) is called on opus |
-| `story-builder` | sonnet | `/implement` | Writes the tests first from the criteria, the code that turns them green, or a fix; never stages, commits or pushes |
+| `story-builder` | sonnet | `/implement` | Writes the approved Interface lines (job `interface`), the tests first from the criteria, the code that turns them green, or a fix; never stages, commits or pushes |
 | `story-reviewer` | sonnet | `/implement` | Reviews in one named mode (Correctness, Rules and quality, Re-review, Cross-story); findings only, edits nothing |
 | `suite-runner` | sonnet | `/implement` | Runs the build and test commands and returns only exit codes, counts and each failing test's first error line |
 | `tracker-helper` | haiku | `/implement` | Runs the given tracker adapter commands (card moves, deferral items), reads each write back and reports it; never improvises another command |

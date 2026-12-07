@@ -20,9 +20,10 @@ flowchart TB
   end
   trk[["Tracker adapters (bash): get-issue, get-issue-children, get-blockers, set-status, create-issue (run by tracker-helper, Haiku)"]]
   subgraph fwt["Feature worktree: repo-f123, branch feature/123-slug"]
+    iface["story-builder: interface (only when the plan changes an Interface; module-lines.js checked the plan)"]
     tests["story-builder: tests, then the suite-runner shows them red"]
     code["story-builder: code, then the suite-runner shows them green"]
-    rev["story-reviewer x2, fix rounds, one commit: Story: #sid"]
+    rev["story-reviewer x2, fix rounds, story-pr-agent docs freshness, one commit: Story: #sid"]
     panel["Feature panel: seven checks (security + /security-review, architect, acceptance, made-false, complexity, dead code, loosened)"]
     prove["Prove it (prover), PR gate, gh pr create to main"]
   end
@@ -31,7 +32,8 @@ flowchart TB
   human -->|"/implement 123, one plan approval"| orch
   orch <--> trk
   orch <--> state
-  orch -->|"next story, in plan order"| tests
+  orch -->|"next story, in plan order"| iface
+  iface -.->|"or straight to tests when there is no Interface change"| tests
   tests --> code --> rev
   rev -->|"commit sha"| orch
   orch --> panel --> prove
@@ -50,7 +52,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 |---|---|---|
 | **Orchestrator** (main session, home folder, Sonnet) | Reads the Feature and its dependency graph. Creates the Feature worktree. Builds the stories one after another in plan order, one commit per story. Runs the Feature panel, Prove it, the closing check (when the Feature completes a coverage table), the PR gate and the PR. Owns the one human stop (the plan gate: plan, coverage, every open question). Writes `tasks/features/<fid>/` and `tasks/stories/<sid>/` and prints progress lines | Edits story code |
 | **Feature worktree** | The Feature branch and every story's code, kept out of the home folder so home stays on main ([git-worktrees.md](rules/git-worktrees.md)) | none |
-| **`story-builder`, `suite-runner`, `story-reviewer`** | The per-story work: tests then code, the suite run, the two reviews. Each gets a **work folder** (the Feature worktree) and a **state folder** (home `tasks/`) | Stage, commit or push (the orchestrator commits) |
+| **`story-builder`, `suite-runner`, `story-reviewer`, `story-pr-agent`** | The per-story work: the approved Interface edit (job `interface`, when the story's plan changes an Interface), tests then code, the suite run, the two reviews, and the docs freshness call (`story-pr-agent` in `mode: freshness`, every story, before its commit). The plan is checked first with `module-lines.js check`. Each gets a **work folder** (the Feature worktree) and a **state folder** (home `tasks/`) | Stage, commit or push (the orchestrator commits) |
 | **`tracker-helper`** (Haiku) | Every tracker read and write, so tickets stay out of the main session | Anything but the tracker adapters |
 | **Feature panel** | The whole-branch review on `git diff main...feature/<fid>` | Edits the tree while it reads (Hydra rule: commit first, change nothing during the reviews) |
 
@@ -89,10 +91,12 @@ The cost is **tokens and agent runs**, not money. The numbers are **measured fro
 
 | Part | Agent runs | Model |
 |---|---|---|
+| Interface: `story-builder` (job `interface`), only when the story changes an Interface | 0 or 1 | Sonnet |
 | Tests: `story-builder` (job tests), then `suite-runner` to show them red | 2 | Sonnet |
 | Code: `story-builder` (job code), then `suite-runner` to show them green | 2 | Sonnet |
 | Review round 1: two `story-reviewer` calls (correctness, rules and quality) | 2 | Sonnet |
-| **About 6 agents per story**, plus fix rounds | | |
+| Docs freshness: one `story-pr-agent` call (`mode: freshness`), after a clean review, before the commit | 1 | Sonnet |
+| **About 7 agents per story** (8 with an Interface change), plus fix rounds | | |
 | Fix rounds: a `story-builder` fix, a re-review and a green run each | 3 per round | Sonnet in rounds 1 to 3; in rounds 4 and 5 only the fix builder and the re-review run on Opus, the green `suite-runner` stays Sonnet |
 
 ### Per Feature
@@ -129,7 +133,7 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 | `tasks/features/<fid>/phase.md` | orchestrator | Feature-level marker | kept |
 | `tasks/features/<fid>/progress.log` | orchestrator | progress lines, appended (§7) | kept |
 | `tasks/features/<fid>/review/*.md`, `prove-it.md`, `pr-body.md`, `decisions-log.md` | orchestrator | panel reports, proof results, PR body, and the one decisions log, each line starting `#<sid>:` | kept |
-| `tasks/stories/<sid>/` | orchestrator (`ticket.md`: `tracker-helper`) | `ticket.md`, `executor-state.md` (+ `feature: <fid>`, the red evidence and the review round), `phase.md`, `.tree-baseline`, `stuck.diff` when a story is stuck. In a Feature the story's plan is its `## Story #<sid>` section of the Feature `plan.md`, so there is no per-story plan or test-strategy; a standalone run writes `plan.md` and `brief.md` there (the brief holds the story's Goal) | kept |
+| `tasks/stories/<sid>/` | orchestrator (`ticket.md`: `tracker-helper`) | `ticket.md`, `executor-state.md` (+ `feature: <fid>`, the red evidence, the review round, `## Interface files` (the approved Interface edit's paths, never restored) and `## Interface gaps` (each builder's report that its Interface was not enough)), `phase.md`, `.tree-baseline` (every story writes its own at step 1, with `git -C <work folder>`, only when absent), `stuck.diff` when a story is stuck. In a Feature the story's plan is its `## Story #<sid>` section of the Feature `plan.md`, so there is no per-story plan or test-strategy; a standalone run writes `plan.md` and `brief.md` there (the brief holds the story's Goal) | kept |
 
 **One commit per story**, with the trailer `Story: #<sid>`, on the Feature branch. The Feature worktree is the only place story code lives.
 
@@ -249,6 +253,7 @@ A fixed single line, printed in the terminal and appended to `tasks/features/<fi
 | `run-started` / `run-paused` / `run-finished` | start, any stop, end |
 | `phase` | every Feature-level phase change: planning, coding, reviewing, proving, shipping |
 | `story-started` / `story-committed` / `story-stuck` | each story's lifecycle |
+| `interface-written` | the approved Interface edit is written (job `interface`), before the story's tests |
 | `review-done` | each panel reviewer, with its finding count |
 | `proof` | each criterion: met / not met / needs-person |
 | `pr-opened` | with the PR number |

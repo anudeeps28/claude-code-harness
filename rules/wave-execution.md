@@ -2,7 +2,7 @@
 
 This file is the **single source of truth** for how a build run shares its working directory with
 everything else that writes to it: where the build agents run, what is checked before each story, what
-the run's starting tree is, and what happens to a failed attempt's edits. (The file keeps its old name,
+the story's starting tree is, and what happens to a failed attempt's edits. (The file keeps its old name,
 `rules/wave-execution.md`, from before the story executor was retired; nothing in it concerns that
 executor any more.)
 
@@ -13,7 +13,8 @@ executor any more.)
 
 ## Build agents run in the orchestrator's working directory
 
-The agents that build a story (`story-builder`, `suite-runner`) are spawned in the **foreground with no
+The agents that build a story (`story-builder`, `suite-runner`, and `story-pr-agent` in `mode: freshness`,
+which edits `CONTEXT.md` and Interface blocks there before the story's commit) are spawned in the **foreground with no
 isolation** — they run directly in the orchestrator's working directory, on its branch: the project root
 on `implement/<id>` for a standalone story, the Feature worktree for a Feature's stories. One story is
 in flight at a time, so nothing in the directory is written by two agents at once.
@@ -50,20 +51,25 @@ branch changing mid-run is a **contradiction** pause-anyway trigger.
 
 ## The run's starting tree
 
-**Compare against the run's own starting state, not against a clean tree.** At startup, before the
-first builder, record the dirty tree:
+**Compare against the story's own starting state, not against a clean tree.** At step 1 of each story's
+loop, in a standalone run and in a Feature alike, before the first builder, record the dirty tree of the
+work folder (the project root, or the Feature worktree), only when the file is absent so a resume never
+overwrites it:
 
 ```bash
-git status --porcelain > "$RUN_BASELINE"     # e.g. tasks/stories/<id>/.tree-baseline
+git -C "<work folder>" status --porcelain > "$STORY_BASELINE"     # tasks/stories/<id>/.tree-baseline
 ```
 
 Then after the code step and after every fix, compare:
 
 ```bash
-git status --porcelain | grep -Fxv -f "$RUN_BASELINE"
+git -C "<work folder>" status --porcelain | grep -Fxv -f "$STORY_BASELINE"
 ```
 
-Only paths that appear **now but were not dirty when the run started** are candidate strays.
+Only paths that appear **now but were not dirty when the story started** are candidate strays.
+
+The baseline is written per story, at step 1 of the story, in both modes (the story folder is made first with
+`mkdir -p`), not once for the run: a startup baseline cannot exist, since the story folder is not there yet.
 
 **Hand that baseline path to every agent that checks the tree** — the acceptance and evaluator agents
 run the same comparison and cannot find the file on their own. It lives under `tasks/stories/<id>/`,
@@ -72,9 +78,9 @@ review agent reported the baseline "does not exist on disk" while it sat at exac
 fell back to its own snapshot; it reached the right answer by luck of a careful fallback.
 
 **Known limit: this check is per-path, not per-hunk.** It cannot see a change made *inside* a file
-that was already dirty at startup, so an edit there is neither flagged nor exonerated. In a real run
+that was already dirty when the story started, so an edit there is neither flagged nor exonerated. In a real run
 an evaluator attributed a pre-existing edit to the story on exactly this basis. When the tree starts
-dirty, the diff of an already-dirty file is not evidence about this run either way — say so rather
+dirty, the diff of an already-dirty file is not evidence about this story either way — say so rather
 than reasoning from it.
 
 This baseline is not a nicety. The startup check below deliberately allows a dirty tree — "a dirty
@@ -83,7 +89,9 @@ with dozens of pre-existing modified files. Comparing the raw `git status` again
 then flags every one of them, so a rule meant to catch a rare scope violation instead orders a
 **stop after every step of every run in a dirty tree**.
 
-Every *newly* changed path should be one a builder reported or the story's `**Files:**` names. A path
+Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, or one the
+docs freshness job (step 6b) edited: `CONTEXT.md`, the Interface blocks of the story's touched modules and the
+`## Interface` block of a module listed in the story's `## Interface gaps` are allowed paths for that 6b job, and for a Feature's docs check over the whole branch, only (a builder never edits a gap module). A path
 that appears here but is named by **neither** means an agent edited outside its scope. Surface it
 loudly, name the file, and **stop**: it will otherwise ship inside the story's diff unnoticed. Ignore
 paths that are gitignored and the story workspace (`tasks/stories/<id>/`); a leftover lock directory
@@ -103,7 +111,7 @@ else's staging) is a stop, never committed.
 
 A failed agent leaves partially-applied edits in the shared working directory. **Before the job is
 started again, put its files back the way they were.** For the story's own paths that the failed
-attempt changed (found with the comparison above), and only those:
+attempt changed since the story started (found with the comparison above against its baseline), and only those:
 
 ```bash
 node "<skill-dir>/bin/worktree.js" git -- [-C "<feature-worktree>"] restore --worktree -- <the tracked paths>
@@ -113,7 +121,8 @@ node "<skill-dir>/bin/worktree.js" git -- [-C "<feature-worktree>"] restore --wo
 `<skill-dir>` is the /implement skill folder, `.claude/skills/implement` in an installed project.)
 
 and delete any untracked files that attempt created. **Never put back a test file the red step
-recorded as evidence**, and never use a blanket `git checkout .` or `git stash`, which would destroy
+recorded as evidence** and never an approved Interface file (a path listed under `## Interface files` in
+`executor-state.md`: it keeps the approved text), and never use a blanket `git checkout .` or `git stash`, which would destroy
 work that is not this story's.
 
 The same holds for a **stuck** story: its own paths, new ones included, go back to `HEAD` in the index
@@ -140,7 +149,7 @@ accumulating — without the part that broke later steps.
 Nothing enforced it, and two concurrent `/implement` runs in one directory have commingled two
 features' uncommitted edits in shared files, costing a manual recovery.
 
-At startup, after the existing `git status` call, actually **read** the result. Treat it as possible
+At startup, after the existing `git status` call (`git status --porcelain` lists the same paths), actually **read** the result. Treat it as possible
 foreign work when the tree is dirty **and** any of these hold:
 
 - the current branch is already another story's branch (e.g. `implement/<some-other-id>`);
@@ -183,7 +192,7 @@ run's uncommitted work, which fails the reversibility test. An autonomous run **
 ## One-line pattern for skills
 
 > Build agents run in the orchestrator's working directory with **no** `isolation` — check the branch
-> hasn't drifted before every story; compare changes against the run's starting tree, never a clean
-> one, and commit only the story's own paths; on a failed attempt, restore that attempt's files before
+> hasn't drifted before every story; compare changes against the story's baseline (written per story at step 1), never a clean
+> tree, and commit only the story's own paths; on a failed attempt, restore that attempt's files before
 > retrying. At startup, if the tree is dirty with another story's work, show it and ask
 > (`rules/wave-execution.md`).

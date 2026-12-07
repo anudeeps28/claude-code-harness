@@ -32,7 +32,8 @@ rule below. A Feature run works the same way: its plan approval is its gate. `--
 back a stop after the brief, the goal, green and before the push, for a person who wants to watch.
 
 **What `--autonomous` adds:** the plan gate approves itself when it has nothing to ask (no open
-question, no unmapped source line) and logs that; with anything to ask, it stops like any other run.
+question, no unmapped source line, and no `ask:` or `split:` line (an interface change, a new dependency, a promise at risk or a story touching more than three modules is always one)) and logs that.
+An interface change is always something to ask (`rules/modules.md`). With anything to ask, it stops like any other run.
 Nothing else differs.
 
 Autonomy changes *only whether the flow pauses* — it changes nothing about *what work is done*: every

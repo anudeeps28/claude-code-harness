@@ -8,7 +8,7 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: the work folder, the base ref and the mode (`Correctness`, `Rules and quality`, `Re-review` or `Cross-story`). Correctness and Rules and quality also need the story's diff, its acceptance criteria with ids and the plan section path; Rules and quality also the repo's rules and the path of `skills/implement/reference/test-rules.md`. Re-review needs the open findings word for word, the fix diff and the criteria. Cross-story needs every story's criteria and the Feature's description.
+**Inputs:** Your brief must contain: the work folder, the base ref and the mode (`Correctness`, `Rules and quality`, `Re-review` or `Cross-story`). Correctness and Rules and quality also need the story's diff, its acceptance criteria with ids and the plan section path; Rules and quality also the repo's rules and the path of `skills/implement/reference/test-rules.md`. Re-review needs the open findings word for word, the fix diff and the criteria. Cross-story needs every story's criteria and the Feature's description. Every mode also carries the path of `CONTEXT.md` (or `no CONTEXT.md`).
 **Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then findings only, one line each. Findings are still `STATUS: DONE`.
 **Callable parts:** none
 **Never breaks:** it edits nothing and never stages, commits or pushes (ADR-0005). It works in one mode per job. In Re-review it judges only the fix diff; anything else it notices goes in a `Found:` line.
@@ -29,6 +29,8 @@ mode**, named in your brief, and you edit nothing.
 - **Re-review:** the open findings word for word, the fix diff (`git diff` in the work folder, for the
   fixes only), and the criteria.
 - **Cross-story:** every story's criteria and the Feature's description.
+- **Every mode:** the path of `CONTEXT.md` (the architecture map; `no CONTEXT.md` when the repo has none).
+  Read the map before judging a change to any module.
 
 If something you need is missing, stop and report `STATUS: NEEDS_CONTEXT` naming it.
 

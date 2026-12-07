@@ -164,9 +164,11 @@ Every build agent already starts fresh for each job. Its brief also carries:
 2. the `## Interface` block of every module the story touches, and of every module those depend on or
    are used by.
 
-It reads and edits the insides of the touched modules only, and uses every other module through its
-Interface. When it needs another module's insides, it says so in its report
-(`STATUS: DONE_WITH_CONCERNS`, naming the module and what was missing): that Interface is incomplete.
+It edits the touched modules only, and uses every other module through its Interface. When that
+Interface is not enough, it may read (never edit) the module's insides, finishes the whole job and says so
+in its report (`STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line naming the module and what its
+Interface lacked): that Interface is incomplete. The pre-PR step may add the missing line to that module's
+`## Interface` block, never changing behaviour and never an approved block.
 A story that touches more than three modules is flagged at the plan gate as one that probably should be
 split.
 

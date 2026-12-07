@@ -269,7 +269,7 @@ tasks/
 Every build stops once, at its **plan gate** — the plan, how each requirement line of the source
 document is covered, and every open question with a recommended answer — then runs straight to the
 PR. `--step` brings back a stop after every phase; `--autonomous` lets a gate with nothing to ask
-approve itself.
+(an interface change always counts) approve itself.
 
 Four sections of `tasks/lessons.md` (`tasks/notes.md` on the solo pack) drive it — fill them in once:
 

@@ -68,7 +68,7 @@ test('FeaturePlan_UnderstandAndPlannerOncePerFeatureOnOpus', () => {
   assert.ok(onceOnOpus(PLAN_FEATURE, 'implement-planner-agent'), 'AC1: Plan the Feature spawns implement-planner-agent exactly once, model: `opus`, never per story');
 });
 
-// ── AC3: the four checks run on the Feature plan, before the gate ─────────────────────────────────
+// ── AC3: the five checks run on the Feature plan, before the gate ─────────────────────────────────
 
 const GATE_MARK = 'Before I finalize';
 const CHECKS = [

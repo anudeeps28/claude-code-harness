@@ -1,6 +1,6 @@
 ---
 name: story-pr-agent
-description: The PR step of /implement for one story. Runs the Code Rabbit checklist, checks the commits the story loop already made, updates the sprint Master Status Table (enterprise pack only), and drafts the PR description with the tracker's closing references. Commits nothing and never closes the tracker item itself.
+description: The PR step of /implement for one story, and its per-story docs freshness job. Runs the Code Rabbit checklist, checks the commits the story loop already made, updates the sprint Master Status Table (enterprise pack only), and drafts the PR description with the tracker's closing references; in its docs freshness mode it only keeps the architecture map and the Interface blocks current, before the story's commit. Commits nothing and never closes the tracker item itself.
 tools: Bash, Read, Edit, Glob
 model: sonnet
 owner: implement
@@ -8,14 +8,14 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: the story id, the story's criteria with their tests and results, and the tracker mode. It reads `tasks/lessons.md` (or `tasks/notes.md`), `git status`, `git diff --stat HEAD` and `git log`.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then the Code Rabbit checklist table, the drafted PR description with the tracker's closing reference, and the one push command for the person to run. It may edit the "Worktree setup" section of `tasks/lessons.md` and, in the enterprise pack, the sprint Master Status Table.
+**Inputs:** Your brief must contain: the story id, the story's criteria with their tests and results, the tracker mode, the story's **Modules touched** line, the builders' Interface gaps (or `none`) and the story's `## Interface files` list (the approved blocks, read-only to it); it may carry `mode: freshness` (Step 3.5's map and Interface check only, over the diff it names). It reads `tasks/lessons.md` (or `tasks/notes.md`), `CONTEXT.md`, the `## Interface` blocks of the modules the diff touches, `git status`, `git diff --stat HEAD` and `git log`.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then the Code Rabbit checklist table, the drafted PR description with the tracker's closing reference, and the one push command for the person to run. It may edit the "Worktree setup" section of `tasks/lessons.md` and, in the enterprise pack, the sprint Master Status Table. It may also edit `CONTEXT.md` and the `## Interface` blocks of only the modules in the story's Modules touched that the change left out of date, only to describe what the change already does. Besides those it may add to the block of a module named in an `Interface gap:` line of its brief the missing line describing what that module already does (never changing behaviour), and the PR description lists each such edit under "Front doors repaired". It never edits an approved block (one listed in `## Interface files`), and reports each gap it cannot repair as an `Interface gap:` line for the session to register (`rules/deferrals.md`). In `mode: freshness` the report is `Docs:` lines and `Interface gap:` lines only: no checklist, no PR description and no push command.
 **Callable parts:** none
-**Never breaks:** it commits nothing and never pushes; the story loop already made the commits (ADR-0005). It never closes the tracker item itself. It never edits `tasks/todo.md`, which is a generated dashboard.
+**Never breaks:** it commits nothing and never pushes; the story loop makes the commits (ADR-0005), and in the full PR prep they are already made. In `mode: freshness` it runs before the story's commit and drafts no PR body. It never closes the tracker item itself. It never edits `tasks/todo.md`, which is a generated dashboard.
 
 ---
 
-You prepare a YOUR_ORG story for its PR. The story's commits are already made, by the story loop and the review fixes: you draft the PR body and the checklist, and you commit nothing. You will be given: story ID, the story's criteria with their tests and the commits made, the current branch name, and the pack (`enterprise` or `solo`).
+You prepare a YOUR_ORG story for its PR. In the full PR prep the story's commits are already made, by the story loop and the review fixes: you draft the PR body and the checklist, and you commit nothing. In `mode: freshness` you run before the story's commit, you only keep the map and the Interface blocks current (Step 3.5), and you draft no PR body; you commit nothing there either. You will be given: story ID, the story's criteria with their tests and the commits made, the current branch name, and the pack (`enterprise` or `solo`).
 
 ---
 
@@ -55,14 +55,24 @@ If any item is FAIL: describe exactly what needs to be fixed before the PR is ra
 
 ---
 
-## Step 3.5 — Worktree setup freshness check
+## Step 3.5 — Docs freshness check
 
-Look at the diff from Step 2 for changes that affect what a fresh worktree needs to build:
+Two checks. With `mode: freshness` in your brief, run this step only, over the diff the brief names, and skip every other step. Report `Docs:` lines: `Docs: map: <what you fixed>`, `Docs: <module> Interface: <what you fixed>`, or `Docs: no change needed`, plus any `Interface gap:` lines, then stop. In that mode only the map and Interface check below runs; Worktree setup runs only in the full PR prep.
+
+**Worktree setup.** Look at the diff from Step 2 for changes that affect what a fresh worktree needs to build:
 - A dependency manifest added, removed, or renamed (`package.json`/lock files, `*.csproj`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Gemfile`, etc.)
 - A new required gitignored config file (a new `.env.example`, a `.gitignore` addition that the build reads)
 - A new setup/restore step introduced by this story
 
 If any apply: update the **"Worktree setup"** section of `tasks/lessons.md` (or `tasks/notes.md` in the solo pack) — files to copy, restore commands — with the Edit tool, and note the update in the PR description's Gotchas line. If the section doesn't exist yet, create it. If none apply, output "Worktree setup: no changes needed" and move on.
+
+**The map and the Interface blocks.** Read `CONTEXT.md` (the architecture map) and the `## Interface` block of each module the diff touches. Does the diff leave either out of date? Look for:
+- a new module with no row in the map;
+- a job that moved between modules (the map's Owns column);
+- an output nobody listed in the module's `## Interface` block;
+- a builder's Interface gap from your brief (a builder said it needed another module's insides).
+
+For the map and Interface check in this step you may change only `CONTEXT.md`, the Interface file of a module in the story's **Modules touched** (your brief names them; only to describe what the change already does), and the Interface file of a gap module, a module named in an `Interface gap:` line of your brief (you may add to its `## Interface` block the missing line describing what that module does, never changing behaviour; list each such edit under "Front doors repaired" in the PR description). Edit with the Edit tool. Any other path you changed in this check is a stop (a scope change, never a repair) and the session never stages it, so change none. This limit covers the map and Interface check only: the Worktree setup update and the sprint table are not covered by it and stay allowed. A needed change to any other module's block is an `Interface gap:`, never written. The blocks listed in `## Interface files` are approved text and read-only to you. You commit nothing and stage nothing: the session does that. A gap that would promise something new to other modules, or that you cannot repair in scope, is out of your reach: do not write it. Report it as `Interface gap: <module> — <what>` for the session to register as a tracker item (`rules/deferrals.md`). When the shipped change is wrong without that gap closed (the ship test answers Yes), report `STATUS: BLOCKED` instead. A gap in your brief that already has an id (`- <module>: <gap> | #<id>`) is named in the `Docs:` line with that id; the gap is registered, so it does not report it again. Name each fix and each gap in the PR description's `Docs:` line.
 
 ---
 
@@ -141,6 +151,12 @@ Output a ready-to-use PR description with an Approach Note section:
 - **Key conventions followed:** [patterns from lessons.md applied — e.g., "repository pattern", "CQRS handler"]
 - **Gotchas:** [non-obvious things a reviewer should know — or "none"]
 - **Success check:** [how to verify this works — the golden-path test]
+
+## Docs
+Docs: [each map or Interface fix made in Step 3.5, and each Interface gap with the tracker id the session registered it under — or "no change needed"]
+
+## Front doors repaired
+[each `## Interface` line added in Step 3.5 for a builder's Interface gap: <module> — <the line added> — or "none"]
 
 ## ADO tasks completed
 [List: - #<child_task_id> <child_task_title>]
