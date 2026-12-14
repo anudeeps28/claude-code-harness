@@ -788,6 +788,8 @@ builder is started:
 node "<skill-dir>/bin/module-lines.js" front-doors <plan> --story <sid> --context <work folder>/CONTEXT.md --root <work folder>
 ```
 
+In an app (`rules/app-modules.md`) the map has the four columns Module, Owns, May depend on and Way in,
+and each module's `## Interface` block is the `README.md` beside its way in; the script reads either map.
 Its `Map:` line and the `### <module>` blocks after it go into the brief as `Map:` and `Front doors:`. With no
 `CONTEXT.md` it prints `no architecture map: <path>` and the touched modules it can find by path: the brief then
 says "no CONTEXT.md" and the work carries on, as a notice and not a stop. Every `story-builder` brief carries them, and each call site points back here. A site with no plan story (**Rework

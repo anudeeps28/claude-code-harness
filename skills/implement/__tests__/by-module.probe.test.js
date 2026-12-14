@@ -1044,3 +1044,11 @@ test('round 4, item 5: the Feature-branch docs check names the may-change-only l
   assert.ok(/touched[^.]{0,200}--gaps/.test(d), 'it names `touched --gaps` (the unlisted check of the late commit)');
   assert.ok(/freshness edited <module> Interface/.test(d) && /decisions.log/.test(d), 'it names the `freshness edited` decisions-log line, so its repairs reach "Front doors repaired"');
 });
+
+test('the builder\'s front doors cover an app: its four-column map and the README beside each way in (rules/app-modules.md)', () => {
+  const start = SKILL.indexOf("**The builder's front doors.**");
+  const para = SKILL.slice(start, start + 2500);
+  assert.ok(start > 0, 'companion: the front doors paragraph was found');
+  assert.ok(para.includes('rules/app-modules.md'), 'it points at rules/app-modules.md');
+  assert.ok(/README\.md/.test(para) && /way in/i.test(para), 'an app module\'s Interface is the README.md beside its way in');
+});

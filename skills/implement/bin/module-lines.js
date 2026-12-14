@@ -119,12 +119,34 @@ function lineValue(text, label) {
   return null;
 }
 
-// The map's rows: { name, agents[] } from the Architecture map table of a CONTEXT.md.
+// An app map row (rules/app-modules.md: Module | Owns | May depend on | Way in): the name as written,
+// backticks or italics stripped; the Interface file is the README.md in the way in's folder.
+function appRow(cells) {
+  const name = cells[0].replace(/[`*_]/g, '').trim();
+  if (!name || /^-+$/.test(name)) return null;
+  const deps = (cells[2] || '').split(',').map((d) => d.replace(/[`*_]/g, '').trim()).filter((d) => d && d !== '—');
+  const way = (cells[3] || '').replace(/[`*]/g, '').trim();
+  const folder = !way || way === '—' ? null : way.endsWith('/') ? way.replace(/\/+$/, '') : path.posix.dirname(way);
+  const file = folder && folder !== '.' ? `${folder}/README.md` : null;
+  return { name, agents: [], deps, file };
+}
+
+const isAppHeader = (cells) => cells[0] === 'Module' && cells.includes('Way in') && cells.includes('May depend on');
+
+// The map's rows: { name, agents[], deps[], file } from the Architecture map table of a CONTEXT.md: the
+// harness's six-column map (rules/modules.md), or an app's four-column one (rules/app-modules.md).
 function parseMap(text) {
   const rows = [];
+  let app = false;
   for (const line of text.replace(/\r/g, '').split('\n')) {
-    if (!line.startsWith('|')) continue;
+    if (!line.startsWith('|')) { app = false; continue; }
     const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    if (isAppHeader(cells)) { app = true; continue; }
+    if (app) {
+      const row = appRow(cells);
+      if (row) rows.push(row);
+      continue;
+    }
     if (cells.length < 4) continue;
     const name = (cells[0].match(/`([^`]+)`/) || [])[1];
     if (!name) continue;
