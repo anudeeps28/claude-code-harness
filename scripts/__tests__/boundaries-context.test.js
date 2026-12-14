@@ -314,3 +314,10 @@ test('the app-modules rule places the app\'s entry file outside every module (li
   const text = fs.readFileSync(path.join(repoRoot, 'rules', 'app-modules.md'), 'utf8');
   assert.ok(/entry file[\s\S]{0,200}outside[\s\S]{0,20}every module[\s\S]{0,120}way in/i.test(text), 'the entry file sits outside every module and calls only modules\' ways in');
 });
+
+test('the app-modules rule writes the check as an allow-list from the map (live run built a forbid-list)', () => {
+  const text = fs.readFileSync(path.join(repoRoot, 'rules', 'app-modules.md'), 'utf8');
+  assert.ok(/allow-list/i.test(text), 'the check is an allow-list');
+  assert.ok(/never[^.]*(forbid|deny)/i.test(text), 'it is never a list of forbidden modules');
+  assert.ok(/not in the map[^.]*fails|a module the map does not list/i.test(text), 'code in a module the map does not list fails');
+});

@@ -103,6 +103,12 @@ A check in the app's tests reads which file imports which and fails when:
 - a module reaches past another module's way in, into its insides;
 - `shared` uses a business module.
 
+**It is an allow-list built from the map, never a list of forbidden modules.** Each module may import
+its own files, the way in of each module in its **May depend on** cell, and `shared`'s way in; every
+other import fails. Code in a folder of a module the map does not list fails too. A forbid-list only
+names the modules that exist today, so a module added later would be unprotected until someone
+remembered to add it (a live run built exactly that).
+
 **It runs inside the app's normal test command**, so it runs on the developer's machine, in every
 `/implement` story and in CI before a PR can merge. It is never a separate command someone has to
 remember.
