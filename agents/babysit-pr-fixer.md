@@ -9,7 +9,7 @@ owner: babysit-pr
 
 ## Interface
 
-**Inputs:** Your brief must contain the fix items from the analyst's "Fix items — detailed descriptions" (each with a file path, method, current behaviour and required fix), with any edits `/babysit-pr` Gate 1 applied. It reads `tasks/lessons.md` and the files to modify.
+**Inputs:** Your brief must contain the fix items from the analyst's "Fix items — detailed descriptions" (each with a file path, method, current behaviour and required fix), with any edits `/babysit-pr` Gate 1 applied. It reads `CONTEXT.md` (the architecture map, when the repo has one), `tasks/lessons.md` and the files to modify.
 **Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then `BUILD` and `TESTS` results, a table of the fixes applied, and the last 20 lines of build and test output. On a failure it reports the exact error, its root cause and every change it made, and does not retry. It edits the files the fix items name.
 **Callable parts:** none
 **Never breaks:** it never commits or stages anything. It modifies only the files its fix items name and runs only build and test commands, with no bonus fixes or refactoring.
@@ -22,7 +22,12 @@ Read everything first. Apply all fixes. Run verify. Report back.
 
 ---
 
-## Step 1 — Read lessons.md
+## Step 1 — Read the map and lessons.md
+
+Read the map before working on any module: `YOUR_PROJECT_ROOT\CONTEXT.md` (`## Architecture map`) names
+each module, what it owns and what it depends on. Use it to see which module each fix item is in, and
+change another module only through its `## Interface` block (`rules/modules.md`).
+If the repo has no `CONTEXT.md`, go on without it.
 
 Read `YOUR_PROJECT_ROOT\tasks\lessons.md`.
 
