@@ -985,3 +985,497 @@ test('Together_StoryStillInFlight_CountsAsRunning', () => {
     [['2026-11-04T10:10:00Z', 'story-started', '5'], ['2026-11-04T10:50:00Z', 'story-committed', '5'], ['2026-11-04T10:05:00Z', 'step', '5']]);
   assert.match(run(dir, 'together', '--feature', '123', '--with', '124').out, /^ok$/m);
 });
+
+// ── approve (story #6j2VQr5PCV64PGx2): the approval step done by a script ───────────────────────────
+
+const QDIR = path.join(__dirname, '..', 'bin', 'questions.js');
+const Q1_TEXT = 'Name the orders table how?';
+const Q2_TEXT = 'Which name for the new page?';
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function option(id, label, recommended) {
+  const o = { id, label, means: `means ${id}`, pros: [`pro of ${id}`], cons: [`con of ${id}`], pickIf: `pick ${id} if`, skipIf: `skip ${id} if` };
+  return recommended ? { ...o, recommended: true } : o;
+}
+
+// Two options per question; the first is the recommended one unless told otherwise.
+function question(id, text, [first, second], answer, recommendedId = first) {
+  const options = [option(first, `Label ${first}`, first === recommendedId), option(second, `Label ${second}`, second === recommendedId)];
+  return { id, text, options, answer };
+}
+const Q1 = (answer) => question('q1', Q1_TEXT, ['orders', 'order_rows'], answer);
+const Q2 = (answer) => question('q2', Q2_TEXT, ['nearest', 'other'], answer);
+// q2 with no recommended option, answered: only the validation can refuse it.
+const Q2_NO_RECOMMENDED = () => ({
+  ...Q2('nearest'),
+  options: [option('nearest', 'Label nearest', false), option('other', 'Label other', false)],
+});
+
+function writeJson(file, value) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+// Every file under dir, as { relative path: content }: a byte comparison of the whole root.
+function snapshot(dir) {
+  const out = {};
+  (function walk(d) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else out[path.relative(dir, p)] = fs.readFileSync(p, 'utf8');
+    }
+  }(dir));
+  return out;
+}
+
+// A stub tracker adapter in its own folder (outside the root): set-status.sh records "$1 $2" in a file.
+function stubAdapter(exitCode = 0) {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'fstate-adapter-'));
+  const record = path.join(folder, 'record.txt');
+  const body = exitCode === 0
+    ? `#!/bin/sh\necho "$1 $2" >> "${record}"\n`
+    : `#!/bin/sh\necho "$1 $2" >> "${record}"\necho "tracker unreachable: stub" >&2\necho "second error line" >&2\nexit ${exitCode}\n`;
+  fs.writeFileSync(path.join(folder, 'set-status.sh'), body, { mode: 0o755 });
+  return { folder, record };
+}
+
+const PLAN_TEXT = '# Plan\n\n## Story #201 — Add the orders table\n\nbody one\n\n## Story #202 — Show orders on the page\n\nbody two\n';
+
+// A Feature 123 at its plan gate: gate shown, not approved, a plan and a questions file.
+function gateFeature({ q1 = 'orders', q2 = null, gateShown = true, questions } = {}) {
+  const dir = home(AB);
+  assert.equal(init(dir).code, 0);
+  if (gateShown) assert.equal(run(dir, 'set', '--feature', '123', 'gate-shown=yes').code, 0);
+  const folder = path.join(dir, 'tasks', 'features', '123');
+  fs.writeFileSync(path.join(folder, 'plan.md'), PLAN_TEXT);
+  if (questions !== false) writeJson(path.join(folder, 'questions.json'), questions || [Q1(q1), Q2(q2)]);
+  return dir;
+}
+
+const readText = (...p) => fs.readFileSync(path.join(...p), 'utf8');
+const featureFolder = (dir) => path.join(dir, 'tasks', 'features', '123');
+const lines = (text) => text.split('\n');
+const approve = (dir, ...extra) => run(dir, 'approve', '--feature', '123', ...extra);
+
+function answerQuestion(dir, qid, optionId) {
+  const r = spawnSync(process.execPath, [QDIR, 'answer', '--question', qid, '--option', optionId, '--feature', '123', '--root', dir], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+}
+
+test('Approve_OneUnanswered_Exit1NamesQuestionNothingChanges', () => {
+  // AC4
+  const dir = gateFeature({ q1: 'orders', q2: null });
+  fs.writeFileSync(path.join(featureFolder(dir), 'progress.log'), '[harness] ts=2026-12-14T09:00:00Z feature=123 event=phase phase=planning detail="x"\n');
+  const stub = stubAdapter();
+  const before = snapshot(dir);
+  assert.ok(before[path.join('tasks', 'features', '123', 'questions.json')], 'companion: the fixture holds the questions file');
+  assert.equal(path.join('tasks', 'features', '123', 'decisions-log.md') in before, false, 'companion: no decisions-log to start with');
+  const r = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 1, r.out);
+  assert.ok(lines(r.out).includes(`unanswered: q2 "${Q2_TEXT}"`), r.out);
+  assert.equal(lines(r.out).some((l) => l.startsWith('unanswered: q1')), false, 'the answered q1 is not listed');
+  assert.deepEqual(snapshot(dir), before, 'every byte of the root is as it was: feature-state.md, plan.md, progress.log, questions.json, no decisions-log.md');
+  assert.equal(fs.existsSync(stub.record), false, 'the tracker was never called');
+});
+
+test('Approve_AllAnswered_ApprovedTrackerMovedRunStarted', () => {
+  // AC1
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const stub = stubAdapter();
+  const r = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(lines(r.out).includes('approved 123'), r.out);
+  const s = readState(dir, '123');
+  assert.equal(s.header['plan-approved'], 'yes');
+  assert.equal(s.header.phase, 'coding');
+  assert.equal(fs.existsSync(stub.record), true, 'the stub adapter was invoked');
+  assert.equal(readText(stub.record), '123 in-progress\n');
+  const log = lines(readText(featureFolder(dir), 'progress.log')).filter(Boolean);
+  assert.ok(log.length >= 1, 'progress.log has lines');
+  assert.match(log[log.length - 1], /feature=123 .*event=run-started phase=planning/);
+  assert.match(log[log.length - 1], /2 stories/);
+});
+
+test('Approve_RelativeRootAndTrackerDir_StillRunsTheAdapter', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const stub = stubAdapter();
+  const parent = path.dirname(dir);
+  const r = spawnSync(process.execPath, [SCRIPT, 'approve', '--feature', '123',
+    '--root', path.relative(parent, dir), '--tracker-dir', path.relative(parent, stub.folder)], { cwd: parent, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(fs.existsSync(stub.record), true, 'the adapter ran although root and tracker-dir were relative');
+  assert.equal(readText(stub.record), '123 in-progress\n');
+});
+
+test('Approve_WritesEachAnswerToPlanAndDecisionsLog', () => {
+  // AC2
+  const dir = gateFeature({ q1: { custom: 'orders_v2' }, q2: 'other' });
+  const stub = stubAdapter();
+  const r = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 0, r.out);
+  const plan = readText(featureFolder(dir), 'plan.md');
+  assert.ok(plan.startsWith(PLAN_TEXT), 'the plan text is kept and the Answers come after the last story section');
+  const tail = plan.slice(PLAN_TEXT.length);
+  assert.equal((plan.match(/^## Answers$/gm) || []).length, 1, 'one Answers section');
+  assert.ok(tail.includes('## Answers'), 'the section comes after the last story');
+  assert.ok(lines(tail).includes(`- q1 ${Q1_TEXT} → orders_v2`), tail);
+  assert.ok(lines(tail).includes(`- q2 ${Q2_TEXT} → Label other`), tail);
+  const decisions = lines(readText(featureFolder(dir), 'decisions-log.md'));
+  assert.ok(decisions.includes(`- ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- ${Q2_TEXT} → Label other (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.equal(decisions.filter((l) => l.startsWith('- ')).length, 2, 'one line per answer, no more');
+  assert.equal(fs.existsSync(path.join(featureFolder(dir), 'questions.json')), true, 'questions.json is never deleted');
+});
+
+test('Approve_DemoPath_RefusesThenApproves', () => {
+  // AC1 Demo: refuse with q2 unanswered, answer it, approve.
+  const dir = gateFeature({ q1: 'orders', q2: null });
+  const stub = stubAdapter();
+  const refused = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(refused.code, 1, refused.out);
+  assert.ok(lines(refused.out).includes(`unanswered: q2 "${Q2_TEXT}"`), refused.out);
+  assert.equal(readState(dir, '123').header['plan-approved'], 'no');
+  assert.equal(fs.existsSync(stub.record), false);
+  answerQuestion(dir, 'q2', 'nearest');
+  const ok = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(ok.code, 0, ok.out);
+  const s = readState(dir, '123');
+  assert.equal(s.header['plan-approved'], 'yes');
+  assert.equal(s.header.phase, 'coding');
+  assert.equal(readText(stub.record), '123 in-progress\n');
+  const log = lines(readText(featureFolder(dir), 'progress.log')).filter((l) => l.includes('event=run-started'));
+  assert.equal(log.length, 1);
+  assert.match(log[0], /feature=123 .*event=run-started phase=planning/);
+  assert.ok(lines(readText(featureFolder(dir), 'plan.md')).includes(`- q2 ${Q2_TEXT} → Label nearest`));
+});
+
+test('Resume_GateShownUnanswered_ListsQuestionsNoApproveLine', () => {
+  // AC3
+  const dir = gateFeature({ q1: 'orders', q2: null });
+  const before = snapshot(dir);
+  const r = run(dir, 'resume', '--feature', '123');
+  assert.equal(r.code, 0, r.out);
+  const out = lines(r.out);
+  assert.ok(out[0].startsWith('answer-first: 1 unanswered'), out[0]);
+  assert.equal(out[1], `unanswered: q2 "${Q2_TEXT}"`);
+  assert.equal(out.some((l) => l.startsWith('approve:')), false, 'no approve: line while a question is unanswered');
+  assert.equal(out.some((l) => l.startsWith('show-gate:')), false);
+  assert.deepEqual(snapshot(dir), before, 'the resume changed no file');
+});
+
+test('Resume_GateShownAllAnswered_ApproveLineThenApprove', () => {
+  // AC3
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const r = run(dir, 'resume', '--feature', '123');
+  assert.equal(r.code, 0, r.out);
+  const first = lines(r.out)[0];
+  assert.match(first, /^approve: the plan was not approved yet; this resume is the approval/);
+  assert.ok(first.includes('feature-state.js approve --feature 123'), first);
+  assert.equal(lines(r.out).some((l) => l.startsWith('answer-first:')), false);
+  const stub = stubAdapter();
+  const a = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(a.code, 0, a.out);
+  const s = readState(dir, '123');
+  assert.equal(s.header['plan-approved'], 'yes');
+  assert.equal(s.header.phase, 'coding');
+});
+
+test('Resume_GateShownNoQuestionsFile_ApproveLine', () => {
+  // AC3: with no questions file the resume keeps today's approve: line.
+  const dir = gateFeature({ questions: false });
+  const r = run(dir, 'resume', '--feature', '123');
+  assert.equal(r.code, 0, r.out);
+  assert.match(lines(r.out)[0], /^approve: the plan was not approved yet; this resume is the approval/);
+  assert.equal(lines(r.out).some((l) => l.startsWith('answer-first:')), false);
+});
+
+test('Approve_TakeRecommended_FillsOnlyNulls', () => {
+  // AC3
+  const dir = gateFeature({ q1: { custom: 'orders_v2' }, q2: null });
+  const stub = stubAdapter();
+  const r = approve(dir, '--take-recommended', '--tracker-dir', stub.folder);
+  assert.equal(r.code, 0, r.out);
+  const saved = JSON.parse(readText(featureFolder(dir), 'questions.json'));
+  assert.deepEqual(saved.find((q) => q.id === 'q1').answer, { custom: 'orders_v2' }, 'the person\'s custom answer is kept');
+  assert.equal(saved.find((q) => q.id === 'q2').answer, 'nearest', 'the null answer became the recommended option id');
+  const decisions = lines(readText(featureFolder(dir), 'decisions-log.md'));
+  assert.ok(decisions.includes(`- ${Q2_TEXT} → Label nearest (recommended answer taken at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.equal(readState(dir, '123').header['plan-approved'], 'yes');
+});
+
+test('Approve_GateNotShownOrInvalidFile_Refused', () => {
+  // AC5: each refusal has its own fixture, so one fault cannot explain the other.
+  const stub = stubAdapter();
+  const notShown = gateFeature({ q1: 'orders', q2: 'nearest', gateShown: false });
+  const beforeA = snapshot(notShown);
+  const a = approve(notShown, '--tracker-dir', stub.folder);
+  assert.equal(a.code, 1, a.out);
+  assert.match(a.out, /gate not shown/);
+  assert.doesNotMatch(a.out, /unanswered:/, 'every question was answered: the refusal is the gate check');
+  assert.deepEqual(snapshot(notShown), beforeA);
+
+  // q2 has no recommended option; every question is answered and the gate was shown.
+  const invalid = gateFeature({ questions: [Q1('orders'), Q2_NO_RECOMMENDED()] });
+  const beforeB = snapshot(invalid);
+  const b = approve(invalid, '--tracker-dir', stub.folder);
+  assert.equal(b.code, 1, b.out);
+  assert.match(b.out, /q2: no recommended option/);
+  assert.doesNotMatch(b.out, /unanswered:|gate not shown/, 'the refusal comes from validation alone');
+  assert.deepEqual(snapshot(invalid), beforeB);
+  assert.equal(fs.existsSync(stub.record), false, 'the tracker was never called');
+});
+
+test('Approve_TrackerFails_LoggedStillApproved', () => {
+  // AC6
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const stub = stubAdapter(3);
+  const r = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(readText(stub.record), '123 in-progress\n', 'the failing stub really ran');
+  const log = lines(readText(featureFolder(dir), 'progress.log'));
+  const err = log.filter((l) => l.includes('event=tracker-error'));
+  assert.equal(err.length, 1, log.join('\n'));
+  assert.ok(err[0].includes('tracker unreachable: stub'), 'the detail is the script\'s first error line');
+  assert.equal(err[0].includes('second error line'), false);
+  assert.equal(readState(dir, '123').header['plan-approved'], 'yes');
+  assert.equal(log.filter((l) => l.includes('event=run-started')).length, 1, 'the approval carried on to run-started');
+});
+
+test('Approve_NoAdapter_Skipped', () => {
+  // AC6: the root has no .claude/trackers/active folder.
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  assert.equal(fs.existsSync(path.join(dir, '.claude')), false, 'companion: no adapter in this root');
+  const r = approve(dir);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(lines(r.out).includes('tracker: no adapter, move skipped'), r.out);
+  assert.equal(readState(dir, '123').header['plan-approved'], 'yes');
+  assert.equal(lines(readText(featureFolder(dir), 'progress.log')).filter((l) => l.includes('event=tracker-error')).length, 0);
+});
+
+test('Approve_Twice_SecondIsNoOp', () => {
+  // AC7
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const stub = stubAdapter();
+  assert.equal(approve(dir, '--tracker-dir', stub.folder).code, 0);
+  const after1 = snapshot(dir);
+  const record1 = readText(stub.record);
+  const runStarted = (d) => lines(readText(featureFolder(d), 'progress.log')).filter((l) => l.includes('event=run-started')).length;
+  assert.equal(runStarted(dir), 1, 'companion: the first approve wrote the run-started line');
+  const second = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(second.code, 0, second.out);
+  assert.ok(lines(second.out).includes('already approved 123'), second.out);
+  assert.deepEqual(snapshot(dir), after1, 'the second approve wrote nothing');
+  assert.equal(readText(stub.record), record1, 'and moved no card');
+  assert.equal(runStarted(dir), 1, 'one run-started line');
+});
+
+test('Approve_NoQuestionsFile_Approves', () => {
+  // AC7
+  const dir = gateFeature({ questions: false });
+  const stub = stubAdapter();
+  assert.equal(fs.existsSync(path.join(featureFolder(dir), 'questions.json')), false, 'companion: no questions file');
+  const r = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 0, r.out);
+  const s = readState(dir, '123');
+  assert.equal(s.header['plan-approved'], 'yes');
+  assert.equal(s.header.phase, 'coding');
+  assert.equal(readText(stub.record), '123 in-progress\n');
+});
+
+test('Approve_NoQuestionsFile_WritesNoAnswersHeading', () => {
+  const dir = gateFeature({ questions: false });
+  assert.equal(approve(dir, '--tracker-dir', stubAdapter().folder).code, 0);
+  assert.doesNotMatch(readText(featureFolder(dir), 'plan.md'), /^## Answers$/m, 'no questions: no empty Answers section');
+  assert.equal(fs.existsSync(path.join(featureFolder(dir), 'decisions-log.md')), false);
+});
+
+// A progress.log nobody can append to: the run-started line cannot be written.
+function lockedProgress(dir) {
+  const file = path.join(featureFolder(dir), 'progress.log');
+  fs.writeFileSync(file, '[harness] ts=2026-12-14T09:00:00Z feature=123 event=phase phase=planning detail="x"\n');
+  fs.chmodSync(file, 0o444);
+  return file;
+}
+const runStartedCount = (dir) => lines(readText(featureFolder(dir), 'progress.log')).filter((l) => l.includes('event=run-started')).length;
+
+test('Approve_RunStartedWriteFails_Exit1NotApprovedThenRerunnable', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const stub = stubAdapter();
+  const file = lockedProgress(dir);
+  const r = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /run-started/, 'the message names the failed write');
+  assert.equal(readState(dir, '123').header['plan-approved'], 'no', 'not approved, so approve can run again');
+  assert.doesNotMatch(r.out, /^approved 123$/m);
+  fs.chmodSync(file, 0o644);
+  const again = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(again.code, 0, again.out);
+  assert.ok(lines(again.out).includes('approved 123'), again.out);
+  assert.equal(runStartedCount(dir), 1);
+  assert.equal(readState(dir, '123').header['plan-approved'], 'yes');
+});
+
+test('Approve_TrackerErrorWriteFails_PrintsWarn', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  lockedProgress(dir);
+  const r = approve(dir, '--tracker-dir', stubAdapter(3).folder);
+  assert.ok(lines(r.out).some((l) => l.startsWith('warn:') && l.includes('tracker-error')), r.out);
+});
+
+test('Approve_TakeRecommendedCrashBeforeQuestionsJson_RerunKeepsRecommendedMark', () => {
+  const dir = gateFeature({ q1: 'orders', q2: null });
+  const folder = featureFolder(dir);
+  fs.writeFileSync(path.join(folder, 'decisions-log.md'), '');
+  fs.chmodSync(folder, 0o555);          // questions.json (a temp file and a rename) cannot be written; plan.md and the log can
+  let crashed;
+  try { crashed = approve(dir, '--take-recommended', '--tracker-dir', stubAdapter().folder); } finally { fs.chmodSync(folder, 0o755); }
+  assert.notEqual(crashed.code, 0, crashed.out);
+  assert.match(readText(folder, 'plan.md'), /^## Answers$/m, 'the plan and the log are written before questions.json');
+  assert.ok(lines(readText(folder, 'decisions-log.md')).includes(`- ${Q2_TEXT} → Label nearest (recommended answer taken at the plan gate)`));
+  assert.equal(JSON.parse(readText(folder, 'questions.json')).find((q) => q.id === 'q2').answer, null, 'the null is still there');
+  assert.equal(approve(dir).code, 1, 'without --take-recommended the open question still refuses');
+  const again = approve(dir, '--take-recommended', '--tracker-dir', stubAdapter().folder);
+  assert.equal(again.code, 0, again.out);
+  const log = lines(readText(folder, 'decisions-log.md')).filter((l) => l.startsWith('- '));
+  assert.equal(log.length, 2, log.join('\n'));
+  assert.ok(log.every((l) => !l.includes(`${Q2_TEXT} → Label nearest (the person's`)), 'q2 is never logged as the person\'s answer');
+  assert.equal((readText(folder, 'plan.md').match(/^## Answers$/gm) || []).length, 1);
+});
+
+test('Approve_RerunAfterPartialApprove_OneAnswersOneLogLineEachOneRunStarted', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const folder = featureFolder(dir);
+  fs.writeFileSync(path.join(folder, 'plan.md'), `${PLAN_TEXT}\n## Answers\n\n- q1 ${Q1_TEXT} → Label orders\n- q2 ${Q2_TEXT} → Label nearest\n`);
+  fs.writeFileSync(path.join(folder, 'decisions-log.md'),
+    `- ${Q1_TEXT} → Label orders (the person's answer at the plan gate)\n- ${Q2_TEXT} → Label nearest (the person's answer at the plan gate)\n`);
+  const r = approve(dir, '--tracker-dir', stubAdapter().folder);
+  assert.equal(r.code, 0, r.out);
+  assert.equal((readText(folder, 'plan.md').match(/^## Answers$/gm) || []).length, 1);
+  assert.equal(lines(readText(folder, 'decisions-log.md')).filter((l) => l.startsWith('- ')).length, 2);
+  assert.equal(runStartedCount(dir), 1);
+  assert.equal(readState(dir, '123').header['plan-approved'], 'yes');
+});
+
+test('Approve_RootNotCwd_AdapterRunsInRoot', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'fstate-adapter-'));
+  const record = path.join(folder, 'cwd.txt');
+  fs.writeFileSync(path.join(folder, 'set-status.sh'), `#!/bin/sh\npwd -P > "${record}"\n`, { mode: 0o755 });
+  assert.notEqual(fs.realpathSync(process.cwd()), fs.realpathSync(dir), 'companion: the test process is not in the root');
+  assert.equal(approve(dir, '--tracker-dir', folder).code, 0);
+  assert.equal(readText(record).trim(), fs.realpathSync(dir));
+});
+
+test('Resume_QuestionsFileNotValid_AnswerFirstNotApprove', () => {
+  for (const text of ['{ not json', '{"q1": 1}']) {
+    const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+    fs.writeFileSync(path.join(featureFolder(dir), 'questions.json'), text);
+    const r = run(dir, 'resume', '--feature', '123');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(lines(r.out)[0], 'answer-first: questions.json is not valid; fix it first', r.out);
+    assert.ok(lines(r.out)[1].startsWith('questions.json:'), 'the problem follows');
+    assert.doesNotMatch(r.out, /^approve:/m);
+  }
+});
+
+// A single story 42 at its plan gate: the header of executor-state.md, a plan and a questions file.
+const STORY_STATE = (gateLine = 'gate-shown: yes') => `# Executor state — story 42
+
+run-mode: autonomous
+skill: implement
+flags: --step
+branch: implement/42
+step: plan
+updated: 2026-12-14T10:00:00Z
+${gateLine}
+plan-approved: no
+
+## Red evidence
+
+- none yet
+`;
+
+function gateStory({ q1 = 'orders', q2 = null, state = STORY_STATE(), questions } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fstate-story-'));
+  const folder = path.join(dir, 'tasks', 'stories', '42');
+  fs.mkdirSync(folder, { recursive: true });
+  if (state !== null) fs.writeFileSync(path.join(folder, 'executor-state.md'), state);
+  fs.writeFileSync(path.join(folder, 'plan.md'), '# Plan\n\n## Story #42 — Do the thing\n\nbody\n');
+  writeJson(path.join(folder, 'questions.json'), questions || [Q1(q1), Q2(q2)]);
+  return dir;
+}
+const storyFolder = (dir) => path.join(dir, 'tasks', 'stories', '42');
+const approveStory = (dir, ...extra) => run(dir, 'approve', '--story', '42', ...extra);
+
+test('ApproveStory_AllAnswered_WritesAnswersAndApproval', () => {
+  // AC8
+  const dir = gateStory({ q1: { custom: 'orders_v2' }, q2: 'nearest' });
+  const stub = stubAdapter();
+  const stateBefore = readText(storyFolder(dir), 'executor-state.md');
+  const r = approveStory(dir, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(lines(r.out).includes('approved 42'), r.out);
+  const expected = stateBefore.replace('plan-approved: no', 'plan-approved: yes');
+  assert.notEqual(expected, stateBefore, 'companion: the fixture really said plan-approved: no');
+  assert.equal(readText(storyFolder(dir), 'executor-state.md'), expected, 'only the plan-approved line changed: step, run-mode, updated and every section kept');
+  const plan = readText(storyFolder(dir), 'plan.md');
+  assert.equal((plan.match(/^## Answers$/gm) || []).length, 1);
+  const tail = plan.slice(plan.indexOf('## Answers'));
+  assert.ok(lines(tail).includes(`- q1 ${Q1_TEXT} → orders_v2`), tail);
+  assert.ok(lines(tail).includes(`- q2 ${Q2_TEXT} → Label nearest`), tail);
+  const decisions = lines(readText(storyFolder(dir), 'decisions-log.md'));
+  assert.ok(decisions.includes(`- ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- ${Q2_TEXT} → Label nearest (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.equal(fs.existsSync(stub.record), false, 'no tracker move for a story');
+  assert.equal(Object.keys(snapshot(dir)).some((f) => f.endsWith('progress.log')), false, 'no progress.log anywhere');
+  assert.equal(fs.existsSync(path.join(storyFolder(dir), 'questions.json')), true);
+});
+
+test('ApproveStory_RefusesLikeAFeature', () => {
+  // AC9: one fault per fixture, so a script with only the unanswered check cannot pass every case.
+  const stub = stubAdapter();
+  const refuse = (dir, pattern, notPattern) => {
+    const before = snapshot(dir);
+    const r = approveStory(dir, '--tracker-dir', stub.folder);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, pattern);
+    if (notPattern) assert.doesNotMatch(r.out, notPattern);
+    assert.deepEqual(snapshot(dir), before, 'nothing was written');
+  };
+  refuse(gateStory({ q1: 'orders', q2: null }), new RegExp(`^unanswered: q2 "${escapeRegExp(Q2_TEXT)}"$`, 'm'));
+  refuse(gateStory({ q1: 'orders', q2: 'nearest', state: STORY_STATE('note: none') }), /gate not shown/, /unanswered:/);
+  refuse(gateStory({ questions: [Q1('orders'), Q2_NO_RECOMMENDED()] }), /q2: no recommended option/, /unanswered:|gate not shown/);
+  refuse(gateStory({ q1: 'orders', q2: 'nearest', state: null }), /no state/);
+
+  const ok = gateStory({ q1: 'orders', q2: 'nearest' });
+  assert.equal(approveStory(ok, '--tracker-dir', stub.folder).code, 0);
+  const after = snapshot(ok);
+  assert.ok(after[path.join('tasks', 'stories', '42', 'executor-state.md')].includes('plan-approved: yes'), 'companion: the first approve worked');
+  const again = approveStory(ok, '--tracker-dir', stub.folder);
+  assert.equal(again.code, 0, again.out);
+  assert.ok(lines(again.out).includes('already approved 42'), again.out);
+  assert.deepEqual(snapshot(ok), after, 'the second approve wrote nothing');
+  assert.equal(fs.existsSync(stub.record), false, 'no tracker move in any story case');
+
+  const both = run(ok, 'approve', '--feature', '123', '--story', '42');
+  assert.equal(both.code, 2, both.out);
+});
+
+test('ApproveStory_HeaderLinesOnlyCountAboveTheFirstSection', () => {
+  const stub = stubAdapter();
+  // plan-approved: yes appears only in a section below the header: the plan is not approved.
+  const below = gateStory({ q1: 'orders', q2: 'nearest', state: `${STORY_STATE()}\n## Notes\n\nplan-approved: yes\n` });
+  const r = approveStory(below, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 0, r.out);
+  assert.ok(lines(r.out).includes('approved 42'), r.out);
+  const text = readText(storyFolder(below), 'executor-state.md');
+  assert.match(text.split('## Red evidence')[0], /^plan-approved: yes$/m, 'the header line was the one changed');
+  assert.match(text, /## Notes\n\nplan-approved: yes\n/, 'the section below is untouched');
+  // gate-shown: yes appears only below the header: the gate was not shown.
+  const gate = gateStory({ q1: 'orders', q2: 'nearest', state: `${STORY_STATE('note: none')}\n## Notes\n\ngate-shown: yes\n` });
+  const g = approveStory(gate, '--tracker-dir', stub.folder);
+  assert.equal(g.code, 1, g.out);
+  assert.match(g.out, /gate not shown/);
+});

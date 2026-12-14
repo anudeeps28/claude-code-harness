@@ -8,9 +8,9 @@ model: sonnet
 ## Interface
 
 **Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, and the saved state of a run being resumed.
-**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json`, `progress.log` and `questions.json` (every question the run asks a person, written only through `bin/questions.js`), and `tasks/stories/<id>/questions.json` for a story run. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
+**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, its `gate-shown:` and `plan-approved:` lines (the single story's plan gate was shown; its plan was approved, written by `bin/feature-state.js approve --story`), and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json`, `progress.log` and `questions.json` (every question the run asks a person, written only through `bin/questions.js`), and `tasks/stories/<id>/questions.json` for a story run. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
 **Callable parts:** `bin/worktree.js`, `bin/feature-state.js`, `bin/questions.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/migration-check.js`, `bin/module-lines.js`, `reference/test-rules.md`.
-**Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. Every question it asks a person, at the plan gate or at a pause, is written first through `bin/questions.js` with two or more options, one recommended, and each option's detail; it never uses the built-in ask-the-user tool. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session. A build that touches a module the plan's **Modules touched** line does not list stops the story as a scope change.
+**Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. Every question it asks a person, at the plan gate or at a pause, is written first through `bin/questions.js` with two or more options, one recommended, and each option's detail; it never uses the built-in ask-the-user tool. A plan, a Feature's or a single story's, is approved only through `bin/feature-state.js approve`, which refuses while any question is unanswered unless the person said to take every recommended answer; a terminal resume approves the same way the app does. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session. A build that touches a module the plan's **Modules touched** line does not list stops the story as a scope change.
 
 ---
 
@@ -313,6 +313,8 @@ it; it reads each write back and reports it. The same goes for every deferral `c
 | Feature mode: a story is committed (step 7), one call that also starts the next story, if `next` hands one out | `bash trackers/active/set-status.sh <sid> done`, then `bash trackers/active/set-status.sh <next sid> in-progress` for the next story |
 | Feature mode: a story is stuck, its own call | `bash trackers/active/set-status.sh <sid> needs-person`; the stories held behind it are not moved |
 
+A Feature's approval move (its card to `in-progress`) is made by `feature-state.js approve` itself, not by a separate call.
+
 **A failed status write never stops the run.** The card is a mirror of the run, not part of the work:
 when the helper reports a failed write, or the helper itself fails, print `event=tracker-error` with the script's error as the detail, and carry on. On ADO a status with no
 board mapping in `tasks/tracker-config.md` fails this way too; the error names the missing line. Under
@@ -434,7 +436,7 @@ interface change), `tests`, `red`, `code`,
 and, in a review, the saved `round:`. `/implement --resume` re-enters there.
 
 **1. Saved state — `tasks/stories/<id>/executor-state.md`.** Overwrite the header lines at every
-boundary; the `## Red evidence`, `## Red files`, `## Interface files` and `## Interface gaps` sections and any `sign-off:` lines below them stay:
+boundary, and keep the `gate-shown:` and `plan-approved:` lines as they are (only the plan gate and `feature-state.js approve` change them); the `## Red evidence`, `## Red files`, `## Interface files` and `## Interface gaps` sections and any `sign-off:` lines below them stay:
 
 ```
 # Executor state — story <id>
@@ -446,6 +448,8 @@ branch: <the branch this run created>
 step: <the step in flight: the one a resume starts again>
 round: <the review round in flight; only while step is review>
 updated: <ISO-8601 UTC now>
+gate-shown: yes | no
+plan-approved: yes | no
 
 ## Red evidence
 
@@ -1133,9 +1137,12 @@ guess means two sessions writing one Feature. A session id that is empty or not 
      change is shown as "Interface change — <module>" with its Before and After lines in full. Approving
      the gate approves that interface text.
 
-   Say "none" under the heading when it is empty. Then **STOP**: "Approve this plan to build all
-   [N] stories through to one PR by running `/implement --resume <fid>` (answers as recommended
-   unless you say otherwise), or tell me what to change." The build turn then runs on Sonnet: a
+   Say "none" under the heading when it is empty. Then **STOP**: "Answer each question here (this session
+   saves each answer with `questions.js answer`), or say "take every recommended answer"; then approve this plan
+   to build all [N] stories through to one PR by running `/implement --resume <fid>`, or tell me what to
+   change." A resume with any question still unanswered lists the open questions and approves nothing. The two
+   routes are one approval: a plain reply in this session runs `feature-state.js approve` here, and
+   `/implement --resume <fid>` in a new turn reaches the same `approve` through the resume's `approve:` line. The build turn then runs on Sonnet: a
    skill's `model:` lasts only the current turn, so a plain reply (the next prompt) would go back to
    the session's own model. If the person would rather reply in plain words, tell them to run
    `/model sonnet` before approving. **As you print the gate**, run
@@ -1151,9 +1158,13 @@ guess means two sessions writing one Feature. A session id that is empty or not 
    An interface change is always something to ask, `--autonomous` included. When the list is
    not empty, stop anyway — those are questions only a person can answer.)*
 
-   On approval: `feature-state.js set --feature <fid> plan-approved=yes phase=coding`, move the
-   Feature's card to `in-progress` (through tracker-helper, as in **Moving the card**), and print `event=run-started` with
-   `node "<skill-dir>/bin/progress.js" --feature <fid> - run-started planning "<N> stories"`.
+   On approval: record each answer the person gave in chat with `questions.js answer`, then run
+   `node "<skill-dir>/bin/feature-state.js" approve --feature <fid>`. It checks everything first and writes nothing
+   when it refuses: it writes the answers into `plan.md` and `decisions-log.md`, moves the Feature's card to
+   `in-progress` through the active tracker adapter, prints `event=run-started`, and last sets
+   `plan-approved=yes phase=coding`. Add `--take-recommended` only when the person explicitly said to take every recommended answer.
+   A refusal lists the unanswered questions: show them in chat and wait for the answers. The `--autonomous`
+   self-approval above (nothing to ask, so no question) runs the same command.
 
 ### Before the first story
 
@@ -1277,15 +1288,22 @@ node "<skill-dir>/bin/feature-state.js" resume --feature <fid> --feature-worktre
 
 **Read the questions first.** Run `node "<skill-dir>/bin/questions.js" list --root "<home>" --feature <fid>`. An answered question is taken as the person's answer, in place of the recommended option. A `{custom}` answer, or one that changes a criterion, is a plan revision (as at **The plan gate**) before anything is built. An unanswered question is never taken as its recommended option by a resume on its own.
 
-**The resume can be the plan approval.** The plan gate tells the person to approve by running
-`/implement --resume <fid>`. When `feature-state.md` still says `plan-approved: no` and `phase:
-planning` and `gate-shown: yes`, the command prints an `approve:` line first: that resume is the
-approval. Run the approval step from **Plan the Feature** first (`plan-approved=yes phase=coding`, the
-Feature's card to `in-progress` through tracker-helper, `event=run-started`), then carry on with
+**The resume can be the plan approval, once every question is answered.** The plan gate tells the person to
+approve by running `/implement --resume <fid>`. When `feature-state.md` still says `plan-approved: no` and
+`phase: planning` and `gate-shown: yes`, the command prints one of two first lines.
+
+When it prints `answer-first:` (with one `unanswered:` line per open question), a question is still unanswered:
+show each unanswered question in chat with its options and the recommended one, then **STOP**. Approve nothing. Each answer the person gives is saved with
+`node "<skill-dir>/bin/questions.js" answer`, and when the person explicitly says to take every recommended answer,
+run `feature-state.js approve --feature <fid> --take-recommended` (only when they say so, never on a plain resume).
+
+When it prints `approve:`, every question is answered (or there are none): that resume is the approval. Run `node "<skill-dir>/bin/feature-state.js" approve --feature <fid>`
+(it writes `plan-approved=yes phase=coding`, moves the Feature's card to `in-progress` and prints `event=run-started`), then carry on with
 **Run the stories**. Without that branch a resume would skip the approval step and leave the state
-saying the plan was never approved. When `gate-shown` is absent or `no` the command prints `show-gate:`
-instead: the run stopped before the person saw the plan, so show the plan gate again (step 4 of **Plan
-the Feature**, setting `gate-shown=yes`) and approve nothing.
+saying the plan was never approved.
+
+When `gate-shown` is absent or `no` the command prints `show-gate:` instead: the run stopped before the person saw the plan, so show the plan gate again (step 6 of **Plan the
+Feature**, setting `gate-shown=yes`) and approve nothing.
 
 It reads the Feature branch itself: a story whose commit is on it (a commit whose message has the line
 `Story: #<sid>`) is committed, even if the state lagged, and the state is brought up to date. It prints
@@ -1777,14 +1795,14 @@ planner; one you wrote, you rewrite. Only when `validate` prints nothing, show t
    with a recommended answer. Each interface change is shown as "Interface change — <module>" with its Before and After lines in full. Approving the gate approves that interface text. "None" when empty.
 4. **Needs a person** — the sign-off criteria above.
 
-Then say **exactly:**
+As the gate prints, write `gate-shown: yes` (and `plan-approved: no`) into the header of `executor-state.md`: the approval refuses a gate that was never shown. Then say **exactly:**
 
 ---
-**The plan gate — approve this plan to build it through to the PR, taking the recommended answers unless you say otherwise, or tell me what to change.**
+**The plan gate — approve this plan to build it through to the PR, by answering each question, or saying to take every recommended answer, or tell me what to change.**
 
 *To keep the build on Sonnet, run `/model sonnet` before you reply to approve: a skill's `model:` lasts only the current turn, so your reply (the next prompt) would otherwise go back to the session's own model.*
 
-*(In `--autonomous`: when "Before I finalize this plan I need" is empty, the gate approves itself — log "plan self-approved: [N] criteria". Empty means no open question, no line extracted or unmapped, and no `ask:` or `split:` line (an interface change, a new dependency, a promise at risk or a story touching more than three modules is always one). An interface change is always something to ask, `--autonomous` included. Otherwise stop anyway: those are questions only a person can answer.)*
+*(In `--autonomous`: when "Before I finalize this plan I need" is empty, the gate approves itself — run `node "<skill-dir>/bin/feature-state.js" approve --story <id>` and log "plan self-approved: [N] criteria". Empty means no open question, no line extracted or unmapped, and no `ask:` or `split:` line (an interface change, a new dependency, a promise at risk or a story touching more than three modules is always one). An interface change is always something to ask, `--autonomous` included. Otherwise stop anyway: those are questions only a person can answer.)*
 
 ---
 
@@ -1792,6 +1810,8 @@ Do NOT build anything until YOUR_NAME approves. Record each answer in `brief.md`
 "Corrections from YOUR_NAME" (an answer that changes a criterion goes back through the planner, as a
 revision). After approval nothing stops the run before the PR except a pause-anyway trigger
 (**Autonomous mode** above).
+
+On approval, save each answer the person gave in chat with `node "<skill-dir>/bin/questions.js" answer --story <id>`, then run `node "<skill-dir>/bin/feature-state.js" approve --story <id>`: it refuses, writing nothing, while any question is unanswered or the gate was not shown, and otherwise writes the answers into `plan.md` and `decisions-log.md` and sets `plan-approved: yes`. Add `--take-recommended` only when the person explicitly said to take every recommended answer. A refusal lists the unanswered questions: show them and wait. A single story's plan is never approved by a resume.
 
 **Plan revision stall detection:** If YOUR_NAME requests changes, re-run the planner with corrections. Track issue count across iterations. If issues don't decrease between consecutive iterations, write the question with `questions.js add` (id `pause-<n>`, options A, B and C with detail, one recommended), then stop and name the id: "Plan revision is stalling — (A) approve as-is, (B) adjust scope, (C) manual control." Max 3 revision iterations before escalating.
 

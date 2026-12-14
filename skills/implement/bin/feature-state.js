@@ -28,9 +28,25 @@
 //          commit on the Feature branch with the line "Story: #<sid>" means "skip <sid>: committed <sha>"
 //          (and the state is brought up to date); a running one with no commit is "restart <sid>: from
 //          step <step>"; a committed one whose commit is gone is "redo <sid>: ..."; then next or
-//          done. A first line "approve: ..."
-//          when plan-approved is still no in phase planning and gate-shown is yes (the resume is the
-//          plan approval); "show-gate: ..." instead when gate-shown is absent or no
+//          done. When plan-approved is still no in phase planning and gate-shown is yes, a first line:
+//          "answer-first: <n> unanswered; ..." and one "unanswered: <qid> "<text>"" line per open question
+//          (nothing is approved); a questions.json that is not valid prints "answer-first: questions.json is not
+//          valid; fix it first" and its problems instead; with every question answered or no questions file,
+//          "approve: ..." naming `feature-state.js approve --feature <fid>` (the resume is the plan approval);
+//          "show-gate: ..." instead when gate-shown is absent or no
+//   approve (--feature <fid> | --story <id>) [--take-recommended] [--tracker-dir <dir>]
+//          the approval step of a plan gate (D16.3, D16.5). Refuses (exit 1, nothing written) with no state,
+//          a gate not shown, an invalid questions.json, or an unanswered question; --take-recommended (only when
+//          the person said to take every recommended answer) first fills each unanswered question with its
+//          recommended option. Then, each step skipped when already done: the answers into plan.md ("## Answers",
+//          none when there are no questions) and decisions-log.md, then questions.json (taken answers only; last, so
+//          a crash leaves the nulls). A Feature only, and skipped once a run-started line exists (so the card move
+//          is not retried after that): the card to in-progress (<tracker-dir>/set-status.sh run in <root>, default
+//          <root>/.claude/trackers/active; a failure is logged as event=tracker-error, "warn:" when that cannot be
+//          written, and never stops the approval) and the run-started line (cannot be written: exit 1, nothing
+//          approved, approve can run again). Last: plan-approved=yes phase=coding (a Feature) or the header line
+//          "plan-approved: yes" of the story's executor-state.md. Prints "approved <id>"; "already approved <id>"
+//          (exit 0, nothing written) the second time. questions.json is never deleted.
 //   stuck  --feature <fid> --story <sid> --reason <text>
 //          marks the story stuck and every story that depends on it, directly or not, held; prints
 //          "needs-person: <sid>" (the card to move) and, on its own line, "held: <ids>" when any
@@ -54,11 +70,12 @@
 //          Feature falls between the other's first story-started and its last story-committed (a story
 //          still in flight runs to the latest event of either log), else "apart: ..." (exit 1)
 //
-// Exit codes: 0 ok, 1 refused (cycle, bad value, no state), 2 usage error.
+// Exit codes: 0 ok, 1 refused (cycle, bad value, no state, an approval that cannot be made), 2 usage error.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const questions = require('./questions');
 
 const HANG_MINUTES = 30;      // rules/phase-markers.md freshness
 
@@ -273,6 +290,16 @@ function savedStep(root, s) {
   return 'tests';
 }
 
+// What a resume of a Feature at its gate prints about its questions: the file's problems, or the open questions.
+function questionLines(root, fid) {
+  const list = questions.readQuestions(root, { feature: fid });
+  const problems = list === null ? ['questions.json: not valid JSON'] : questions.checkFile(list);
+  if (problems.length > 0) return ['answer-first: questions.json is not valid; fix it first', ...problems];
+  const open = questions.unanswered(list);
+  if (open.length === 0) return [];
+  return [`answer-first: ${open.length} unanswered; answer each one, or say to take every recommended answer, then approve`, ...open.map(unansweredLine)];
+}
+
 function cmdResume(root, opts) {
   const state = load(root, opts.feature);
   const { header, stories } = state;
@@ -283,15 +310,16 @@ function cmdResume(root, opts) {
   if (!git && stories.some((s) => s.status === 'committed')) {
     out(`warn: no Feature worktree at ${wt || '(none recorded)'}; committed stories are taken from the state file`);
   }
-  // A plan gate that stops the run tells the person to approve by running --resume (a skill's
-  // `model:` lasts one turn), so a resume of a Feature whose gate was SHOWN and not yet approved IS
-  // the approval. A crash between init and printing the gate leaves nothing the person saw: show it.
+  // A plan gate that stops the run tells the person to answer each question (or say to take every
+  // recommended answer) and then approve by running --resume (a skill's `model:` lasts one turn), so a
+  // resume of a Feature whose gate was SHOWN and not yet approved IS the approval, once every question is
+  // answered. A crash between init and printing the gate leaves nothing the person saw: show it.
   if (header['plan-approved'] === 'no' && header.phase === 'planning') {
     if (header['gate-shown'] === 'yes') {
-      out('approve: the plan was not approved yet; this resume is the approval. Run the approval step (plan-approved=yes phase=coding, the Feature card to in-progress, event=run-started) first');
-    } else {
-      out('show-gate: the plan gate was never shown, so there is nothing to approve. Show the plan gate again (gate-shown=yes once it is printed)');
-    }
+      const open = questionLines(root, opts.feature);
+      if (open.length > 0) open.forEach(out);
+      else out('approve: the plan was not approved yet; this resume is the approval. Run feature-state.js approve --feature ' + opts.feature + ' first (it writes plan-approved=yes phase=coding, moves the Feature card to in-progress and logs event=run-started)');
+    } else out('show-gate: the plan gate was never shown, so there is nothing to approve. Show the plan gate again (gate-shown=yes once it is printed)');
   }
   for (const s of stories) {
     // The Feature branch's own commits are the truth about a finished story; the state may lag.
@@ -587,6 +615,145 @@ function markStuck(root, fid, state, sid, reason) {
   if (dependents.length) out(`held: ${dependents.join(' ')}`);
 }
 
+// ── approve: the approval step of a plan gate, done by a script (D16.3, D16.5) ──────────────────────
+
+const unansweredLine = (q) => `unanswered: ${q.id} "${clean(q.text)}"`;
+
+// Where a scope keeps its files: { dir, stateText() }.
+function scopeOf(root, opts) {
+  const isFeature = opts.feature !== undefined;
+  const id = isFeature ? opts.feature : opts.story;
+  const dir = path.join(root, 'tasks', isFeature ? 'features' : 'stories', id);
+  return { isFeature, id, dir, qscope: isFeature ? { feature: id } : { story: id } };
+}
+
+// The header of an executor-state.md: the text before its first "## " heading.
+const headerOf = (text) => text.split(/^## /m)[0];
+const headerHas = (text, key, value) => new RegExp(`^${key}: ${value}\\s*$`, 'm').test(headerOf(text));
+
+// { gateShown, approved } of the scope, or null when it has no state.
+function approvalFacts(root, scope) {
+  if (scope.isFeature) {
+    const state = readState(root, scope.id);
+    if (!state) return null;
+    return { gateShown: state.header['gate-shown'] === 'yes', approved: state.header['plan-approved'] === 'yes', state };
+  }
+  const file = path.join(scope.dir, 'executor-state.md');
+  if (!fs.existsSync(file)) return null;
+  const text = fs.readFileSync(file, 'utf8');
+  return { gateShown: headerHas(text, 'gate-shown', 'yes'), approved: headerHas(text, 'plan-approved', 'yes'), text };
+}
+
+// The reasons an approval cannot be made now (empty = it can), in the order the plan names them.
+function approvalRefusals(root, scope, facts, takeRecommended) {
+  if (!facts.gateShown) return ['gate not shown: show the plan gate first'];
+  const list = questions.readQuestions(root, scope.qscope);
+  if (list === null) return ['questions.json: not valid JSON'];
+  const problems = questions.checkFile(list);
+  if (problems.length > 0) return problems;
+  return takeRecommended ? [] : questions.unanswered(list).map(unansweredLine);
+}
+
+function answerLabel(q) {
+  const option = (q.options || []).find((o) => o.id === q.answer);
+  return typeof q.answer === 'string' ? (option ? option.label : q.answer) : q.answer.custom;
+}
+
+// { list, takenIds }: the questions with every unanswered one answered by its recommended option (the others
+// are untouched), and the ids of the ones taken that way.
+function withRecommended(list) {
+  const takenIds = new Set(questions.unanswered(list).map((q) => q.id));
+  return { list: list.map((q) => (takenIds.has(q.id) ? { ...q, answer: questions.recommendedOption(q) } : q)), takenIds };
+}
+
+function appendText(file, text) {
+  const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  const gap = old === '' || old.endsWith('\n') ? '' : '\n';
+  fs.writeFileSync(file, old + gap + text);
+}
+
+function writeAnswersToPlan(scope, list) {
+  const file = path.join(scope.dir, 'plan.md');
+  if (list.length === 0 || (fs.existsSync(file) && /^## Answers$/m.test(fs.readFileSync(file, 'utf8')))) return;
+  const lines = list.map((q) => `- ${q.id} ${clean(q.text)} → ${clean(answerLabel(q))}`);
+  const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  appendText(file, `${old === '' ? '' : '\n'}## Answers\n\n${lines.join('\n')}\n`);
+}
+
+function writeAnswersToDecisions(scope, list, takenIds) {
+  const file = path.join(scope.dir, 'decisions-log.md');
+  const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
+  const lines = list.map((q) => `- ${clean(q.text)} → ${clean(answerLabel(q))} (${takenIds.has(q.id) ? 'recommended answer taken' : "the person's answer"} at the plan gate)`)
+    .filter((l) => !have.includes(l));
+  if (lines.length > 0) appendText(file, `${lines.join('\n')}\n`);
+}
+
+// A progress line through progress.js (its line format); returns its stdout line, or null when it could not write.
+function progressLine(root, fid, event, detail) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'progress.js'), '--root', root, '--feature', fid, '-', event, 'planning', detail], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+const hasRunStarted = (root, fid) => {
+  const file = path.join(root, 'tasks', 'features', fid, 'progress.log');
+  return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(' event=run-started ');
+};
+
+// Moves the Feature card to in-progress through the active adapter. The script runs as a child process
+// with an argument list, never a shell string. A failure is logged and never stops the approval.
+function moveFeatureCard(root, fid, trackerDir) {
+  const script = path.resolve(trackerDir, 'set-status.sh');
+  if (!fs.existsSync(script)) { out('tracker: no adapter, move skipped'); return; }
+  const r = spawnSync('bash', [script, fid, 'in-progress'], { cwd: path.resolve(root), encoding: 'utf8' });
+  if (r.status === 0) return;
+  const first = String(r.stderr || '').split('\n').map((l) => l.trim()).find(Boolean);
+  const logged = progressLine(root, fid, 'tracker-error', first || `set-status.sh exited ${r.status === null ? 'abnormally' : r.status}`);
+  if (logged === null) out('warn: the tracker move failed and event=tracker-error could not be written to progress.log');
+}
+
+function markApproved(root, scope, facts) {
+  if (scope.isFeature) {
+    const header = { ...facts.state.header, 'plan-approved': 'yes', phase: 'coding' };
+    writeState(root, scope.id, { ...facts.state, header });
+    return;
+  }
+  const file = path.join(scope.dir, 'executor-state.md');
+  const text = fs.readFileSync(file, 'utf8');
+  const head = headerOf(text);
+  const next = /^plan-approved: .*$/m.test(head)
+    ? head.replace(/^plan-approved: .*$/m, 'plan-approved: yes')
+    : head.replace(/^(gate-shown: .*)$/m, '$1\nplan-approved: yes');
+  fs.writeFileSync(file, next + text.slice(head.length));
+}
+
+function cmdApprove(root, opts) {
+  const scope = scopeOf(root, opts);
+  const facts = approvalFacts(root, scope);
+  if (!facts) return fail(1, `no state for ${scope.isFeature ? 'Feature' : 'story'} #${scope.id}; nothing to approve`);
+  if (facts.approved) { out(`already approved ${scope.id}`); return 0; }
+  const refusals = approvalRefusals(root, scope, facts, opts['take-recommended'] === 'true');
+  if (refusals.length > 0) {
+    refusals.forEach(out);
+    return 1;
+  }
+  const stored = questions.readQuestions(root, scope.qscope);
+  const { list, takenIds } = opts['take-recommended'] === 'true' ? withRecommended(stored) : { list: stored, takenIds: new Set() };
+  // questions.json goes last: a crash before it leaves the nulls, so a re-run still knows which answers were taken.
+  writeAnswersToPlan(scope, list);
+  writeAnswersToDecisions(scope, list, takenIds);
+  if (takenIds.size > 0) questions.writeQuestions(root, scope.qscope, list);
+  let started = null;
+  if (scope.isFeature && !hasRunStarted(root, scope.id)) {
+    moveFeatureCard(root, scope.id, opts['tracker-dir'] || path.join(root, '.claude', 'trackers', 'active'));
+    started = progressLine(root, scope.id, 'run-started', `${facts.state.stories.length} stories`);
+    if (started === null) return fail(1, 'approve: the run-started line could not be written to progress.log; nothing is approved, fix it and run approve again');
+  }
+  markApproved(root, scope, facts);
+  out(`approved ${scope.id}`);
+  if (started) out(started);
+  return 0;
+}
+
 function out(line) { process.stdout.write(line + '\n'); }
 function fail(code, message) {
   process.stderr.write(`${message}\n`);
@@ -599,6 +766,7 @@ function parse(argv) {
   const pairs = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--take-over') opts['take-over'] = 'true';
+    else if (rest[i] === '--take-recommended') opts['take-recommended'] = 'true';
     else if (rest[i].startsWith('--')) {
       if (rest[i + 1] === undefined) fail(2, `${rest[i]} needs a value`);
       opts[rest[i].slice(2)] = rest[++i];
@@ -610,14 +778,18 @@ function parse(argv) {
 function main() {
   const { command, opts, pairs } = parse(process.argv.slice(2));
   const root = opts.root || process.cwd();
-  if (!opts.feature || !ID_RE.test(opts.feature) || opts.feature.includes('..')) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
-  if (opts.story !== undefined && (!ID_RE.test(opts.story) || opts.story.includes('..'))) fail(2, `bad --story id`);
+  if (command === 'approve') {
+    if ((opts.feature === undefined) === (opts.story === undefined)) fail(2, 'approve needs exactly one of --feature <fid> or --story <id>');
+  } else if (!opts.feature) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
+  const badId = (id) => id !== undefined && (!ID_RE.test(id) || id.includes('..'));
+  if (badId(opts.feature)) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
+  if (badId(opts.story)) fail(2, `bad --story id`);
   const commands = {
     init: () => cmdInit(root, opts), set: () => cmdSet(root, opts, pairs), next: () => cmdNext(root, opts),
     resume: () => cmdResume(root, opts), stuck: () => cmdStuck(root, opts), hung: () => cmdHung(root, opts),
-    sequence: () => cmdSequence(root, opts), claim: () => cmdClaim(root, opts), live: () => cmdLive(root, opts), together: () => cmdTogether(root, opts),
+    sequence: () => cmdSequence(root, opts), approve: () => cmdApprove(root, opts), claim: () => cmdClaim(root, opts), live: () => cmdLive(root, opts), together: () => cmdTogether(root, opts),
   };
-  if (!commands[command]) fail(2, 'usage: feature-state.js init|set|next|resume|stuck|hung|sequence|claim|live|together --feature <fid> [...] (see the header of this file)');
+  if (!commands[command]) fail(2, 'usage: feature-state.js init|set|next|resume|stuck|hung|sequence|claim|live|together|approve --feature <fid> [...] (see the header of this file)');
   process.exit(commands[command]());
 }
 
