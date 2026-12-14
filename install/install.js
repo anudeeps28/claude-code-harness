@@ -10,7 +10,7 @@ const os = require('node:os');
 const readline = require('node:readline');
 const { spawnSync } = require('node:child_process');
 
-const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables } = require('./lib/copy.js');
+const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs } = require('./lib/copy.js');
 const {
   toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile,
   buildSettings, buildManifest, subsFromManifest,
@@ -620,6 +620,8 @@ async function main() {
     installedFiles.push(...copyGlob(hooksLibSrc, path.join(target, 'hooks/lib'), /\.js$/, 'hooks/lib'));
     console.log('    Installed: hooks/lib/');
   }
+
+  ensureCommonJs(target);
 
   console.log('  Copying rules...');
   installedFiles.push(...copyFilesWithLog(path.join(REPO_DIR, 'rules'), path.join(target, 'rules'), /\.md$/, 'rules'));

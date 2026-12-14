@@ -1140,3 +1140,54 @@ test('install.js --switch-tracker local creates tasks/issues/ and sets trackerMi
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// An app whose package.json says "type": "module" makes Node read every .js below it as an ES module, and
+// the harness's CommonJS scripts (hooks, skill scripts, tracker helpers) then crash on `require`. The
+// install writes .claude/package.json with "type": "commonjs" so they run in any app (found by a live run).
+function esmApp() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-esm-'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'esm-app', type: 'module' }));
+  return dir;
+}
+const runsAsCommonJs = (claudeDir) => {
+  const r = require('node:child_process').spawnSync('node', [path.join(claudeDir, 'skills', 'implement', 'bin', 'module-lines.js')], { encoding: 'utf8' });
+  return { ok: !/require is not defined/.test(r.stderr), stderr: r.stderr };
+};
+
+test('install into an ES-module app writes .claude/package.json so the harness scripts still run', () => {
+  const dir = esmApp();
+  try {
+    runInstallJs(['--yes', '--project', dir, ...LOCAL]);
+    const claudeDir = path.join(dir, '.claude');
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(claudeDir, 'package.json'), 'utf8')).type, 'commonjs');
+    const r = runsAsCommonJs(claudeDir);
+    assert.ok(r.ok, 'a harness script runs in an ES-module app: ' + r.stderr);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('update adds .claude/package.json to an older install, and keeps the keys of one already there', () => {
+  const dir = esmApp();
+  try {
+    runInstallJs(['--yes', '--project', dir, ...LOCAL]);
+    const marker = path.join(dir, '.claude', 'package.json');
+    fs.rmSync(marker);
+    runInstallJs(['--update', '--project', dir, ...LOCAL]);
+    assert.strictEqual(JSON.parse(fs.readFileSync(marker, 'utf8')).type, 'commonjs', 'update writes the marker');
+    fs.writeFileSync(marker, JSON.stringify({ name: 'mine', type: 'module' }));
+    runInstallJs(['--update', '--project', dir, ...LOCAL]);
+    const after = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    assert.deepStrictEqual(after, { name: 'mine', type: 'commonjs' }, 'the other keys stay; type becomes commonjs');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('verifyInstall: the commonjs marker passes, a leaked copy of the harness\'s own package.json still fails', () => {
+  const dir = esmApp();
+  try {
+    runInstallJs(['--yes', '--project', dir, ...LOCAL]);
+    const claudeDir = path.join(dir, '.claude');
+    const quiet = (fn) => { const log = console.log; console.log = () => {}; try { return fn(); } finally { console.log = log; } };
+    assert.strictEqual(quiet(() => verifyInstall(claudeDir, sedDirsFor(claudeDir), 'solo')), 0, 'the marker is not a leak');
+    fs.copyFileSync(path.join(REPO, 'package.json'), path.join(claudeDir, 'package.json'));
+    assert.ok(quiet(() => verifyInstall(claudeDir, sedDirsFor(claudeDir), 'solo')) > 0, 'the harness\'s own package.json is a leak');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

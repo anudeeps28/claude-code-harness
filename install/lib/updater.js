@@ -6,7 +6,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { walk } = require('../../hooks/lib/walk.js');
-const { copyDirsWithLog, copyFilesWithLog, copyGlob, chmodExecutables } = require('./copy.js');
+const { copyDirsWithLog, copyFilesWithLog, copyGlob, chmodExecutables, ensureCommonJs } = require('./copy.js');
 const {
   toUnixPath, substituteInTree, substituteText, buildSettings,
   buildManifest, subsFromManifest,
@@ -339,6 +339,15 @@ function checkRequiredFile(target, rel) {
   return null;
 }
 
+// The .claude/package.json install writes ("type": "commonjs", copy.js ensureCommonJs) is not a leak; the
+// harness's own dev manifest (name "claude-code-harness", with scripts) is.
+function isCommonJsMarker(file) {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return pkg.type === 'commonjs' && pkg.name !== 'claude-code-harness' && !pkg.devDependencies;
+  } catch { return false; }
+}
+
 function verifyInstall(target, sedDirs, workflowPack = 'enterprise') {
   console.log('  Verifying installation...');
   let fail = 0;
@@ -429,6 +438,7 @@ function verifyInstall(target, sedDirs, workflowPack = 'enterprise') {
 
   const forbidden = ['package.json', 'node_modules', 'eslint.config.js', '__tests__', 'coverage'];
   for (const name of forbidden) {
+    if (name === 'package.json' && isCommonJsMarker(path.join(target, name))) continue;
     if (fs.existsSync(path.join(target, name))) {
       console.log(`  [LEAKED]  ${name} — dev-only artefact found in install`);
       fail++;
@@ -820,6 +830,7 @@ function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = n
     }
   }
   removeRetired(target);
+  ensureCommonJs(target);
   removeRenamed(target, src.dir, subsFromManifest(m, target));
   warnRetiredElsewhere(target);
   installedFiles.push(...unlessLinked('trackers/active', () => {
