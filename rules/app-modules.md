@@ -31,6 +31,8 @@ So an app is split into a few modules, and a check in its tests keeps them apart
 - **One `shared` module sits at the bottom** for code every module needs: logging, date helpers,
   shared UI pieces. Any module may use it. It never uses a business module and holds no business
   logic.
+- **The app's entry file** (the one that starts it, such as `src/main.ts` or `src/cli.ts`) sits outside
+  every module and only wires modules together through each one's way in. It holds no business logic.
 - **Only the module that owns some data reads or writes it**: its tables, its files. Every other
   module asks through that module's way in. No two modules share a table.
 

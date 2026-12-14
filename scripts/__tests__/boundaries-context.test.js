@@ -309,3 +309,8 @@ test('the app-modules rule gives the module README its four Interface parts (rul
     assert.ok(block.includes(part), `the README example names ${part}`);
   }
 });
+
+test('the app-modules rule places the app\'s entry file outside every module (live run: src/cli.ts)', () => {
+  const text = fs.readFileSync(path.join(repoRoot, 'rules', 'app-modules.md'), 'utf8');
+  assert.ok(/entry file[\s\S]{0,200}outside[\s\S]{0,20}every module[\s\S]{0,120}way in/i.test(text), 'the entry file sits outside every module and calls only modules\' ways in');
+});
