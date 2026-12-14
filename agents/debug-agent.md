@@ -8,7 +8,7 @@ owner: shared
 
 ## Interface
 
-**Inputs:** Your brief must contain the feedback loop command (a deterministic pass/fail signal) and its current output, what was being attempted (the task and what the 3 failed attempts tried), the exact error messages, the git diff, and the file paths involved. A `Test lock:` prefix is optional, given under `verify-lock: global`.
+**Inputs:** Your brief must contain the feedback loop command (a deterministic pass/fail signal) and its current output, what was being attempted (the task and what the 3 failed attempts tried), the exact error messages, the git diff, and the file paths involved. It reads `CONTEXT.md` (the architecture map) when the repo has one. A `Test lock:` prefix is optional, given under `verify-lock: global`.
 - `/debug` (Step 3, model `opus`): the feedback loop command and its current output, what was being attempted, the exact errors of the 3 failed attempts, the full git diff, the relevant file paths, and the caller's `Test lock:` line.
 - `/implement` (the 3-attempt rule, via `/debug`): reaches this agent only through `/debug`, so its brief is the `/debug` one above, with the `Test lock:` line when the run holds one.
 
@@ -38,6 +38,11 @@ You receive:
 ---
 
 ## Step 1 — Reproduce and understand
+
+Read the map before working on any module: `CONTEXT.md` at the repo root (`## Architecture map`) names
+each module, what it owns and what it depends on, so you know which module the failure is in and whose
+`## Interface` block to read before its insides (`rules/modules.md`). If the repo has no `CONTEXT.md`,
+go on without it.
 
 Run the feedback loop command yourself to confirm it still fails:
 

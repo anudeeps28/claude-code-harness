@@ -83,13 +83,15 @@ heading below it. When the interface changes, the block changes in the same comm
 
 ## Tests check the interface
 
-A module's tests check its interface, so its insides can be rewritten freely and a test fails only
-when something other modules rely on breaks.
+Other modules' tests check only a module's interface, so its insides can be rewritten without breaking
+anyone else's tests. A module's own tests may also test its insides: whoever rewrites those insides
+reads and updates them in the same change, which is still a local change (the locality test below).
 
 - **A test belongs to one module.** It may read that module's own files, other modules' `## Interface`
   blocks, and `rules/`. It may also read files that belong to no module: the root docs (`README.md`,
   `CHANGELOG.md`, `CONTRIBUTING.md`, ...), `CONTEXT.md`, `docs/`, `templates/` and `examples/`. Nothing else.
-- **Code modules** are tested through their exports and their scripts' arguments and output.
+- **Code modules** are tested through their exports and their scripts' arguments and output; their own
+  tests may also test their private `lib/` files directly.
 - **Checks on an agent's own text** live in `agents/__tests__/`, so they break only when that agent is
   edited.
 - **A promise between modules** (for example "every review agent's report starts with a `STATUS:`

@@ -447,3 +447,16 @@ test('round 4, item 6: Step 3.5\'s "may change only ... any other path is a stop
   assert.ok(/Worktree setup[^.]{0,300}(?:not covered|does not apply|is not (?:a )?(?:stop|limited)|outside this (?:limit|list))|(?:not covered|does not apply)[^.]{0,200}Worktree setup/i.test(s)
     || /tasks\/lessons\.md[^.]{0,200}(?:not covered|still|also allowed|is allowed)/i.test(s), 'it says the Worktree-setup update of tasks/lessons.md / tasks/notes.md is not forbidden by it');
 });
+
+// Coverage audit 2026-12-13 (rules/modules.md, "An agent reads the map before working on any module"): the two
+// agents outside the /implement path that read or edit code, babysit-pr-fixer and debug-agent, read the map too.
+for (const name of ['babysit-pr-fixer.md', 'debug-agent.md']) {
+  test(`${name} reads the map before working on any module`, () => {
+    const text = readAgent(name);
+    assert.ok(/CONTEXT\.md/.test(inputsOf(text)), 'the Interface Inputs line names CONTEXT.md');
+    const step = sectionOf(text, 'Step 1');
+    assert.ok(step.length > 50, 'companion: Step 1 was found');
+    assert.ok(/CONTEXT\.md/.test(step) && readsMapFirst(step), 'Step 1 reads CONTEXT.md before working on any module');
+    assert.ok(/no `?CONTEXT\.md`?|has no `?CONTEXT\.md`?/i.test(step), 'Step 1 says what to do when there is no CONTEXT.md');
+  });
+}
