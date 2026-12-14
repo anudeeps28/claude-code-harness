@@ -1,5 +1,8 @@
 # Audit — rules/modules.md
 
+## 2026-12-13 — resolution
+L76 out of scope (owner-approved: design doc in docs/). L85, L86, L90 superseded by an owner-approved rule change (a module's own tests may test its insides). L117 fixed: babysit-pr-fixer and debug-agent read CONTEXT.md first (agents/__tests__/agent-text-by-module.test.js). Status: complete.
+
 ## 2026-12-13 — full audit (not interim), commit c03498f on main
 Auditor: coverage-auditor-agent (opus), given the document and the code only. `npm test`: 1568 tests, 1565 pass, 0 fail, 3 skipped.
 

@@ -1,6 +1,6 @@
 # Coverage — rules/modules.md
 Source: rules/modules.md
-Status: open
+Status: complete
 
 Features: F1 #6j2mgjjmfhmrjh62 · F2 #6j2mgjrhw5VCqMMR · F3 #6j2mgjwMgrvf3fwR (Todoist, project claude-code-harness).
 Also planned from `_local/module-principles-todo.md` (not rule lines): README rules table → F1 story 1; installer/updater path checks for renames → F2 story 4; walk.js leak → F1 story 6 + F2 story 1.
@@ -69,7 +69,7 @@ Also planned from `_local/module-principles-todo.md` (not rule lines): README ru
 | L114 | `CONTEXT.md` at the repo root opens with `## Architecture map`: one table row per skill, shared agent | F1 story 8 (#6j2mgmhCv2X2wpW2) | Built |
 | L115 | and code module, with its kind, what it owns, its private agents, what it depends on, and a link to | F1 story 8 (#6j2mgmhCv2X2wpW2) | Built |
 | L116 | its Interface. Private agents are listed under their skill, not as rows of their own. An agent reads | F3 story 4 (#6j2mgpcgg2P3hMMR) | Built |
-| L117 | the map before working on any module. | F3 story 4 (#6j2mgpcgg2P3hMMR) | Partly |
+| L117 | the map before working on any module. | F3 story 4 (#6j2mgpcgg2P3hMMR) | Built |
 | L119 | The boundary check works out the real dependencies from imports and file pointers, and fails when | F2 story 5 (#6j2mgp5G2xvFP6Q2) | Built |
 | L120 | the map's **Depends on** column does not match them. | F2 story 5 (#6j2mgp5G2xvFP6Q2) | Built |
 | L126 | Before any code is written, every story in a plan carries four lines, written after reading the | F3 story 1 (#6j2mgpMp6mV4vcRR) | Built |
