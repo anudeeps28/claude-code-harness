@@ -26,6 +26,7 @@ test('a step writes the approved map into CONTEXT.md and never overwrites a map 
   const step = skill.slice(skill.indexOf('## Step 4b'), skill.indexOf('## Step 5'));
   assert.ok(step.length > 100, 'companion: Step 4b was found');
   assert.ok(/## Architecture map/.test(step), 'it writes the ## Architecture map table');
+  assert.ok(/exactly[^.]*four columns[^.]*no other/i.test(step), 'exactly the four columns, no others (a live run added Kind)');
   assert.ok(/No `CONTEXT\.md`[\s\S]{0,200}## Domain glossary/.test(step), 'it creates CONTEXT.md when missing');
   assert.ok(/existing map[\s\S]{0,200}diff/i.test(step), 'an existing map is shown as a diff before any change');
 });

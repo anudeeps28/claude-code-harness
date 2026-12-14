@@ -240,7 +240,9 @@ Fill in all template sections with the confirmed decisions. Replace placeholder 
 ## Step 4b — Write the architecture map into CONTEXT.md
 
 Write the module list approved in Section 1 as the `## Architecture map` table at the top of
-`CONTEXT.md`, with the four columns Module, Owns, May depend on and Way in (`rules/app-modules.md`).
+`CONTEXT.md`, with exactly the four columns Module, Owns, May depend on and Way in, in that order and
+no other columns (`rules/app-modules.md`; the six-column map in `rules/modules.md` is the harness's own,
+never an app's).
 
 - **No `CONTEXT.md`:** create it with a `# CONTEXT.md` title and three sections: `## Architecture map`
   (the approved rows), `## Domain glossary` and `## Codebase conventions`.
