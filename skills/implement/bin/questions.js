@@ -18,6 +18,19 @@
 //   list                        one line per question: "<qid> answered: <oid | custom> recommended: <oid>"
 //                               or "<qid> unanswered recommended: <oid>"; "none" when there is no file.
 //   validate                    checks every entry and that question ids are unique; silent when fine.
+//   from-plan <plan.md>         reads the "**Open questions:**" list of every "## Story #<sid>" section in the
+//                               planner's option format (a numbered "<n>. <question> — Recommended: <answer>"
+//                               line, then per option "- Option <oid>: <label>" with " (recommended)" on one,
+//                               and "- Means:", "- Pros:", "- Cons:" ("; "-separated), "- Pick if:", "- Skip if:").
+//                               Each becomes an entry with id "<sid>.<n>"; every entry is checked, and any
+//                               refusal is named ("<sid>.<n>: option <oid> has no skipIf") with nothing written.
+//                               "none" adds nothing. Any other non-blank line in that list (a wrapped continuation,
+//                               say) is a refusal ("<sid>: unparsed line "<text>""). A re-run drops every entry whose id
+//                               starts "<sid>." for each story section in the plan, then adds the new set; it keeps a
+//                               saved answer only when its option id still exists and the question text is unchanged.
+//                               Other entries (pause-<n>, ...) are untouched. The entry also carries a
+//                               "recommendedAnswer" key (the text after "— Recommended:"); an empty one is a refusal
+//                               ("<sid>.<n>: no recommended answer").
 //
 // Exit codes: 0 done, 1 a problem with the entry or file (one problem per line), 2 a usage error
 // (bad or missing arguments, a scope id that is not a plain id).
@@ -192,6 +205,114 @@ function readEntry(source) {
   return JSON.parse(text);
 }
 
+const DETAIL_KEYS = { Means: 'means', Pros: 'pros', Cons: 'cons', 'Pick if': 'pickIf', 'Skip if': 'skipIf' };
+const QUESTION_LINE = /^(\d+)\. (.*)$/;
+const OPTION_LINE = /^\s+- Option (\S+?): (.*)$/;
+const DETAIL_LINE = /^\s+- (Means|Pros|Cons|Pick if|Skip if):\s*(.*)$/;
+
+// The lines of a story section's open-questions list, [] when it has none.
+function openQuestionLines(sectionLines) {
+  const at = sectionLines.findIndex((l) => l.startsWith('**Open questions:**'));
+  if (at === -1) return [];
+  const rest = sectionLines[at].slice('**Open questions:**'.length).trim();
+  const out = rest === '' ? [] : [`1. ${rest}`];
+  for (const l of sectionLines.slice(at + 1)) {
+    if (/^\*\*[^*]+:\*\*/.test(l) || /^#{1,6} /.test(l) || l.startsWith('---')) break;
+    out.push(l);
+  }
+  return out;
+}
+
+function parseOption(m) {
+  return { id: m[1], label: m[2].replace(/ \(recommended\)\s*$/, '').trim(), recommended: / \(recommended\)\s*$/.test(m[2]) };
+}
+
+function withLast(entries, change) {
+  return [...entries.slice(0, -1), change(entries[entries.length - 1])];
+}
+
+function withDetail(entry, dm) {
+  const key = DETAIL_KEYS[dm[1]];
+  const value = key === 'pros' || key === 'cons' ? dm[2].split(';').map((x) => x.trim()).filter((x) => x !== '') : dm[2].trim();
+  return { ...entry, options: withLast(entry.options, (o) => ({ ...o, [key]: value })) };
+}
+
+// { entries, problems } for one story: a line that is none of question, option, detail or "none" is a problem.
+function parseQuestions(sid, lines) {
+  let entries = [];
+  const problems = [];
+  let live = false;
+  for (const l of lines) {
+    const qm = l.match(QUESTION_LINE);
+    const om = l.match(OPTION_LINE);
+    const dm = l.match(DETAIL_LINE);
+    if (l.trim() === '') continue;
+    if (qm) {
+      const [text, ...rec] = qm[2].split(' — Recommended:');
+      live = !/^none\.?$/i.test(text.trim());
+      if (live) {
+        entries = [...entries, { id: `${sid}.${qm[1]}`, text: text.trim(), recommendedAnswer: rec.join(' — Recommended:').trim(), options: [], answer: null }];
+      }
+    } else if (om && live) {
+      entries = withLast(entries, (q) => ({ ...q, options: [...q.options, parseOption(om)] }));
+    } else if (dm && live && entries[entries.length - 1].options.length > 0) {
+      entries = withLast(entries, (q) => withDetail(q, dm));
+    } else if (!/^none\.?$/i.test(l.trim())) {
+      problems.push(`${sid}: unparsed line "${l.trim()}"`);
+    }
+  }
+  const noRec = entries.filter((e) => e.recommendedAnswer === '').map((e) => `${e.id}: no recommended answer`);
+  return { entries, problems: [...problems, ...noRec] };
+}
+
+// { sids, entries, problems } over every "## Story #<sid>" section of the plan.
+function planEntries(planText) {
+  const lines = planText.replace(/\r\n/g, '\n').split('\n');
+  const starts = lines.map((l, i) => [l.match(/^## Story #(\S+)/), i]).filter(([m]) => m);
+  const parsed = starts.map(([m, i], k) => {
+    const end = k + 1 < starts.length ? starts[k + 1][1] : lines.length;
+    const section = lines.slice(i + 1, end);
+    const stop = section.findIndex((l) => /^## /.test(l));
+    return { sid: m[1], ...parseQuestions(m[1], openQuestionLines(stop === -1 ? section : section.slice(0, stop))) };
+  });
+  return {
+    sids: parsed.map((p) => p.sid),
+    entries: parsed.flatMap((p) => p.entries),
+    problems: parsed.flatMap((p) => p.problems),
+  };
+}
+
+// Keeps a saved answer when the same question (same text) still has that option (or a custom answer).
+function keepAnswer(entry, old) {
+  if (!old || old.answer === null || old.answer === undefined || old.text !== entry.text) return entry;
+  const a = old.answer;
+  const ok = typeof a === 'object' || entry.options.some((x) => x.id === a);
+  return ok ? { ...entry, answer: a } : entry;
+}
+
+function cmdFromPlan(root, scope, positional) {
+  if (positional.length !== 1) throw new UsageError('from-plan needs one plan file');
+  let text;
+  try {
+    text = fs.readFileSync(positional[0], 'utf8');
+  } catch (e) {
+    return fail([`plan: cannot read (${e.message})`]);
+  }
+  const list = readQuestions(root, scope);
+  if (!Array.isArray(list)) return fail(['questions.json: not a JSON array']);
+  const { sids, entries, problems: parseProblems } = planEntries(text);
+  if (parseProblems.length > 0) return fail(parseProblems);
+  const merged = entries.map((e) => keepAnswer(e, list.find((x) => x && x.id === e.id)));
+  const ofPlan = (x) => x && typeof x.id === 'string' && sids.some((sid) => x.id.startsWith(`${sid}.`));
+  const kept = list.filter((x) => !ofPlan(x));
+  const next = [...kept, ...merged];
+  const problems = merged.flatMap(checkEntry);
+  const all = problems.length > 0 ? problems : checkFile(next);
+  if (all.length > 0) return fail(all);
+  if (merged.length > 0 || kept.length !== list.length) writeQuestions(root, scope, next);
+  return 0;
+}
+
 function fail(lines) {
   process.stderr.write(`${lines.join('\n')}\n`);
   return 1;
@@ -276,7 +397,8 @@ function run(argv) {
     case 'answer': return cmdAnswer(root, scope, flags);
     case 'list': return cmdList(root, scope);
     case 'validate': return cmdValidate(root, scope);
-    default: throw new UsageError('commands: add, answer, list, validate');
+    case 'from-plan': return cmdFromPlan(root, scope, positional);
+    default: throw new UsageError('commands: add, answer, list, validate, from-plan');
   }
 }
 

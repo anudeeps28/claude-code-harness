@@ -340,3 +340,160 @@ test('Usage_Errors_Exit2', () => {
     assert.ok(r.stderr.startsWith('questions.js: '), r.out);
   }
 });
+
+// ── from-plan (story #6j2VQq7VwVQjMhVR, D11.1): the planner's Open questions become questions.json ──
+// The fixture is written in the planner's Plan format (agents/implement-planner-agent.md, the Plan format's
+// `**Open questions:**` block), not in the script's JSON shape, so a parser that drifts from the planner fails here.
+
+function optionBlock(oid, label, { recommended = false, skipIf = true } = {}) {
+  return [
+    `   - Option ${oid}: ${label}${recommended ? ' (recommended)' : ''}`,
+    `     - Means: means of ${oid}`,
+    `     - Pros: first pro of ${oid}; second pro of ${oid}`,
+    `     - Cons: only con of ${oid}`,
+    `     - Pick if: pick ${oid} when X`,
+    ...(skipIf ? [`     - Skip if: skip ${oid} when Y`] : []),
+  ].join('\n');
+}
+
+function planText({ skipIfOnLastOption = true } = {}) {
+  return [
+    '# Plan for Feature f1',
+    '',
+    '## Story order',
+    '1. s1',
+    '',
+    '## Story #s1 — Sample story',
+    '',
+    '**Modules touched:** none',
+    '',
+    '**Acceptance criteria and their proofs:**',
+    '1. [D1] a criterion',
+    '   - Proof: unit — a test',
+    '',
+    '**Open questions:**',
+    '1. Where should the saved answers live? — Recommended: in the file, because a resume reads it',
+    optionBlock('file', 'Keep them in the file', { recommended: true }),
+    optionBlock('chat', 'Keep them in chat only'),
+    '2. Should a custom answer go back through the planner? — Recommended: yes, so criteria stay right',
+    optionBlock('revise', 'Send it back to the planner', { recommended: true }),
+    optionBlock('accept', 'Accept it as written', { skipIf: skipIfOnLastOption }),
+    '',
+    '**Commands:**',
+    '- npm test',
+    '',
+  ].join('\n');
+}
+
+function writePlan(root, text) {
+  const f = path.join(root, 'plan.md');
+  fs.writeFileSync(f, text);
+  return f;
+}
+
+function fromPlan(root, plan, scope = ['--feature', 'f1']) {
+  return run(root, 'from-plan', plan, ...scope);
+}
+
+test('FromPlan_TwoOpenQuestions_BothSavedWithDetailAndValidate0 (AC1)', () => {
+  const root = makeRoot();
+  const plan = writePlan(root, planText());
+  const r = fromPlan(root, plan);
+  assert.equal(r.code, 0, r.out);
+  const saved = JSON.parse(fs.readFileSync(featureFile(root, 'f1'), 'utf8'));
+  assert.deepEqual(saved.map((q) => q.id), ['s1.1', 's1.2']);
+  assert.equal(saved[0].text, 'Where should the saved answers live?');
+  assert.equal(saved[1].text, 'Should a custom answer go back through the planner?');
+  for (const q of saved) {
+    assert.equal(q.answer, null, q.id);
+    assert.ok(q.options.length >= 2, `${q.id}: fewer than 2 options`);
+    assert.equal(q.options.filter((o) => o.recommended === true).length, 1, `${q.id}: not exactly one recommended`);
+    for (const o of q.options) {
+      for (const f of ['label', 'means', 'pickIf', 'skipIf']) {
+        assert.ok(typeof o[f] === 'string' && o[f].length > 0, `${q.id}/${o.id}: no ${f}`);
+      }
+      assert.ok(Array.isArray(o.pros) && o.pros.length === 2, `${q.id}/${o.id}: pros not split on "; ": ${JSON.stringify(o.pros)}`);
+      assert.ok(Array.isArray(o.cons) && o.cons.length === 1, `${q.id}/${o.id}: cons`);
+      assert.ok(!o.label.includes('(recommended)'), `${q.id}/${o.id}: label keeps the marker`);
+    }
+  }
+  assert.deepEqual(saved[0].options.map((o) => o.id), ['file', 'chat']);
+  assert.equal(saved[0].options[0].recommended, true);
+  assert.equal(saved[0].options[0].label, 'Keep them in the file');
+  assert.deepEqual(saved[0].options[0].pros, ['first pro of file', 'second pro of file']);
+  assert.equal(saved[0].options[1].pickIf, 'pick chat when X');
+  const v = run(root, 'validate', '--feature', 'f1');
+  assert.equal(v.code, 0, v.out);
+  assert.equal(v.out, '');
+});
+
+test('FromPlan_OptionMissingDetail_RefusedNothingWritten (AC1)', () => {
+  const root = makeRoot();
+  const plan = writePlan(root, planText({ skipIfOnLastOption: false }));
+  const r = fromPlan(root, plan);
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('s1.2: option accept has no skipIf'), r.out);
+  assert.ok(!fs.existsSync(featureFile(root, 'f1')), 'a file was written after a refused plan');
+});
+
+test('FromPlan_Rerun_KeepsSavedAnswers (AC1)', () => {
+  const root = makeRoot();
+  const plan = writePlan(root, planText());
+  assert.equal(fromPlan(root, plan).code, 0);
+  const a = run(root, 'answer', '--feature', 'f1', '--question', 's1.1', '--option', 'chat');
+  assert.equal(a.code, 0, a.out);
+  const again = fromPlan(root, plan);
+  assert.equal(again.code, 0, again.out);
+  const saved = JSON.parse(fs.readFileSync(featureFile(root, 'f1'), 'utf8'));
+  assert.deepEqual(saved.map((q) => q.id), ['s1.1', 's1.2']);
+  assert.equal(saved[0].answer, 'chat');
+  assert.equal(saved[1].answer, null);
+});
+
+// ── from-plan review round 1: stale entries, changed text, unparsed lines, empty recommended answer ──
+
+function savedOf(root) {
+  return JSON.parse(fs.readFileSync(featureFile(root, 'f1'), 'utf8'));
+}
+
+test('FromPlan_Rerun_DropsEntriesOfQuestionsTheStoryNoLongerAsks (AC1)', () => {
+  const root = makeRoot();
+  assert.equal(fromPlan(root, writePlan(root, planText())).code, 0);
+  const added = run(root, 'add', entryFile(root, question('pause-1')), '--feature', 'f1');
+  assert.equal(added.code, 0, added.out);
+  const fewer = planText().replace(/2\. Should[\s\S]*?\n\n\*\*Commands/, '\n**Commands');
+  const r = fromPlan(root, writePlan(root, fewer));
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(savedOf(root).map((q) => q.id), ['pause-1', 's1.1']);
+  const none = planText().replace(/\*\*Open questions:\*\*[\s\S]*?\n\n\*\*Commands/, '**Open questions:** none\n\n**Commands');
+  const r2 = fromPlan(root, writePlan(root, none));
+  assert.equal(r2.code, 0, r2.out);
+  assert.deepEqual(savedOf(root).map((q) => q.id), ['pause-1']);
+});
+
+test('FromPlan_Rerun_ChangedQuestionText_AsksAgain (AC1)', () => {
+  const root = makeRoot();
+  assert.equal(fromPlan(root, writePlan(root, planText())).code, 0);
+  assert.equal(run(root, 'answer', '--feature', 'f1', '--question', 's1.1', '--option', 'chat').code, 0);
+  const changed = planText().replace('Where should the saved answers live?', 'Where should the saved replies live?');
+  assert.equal(fromPlan(root, writePlan(root, changed)).code, 0);
+  assert.equal(savedOf(root)[0].answer, null);
+});
+
+test('FromPlan_UnparsedLineInOpenQuestions_RefusedNothingWritten (AC1)', () => {
+  const root = makeRoot();
+  const wrapped = planText().replace('     - Cons: only con of file', '     - Cons: only con of file\n     wrapped continuation of the cons');
+  const r = fromPlan(root, writePlan(root, wrapped));
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('s1: unparsed line "wrapped continuation of the cons"'), r.out);
+  assert.ok(!fs.existsSync(featureFile(root, 'f1')), 'a file was written after a refused plan');
+});
+
+test('FromPlan_NoRecommendedAnswer_RefusedNothingWritten (AC1)', () => {
+  const root = makeRoot();
+  const bare = planText().replace(' — Recommended: in the file, because a resume reads it', ' — Recommended: ');
+  const r = fromPlan(root, writePlan(root, bare));
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes('s1.1: no recommended answer'), r.out);
+  assert.ok(!fs.existsSync(featureFile(root, 'f1')), 'a file was written after a refused plan');
+});

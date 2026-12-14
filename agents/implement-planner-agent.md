@@ -9,7 +9,7 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. Before it writes the plan it reads `CONTEXT.md` (the architecture map), `rules/app-modules.md` when the project is an app, the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block. Each open question carries two or more options, exactly one marked recommended, each with Means, Pros, Cons, Pick if and Skip if lines.
 **Callable parts:** none
 **Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
 
@@ -259,8 +259,24 @@ If the chosen e2e modality doesn't exist in the project yet, plan the probe or h
 Everything `/implement` must ask at the plan gate, each with your recommended answer ("none" when empty):
 
 ```
-1. [question] — Recommended: [answer, and why in one line]
+1. <question> — Recommended: <answer, and why in one line>
+   - Option <oid>: <label> (recommended)
+     - Means: <what choosing it does>
+     - Pros: <pro>; <pro>
+     - Cons: <con>; <con>
+     - Pick if: <when to choose it>
+     - Skip if: <when not to>
+   - Option <oid>: <label>
+     - Means: <...>
+     - Pros: <...>
+     - Cons: <...>
+     - Pick if: <...>
+     - Skip if: <...>
 ```
+
+The options rule is the one in the Plan format's **Open questions:** block; items of Pros and Cons are
+separated by `; `. The orchestrator writes these into the questions file with `questions.js from-plan`, which refuses an
+incomplete option, so a missing line sends the plan back to you.
 
 Include every **scope reading**: a source line or criterion that could be read narrowly or broadly, or
 two ways, or that looks too big to build whole. Recommend the full, literal reading unless you say why
@@ -394,7 +410,21 @@ Source: <path of the source document>
 
 **Open questions:**
 1. <question> — Recommended: <answer, and why in one line>
+   - Option <oid>: <label> (recommended)
+     - Means: <what choosing it does>
+     - Pros: <pro>; <pro>
+     - Cons: <con>; <con>
+     - Pick if: <when to choose it>
+     - Skip if: <when not to>
+   - Option <oid>: <label>
+     - Means: <...>
+     - Pros: <...>
+     - Cons: <...>
+     - Pick if: <...>
+     - Skip if: <...>
 ```
+
+Open questions rule: two or more options, exactly one marked (recommended), each with all five detail lines.
 
 - **`## Demo` comes first after the story order** (first, for a single story), so `demo.js compare` reads
   it. Restate the ticket's Demo, more precise and never weaker.
