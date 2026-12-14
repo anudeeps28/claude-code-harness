@@ -13,6 +13,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { validId, writeFileAtomic } = require('./questions');
 
 const CHECKS = ['security', 'architecture', 'acceptance', 'evaluator-complexity', 'evaluator-dead-code', 'evaluator-made-false', 'loosened'];
 const RESULTS = ['clean', 'findings', 'failed'];
@@ -40,7 +41,11 @@ function main(argv) {
     else if (argv[i] === '--feature') feature = argv[++i];
     else rest.push(argv[i]);
   }
-  if (!feature || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(feature) || !root) usage();
+  if (!feature || !root) usage();
+  if (!validId(feature)) {
+    process.stderr.write(`bad --feature id "${feature}": letters, digits, . _ - only, no ".."\n`);
+    process.exit(1);
+  }
   const dir = path.join(root, 'tasks', 'features', feature, 'review');
   const file = path.join(dir, 'status.log');
   let existing = [];
@@ -66,12 +71,12 @@ function main(argv) {
   const updated = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const line = `check=${check} findings=${Number(findings)} result=${result} updated=${updated}`;
   const kept = existing.filter((l) => !l.startsWith(`check=${check} `));
-  fs.mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, [...kept, line].join('\n') + '\n');
-  fs.renameSync(tmp, file);
+  try {
+    writeFileAtomic(file, [...kept, line].join('\n') + '\n');
+  } catch (e) {
+    process.stderr.write(`cannot write ${file}: ${e.code || e.message}\n`);
+    process.exit(1);
+  }
 }
 
 if (require.main === module) main(process.argv.slice(2));
-
-module.exports = { CHECKS, RESULTS };

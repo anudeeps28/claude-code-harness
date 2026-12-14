@@ -139,11 +139,33 @@ test('Set_RejectsUnknownStatusAndUnknownStory', () => {
 test('Set_HeaderField', () => {
   const dir = home(AB);
   init(dir);
-  assert.equal(run(dir, 'set', '--feature', '123', 'plan-approved=yes', 'phase=coding').code, 0);
+  assert.equal(run(dir, 'set', '--feature', '123', 'plan-approved=no', 'phase=coding').code, 0);
   const s = readState(dir, '123');
-  assert.equal(s.header['plan-approved'], 'yes');
+  assert.equal(s.header['plan-approved'], 'no');
   assert.equal(s.header.phase, 'coding');
 });
+
+// The plan is approved only through `approve` (A3): `set` may not write plan-approved=yes.
+test('Set_PlanApprovedYes_RefusedNothingWritten (A3)', () => {
+  const dir = home(AB);
+  init(dir);
+  const file = path.join(dir, 'tasks', 'features', '123', 'feature-state.md');
+  const before = fs.readFileSync(file, 'utf8');
+  for (const args of [['plan-approved=yes'], ['phase=coding', 'plan-approved=yes'], ['plan-approved=yes', 'phase=coding']]) {
+    const r = run(dir, 'set', '--feature', '123', ...args);
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /approve/, 'the message names approve');
+    assert.equal(fs.readFileSync(file, 'utf8'), before, `${args.join(' ')} changed the state`);
+  }
+  assert.equal(run(dir, 'set', '--feature', '123', 'plan-approved=no').code, 0, 'companion: plan-approved=no stays allowed');
+});
+
+// Test setup only: an approved Feature without going through approve.
+function forceApproved(dir, fid = '123') {
+  const file = path.join(dir, 'tasks', 'features', fid, 'feature-state.md');
+  const text = fs.readFileSync(file, 'utf8').replace(/^plan-approved: .*$/m, 'plan-approved: yes').replace(/^phase: .*$/m, 'phase: coding');
+  fs.writeFileSync(file, text);
+}
 
 test('Set_ValueCannotForgeALine', () => {
   const dir = home(AB);
@@ -369,7 +391,8 @@ test('Resume_GateNeverShown_ShowsTheGateAgain', () => {
 test('Resume_PlanningButApproved_NoApproveLine', () => {
   const dir = home(AB);
   init(dir);
-  run(dir, 'set', '--feature', '123', 'gate-shown=yes', 'plan-approved=yes');
+  run(dir, 'set', '--feature', '123', 'gate-shown=yes');
+  forceApproved(dir);
   const r = run(dir, 'resume', '--feature', '123');
   assert.doesNotMatch(r.out, /^approve:/m);
   assert.doesNotMatch(r.out, /^show-gate:/m);
@@ -383,7 +406,7 @@ test('Resume_GateShownUnapproved_PrintsApproveFirst', () => {
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^approve: the plan was not approved yet; this resume is the approval/m);
   assert.equal(r.out.split('\n')[0].startsWith('approve:'), true, 'approve comes before the story lines');
-  run(dir, 'set', '--feature', '123', 'plan-approved=yes', 'phase=coding');
+  forceApproved(dir);
   assert.doesNotMatch(run(dir, 'resume', '--feature', '123').out, /^approve:/m, 'an approved plan prints no approve line');
 });
 
@@ -1315,6 +1338,19 @@ test('Approve_RunStartedWriteFails_Exit1NotApprovedThenRerunnable', () => {
   assert.ok(lines(again.out).includes('approved 123'), again.out);
   assert.equal(runStartedCount(dir), 1);
   assert.equal(readState(dir, '123').header['plan-approved'], 'yes');
+});
+
+test('Approve_TrackerErrorDetailNamingRunStarted_StillMovesCardAndWritesRunStarted (A2)', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const forged = '[harness] ts=2026-12-14T09:00:00Z feature=123 event=tracker-error phase=planning detail="boom event=run-started phase=planning x"\n';
+  fs.writeFileSync(path.join(featureFolder(dir), 'progress.log'), forged);
+  const stub = stubAdapter();
+  const r = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(readText(stub.record), '123 in-progress\n', 'the card was moved');
+  const real = lines(readText(featureFolder(dir), 'progress.log')).filter((l) => / event=run-started phase=planning detail="2 stories"/.test(l));
+  assert.equal(real.length, 1, 'the real run-started line was written');
+  assert.equal(runStartedCount(dir), 2, 'companion: the forged line is still there, plus the real one');
 });
 
 test('Approve_TrackerErrorWriteFails_PrintsWarn', () => {

@@ -78,3 +78,26 @@ test('PanelStatus_UnreadableLog_Exit1WithOwnMessage (AC3)', { skip: typeof proce
     fs.chmodSync(logFile(dir), 0o644);
   }
 });
+
+test('PanelStatus_DotDotFeatureId_Exit1NothingWritten (A5)', () => {
+  const dir = mk();
+  for (const id of ['a..b', '..', 'x/../y']) {
+    const r = spawnSync(process.execPath, [SCRIPT, '--root', dir, '--feature', id, 'security', '0', 'clean'], { encoding: 'utf8' });
+    assert.equal(r.status, 1, `${id}: ${r.stdout}${r.stderr}`);
+  }
+  assert.equal(fs.existsSync(path.join(dir, 'tasks')), false, 'nothing was written');
+  assert.equal(run(dir, 'security', '0', 'clean').code, 0, 'companion: a plain id still works');
+});
+
+test('PanelStatus_FailedWrite_NoTmpLeftExit1 (A6)', () => {
+  const dir = mk();
+  const stub = path.join(dir, 'break-rename.js');
+  fs.writeFileSync(stub, "const fs = require('node:fs'); fs.renameSync = () => { throw new Error('disk says no'); };\n");
+  const r = spawnSync(process.execPath, [SCRIPT, '--root', dir, '--feature', '77', 'security', '0', 'clean'],
+    { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: `--require=${stub}` } });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /disk says no/);
+  assert.ok(!/node:internal|at .*:\d+:\d+/.test(r.stderr), `no stack trace: ${r.stderr}`);
+  const left = fs.readdirSync(path.dirname(logFile(dir))).filter((f) => f.endsWith('.tmp'));
+  assert.deepEqual(left, [], 'the temp file was removed');
+});

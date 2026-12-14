@@ -40,8 +40,8 @@
 // The file assumes one writer at a time (one session per Feature); there is no lock.
 //
 // Unknown keys on an entry (kind, files, ...) are kept and never refused.
-// Required by story 3 of the same Feature: questionsFile, readQuestions, checkEntry, checkFile,
-// unanswered, recommendedOption, writeQuestions.
+// Required by the other scripts of the same Feature: validId, readQuestions, checkFile, unanswered,
+// recommendedOption, writeQuestions, writeFileAtomic.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -56,8 +56,9 @@ function isText(v) {
   return typeof v === 'string' && v.trim() !== '';
 }
 
-// ID_PATTERN allows dots, so ".." alone would pass it; a scope id must never climb out of tasks/.
-function validScopeId(id) {
+// The one id check of the implement scripts. ID_PATTERN allows dots, so ".." alone would pass it; an id
+// that reaches a path must never climb out of tasks/.
+function validId(id) {
   return typeof id === 'string' && ID_PATTERN.test(id) && !id.includes('..');
 }
 
@@ -77,17 +78,22 @@ function readQuestions(root, scope) {
   }
 }
 
-function writeQuestions(root, scope, list) {
-  const file = questionsFile(root, scope);
+// Writes text to a temp file beside the target, then renames it over the target; the temp file is
+// removed when either step fails. The folder is made when it is missing.
+function writeFileAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(tmp, `${JSON.stringify(list, null, 2)}\n`);
+    fs.writeFileSync(tmp, text);
     fs.renameSync(tmp, file);
   } catch (e) {
     fs.rmSync(tmp, { force: true });
     throw e;
   }
+}
+
+function writeQuestions(root, scope, list) {
+  writeFileAtomic(questionsFile(root, scope), `${JSON.stringify(list, null, 2)}\n`);
 }
 
 function optionProblems(o, index) {
@@ -196,7 +202,7 @@ function resolveScope(flags) {
   const hasS = flags.story !== undefined;
   if (hasF === hasS) throw new UsageError('give exactly one of --feature <fid> or --story <id>');
   const id = hasF ? flags.feature : flags.story;
-  if (!validScopeId(id)) throw new UsageError(`bad id: ${id}`);
+  if (!validId(id)) throw new UsageError(`bad id: ${id}`);
   return hasF ? { feature: id } : { story: id };
 }
 
@@ -357,8 +363,11 @@ function cmdAnswer(root, scope, flags) {
   return 0;
 }
 
+// A custom answer is free text a person typed: one line, no control characters, so it cannot forge
+// a "<qid> answered:" line of its own in what `list` prints.
 function answerText(a) {
-  return typeof a === 'string' ? a : a.custom;
+  // eslint-disable-next-line no-control-regex
+  return typeof a === 'string' ? a : a.custom.replace(/[\r\n]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, '');
 }
 
 function cmdList(root, scope) {
@@ -412,7 +421,7 @@ function main() {
 }
 
 module.exports = {
-  questionsFile, readQuestions, checkEntry, checkFile, unanswered, recommendedOption, writeQuestions,
+  validId, readQuestions, checkFile, unanswered, recommendedOption, writeQuestions, writeFileAtomic,
 };
 
 if (require.main === module) main();

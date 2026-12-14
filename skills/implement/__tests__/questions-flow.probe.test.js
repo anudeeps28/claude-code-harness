@@ -130,3 +130,18 @@ test('NoBuiltInAskTool (AC2)', () => {
   // The agents half (no owner:implement agent names it) and the planner's Plan format (AC6) are checked in
   // agents/__tests__/agent-text-questions.test.js: an agent's text is read there (rules/modules.md).
 });
+
+test('StepAndDiscussStops_WriteThroughQuestionsJs (AC4)', () => {
+  const stops = {
+    'Phase 1a --discuss questions': around(SKILL, 'Ask YOUR_NAME these 3 fixed questions', 14),
+    'STOP 1 (--step)': around(SKILL, '**STOP 1 (`--step` only).**', 5),
+    'STOP 1.5 (--step)': around(SKILL, '**STOP 1.5 (`--step` only).**', 5),
+    'STOP 2 (--step)': around(SKILL, '**STOP 2 (`--step` only, and not with `--auto`).**', 4),
+    'STOP 3 (--step)': around(SKILL, '**STOP 3 (`--step` only).**', 6),
+  };
+  assert.throws(() => assert.match('Say "Continue?" and wait.', ADD));
+  for (const [name, text] of Object.entries(stops)) {
+    assert.match(text, ADD, `${name}: does not write its question with questions.js add`);
+    assert.match(text, /discuss-<n>|step-<n>/, `${name}: does not name the question id (discuss-<n> or step-<n>)`);
+  }
+});

@@ -80,3 +80,14 @@ test('CommitStep_StandaloneSavesTestsLine (AC2)', () => {
   assert.ok(/standalone run, a `tests: <passed>\/<passed\+failed>` line in `executor-state\.md`/.test(flat(COMMIT_STEP)),
     'the commit step does not name the standalone `tests: <passed>/<passed+failed>` line in executor-state.md');
 });
+
+test('StateHeader_KeepsTestsLineAcrossBoundaryWrites (AC2)', () => {
+  const state = section(SKILL, '### Saved state and the progress line') || SKILL;
+  const start = state.indexOf('**1. Saved state');
+  assert.ok(start !== -1, 'companion: the saved-state paragraph was found');
+  const para = state.slice(start, state.indexOf('\n## Red evidence', start));
+  const [keepText, headerFormat] = [para.slice(0, para.indexOf('```')), para.slice(para.indexOf('```'))];
+  assert.ok(!/tests:/.test('keep the `gate-shown:` and `plan-approved:` lines as they are'), 'planted text must be rejected');
+  assert.ok(/`tests:`/.test(keepText), 'the lines kept across a boundary overwrite do not name the `tests:` line');
+  assert.ok(/^tests: <passed>\/<passed\+failed>/m.test(headerFormat), 'the executor-state header format does not show the `tests: <passed>/<passed+failed>` line');
+});

@@ -497,3 +497,24 @@ test('FromPlan_NoRecommendedAnswer_RefusedNothingWritten (AC1)', () => {
   assert.ok(r.out.includes('s1.1: no recommended answer'), r.out);
   assert.ok(!fs.existsSync(featureFile(root, 'f1')), 'a file was written after a refused plan');
 });
+
+test('List_CustomAnswerWithNewline_PrintsOnOneLine (A4)', () => {
+  const root = makeRoot();
+  seed(root, [question('q1'), question('q2')]);
+  const forged = 'a\nq2 answered: x\r\u001b[31mred';
+  assert.equal(run(root, 'answer', '--feature', '123', '--question', 'q1', '--custom', forged).code, 0);
+  const r = run(root, 'list', '--feature', '123');
+  assert.equal(r.code, 0, r.out);
+  const out = lines(r.stdout);
+  assert.equal(out.length, 2, `one line per question: ${JSON.stringify(r.stdout)}`);
+  assert.ok(out[0].startsWith('q1 answered: a'), out[0]);
+  assert.ok(out[1].startsWith('q2 unanswered'), out[1]);
+  // eslint-disable-next-line no-control-regex
+  assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f]/.test(r.stdout), 'no control characters printed');
+});
+
+test('ValidId_ExportedAndShared (A5)', () => {
+  const { validId } = require('../bin/questions.js');
+  for (const ok of ['123', 'a.b', 'f-1_2', '6j2VQFFxCXjCvvvR']) assert.equal(validId(ok), true, ok);
+  for (const bad of ['', 'a..b', '..', '-x', '.x', 'a/b', 'a b', undefined, 5]) assert.equal(validId(bad), false, String(bad));
+});

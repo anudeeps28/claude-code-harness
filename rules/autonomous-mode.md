@@ -11,7 +11,7 @@ plan gate** (every run, from that moment to the PR), `--autonomous` on an orches
 forward flow), and `--rework <PR#>` on `/implement` (the reject-loop that re-enters an open PR). Each
 is a direct human act whose presence *is* the signal, so each runs under the self-answer rule
 without contradicting "autonomy is only ever inherited from a signal" — the approval or the flag is that signal.
-For a Feature, approving the plan gate means either a reply to it or `/implement --resume <fid>` run after the gate was shown (`gate-shown: yes` in `feature-state.md`); a resume of a Feature whose gate was never shown approves nothing, and a single story's plan is never approved by a resume. A resume approves only once every question is answered or the person said to take every recommended answer; the approval is made by `feature-state.js approve` (`--story <id>` for a single story, which a resume never runs).
+For a Feature, approving the plan gate means either a reply to it or `/implement --resume <fid>` run after the gate was shown (`gate-shown: yes` in `feature-state.md`); either route approves only once every question is answered, or the person said to take every recommended answer. A resume of a Feature whose gate was never shown approves nothing, and a single story's plan is never approved by a resume. A resume approves only once every question is answered or the person said to take every recommended answer; the approval is made by `feature-state.js approve` (`--story <id>` for a single story, which a resume never runs).
 `--rework` is **not** a second `--autonomous`-style flag on sub-skills; it is a mode selector on the
 orchestrator that happens to imply autonomous semantics. A rework run is keyed by PR number and has no
 story workspace, so its decisions log stays inline (see the decisions-log section).
@@ -104,7 +104,7 @@ Keep a running list of every self-answered decision. **Sink:** append to
 
 Both the orchestrator and every inherited sub-skill/agent append to the **same** file. The
 orchestrator's PR step renders it verbatim under a **"Decisions made on your behalf"** section, so the
-reviewer sees every reversible call made without them. If a run has no story workspace (see below),
+reviewer sees every reversible call made without them. `feature-state.js approve` also writes the person's own answers at the plan gate into this file, each ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)"; those lines are not decisions made on the person's behalf, so the PR step renders them under their own heading, **"Your answers at the plan gate"**. If a run has no story workspace (see below),
 keep the log inline in the conversation and hand it to the PR step directly.
 
 **In a Feature run (`/implement` Feature mode) there is one log:

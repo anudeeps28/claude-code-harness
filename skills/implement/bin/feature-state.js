@@ -34,7 +34,7 @@
 //          valid; fix it first" and its problems instead; with every question answered or no questions file,
 //          "approve: ..." naming `feature-state.js approve --feature <fid>` (the resume is the plan approval);
 //          "show-gate: ..." instead when gate-shown is absent or no
-//   approve (--feature <fid> | --story <id>) [--take-recommended] [--tracker-dir <dir>]
+//   approve (--feature <fid> | --story <id>) [--take-recommended] [--tracker-dir <dir>]   (--tracker-dir is for tests only: it points the card move at a stub adapter)
 //          the approval step of a plan gate (D16.3, D16.5). Refuses (exit 1, nothing written) with no state,
 //          a gate not shown, an invalid questions.json, or an unanswered question; --take-recommended (only when
 //          the person said to take every recommended answer) first fills each unanswered question with its
@@ -76,10 +76,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const questions = require('./questions');
+const approve = require('./approve');
 
 const HANG_MINUTES = 30;      // rules/phase-markers.md freshness
 
-const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const STATUSES = ['pending', 'running', 'committed', 'stuck', 'held', 'skipped'];
 // The base reaches git as an argument (`<base>..HEAD`), so it must look like a branch or a sha, never an option.
 const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
@@ -109,7 +109,7 @@ function readState(root, fid) {
   for (const line of fs.readFileSync(file, 'utf8').replace(/\r/g, '').split('\n')) {
     const s = line.match(/^story ([^:\s]+): (.*)$/);
     if (s) {
-      if (!ID_RE.test(s[1]) || s[1].includes('..')) {   // a story id reaches paths and git: drop a bad row, and say so
+      if (!questions.validId(s[1])) {   // a story id reaches paths and git: drop a bad row, and say so
         process.stderr.write(`warn: dropped story row "${clean(s[1])}": bad id\n`);
         continue;
       }
@@ -179,7 +179,7 @@ function cmdInit(root, opts) {
   let input;
   try { input = JSON.parse(fs.readFileSync(opts.stories, 'utf8')); } catch (e) { return fail(2, `cannot read ${opts.stories}: ${e.message}`); }
   const stories = input.map((s) => ({ id: String(s.id), title: clean(s.title || ''), state: String(s.state || ''), blockers: (s.blockers || []).map(String) }));
-  for (const s of stories) if (!ID_RE.test(s.id)) return fail(1, `bad story id: ${JSON.stringify(s.id)}`);
+  for (const s of stories) if (!questions.validId(s.id)) return fail(1, `bad story id: ${JSON.stringify(s.id)}`);
   const ids = new Set(stories.map((s) => s.id));
   for (const s of stories) {
     for (const b of s.blockers) {
@@ -239,6 +239,8 @@ function cmdSet(root, opts, pairs) {
   for (const pair of pairs) {
     const m = pair.match(/^([a-z-]+)=([\s\S]*)$/);
     if (!m) return fail(2, `expected key=value, got ${JSON.stringify(pair)}`);
+    // The plan is approved only through `approve` (it checks the questions and moves the card); `set` cannot do it.
+    if (!opts.story && m[1] === 'plan-approved' && clean(m[2]) === 'yes') return fail(1, 'set cannot write plan-approved=yes: approve the plan with `feature-state.js approve --feature <fid>`');
     if (opts.story && m[1] === 'status' && !STATUSES.includes(m[2])) return fail(1, `unknown status "${m[2]}" (one of ${STATUSES.join(', ')})`);
     const tv = m[1] === 'tests' && m[2].match(/^(\d+)\/(\d+)$/);
     if (m[1] === 'tests' && (!tv || +tv[1] > +tv[2] || +tv[2] < 1)) return fail(1, `bad tests value "${m[2]}": write <passed>/<total>`);
@@ -271,7 +273,7 @@ function cmdNext(root, opts) {
 // only, never a longer id or prose), or '' when there is none or the worktree is not usable.
 function storyCommit(wt, sid, base) {
   if (!wt || !fs.existsSync(wt)) return '';
-  if (!BASE_RE.test(base || 'main') || !ID_RE.test(sid)) return '';
+  if (!BASE_RE.test(base || 'main') || !questions.validId(sid)) return '';
   // The id is matched as text: a "." in story 1.2 must not match "Story: #1x2".
   const text = String(sid).replace(/[.[\]\\*^$]/g, '\\$&');
   const r = spawnSync('git', ['-C', wt, 'log', '--format=%H', '--grep', `^Story: #${text}$`, '--end-of-options', `${base || 'main'}..HEAD`], { encoding: 'utf8' });
@@ -299,7 +301,7 @@ function questionLines(root, fid) {
   if (problems.length > 0) return ['answer-first: questions.json is not valid; fix it first', ...problems];
   const open = questions.unanswered(list);
   if (open.length === 0) return [];
-  return [`answer-first: ${open.length} unanswered; answer each one, or say to take every recommended answer, then approve`, ...open.map(unansweredLine)];
+  return [`answer-first: ${open.length} unanswered; answer each one, or say to take every recommended answer, then approve`, ...open.map((q) => approve.unansweredLine(clean, q))];
 }
 
 function cmdResume(root, opts) {
@@ -580,7 +582,7 @@ function storyWindow(root, fid) {
 }
 
 function cmdTogether(root, opts) {
-  if (!opts.with || !ID_RE.test(opts.with) || opts.with.includes('..')) return fail(2, '--with <fid> is required, letters, digits, . _ - only');
+  if (!questions.validId(opts.with)) return fail(2, '--with <fid> is required, letters, digits, . _ - only');
   const a = storyWindow(root, opts.feature);
   const b = storyWindow(root, opts.with);
   const latestOfBoth = Math.max(a.latest === null ? -Infinity : a.latest, b.latest === null ? -Infinity : b.latest);
@@ -617,144 +619,9 @@ function markStuck(root, fid, state, sid, reason) {
   if (dependents.length) out(`held: ${dependents.join(' ')}`);
 }
 
-// ── approve: the approval step of a plan gate, done by a script (D16.3, D16.5) ──────────────────────
-
-const unansweredLine = (q) => `unanswered: ${q.id} "${clean(q.text)}"`;
-
-// Where a scope keeps its files: { dir, stateText() }.
-function scopeOf(root, opts) {
-  const isFeature = opts.feature !== undefined;
-  const id = isFeature ? opts.feature : opts.story;
-  const dir = path.join(root, 'tasks', isFeature ? 'features' : 'stories', id);
-  return { isFeature, id, dir, qscope: isFeature ? { feature: id } : { story: id } };
-}
-
-// The header of an executor-state.md: the text before its first "## " heading.
-const headerOf = (text) => text.split(/^## /m)[0];
-const headerHas = (text, key, value) => new RegExp(`^${key}: ${value}\\s*$`, 'm').test(headerOf(text));
-
-// { gateShown, approved } of the scope, or null when it has no state.
-function approvalFacts(root, scope) {
-  if (scope.isFeature) {
-    const state = readState(root, scope.id);
-    if (!state) return null;
-    return { gateShown: state.header['gate-shown'] === 'yes', approved: state.header['plan-approved'] === 'yes', state };
-  }
-  const file = path.join(scope.dir, 'executor-state.md');
-  if (!fs.existsSync(file)) return null;
-  const text = fs.readFileSync(file, 'utf8');
-  return { gateShown: headerHas(text, 'gate-shown', 'yes'), approved: headerHas(text, 'plan-approved', 'yes'), text };
-}
-
-// The reasons an approval cannot be made now (empty = it can), in the order the plan names them.
-function approvalRefusals(root, scope, facts, takeRecommended) {
-  if (!facts.gateShown) return ['gate not shown: show the plan gate first'];
-  const list = questions.readQuestions(root, scope.qscope);
-  if (list === null) return ['questions.json: not valid JSON'];
-  const problems = questions.checkFile(list);
-  if (problems.length > 0) return problems;
-  return takeRecommended ? [] : questions.unanswered(list).map(unansweredLine);
-}
-
-function answerLabel(q) {
-  const option = (q.options || []).find((o) => o.id === q.answer);
-  return typeof q.answer === 'string' ? (option ? option.label : q.answer) : q.answer.custom;
-}
-
-// { list, takenIds }: the questions with every unanswered one answered by its recommended option (the others
-// are untouched), and the ids of the ones taken that way.
-function withRecommended(list) {
-  const takenIds = new Set(questions.unanswered(list).map((q) => q.id));
-  return { list: list.map((q) => (takenIds.has(q.id) ? { ...q, answer: questions.recommendedOption(q) } : q)), takenIds };
-}
-
-function appendText(file, text) {
-  const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  const gap = old === '' || old.endsWith('\n') ? '' : '\n';
-  fs.writeFileSync(file, old + gap + text);
-}
-
-function writeAnswersToPlan(scope, list) {
-  const file = path.join(scope.dir, 'plan.md');
-  if (list.length === 0 || (fs.existsSync(file) && /^## Answers$/m.test(fs.readFileSync(file, 'utf8')))) return;
-  const lines = list.map((q) => `- ${q.id} ${clean(q.text)} → ${clean(answerLabel(q))}`);
-  const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  appendText(file, `${old === '' ? '' : '\n'}## Answers\n\n${lines.join('\n')}\n`);
-}
-
-function writeAnswersToDecisions(scope, list, takenIds) {
-  const file = path.join(scope.dir, 'decisions-log.md');
-  const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
-  const lines = list.map((q) => `- ${clean(q.text)} → ${clean(answerLabel(q))} (${takenIds.has(q.id) ? 'recommended answer taken' : "the person's answer"} at the plan gate)`)
-    .filter((l) => !have.includes(l));
-  if (lines.length > 0) appendText(file, `${lines.join('\n')}\n`);
-}
-
-// A progress line through progress.js (its line format); returns its stdout line, or null when it could not write.
-function progressLine(root, fid, event, detail) {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'progress.js'), '--root', root, '--feature', fid, '-', event, 'planning', detail], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.trim() : null;
-}
-
-const hasRunStarted = (root, fid) => {
-  const file = path.join(root, 'tasks', 'features', fid, 'progress.log');
-  return fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes(' event=run-started ');
-};
-
-// Moves the Feature card to in-progress through the active adapter. The script runs as a child process
-// with an argument list, never a shell string. A failure is logged and never stops the approval.
-function moveFeatureCard(root, fid, trackerDir) {
-  const script = path.resolve(trackerDir, 'set-status.sh');
-  if (!fs.existsSync(script)) { out('tracker: no adapter, move skipped'); return; }
-  const r = spawnSync('bash', [script, fid, 'in-progress'], { cwd: path.resolve(root), encoding: 'utf8' });
-  if (r.status === 0) return;
-  const first = String(r.stderr || '').split('\n').map((l) => l.trim()).find(Boolean);
-  const logged = progressLine(root, fid, 'tracker-error', first || `set-status.sh exited ${r.status === null ? 'abnormally' : r.status}`);
-  if (logged === null) out('warn: the tracker move failed and event=tracker-error could not be written to progress.log');
-}
-
-function markApproved(root, scope, facts) {
-  if (scope.isFeature) {
-    const header = { ...facts.state.header, 'plan-approved': 'yes', phase: 'coding' };
-    writeState(root, scope.id, { ...facts.state, header });
-    return;
-  }
-  const file = path.join(scope.dir, 'executor-state.md');
-  const text = fs.readFileSync(file, 'utf8');
-  const head = headerOf(text);
-  const next = /^plan-approved: .*$/m.test(head)
-    ? head.replace(/^plan-approved: .*$/m, 'plan-approved: yes')
-    : head.replace(/^(gate-shown: .*)$/m, '$1\nplan-approved: yes');
-  fs.writeFileSync(file, next + text.slice(head.length));
-}
-
-function cmdApprove(root, opts) {
-  const scope = scopeOf(root, opts);
-  const facts = approvalFacts(root, scope);
-  if (!facts) return fail(1, `no state for ${scope.isFeature ? 'Feature' : 'story'} #${scope.id}; nothing to approve`);
-  if (facts.approved) { out(`already approved ${scope.id}`); return 0; }
-  const refusals = approvalRefusals(root, scope, facts, opts['take-recommended'] === 'true');
-  if (refusals.length > 0) {
-    refusals.forEach(out);
-    return 1;
-  }
-  const stored = questions.readQuestions(root, scope.qscope);
-  const { list, takenIds } = opts['take-recommended'] === 'true' ? withRecommended(stored) : { list: stored, takenIds: new Set() };
-  // questions.json goes last: a crash before it leaves the nulls, so a re-run still knows which answers were taken.
-  writeAnswersToPlan(scope, list);
-  writeAnswersToDecisions(scope, list, takenIds);
-  if (takenIds.size > 0) questions.writeQuestions(root, scope.qscope, list);
-  let started = null;
-  if (scope.isFeature && !hasRunStarted(root, scope.id)) {
-    moveFeatureCard(root, scope.id, opts['tracker-dir'] || path.join(root, '.claude', 'trackers', 'active'));
-    started = progressLine(root, scope.id, 'run-started', `${facts.state.stories.length} stories`);
-    if (started === null) return fail(1, 'approve: the run-started line could not be written to progress.log; nothing is approved, fix it and run approve again');
-  }
-  markApproved(root, scope, facts);
-  out(`approved ${scope.id}`);
-  if (started) out(started);
-  return 0;
-}
+// The approval step of a plan gate lives in approve.js (private to this file); it is given this file's state
+// reader and writer and its output helpers.
+const cmdApprove = (root, opts) => approve.cmdApprove({ readState, writeState, clean, out, fail }, root, opts);
 
 function out(line) { process.stdout.write(line + '\n'); }
 function fail(code, message) {
@@ -783,7 +650,7 @@ function main() {
   if (command === 'approve') {
     if ((opts.feature === undefined) === (opts.story === undefined)) fail(2, 'approve needs exactly one of --feature <fid> or --story <id>');
   } else if (!opts.feature) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
-  const badId = (id) => id !== undefined && (!ID_RE.test(id) || id.includes('..'));
+  const badId = (id) => id !== undefined && !questions.validId(id);
   if (badId(opts.feature)) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
   if (badId(opts.story)) fail(2, `bad --story id`);
   const commands = {
