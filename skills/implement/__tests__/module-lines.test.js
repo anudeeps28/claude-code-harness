@@ -907,3 +907,69 @@ test('module-lines touched --gaps /foo (a skill) does not free agents/foo.md (ro
   assert.ok(r.out.includes('unlisted foo: agents/foo.md'), r.out);
   assert.ok(!r.out.includes('skills/foo/SKILL.md'), 'companion: the skill /foo is free: ' + r.out);
 });
+
+// ── rules/app-modules.md: an app's map has four columns (Module | Owns | May depend on | Way in), names
+// without backticks, and each module's Interface in the README.md beside its way in. ──
+
+const APP_MAP = [
+  '## Architecture map', '',
+  '| Module | Owns | May depend on | Way in |',
+  '|---|---|---|---|',
+  '| billing | invoices | orders, shared | `src/billing/index.ts` |',
+  '| orders | orders | shared | `src/orders/index.ts` |',
+  '| search | search | shared | `src/search/index.ts` |',
+  '| shared | helpers | — | `src/shared/index.ts` |', '',
+].join('\n');
+
+function appRoot() {
+  const root = tmp();
+  for (const m of ['billing', 'orders', 'search', 'shared']) {
+    fs.mkdirSync(path.join(root, 'src', m), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src', m, 'README.md'),
+      [`# ${m}`, '', '## Interface', '', `**Inputs:** door-line-of-${m}`, '', '## Notes', '', `body-secret-of-${m}`, ''].join('\n'));
+  }
+  fs.writeFileSync(path.join(root, 'CONTEXT.md'), APP_MAP);
+  return root;
+}
+
+test('module-lines touched reads an app map: a file of an unlisted business area is flagged', () => {
+  const r = runTouched('billing', ['src/billing/pay.ts', 'src/search/find.ts'], { map: APP_MAP });
+  assert.strictEqual(r.code, 1, 'an unlisted app module must exit 1: ' + r.out + r.err);
+  assert.ok(r.out.includes('unlisted search: src/search/find.ts'), r.out);
+  assert.ok(!r.out.includes('src/billing/pay.ts'), 'the listed module is not named: ' + r.out);
+  const ok = runTouched('billing', ['src/billing/pay.ts', 'src/billing/README.md'], { map: APP_MAP });
+  assert.strictEqual(ok.code, 0, 'companion: only the listed module passes: ' + ok.out + ok.err);
+});
+
+test('module-lines front-doors reads an app map: the README Interface of the module and its neighbours', () => {
+  const root = appRoot();
+  try {
+    const r = runDoors('billing', root);
+    assert.strictEqual(r.code, 0, r.out + r.err);
+    for (const m of ['billing', 'orders', 'shared']) {
+      assert.ok(r.out.includes(`### ${m} (src/${m}/README.md)`), `${m} is printed with its README: ${r.out}`);
+      assert.ok(r.out.includes(`door-line-of-${m}`), `${m}'s Interface block is printed`);
+    }
+    assert.ok(!r.out.includes('door-line-of-search'), 'a module billing does not use is not printed');
+    assert.ok(!r.out.includes('body-secret-of-billing'), 'only the Interface block is printed, never the body');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('module-lines reads an app map by column name, so an extra column does not shift the cells (live run, /architect added Kind)', () => {
+  const withKind = APP_MAP
+    .replace('| Module | Owns | May depend on | Way in |', '| Module | Kind | Owns | May depend on | Way in |')
+    .replace('|---|---|---|---|', '|---|---|---|---|---|')
+    .replace(/^\| (billing|orders|search|shared) \|/gm, '| $1 | module |');
+  const r = runTouched('billing', ['src/billing/pay.ts', 'src/search/find.ts'], { map: withKind });
+  assert.strictEqual(r.code, 1, 'the unlisted module is still flagged: ' + r.out + r.err);
+  assert.ok(r.out.includes('unlisted search: src/search/find.ts'), r.out);
+  const ok = runTouched('billing', ['src/billing/pay.ts'], { map: withKind });
+  assert.strictEqual(ok.code, 0, 'companion: the listed module passes: ' + ok.out + ok.err);
+});
+
+test('module-lines keeps the underscores inside an app module name (user_accounts), stripping only italics around it', () => {
+  const map = APP_MAP.replace('| search | search | shared | `src/search/index.ts` |', '| _user_accounts_ | accounts | shared | `src/user_accounts/index.ts` |');
+  const r = runTouched('billing', ['src/user_accounts/login.ts'], { map });
+  assert.strictEqual(r.code, 1, r.out + r.err);
+  assert.ok(r.out.includes('unlisted user_accounts: src/user_accounts/login.ts'), r.out);
+});

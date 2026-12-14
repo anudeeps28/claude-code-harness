@@ -8,7 +8,7 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. Before it writes the plan it reads `CONTEXT.md` (the architecture map), the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
+**Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. Before it writes the plan it reads `CONTEXT.md` (the architecture map), `rules/app-modules.md` when the project is an app, the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
 **Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block.
 **Callable parts:** none
 **Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
@@ -99,6 +99,26 @@ touches. A private agent is named on its own but counts with its owner skill.
 
 If the project has no `CONTEXT.md`, there is no map to read: name modules by top-level folder, say so in the
 brief, and still write the four module lines. This is never a stop.
+
+**An app** (any project that is not this harness) is split by `rules/app-modules.md`: one module per
+business area, one `shared` module, and a map with the columns Module, Owns, May depend on and Way in.
+Its module's `## Interface` block is the `README.md` beside its way in. Plan it by these cases:
+
+- **No map yet:** propose the module list (the four columns, a handful of rows plus `shared`) under
+  **Open questions** with your recommendation, and plan writing it into `CONTEXT.md` as the first
+  story. A new or changed map is an interface change, so it is always asked at the plan gate.
+- **A new app** (no product code yet): the first story sets up the shape before any feature: the module
+  folders with their way in and `README.md`, the `shared` module, the map, and the **module check**
+  (the language's tool from the rule's table) wired into the app's test command and passing on the
+  empty skeleton. Every later story builds inside it.
+- **An app split by layer** (one `controllers/` and one `services/` folder for everything): propose the
+  move to business-area folders as its own stories, separate from the task's own work, and never fold
+  a move into a feature story.
+- **An existing app with a map but no module check:** plan a story that adds the check to the test
+  command. The breaks it finds that day become its **starting list** (the tool's baseline file), and
+  the story's Files name one master tracker item, "Clear the module check's starting list", created
+  with `create-issue.sh`, and one sub-task per break with `create-sub-issue.sh`.
+- **The check's messages** name the file, the rule it broke and the fix, as the rule says.
 
 ---
 

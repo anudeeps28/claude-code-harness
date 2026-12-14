@@ -9,11 +9,12 @@ Read by Claude Code agents before grilling, architecture proposals, or refactor 
 
 ## Architecture map
 
-One row per module: a skill, a shared or person agent, or a code module. An agent a skill owns is listed in that skill's Private agents cell and has no row of its own. Link each module's Interface, the one place its contract is written (`rules/modules.md`).
+One row per module. A module is one business area (billing, orders, search) in its own top-level folder, plus one `shared` module at the bottom (`rules/app-modules.md`). **May depend on** lists the modules this one is allowed to use; the module check in the tests fails any other. **Way in** is the one file the rest of the app may use. Each module folder's `README.md` holds its `## Interface` block. Change this table only with the person's approval.
 
-| Module | Kind | Owns | Private agents | Depends on | Interface |
-|---|---|---|---|---|---|
-| _Module_ | _skill / agent (shared) / agent (person) / code module_ | _What it owns, in one line_ | _Agents only it uses, or —_ | _Modules it uses, or —_ | _path/to/file.md#interface_ |
+| Module | Owns | May depend on | Way in |
+|---|---|---|---|
+| _billing_ | _What it owns, in one line_ | _orders, shared_ | _src/billing/index.ts_ |
+| _shared_ | _Logging, date helpers, shared UI pieces; no business logic_ | _—_ | _src/shared/index.ts_ |
 
 ---
 

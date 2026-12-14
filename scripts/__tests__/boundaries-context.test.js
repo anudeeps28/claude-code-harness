@@ -254,9 +254,10 @@ test('CONTEXT template opens with the Architecture map (AC2)', () => {
   const template = fs.readFileSync(path.join(repoRoot, 'templates', 'CONTEXT.md.template'), 'utf8');
   const map = readArchitectureMap(template);
   assert.equal(map.heading, 'Architecture map');
-  // The same six columns, in the same order and case, as the repo's own CONTEXT.md.
-  assert.deepEqual(map.header, MAP_COLUMNS);
-  assert.deepEqual(map.header, readArchitectureMap(fs.readFileSync(path.join(repoRoot, 'CONTEXT.md'), 'utf8')).header);
+  // The template is copied into the apps the harness builds, so it carries the app map's four
+  // columns (rules/app-modules.md), not the harness's own six.
+  assert.deepEqual(map.header, ['Module', 'Owns', 'May depend on', 'Way in']);
+  assert.ok(/rules\/app-modules\.md/.test(template), 'the template points at rules/app-modules.md');
   // The old name is gone from the three places that carried it (Q12b), and the new one is there.
   for (const rel of ['templates/CONTEXT.md.template', 'skills/grill-with-docs/SKILL.md', 'rules/documentation.md']) {
     const text = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -298,4 +299,25 @@ test('the old name "module map" is gone from skills/, agents/, templates/ and ru
   };
   for (const top of ['skills', 'agents', 'templates', 'rules']) walk(path.join(repoRoot, top));
   assert.deepEqual(found, [], `still says "module map": ${found.join(', ')}`);
+});
+
+test('the app-modules rule gives the module README its four Interface parts (rules/app-modules.md)', () => {
+  const text = fs.readFileSync(path.join(repoRoot, 'rules', 'app-modules.md'), 'utf8');
+  const block = text.slice(text.indexOf('```markdown'), text.indexOf('```', text.indexOf('```markdown') + 3));
+  assert.ok(block.includes('## Interface'), 'the README example has an ## Interface block');
+  for (const part of ['**Inputs:**', '**Outputs:**', '**Callable parts:**', '**Never breaks:**']) {
+    assert.ok(block.includes(part), `the README example names ${part}`);
+  }
+});
+
+test('the app-modules rule places the app\'s entry file outside every module (live run: src/cli.ts)', () => {
+  const text = fs.readFileSync(path.join(repoRoot, 'rules', 'app-modules.md'), 'utf8');
+  assert.ok(/entry file[\s\S]{0,200}outside[\s\S]{0,20}every module[\s\S]{0,120}way in/i.test(text), 'the entry file sits outside every module and calls only modules\' ways in');
+});
+
+test('the app-modules rule writes the check as an allow-list from the map (live run built a forbid-list)', () => {
+  const text = fs.readFileSync(path.join(repoRoot, 'rules', 'app-modules.md'), 'utf8');
+  assert.ok(/allow-list/i.test(text), 'the check is an allow-list');
+  assert.ok(/never[^.]*(forbid|deny)/i.test(text), 'it is never a list of forbidden modules');
+  assert.ok(/not in the map[^.]*fails|a module the map does not list/i.test(text), 'code in a module the map does not list fails');
 });

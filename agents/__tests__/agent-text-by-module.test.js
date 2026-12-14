@@ -460,3 +460,15 @@ for (const name of ['babysit-pr-fixer.md', 'debug-agent.md']) {
     assert.ok(/no `?CONTEXT\.md`?|has no `?CONTEXT\.md`?/i.test(step), 'Step 1 says what to do when there is no CONTEXT.md');
   });
 }
+
+test('implement-planner-agent plans an app by its modules (rules/app-modules.md)', () => {
+  const text = readAgent('implement-planner-agent.md');
+  assert.ok(/rules\/app-modules\.md/.test(inputsOf(text)), 'the Interface Inputs line names rules/app-modules.md');
+  const step = sectionOf(text, 'Step 2b');
+  assert.ok(step.length > 50, 'companion: Step 2b was found');
+  assert.ok(/no map[\s\S]{0,400}(propose|proposes)[\s\S]{0,200}module list/i.test(step), 'no map: the plan proposes the module list');
+  assert.ok(/new app[\s\S]{0,400}first story/i.test(step), 'a new app: the first story sets up the shape');
+  assert.ok(/(split by layer|by layer)[\s\S]{0,400}(own stories|separate stor)/i.test(step), 'a layered app: the move is proposed as its own stories');
+  assert.ok(/starting list[\s\S]{0,400}create-sub-issue\.sh/.test(step), 'the starting list becomes a master task with one sub-task per break');
+  assert.ok(/module check/i.test(step) && /test command/i.test(step), 'the check is wired into the test command');
+});

@@ -119,12 +119,41 @@ function lineValue(text, label) {
   return null;
 }
 
-// The map's rows: { name, agents[] } from the Architecture map table of a CONTEXT.md.
+// An app map row (rules/app-modules.md: Module | Owns | May depend on | Way in), read by column name so an
+// extra column never shifts the cells: the name as written, backticks or italics stripped; the Interface
+// file is the README.md in the way in's folder.
+function appRow(cells, cols) {
+  const plain = (c) => (c || '').replace(/`/g, '').trim().replace(/^[*_]+|[*_]+$/g, '').trim();
+  const name = plain(cells[cols.module]);
+  if (!name || /^-+$/.test(name)) return null;
+  const deps = (cells[cols.deps] || '').split(',').map(plain).filter((d) => d && d !== '—');
+  const way = (cells[cols.way] || '').replace(/[`*]/g, '').trim();
+  const folder = !way || way === '—' ? null : way.endsWith('/') ? way.replace(/\/+$/, '') : path.posix.dirname(way);
+  const file = folder && folder !== '.' ? `${folder}/README.md` : null;
+  return { name, agents: [], deps, file };
+}
+
+// The column indexes of an app map's header row, or null when the row is not one.
+function appColumns(cells) {
+  const cols = { module: cells.indexOf('Module'), deps: cells.indexOf('May depend on'), way: cells.indexOf('Way in') };
+  return cols.module === 0 && cols.deps > 0 && cols.way > 0 ? cols : null;
+}
+
+// The map's rows: { name, agents[], deps[], file } from the Architecture map table of a CONTEXT.md: the
+// harness's six-column map (rules/modules.md), or an app's four-column one (rules/app-modules.md).
 function parseMap(text) {
   const rows = [];
+  let app = null;
   for (const line of text.replace(/\r/g, '').split('\n')) {
-    if (!line.startsWith('|')) continue;
+    if (!line.startsWith('|')) { app = null; continue; }
     const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    const header = appColumns(cells);
+    if (header) { app = header; continue; }
+    if (app) {
+      const row = appRow(cells, app);
+      if (row) rows.push(row);
+      continue;
+    }
     if (cells.length < 4) continue;
     const name = (cells[0].match(/`([^`]+)`/) || [])[1];
     if (!name) continue;
