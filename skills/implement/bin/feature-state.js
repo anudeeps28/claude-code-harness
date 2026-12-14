@@ -10,7 +10,7 @@
 //          stories.json: [{"id","title","state","blockers":[ids of stories in this Feature]}]
 //          Orders the stories by dependency, rejects a cycle or a blocker outside the Feature, and
 //          writes the state. Closed stories are "skipped". Prints the order. Refuses to overwrite.
-//   set    --feature <fid> [--story <sid>] key=value ...     update a story, or the header
+//   set    --feature <fid> [--story <sid>] key=value ...     update a story, or the header (refuses plan-approved=yes: use approve)
 //   next   --feature <fid>   the stories are built one after another (F72 #78): prints
 //          "running <sid>" while one runs; otherwise "story <sid>" for the first pending story whose
 //          blockers are all committed or skipped; or "done" (every story committed or skipped), or
@@ -32,7 +32,7 @@
 //          "answer-first: <n> unanswered; ..." and one "unanswered: <qid> "<text>"" line per open question
 //          (nothing is approved); a questions.json that is not valid prints "answer-first: questions.json is not
 //          valid; fix it first" and its problems instead; with every question answered or no questions file,
-//          "approve: ..." naming `feature-state.js approve --feature <fid>` (the resume is the plan approval);
+//          "approve: ..." naming `feature-state.js approve --feature <fid> --root <root>` (the resume is the plan approval);
 //          "show-gate: ..." instead when gate-shown is absent or no
 //   approve (--feature <fid> | --story <id>) [--take-recommended] [--tracker-dir <dir>]   (--tracker-dir is for tests only: it points the card move at a stub adapter)
 //          the approval step of a plan gate (D16.3, D16.5). Refuses (exit 1, nothing written) with no state,
@@ -240,7 +240,7 @@ function cmdSet(root, opts, pairs) {
     const m = pair.match(/^([a-z-]+)=([\s\S]*)$/);
     if (!m) return fail(2, `expected key=value, got ${JSON.stringify(pair)}`);
     // The plan is approved only through `approve` (it checks the questions and moves the card); `set` cannot do it.
-    if (!opts.story && m[1] === 'plan-approved' && clean(m[2]) === 'yes') return fail(1, 'set cannot write plan-approved=yes: approve the plan with `feature-state.js approve --feature <fid>`');
+    if (!opts.story && m[1] === 'plan-approved' && clean(m[2]) === 'yes') return fail(1, 'set cannot write plan-approved=yes: approve the plan with `feature-state.js approve --feature ' + opts.feature + ' --root ' + root + '`');
     if (opts.story && m[1] === 'status' && !STATUSES.includes(m[2])) return fail(1, `unknown status "${m[2]}" (one of ${STATUSES.join(', ')})`);
     const tv = m[1] === 'tests' && m[2].match(/^(\d+)\/(\d+)$/);
     if (m[1] === 'tests' && (!tv || +tv[1] > +tv[2] || +tv[2] < 1)) return fail(1, `bad tests value "${m[2]}": write <passed>/<total>`);
@@ -322,7 +322,7 @@ function cmdResume(root, opts) {
     if (header['gate-shown'] === 'yes') {
       const open = questionLines(root, opts.feature);
       if (open.length > 0) open.forEach(out);
-      else out('approve: the plan was not approved yet; this resume is the approval. Run feature-state.js approve --feature ' + opts.feature + ' first (it writes plan-approved=yes phase=coding, moves the Feature card to in-progress and logs event=run-started)');
+      else out('approve: the plan was not approved yet; this resume is the approval. Run feature-state.js approve --feature ' + opts.feature + ' --root ' + root + ' first (it writes plan-approved=yes phase=coding, moves the Feature card to in-progress and logs event=run-started)');
     } else out('show-gate: the plan gate was never shown, so there is nothing to approve. Show the plan gate again (gate-shown=yes once it is printed)');
   }
   for (const s of stories) {

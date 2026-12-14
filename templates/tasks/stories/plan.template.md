@@ -79,9 +79,7 @@ Source: [path of the source document, or "none"]
      When Interface changes is not "none", the Interface edit comes first (Interface first, rules/modules.md): the approved After lines
      are written into the modules' `## Interface` blocks before the story's tests and code. -->
 
-## Answers
-
-[written by `feature-state.js approve --story` at the plan gate: each question with the answer given, or the recommended answer taken]
+<!-- `feature-state.js approve --story` appends the `## Answers` section at the plan gate: each question with the answer given, or the recommended answer taken. Do not write the heading here: approve skips writing when it exists. -->
 
 ## Corrections from YOUR_NAME
 

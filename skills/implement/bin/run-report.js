@@ -35,6 +35,9 @@ const num = (v) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? 
 const fmtNum = (n) => n.toLocaleString('en-US');
 
 // The "- " lines of a decisions log, without the dash; [] when the file does not exist.
+// What approve.js ends each answer line with (the person's answer, or the recommended one taken).
+const PLAN_GATE_ANSWER = /\((?:the person's answer|recommended answer taken) at the plan gate\)$/;
+
 function logLines(file) {
   if (!fs.existsSync(file)) return [];
   const out = [];
@@ -76,18 +79,22 @@ function main() {
   const missing = (n) => (n ? ` (${n} ${n === 1 ? 'story' : 'stories'} not measured)` : '');
   lines.push(`| **Total** | | ${fmtDuration(total.time)} | ${total.attempts} | ${total.findings} | ${fmtNum(total.agents)}${missing(total.noAgents)} | ${fmtNum(total.tokens)}${missing(total.noTokens)} | ${totalByModel} |`);
 
-  lines.push('', '## Decisions made on your behalf', '');
   const decisions = [];
+  const answers = [];
   // The Feature's own log first (since F72 the main session builds every story and writes here, each
   // line already prefixed "#<sid>:" when it is a story's), shown as written.
-  for (const text of logLines(path.join(root, 'tasks', 'features', fid, 'decisions-log.md'))) decisions.push(`- ${text}`);
+  // The lines `approve` wrote at the plan gate are the person's own answers: their own section.
+  const isAnswer = (text) => PLAN_GATE_ANSWER.test(text);
+  for (const text of logLines(path.join(root, 'tasks', 'features', fid, 'decisions-log.md'))) (isAnswer(text) ? answers : decisions).push(`- ${text}`);
   // Then any per-story logs (older runs, and /implement's single-story runs).
   for (const s of state.stories) {
     for (const text of logLines(path.join(root, 'tasks', 'stories', s.id, 'decisions-log.md'))) {
-      decisions.push(text.startsWith(`#${s.id}:`) ? `- ${text}` : `- #${s.id}: ${text}`);
+      const line = text.startsWith(`#${s.id}:`) ? `- ${text}` : `- #${s.id}: ${text}`;
+      (isAnswer(text) ? answers : decisions).push(line);
     }
   }
-  lines.push(...(decisions.length ? decisions : ['None.']));
+  if (answers.length) lines.push('', '## Your answers at the plan gate', '', ...answers);
+  lines.push('', '## Decisions made on your behalf', '', ...(decisions.length ? decisions : ['None.']));
   process.stdout.write(lines.join('\n') + '\n');
 }
 

@@ -118,6 +118,28 @@ test('RunReport_DecisionsFromTheFeatureLog', () => {
   assert.doesNotMatch(r.out, /^None\.$/m);
 });
 
+test('RunReport_PlanGateAnswers_OwnSection_NotUnderDecisions (C4)', () => {
+  const { dir, f } = setupCommitted();
+  fs.writeFileSync(path.join(f, 'decisions-log.md'), [
+    "- Which store? → Postgres (the person's answer at the plan gate)",
+    '- Retry limit? → 3 (recommended answer taken at the plan gate)',
+    '- #201: Page size? → 20 (reversible; the default elsewhere)',
+    '',
+  ].join('\n'));
+  const out = run(dir).out;
+  const at = (re) => out.search(re);
+  const answers = at(/^## Your answers at the plan gate$/m);
+  const decisions = at(/^## Decisions made on your behalf$/m);
+  assert.notEqual(answers, -1, 'the report has a "Your answers at the plan gate" section');
+  assert.notEqual(decisions, -1);
+  const answersPart = answers < decisions ? out.slice(answers, decisions) : out.slice(answers);
+  const decisionsPart = decisions < answers ? out.slice(decisions, answers) : out.slice(decisions);
+  assert.match(answersPart, /Which store\? → Postgres/);
+  assert.match(answersPart, /Retry limit\? → 3/);
+  assert.doesNotMatch(decisionsPart, /plan gate\)/, 'no plan-gate answer under "Decisions made on your behalf"');
+  assert.match(decisionsPart, /^- #201: Page size\?/m, 'companion: a real decision stays under Decisions');
+});
+
 test('RunReport_NoState_Fails', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-empty-'));
   assert.equal(run(dir).code, 1);

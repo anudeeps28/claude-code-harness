@@ -18,7 +18,7 @@ flowchart TB
     orch["/implement: Feature orchestrator (main session)"]
     state[("tasks/features/fid/ + tasks/stories/sid/")]
   end
-  trk[["Tracker adapters (bash): get-issue, get-issue-children, get-blockers, set-status, create-issue (run by tracker-helper, Haiku)"]]
+  trk[["Tracker adapters (bash): get-issue, get-issue-children, get-blockers, set-status, create-issue (run by tracker-helper, Haiku; except the Feature's approval move to in-progress, made by feature-state.js approve)"]]
   subgraph fwt["Feature worktree: repo-f123, branch feature/123-slug"]
     iface["story-builder: interface (only when the plan changes an Interface; module-lines.js checked the plan)"]
     tests["story-builder: tests, then the suite-runner shows them red"]
@@ -135,7 +135,7 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 | `tasks/features/<fid>/questions.json` | `bin/questions.js` only | every question asked a person, with its options and the answer given | kept |
 | `tasks/features/<fid>/review/status.log` | `bin/panel-status.js` | one status line per Feature panel check | kept |
 | `tasks/features/<fid>/review/*.md`, `prove-it.md`, `pr-body.md`, `decisions-log.md` | orchestrator | panel reports, proof results, PR body, and the one decisions log, each line starting `#<sid>:` | kept |
-| `tasks/stories/<sid>/` | orchestrator (`ticket.md`: `tracker-helper`) | `ticket.md`, `questions.json` (a standalone run's questions, written by `bin/questions.js`), `executor-state.md` (+ `feature: <fid>`, the `gate-shown:` and `plan-approved:` header lines, the red evidence, the review round, `## Interface files` (the approved Interface edit's paths, never restored) and `## Interface gaps` (each builder's report that its Interface was not enough)), `phase.md`, `.tree-baseline` (every story writes its own at step 1, with `git -C <work folder>`, only when absent), `stuck.diff` when a story is stuck. In a Feature the story's plan is its `## Story #<sid>` section of the Feature `plan.md`, so there is no per-story plan or test-strategy; a standalone run writes `plan.md` and `brief.md` there (the brief holds the story's Goal) | kept |
+| `tasks/stories/<sid>/` | orchestrator (`ticket.md`: `tracker-helper`) | `ticket.md`, `questions.json` (a standalone run's questions, written by `bin/questions.js`), `executor-state.md` (+ `feature: <fid>`, the `gate-shown:` and `plan-approved:` header lines, the standalone run's `tests:` header line, the red evidence, the review round, `## Interface files` (the approved Interface edit's paths, never restored) and `## Interface gaps` (each builder's report that its Interface was not enough)), `phase.md`, `.tree-baseline` (every story writes its own at step 1, with `git -C <work folder>`, only when absent), `stuck.diff` when a story is stuck. In a Feature the story's plan is its `## Story #<sid>` section of the Feature `plan.md`, so there is no per-story plan or test-strategy; a standalone run writes `plan.md` and `brief.md` there (the brief holds the story's Goal) | kept |
 
 **One commit per story**, with the trailer `Story: #<sid>`, on the Feature branch. The Feature worktree is the only place story code lives.
 

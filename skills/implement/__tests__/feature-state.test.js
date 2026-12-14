@@ -139,10 +139,12 @@ test('Set_RejectsUnknownStatusAndUnknownStory', () => {
 test('Set_HeaderField', () => {
   const dir = home(AB);
   init(dir);
-  assert.equal(run(dir, 'set', '--feature', '123', 'plan-approved=no', 'phase=coding').code, 0);
+  forceApproved(dir);
+  assert.equal(readState(dir, '123').header['plan-approved'], 'yes', 'setup: approved first');
+  assert.equal(run(dir, 'set', '--feature', '123', 'plan-approved=no', 'phase=planning').code, 0);
   const s = readState(dir, '123');
-  assert.equal(s.header['plan-approved'], 'no');
-  assert.equal(s.header.phase, 'coding');
+  assert.equal(s.header['plan-approved'], 'no', 'a real write: yes became no');
+  assert.equal(s.header.phase, 'planning');
 });
 
 // The plan is approved only through `approve` (A3): `set` may not write plan-approved=yes.
@@ -161,9 +163,10 @@ test('Set_PlanApprovedYes_RefusedNothingWritten (A3)', () => {
 });
 
 // Test setup only: an approved Feature without going through approve.
-function forceApproved(dir, fid = '123') {
+// `phase` is coding unless the test names another (planning: approved but still at phase planning).
+function forceApproved(dir, fid = '123', phase = 'coding') {
   const file = path.join(dir, 'tasks', 'features', fid, 'feature-state.md');
-  const text = fs.readFileSync(file, 'utf8').replace(/^plan-approved: .*$/m, 'plan-approved: yes').replace(/^phase: .*$/m, 'phase: coding');
+  const text = fs.readFileSync(file, 'utf8').replace(/^plan-approved: .*$/m, 'plan-approved: yes').replace(/^phase: .*$/m, `phase: ${phase}`);
   fs.writeFileSync(file, text);
 }
 
@@ -392,7 +395,8 @@ test('Resume_PlanningButApproved_NoApproveLine', () => {
   const dir = home(AB);
   init(dir);
   run(dir, 'set', '--feature', '123', 'gate-shown=yes');
-  forceApproved(dir);
+  forceApproved(dir, '123', 'planning');
+  assert.equal(readState(dir, '123').header.phase, 'planning', 'setup: approved yet still at phase planning');
   const r = run(dir, 'resume', '--feature', '123');
   assert.doesNotMatch(r.out, /^approve:/m);
   assert.doesNotMatch(r.out, /^show-gate:/m);

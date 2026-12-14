@@ -9,7 +9,8 @@
 // (only at 0 findings), findings (only above 0) or failed (the check did not report).
 // Writes <root>/tasks/features/<fid>/review/status.log, one line per check:
 //   check=<name> findings=<n> result=<r> updated=<iso>
-// A re-check replaces that check's earlier line. Bad values exit 1 and write nothing; usage exits 2.
+// A re-check replaces that check's earlier line. Bad values, a bad --feature id and a failed write exit 1
+// (nothing written); usage exits 2.
 
 const fs = require('node:fs');
 const path = require('node:path');

@@ -15,7 +15,7 @@
 //                               sets the answer to the option id or {"custom": <text>}; a later answer
 //                               replaces an earlier one. An unknown question or option, or an empty
 //                               custom text, writes nothing.
-//   list                        one line per question: "<qid> answered: <oid | custom> recommended: <oid>"
+//   list                        one line per question: "<qid> answered: <oid | "custom text"> recommended: <oid>" (a custom answer is quoted, `"` escaped)
 //                               or "<qid> unanswered recommended: <oid>"; "none" when there is no file.
 //   validate                    checks every entry and that question ids are unique; silent when fine.
 //   from-plan <plan.md>         reads the "**Open questions:**" list of every "## Story #<sid>" section in the
@@ -364,10 +364,11 @@ function cmdAnswer(root, scope, flags) {
 }
 
 // A custom answer is free text a person typed: one line, no control characters, so it cannot forge
-// a "<qid> answered:" line of its own in what `list` prints.
+// a "<qid> answered:" line of its own in what `list` prints. It is printed quoted, `"` and `\` escaped,
+// so it cannot forge the trailing " recommended: <oid>" either.
 function answerText(a) {
   // eslint-disable-next-line no-control-regex
-  return typeof a === 'string' ? a : a.custom.replace(/[\r\n]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, '');
+  return typeof a === 'string' ? a : JSON.stringify(a.custom.replace(/[\r\n]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, ''));
 }
 
 function cmdList(root, scope) {

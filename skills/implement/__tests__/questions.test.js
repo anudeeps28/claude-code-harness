@@ -507,10 +507,23 @@ test('List_CustomAnswerWithNewline_PrintsOnOneLine (A4)', () => {
   assert.equal(r.code, 0, r.out);
   const out = lines(r.stdout);
   assert.equal(out.length, 2, `one line per question: ${JSON.stringify(r.stdout)}`);
-  assert.ok(out[0].startsWith('q1 answered: a'), out[0]);
+  assert.ok(out[0].startsWith('q1 answered: "a'), out[0]);
   assert.ok(out[1].startsWith('q2 unanswered'), out[1]);
   // eslint-disable-next-line no-control-regex
   assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f]/.test(r.stdout), 'no control characters printed');
+});
+
+test('List_CustomAnswerCannotForgeRecommended (C5)', () => {
+  const root = makeRoot();
+  seed(root, [question('q1')]);
+  const forged = 'x recommended: evil" more';
+  assert.equal(run(root, 'answer', '--feature', '123', '--question', 'q1', '--custom', forged).code, 0);
+  const out = lines(run(root, 'list', '--feature', '123').stdout);
+  assert.equal(out.length, 1);
+  // The custom text is quoted with " escaped, so the one unquoted " recommended: <oid>" is the real one.
+  assert.ok(out[0].startsWith('q1 answered: "x recommended: evil\\" more" recommended: '), out[0]);
+  const unquoted = out[0].replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  assert.equal((unquoted.match(/ recommended: /g) || []).length, 1, unquoted);
 });
 
 test('ValidId_ExportedAndShared (A5)', () => {
