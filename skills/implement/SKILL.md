@@ -8,8 +8,8 @@ model: sonnet
 ## Interface
 
 **Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, and the saved state of a run being resumed.
-**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, its `gate-shown:` and `plan-approved:` lines (the single story's plan gate was shown; its plan was approved, written by `bin/feature-state.js approve --story`), and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json`, `progress.log` and `questions.json` (every question the run asks a person, written only through `bin/questions.js`), and `tasks/stories/<id>/questions.json` for a story run. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
-**Callable parts:** `bin/worktree.js`, `bin/feature-state.js`, `bin/questions.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/migration-check.js`, `bin/module-lines.js`, `reference/test-rules.md`.
+**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, its `gate-shown:` and `plan-approved:` lines (the single story's plan gate was shown; its plan was approved, written by `bin/feature-state.js approve --story`), and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json`, `progress.log`, `questions.json` (every question the run asks a person, written only through `bin/questions.js`) and `review/status.log` (one status line per panel check, written through `bin/panel-status.js`), and `tasks/stories/<id>/questions.json` for a story run. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
+**Callable parts:** `bin/worktree.js`, `bin/feature-state.js`, `bin/questions.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/panel-status.js`, `bin/migration-check.js`, `bin/module-lines.js`, `reference/test-rules.md`.
 **Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. Every question it asks a person, at the plan gate or at a pause, is written first through `bin/questions.js` with two or more options, one recommended, and each option's detail; it never uses the built-in ask-the-user tool. A plan, a Feature's or a single story's, is approved only through `bin/feature-state.js approve`, which refuses while any question is unanswered unless the person said to take every recommended answer; a terminal resume approves the same way the app does. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session. A build that touches a module the plan's **Modules touched** line does not list stops the story as a scope change.
 
 ---
@@ -974,7 +974,11 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    system temp directory and run the commit (`commit -F <file>`) through `worktree.js` (in a Feature, naming the Feature worktree, like the push:
    `node "<skill-dir>/bin/worktree.js" git -- -C "<feature-worktree>" commit -F <file>`; a standalone run leaves the `-C` out:
    the same git, retried when another session holds a lock file in the shared `.git`; it never deletes one):
-   never message text inside double quotes on the command line. Then, in a Feature:
+   never message text inside double quotes on the command line. The story's test counts come from its last scoped
+   test run before this commit (after any review fix), skipped tests left out, and are saved with the commit:
+   in a Feature `node "<skill-dir>/bin/feature-state.js" set --feature <fid> --story <sid> tests=<passed>/<passed+failed>`
+   (refused unless passed is at most the total and the total is 1 or more); in a standalone run, a `tests: <passed>/<passed+failed>` line in
+   `executor-state.md`. Then, in a Feature:
    `feature-state.js set --feature <fid> --story <sid> status=committed commit=<sha> finished=<now>
    step=done`, print `event=story-committed`, run `feature-state.js next --feature <fid>`, and make one `tracker-helper` call
    (model: `haiku`) that moves this story's card to `done` and, when `next` printed `story <next sid>`, the next story's card to
@@ -1098,7 +1102,7 @@ guess means two sessions writing one Feature. A session id that is empty or not 
    format**. **A numbered file** (an ADR, a migration) takes a number that is free on the base branch and not
    named in another Feature's `tasks/features/*/plan.md`: give the planner those paths, and the plan says
    `Reserves: ADR-<n>` on the story that creates it.
-5. **Check the plan, before the gate.** The five plan checks run on the Feature plan; each prints
+5. **Check the plan, before the gate.** The six plan checks run on the Feature plan; each prints
    nothing when all is well:
 
    ```bash
@@ -1107,10 +1111,13 @@ guess means two sessions writing one Feature. A session id that is empty or not 
    node "<skill-dir>/bin/observe-check.js" --demo tasks/features/<fid>/plan.md --plan tasks/features/<fid>/plan.md
    node "<skill-dir>/bin/source-lines.js" compare tasks/stories/<sid>/ticket.md tasks/features/<fid>/plan.md --story <sid>
    node "<skill-dir>/bin/module-lines.js" check tasks/features/<fid>/plan.md --story <sid> --root "<home>"
+   node "<skill-dir>/bin/source-lines.js" plan-coverage tasks/features/<fid>/plan.md tasks/stories/<fid>/ticket.md tasks/stories/<sid>/ticket.md...
    ```
 
-   Run `proof-check.js`, `source-lines.js` and `module-lines.js` once for every story in `stories.json`, so a mistyped
-   heading cannot drop a story silently. A failure goes back to the planner with the printed lines, as a
+   Run `proof-check.js`, `source-lines.js compare` and `module-lines.js` once for every story in `stories.json`, so a mistyped
+   heading cannot drop a story silently. `plan-coverage` runs once, naming the Feature ticket and every story's ticket: the
+   plan's `## Coverage` table must list every source requirement line of them (the Feature ticket's out-of-scope rows
+   included), each mapped; it prints `missing [<id>] <line>`, `unmapped [<id>]` or `no "## Coverage" table in the plan`. A failure goes back to the planner with the printed lines, as a
    fresh call with the plan's own text, up to 3 times; the stall detection of **The plan gate** applies
    (no fewer problems between two rounds means write the question with `questions.js add`, id `pause-<n>`, then stop and ask).
 6. **The one stop — the plan gate**, in the same format as a single story's (**The plan gate**, Phase
@@ -1120,7 +1127,7 @@ guess means two sessions writing one Feature. A session id that is empty or not 
    (missing material, contradictions, each `ask:` and `split:` line) with `questions.js add` (id `gate-<n>`, 2+ options with detail,
    one recommended). Then `node "<skill-dir>/bin/questions.js" validate --root "<home>" --feature <fid>`. A refusal of a
    story's question goes back to the planner (fresh call, the printed lines); a refusal of one you wrote is
-   rewritten by you. Only when `validate` prints nothing, go on. The chat gate lists the same questions, by id. Show the plan, the **coverage** (each source line of these stories → the story and criterion
+   rewritten by you. Only when `validate` prints nothing, go on. The chat gate lists the same questions, by id. Show the plan, the **coverage** (the plan's `## Coverage` table: each source line of these stories → the story and criterion
    that carries it), and under the heading **"Before I finalize this plan I need"** every open question
    of every story, plus anything else that would otherwise make the build guess, each with
    **a recommended answer** (from Hydra's work-feature):
@@ -1377,7 +1384,11 @@ The one full review, run once on the whole Feature branch after every story is c
 4. **Save the reports** to `tasks/features/<fid>/review/` (`security.md`, `architecture.md`,
    `acceptance.md`, `evaluator-complexity.md`, `evaluator-dead-code.md`, `evaluator-made-false.md`,
    `loosened.md`) and print one
-   `event=review-done` line per report with its finding count.
+   `event=review-done` line per report with its finding count. Beside each saved report, write its status line:
+   `node "<skill-dir>/bin/panel-status.js" --feature <fid> <check> <findings> <result>`, with `<check>` the report's name
+   (`security`, `architecture`, `acceptance`, `evaluator-complexity`, `evaluator-dead-code`, `evaluator-made-false`,
+   `loosened`), `<findings>` its count and `<result>` `clean` (0 findings) or `findings`. A check that failed to
+   report is written `0 failed` (`<findings>` 0, `<result>` `failed`). Run it again for a check the fix loop re-runs: its line is replaced, so the file keeps seven.
 5. **Judge every finding against the criteria.** The criteria are the scope.
    - **In scope — fix it here:** the branch fails a criterion, breaks something that worked, or does
      something bad of its own: a security hole, a bug, a test that can lie, a claim with nothing behind
@@ -1685,7 +1696,7 @@ Spawn an **`implement-planner-agent`** (foreground, model: `opus`) with the Phas
 >
 > Whole ticket: YOUR_PROJECT_ROOT/tasks/stories/<id>/ticket.md [or "none — from description"]
 >
-> Plan format: one story. Write `tasks/stories/<id>/plan.md` as `## Demo`, `## Probes` (when there are any) and exactly one `## Story #<id> — <title>` section with its six parts and the four module lines, in the planner's **Plan format**. No task XML, no waves and no separate test strategy file. [A plain description with no tracker id: its slug is `<id>`.]
+> Plan format: one story. Write `tasks/stories/<id>/plan.md` as `## Demo`, `## Probes` (when there are any), `## Coverage` and exactly one `## Story #<id> — <title>` section with its six parts and the four module lines, in the planner's **Plan format**. No task XML, no waves and no separate test strategy file. [A plain description with no tracker id: its slug is `<id>`.]
 >
 > [**Enterprise only**, when the ticket lists child tasks] Child tasks: name each child
 > task in the section's `Files:` lines, one line per child task, so the board and the plan stay one to one.
@@ -1723,7 +1734,7 @@ Wait for it to return the brief + plan. Output it under:
 #### Implementation plan
 
 **Verify the handoff contract:** The planner agent should have saved `tasks/stories/<id>/plan.md`:
-the `## Demo`, the `## Probes` and one `## Story #<id> — <title>` section with the six parts and the four module lines (**Files**,
+the `## Demo`, the `## Probes`, the `## Coverage` and one `## Story #<id> — <title>` section with the six parts and the four module lines (**Files**,
 **Tests to write first**, the criteria and their proofs, **Source requirements**, **Commands**,
 **Open questions**). **This is what `/implement --resume` reads to carry on** if the session is
 interrupted, and what the builders, the reviewers and the acceptance-test-agent in Phase 3 read; it lives
@@ -1731,8 +1742,8 @@ in the always-local `tasks/stories/` workspace and works in every tracker mode. 
 it from the plan output and save it. Do **not** write the plan to `tasks/todo.md`: it is a generated
 dashboard (D9) and does not exist in tracker mode.
 
-**Check the plan before showing it.** The five plan checks, all in `<skill-dir>/bin/`, each run on the one
-story section with `--story <id>`:
+**Check the plan before showing it.** The six plan checks, all in `<skill-dir>/bin/`: the first five read the one story
+section (with `--story <id>`); the sixth, `plan-coverage`, reads the whole plan and its ticket:
 
 ```bash
 node "<skill-dir>/bin/demo.js" compare tasks/stories/<id>/ticket.md tasks/stories/<id>/plan.md
@@ -1740,10 +1751,13 @@ node "<skill-dir>/bin/proof-check.js" tasks/stories/<id>/plan.md --story <id>
 node "<skill-dir>/bin/observe-check.js" --demo tasks/stories/<id>/plan.md --plan tasks/stories/<id>/plan.md
 node "<skill-dir>/bin/source-lines.js" compare tasks/stories/<id>/<ticket.md or brief.md> tasks/stories/<id>/plan.md --story <id>
 node "<skill-dir>/bin/module-lines.js" check tasks/stories/<id>/plan.md --story <id>
+node "<skill-dir>/bin/source-lines.js" plan-coverage tasks/stories/<id>/plan.md tasks/stories/<id>/<ticket.md or brief.md>
 ```
 
-(The `source-lines.js` one reads whichever file holds the `## Source requirements`: the ticket, or the brief when
-Phase 1 extracted them. With no source lines it prints nothing.)
+(The `source-lines.js` ones read whichever file holds the `## Source requirements`: the ticket, or the brief when
+Phase 1 extracted them. With no source lines `compare` prints nothing. `plan-coverage` checks that the plan's
+`## Coverage` table lists every one of those lines, each mapped to `#<sid> AC<n>`, so a plan without the table
+or with a line missing is rejected.)
 
 1. **The Demo is never weaker.** The plan's `## Demo` keeps every way of seeing the ticket's Demo and
    every step; it may add detail. With no ticket, run `demo.js check tasks/stories/<id>/plan.md`

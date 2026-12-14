@@ -9,7 +9,7 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. Before it writes the plan it reads `CONTEXT.md` (the architecture map), `rules/app-modules.md` when the project is an app, the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block. Each open question carries two or more options, exactly one marked recommended, each with Means, Pros, Cons, Pick if and Skip if lines.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block. Each open question carries two or more options, exactly one marked recommended, each with Means, Pros, Cons, Pick if and Skip if lines. Every plan carries a `## Coverage` table (`| Id | Requirement | Mapped to |`), one row per source requirement line.
 **Callable parts:** none
 **Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
 
@@ -356,7 +356,7 @@ story's `ticket.md`, the story order and the goal for each story): you write the
 schedule of parallel work and no per-story `plan.md` or `test-strategy.md`.
 
 **For a single story or bug** (`/implement <id> --standalone`, or a plain description): you write
-**`tasks/stories/<id>/plan.md`** with `## Demo`, `## Probes` and exactly **one** `## Story #<id> —
+**`tasks/stories/<id>/plan.md`** with `## Demo`, `## Probes`, `## Coverage` and exactly **one** `## Story #<id> —
 <title>` section; a single story is one section, with no `## Story order` and no `test-strategy.md`.
 A plain description uses its slug as `<id>`.
 
@@ -376,6 +376,12 @@ Seen through: <the Feature ticket's kinds, plus any you add>
 
 ## Probes
 - Build the probe: <entry>
+
+## Coverage
+
+| Id | Requirement | Mapped to |
+|---|---|---|
+| <id> | <the source requirement line, verbatim> | #<sid> AC<n> |
 
 ## Story #<sid> — <title>
 
@@ -430,6 +436,9 @@ Open questions rule: two or more options, exactly one marked (recommended), each
   it. Restate the ticket's Demo, more precise and never weaker.
 - **`## Probes`** holds one `- Build the probe: <entry>` line per `Probes to build:` line you were given,
   and is left out when there are none. `observe-check.js --plan` reads these lines.
+- **`## Coverage`** is the table `| Id | Requirement | Mapped to |` with one row per source requirement line of the
+  ticket; `Mapped to` is `#<sid> AC<n>` or `Out of scope (approved …) — <reason>`. `source-lines.js plan-coverage`
+  reads only the table under this heading.
 - **The four module lines open every story section**, before `**Files:**`, written after Step 2b:
   `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`.
   "none" is written out; a blank line is rejected (`bin/module-lines.js check`). When Interface changes is not
@@ -480,6 +489,7 @@ and none of them lets you drop or narrow a source requirement line or criterion:
 - Every plan names the build and the scoped test command under **Commands**, and every criterion's proof names a test that runs.
 - Every plan includes the acceptance criteria with a Proof, Seen by and Would lie if line each, and a test per criterion under **Tests to write first**.
 - Every plan restates the Demo in a `## Demo` section — more precise, never weaker — and lists a `Build the probe: <entry>` line for each probe it was handed.
+- Every plan carries a `## Coverage` section after `## Probes`: one `| Id | Requirement | Mapped to |` row per source requirement line of every story (a Feature's out-of-scope rows too, mapped `Out of scope — <reason>`), `Mapped to` naming `#<sid> AC<n>`; `source-lines.js plan-coverage` rejects a missing or unmapped row.
 - Every source requirement line is an acceptance criterion that starts with `[<id>]` and quotes it verbatim; detail goes below it, never instead of it.
 - Every story section ends with **Open questions** ("none" when empty); a scope reading is asked there, never decided in a file list.
 - No commentary outside the structured output.

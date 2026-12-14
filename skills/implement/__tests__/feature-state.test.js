@@ -1479,3 +1479,20 @@ test('ApproveStory_HeaderLinesOnlyCountAboveTheFirstSection', () => {
   assert.equal(g.code, 1, g.out);
   assert.match(g.out, /gate not shown/);
 });
+
+test('Set_TestsKey_OnStoryLineAndChecked (AC2)', () => {
+  const dir = home(AB);
+  init(dir);
+  const file = path.join(dir, 'tasks', 'features', '123', 'feature-state.md');
+  assert.equal(run(dir, 'set', '--feature', '123', '--story', '201', 'findings=2', 'tests=18/18').code, 0);
+  const line = fs.readFileSync(file, 'utf8').split('\n').find((l) => l.startsWith('story 201:'));
+  assert.match(line, /findings=2 tests=18\/18/, `tests comes right after findings: ${line}`);
+
+  const before = fs.readFileSync(file, 'utf8');
+  for (const bad of ['tests=19/18', 'tests=18', 'tests=a/b', 'tests=0/0']) {
+    const r = run(dir, 'set', '--feature', '123', '--story', '201', bad);
+    assert.equal(r.code, 1, `${bad}: ${r.out}`);
+    assert.match(r.out, /bad tests value/, bad);
+    assert.equal(fs.readFileSync(file, 'utf8').replace(/^updated:.*$/m, ''), before.replace(/^updated:.*$/m, ''), `${bad} changed the file`);
+  }
+});

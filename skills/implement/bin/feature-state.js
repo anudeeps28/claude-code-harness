@@ -16,7 +16,7 @@
 //          blockers are all committed or skipped; or "done" (every story committed or skipped), or
 //          "held: ..." (stuck, nothing left to start).
 //          A story's keys: status (pending running committed stuck held skipped), step, base (the
-//          commit it started from), commit, models (sonnet:<n>,opus:<n>,...), agents, tokens.
+//          commit it started from), commit, tests (<passed>/<total>, total at least 1), models (sonnet:<n>,opus:<n>,...), agents, tokens.
 //   sequence --feature <fid>   reads the Feature's progress.log: prints "ok", or "overlap:
 //          story-started #<b> while #<a> in flight" (exit 1) when a story started before the one
 //          in flight was committed or stuck
@@ -126,7 +126,7 @@ function readState(root, fid) {
 }
 
 const STORY_KEYS = ['status', 'step', 'title', 'blockers', 'base', 'commit', 'attempts',
-  'started', 'finished', 'findings', 'agents', 'tokens', 'models', 'reason'];
+  'started', 'finished', 'findings', 'tests', 'agents', 'tokens', 'models', 'reason'];
 
 function writeState(root, fid, state) {
   const file = stateFile(root, fid);
@@ -240,6 +240,8 @@ function cmdSet(root, opts, pairs) {
     const m = pair.match(/^([a-z-]+)=([\s\S]*)$/);
     if (!m) return fail(2, `expected key=value, got ${JSON.stringify(pair)}`);
     if (opts.story && m[1] === 'status' && !STATUSES.includes(m[2])) return fail(1, `unknown status "${m[2]}" (one of ${STATUSES.join(', ')})`);
+    const tv = m[1] === 'tests' && m[2].match(/^(\d+)\/(\d+)$/);
+    if (m[1] === 'tests' && (!tv || +tv[1] > +tv[2] || +tv[2] < 1)) return fail(1, `bad tests value "${m[2]}": write <passed>/<total>`);
     if (m[1] === 'base' && !BASE_RE.test(clean(m[2]))) return fail(1, `bad branch name for base: ${m[2]}`);
     // The hang counter counts relaunches of the same step only: a new step starts it again.
     if (opts.story && m[1] === 'step' && target.step !== clean(m[2])) delete target.hangs;
