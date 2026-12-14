@@ -79,6 +79,24 @@ function chmodExecutables(dir) {
   }
 }
 
+// The harness's scripts are CommonJS. In an app whose package.json says "type": "module", Node reads every
+// .js below it as an ES module and they crash on `require`. A package.json in the .claude folder with
+// "type": "commonjs" is the nearest one to every harness script, so it wins. A file already there keeps
+// its other keys; only "type" is set. A file that cannot be parsed is left alone and reported.
+function ensureCommonJs(target) {
+  const file = path.join(target, 'package.json');
+  let pkg = {};
+  if (fs.existsSync(file)) {
+    try { pkg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {
+      console.log(`    Warning: ${file} is not valid JSON; harness scripts may not run in an ES-module app.`);
+      return;
+    }
+    if (pkg && pkg.type === 'commonjs') return;
+  }
+  fs.writeFileSync(file, JSON.stringify({ ...pkg, type: 'commonjs' }, null, 2) + '\n', 'utf8');
+  console.log('    Installed: package.json ("type": "commonjs", so harness scripts run in ES-module apps)');
+}
+
 module.exports = {
-  copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables,
+  copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs,
 };
