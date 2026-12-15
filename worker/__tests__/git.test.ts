@@ -89,6 +89,24 @@ test('a branch name that is not a valid branch is refused and nothing is run by 
   }
 });
 
+test('a name git can resolve but that is not a branch name is refused by the name check alone (AC6)', async () => {
+  const folder = repoWithMovedMain();
+  try {
+    // `feature/x~0` and `main^0` resolve in rev-parse (to the branch and to main) but check-ref-format --branch rejects them,
+    // so only the name check stands between them and a diff.
+    const resolves = await runGit(folder, ['rev-parse', '--verify', '--quiet', 'feature/x~0']);
+    assert.equal(resolves.code, 0, 'git resolves the revision expression');
+    const asBranch = await branchChanges(folder, 'main', 'feature/x~0');
+    assert.equal(asBranch.changes, null, 'a revision expression is no branch');
+    assert.match(asBranch.reason ?? '', /"feature\/x~0" is not a valid branch name/, 'the refusal names the branch');
+    const asBase = await branchChanges(folder, 'main^0', 'feature/x');
+    assert.equal(asBase.changes, null, 'a revision expression is no base');
+    assert.match(asBase.reason ?? '', /base "main\^0" is not a valid branch name/, 'the refusal names the base');
+  } finally {
+    cleanup(path.dirname(folder));
+  }
+});
+
 test('a tag named like the branch does not stand in for it: changes come from refs/heads (AC6)', async () => {
   const folder = repoWithMovedMain();
   try {

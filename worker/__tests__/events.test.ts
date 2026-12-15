@@ -1,7 +1,8 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { startServer } from '../lib/server.js';
 import { spawnWorker, postJson, request, tempHome, cleanup } from './helpers.js';
 import type { Worker } from './helpers.js';
 import { openEvents, waitFor, now, featureState, featureStatePath, tempProject, writeProjectsFile } from './sse.js';
@@ -179,5 +180,40 @@ test('a project added is watched at once and a removed one is not (AC4)', async 
     client?.close();
     await worker.stop();
     cleanup(home, path.dirname(first), path.dirname(second));
+  }
+});
+
+test('removing a project closes its watcher, not only its events (AC4)', async () => {
+  const home = tempHome();
+  const keep = tempProject('proja', ['story S1: status=pending title=First story blockers= attempts=0']);
+  const gone = tempProject('projb', ['story S1: status=pending title=First story blockers= attempts=0']);
+  writeProjectsFile(home, [{ id: 'proja', path: keep }, { id: 'projb', path: gone }]);
+  // The real fs.watch, wrapped so each watcher's folder and close are seen: a watcher left open after DELETE is invisible
+  // to the stream (the board no longer lists the project), so the close itself is what is checked.
+  const realWatch = fs.watch;
+  const open = new Set<string>();
+  const spy = mock.method(fs, 'watch', ((target: fs.PathLike, ...rest: unknown[]) => {
+    const watcher = (realWatch as (...a: unknown[]) => fs.FSWatcher)(target, ...rest);
+    const folder = String(target);
+    open.add(folder);
+    const close = watcher.close.bind(watcher);
+    watcher.close = () => {
+      open.delete(folder);
+      close();
+    };
+    return watcher;
+  }) as unknown as typeof fs.watch);
+  const server = await startServer({ home, port: 0 });
+  try {
+    const goneTasks = path.join(gone, 'tasks');
+    assert.ok(open.has(goneTasks), 'the project is watched before it is removed');
+    const removed = await request(server.port, 'DELETE', '/api/projects/projb');
+    assert.equal(removed.status, 204);
+    assert.equal(open.has(goneTasks), false, 'the removed project\'s watcher must be closed');
+    assert.ok(open.has(path.join(keep, 'tasks')), 'the other project is still watched');
+  } finally {
+    await server.close();
+    spy.mock.restore();
+    cleanup(home, path.dirname(keep), path.dirname(gone));
   }
 });
