@@ -50,7 +50,7 @@ function storiesOf(facts: FeatureFacts, asked: boolean): readonly BoardStory[] {
 }
 
 // A run exists once a story has left pending/held; only then can it have been started outside the worker.
-function hasRun(facts: FeatureFacts): boolean {
+export function hasRun(facts: FeatureFacts): boolean {
   return facts.state.stories.some((s) => RUN_STATUSES.has(s.status));
 }
 

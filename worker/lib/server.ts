@@ -11,6 +11,8 @@ import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject } from './projects.js';
 import { createEventHub } from './events.js';
 import type { EventHub } from './events.js';
+import { featureDetail } from './detail.js';
+import { hookPlanSync, syncProject } from './plan-sync.js';
 import { watchProjects } from './watch.js';
 import type { ProjectWatcher } from './watch.js';
 
@@ -28,6 +30,7 @@ export interface RunningServer {
 const LOOPBACK_HOST = '127.0.0.1';
 const BODY_LIMIT = 64 * 1024;
 const PROJECT_PREFIX = '/api/projects/';
+const FEATURE_PREFIX = '/api/features/';
 
 function packageVersion(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -60,6 +63,19 @@ async function sendBoard(res: ServerResponse, home: string, query: URLSearchPara
   sendJson(res, 200, await buildBoard(projects, { now: new Date(), workerRuns: new Set() }));
 }
 
+// GET /api/features/<project>/<fid>. The ids come from the raw request path (a URL parser would drop `..`) and are
+// checked against the id pattern before anything is looked up or any path is built.
+async function sendFeature(res: ServerResponse, home: string, rawPath: string): Promise<void> {
+  const parts = rawPath.slice(FEATURE_PREFIX.length).split('/').map((p) => decodeURIComponent(p));
+  const [projectId, fid] = parts;
+  if (parts.length !== 2 || !ID_PATTERN.test(projectId ?? '') || !ID_PATTERN.test(fid ?? '')) {
+    throw new HttpError(400, 'the path must be /api/features/<project id>/<feature id>');
+  }
+  const project = readProjects(home).find((p) => p.id === projectId);
+  if (project === undefined) throw new HttpError(404, `unknown project: ${projectId}`);
+  sendJson(res, 200, await featureDetail(project, fid as string));
+}
+
 async function openStream(res: ServerResponse, hub: EventHub): Promise<void> {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
   res.flushHeaders();
@@ -81,6 +97,7 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
   } catch {
     throw new HttpError(400, 'request target is not a valid URL path');
   }
+  const rawPath = target.split('?')[0] as string;
   const allow = (...methods: string[]) => {
     if (methods.includes(method)) return true;
     res.setHeader('allow', methods.join(', '));
@@ -99,10 +116,15 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
     const before = readProjects(home);
     const after = addProject(home, body?.path as string);
     const added = after.find((p) => !before.some((b) => b.id === p.id));
-    if (added !== undefined) live.watcher.add(added);
+    if (added !== undefined) {
+      live.watcher.add(added);
+      void syncProject(added);
+    }
     sendJson(res, 201, added);
   } else if (pathname === '/api/events') {
     if (allow('GET')) await openStream(res, live.hub);
+  } else if (rawPath.startsWith(FEATURE_PREFIX)) {
+    if (allow('GET')) await sendFeature(res, home, rawPath);
   } else if (pathname === '/api/board') {
     if (!allow('GET')) return;
     await sendBoard(res, home, new URL(target, 'http://127.0.0.1').searchParams);
@@ -128,6 +150,15 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
     console.warn(`watch: projects cannot be read: ${(error as Error).message}`);
   }
   const watcher = watchProjects(initial, (change) => hub.notify(change));
+  // Plan versions (S20): one pass over every Feature now (edits made while the worker was off), then on each change.
+  const stopPlanSync = hookPlanSync(watcher, () => {
+    try {
+      return readProjects(options.home);
+    } catch {
+      return [];
+    }
+  });
+  for (const project of initial) void syncProject(project);
   const live: Live = { hub, watcher };
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
@@ -146,6 +177,7 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
       });
     });
     server.once('error', (error) => {
+      stopPlanSync();
       watcher.close();
       hub.close();
       reject(error);
@@ -157,6 +189,7 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
         port,
         close: () =>
           new Promise<void>((done) => {
+            stopPlanSync();
             watcher.close();
             hub.close();
             server.close(() => done());

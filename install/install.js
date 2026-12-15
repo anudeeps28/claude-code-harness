@@ -185,6 +185,7 @@ const MANAGED_GITIGNORE_ENTRIES = [
   'tasks/tracker-config.md',
   'tasks/sprint*.md',
   'tasks/stories/',
+  'tasks/features/',
   'tasks/sessions*.jsonl*',
   'tasks/metrics*.jsonl*',
   // Throwaway prototype scratch — the /prototype skill deletes losing candidates
@@ -335,7 +336,13 @@ async function main() {
 
   // ── Update mode ────────────────────────────────────────────────────────────
   if (updateMode) {
-    runUpdate(target);
+    if (dryRun) {
+      console.log('  Dry run: --update would refresh the installed files and the managed .gitignore block. Nothing was written.');
+    } else {
+      runUpdate(target);
+      // An update refreshes the managed block too, so an older install gains new entries (tasks/features/).
+      if (mode === 'project') writeManagedGitignore(projectDir);
+    }
     if (rl) rl.close();
     return;
   }

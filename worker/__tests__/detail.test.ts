@@ -1,0 +1,366 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { git, makeFolder, tempDir, tempHome, request, cleanup } from './helpers.js';
+import { startOn, getDetail, featureDir, cleanAll } from './detail-helpers.js';
+import type { Detail } from './detail-helpers.js';
+import { featureDetail } from '../lib/detail.js';
+
+const S1_SUBJECT = 'Story S1: add alpha';
+const S2_SUBJECT = 'Story S2: add beta';
+const MAIN_SUBJECT = 'main moved on';
+
+// main -> base; feature/F1-x -> two story commits; main then moves. The Feature's saved files are untracked.
+function featureRepo(): string {
+  const folder = makeFolder(tempDir('worker-detail-'), 'proj');
+  git(folder, ['init', '-q', '-b', 'main']);
+  fs.writeFileSync(path.join(folder, 'base.txt'), 'base\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', 'base commit']);
+  git(folder, ['checkout', '-q', '-b', 'feature/F1-x']);
+  fs.writeFileSync(path.join(folder, 'alpha.txt'), 'alpha\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', S1_SUBJECT]);
+  fs.writeFileSync(path.join(folder, 'beta.txt'), 'beta\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', S2_SUBJECT]);
+  git(folder, ['checkout', '-q', 'main']);
+  fs.writeFileSync(path.join(folder, 'later.txt'), 'later\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', MAIN_SUBJECT]);
+  return folder;
+}
+
+test('detail returns branch, started, story titles and commits from the saved files (AC1)', async () => {
+  const folder = featureRepo();
+  // The commits written into the file are the real ones: their ids are only known now.
+  const sha1 = git(folder, ['rev-parse', 'feature/F1-x~1']);
+  const sha2 = git(folder, ['rev-parse', 'feature/F1-x']);
+  const dir = featureDir(folder);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'feature-state.md'),
+    [
+      '# Feature state - F1',
+      '',
+      'feature: F1',
+      'title: Detail feature',
+      'plan-approved: yes',
+      'base: main',
+      'feature-branch: feature/F1-x',
+      'phase: coding',
+      'updated: 2026-12-10T10:00:00Z',
+      'gate-shown: yes',
+      '',
+      '## Stories',
+      '',
+      `story S1: status=committed title=Add alpha blockers= commit=${sha1} attempts=1 started=2026-12-05T03:21:00Z finished=2026-12-05T03:40:00Z`,
+      `story S2: status=committed title=Add beta blockers=S1 commit=${sha2} attempts=1 started=2026-12-05T03:41:00Z finished=2026-12-05T04:02:00Z`,
+      '',
+    ].join('\n'),
+  );
+  // The first run-started wins over a later one, and over claim.md, which is only the fallback.
+  fs.writeFileSync(
+    path.join(dir, 'progress.log'),
+    [
+      '[harness] ts=2026-12-05T03:20:00Z feature=F1 event=run-started phase=planning',
+      '[harness] ts=2026-12-05T03:21:00Z feature=F1 story=S1 event=story-started phase=coding',
+      '[harness] ts=2026-12-09T09:00:00Z feature=F1 event=run-started phase=coding',
+      '',
+    ].join('\n'),
+  );
+  fs.writeFileSync(path.join(dir, 'claim.md'), 'claimed: 2026-12-07T00:00:00Z\n');
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const detail = await getDetail(worker);
+    assert.equal(detail.fid, 'F1');
+    assert.equal(detail.title, 'Detail feature');
+    assert.equal(detail.branch, 'feature/F1-x');
+    assert.equal(detail.base, 'main');
+    assert.equal(detail.started, '2026-12-05T03:20:00Z');
+    assert.deepEqual(
+      detail.stories.map((s) => ({ sid: s.sid, title: s.title, status: s.status, commit: s.commit, started: s.started, finished: s.finished })),
+      [
+        { sid: 'S1', title: 'Add alpha', status: 'committed', commit: sha1, started: '2026-12-05T03:21:00Z', finished: '2026-12-05T03:40:00Z' },
+        { sid: 'S2', title: 'Add beta', status: 'committed', commit: sha2, started: '2026-12-05T03:41:00Z', finished: '2026-12-05T04:02:00Z' },
+      ],
+    );
+    const commits = JSON.stringify(detail.commits);
+    assert.ok(commits.includes(S1_SUBJECT), `commits hold the first story's subject: ${commits}`);
+    assert.ok(commits.includes(S2_SUBJECT), `commits hold the second story's subject: ${commits}`);
+    // base..branch: the commit made on main after branching is not the Feature's.
+    assert.ok(!commits.includes(MAIN_SUBJECT), `commits do not hold main's own commit: ${commits}`);
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+test('bad or unknown ids are refused (AC7)', async () => {
+  const folder = featureRepo();
+  const dir = featureDir(folder);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'feature-state.md'), 'feature: F1\ntitle: T\nbase: main\nfeature-branch: feature/F1-x\n\n## Stories\n\n');
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    // The companion: the route exists and a good request is answered, so the refusals below are the route's own.
+    const good = await request(worker.port, 'GET', '/api/features/proj/F1');
+    assert.equal(good.status, 200, `a valid project and fid answer 200: ${good.text}`);
+    // Raw paths with http.request: nothing normalises the dots away before they reach the worker.
+    const dotsProject = await request(worker.port, 'GET', '/api/features/..%2F/F1');
+    assert.equal(dotsProject.status, 400, 'an encoded ../ project id is refused with 400');
+    const dotsFid = await request(worker.port, 'GET', '/api/features/proj/..');
+    assert.equal(dotsFid.status, 400, 'a .. feature id is refused with 400');
+    const noProject = await request(worker.port, 'GET', '/api/features/nope/F1');
+    assert.equal(noProject.status, 404, 'an unknown project is 404');
+    const noFeature = await request(worker.port, 'GET', '/api/features/proj/F99');
+    assert.equal(noFeature.status, 404, 'an unknown feature is 404');
+    for (const reply of [dotsProject, dotsFid, noProject, noFeature]) {
+      assert.equal(typeof (reply.json as { error?: unknown } | null)?.error, 'string', 'each refusal is JSON {"error": ...}');
+    }
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+// ── Review round 1 ──────────────────────────────────────────────────────────
+
+interface Commit {
+  readonly sha: string;
+  readonly subject: string;
+  readonly story?: string;
+}
+
+const INTERFACE_KEYS = ['base', 'branch', 'changes', 'commits', 'fid', 'plan', 'readOnly', 'started', 'stories', 'title', 'warnings'];
+
+function stateText(header: Readonly<Record<string, string>>, stories: readonly string[]): string {
+  const base: Record<string, string> = { feature: 'F1', title: 'Detail feature', 'plan-approved': 'yes', base: 'main', 'feature-branch': 'feature/F1-x', phase: 'coding', 'gate-shown': 'yes' };
+  const merged = { ...base, ...header };
+  return [...Object.entries(merged).map(([k, v]) => `${k}: ${v}`), '', '## Stories', '', ...stories, ''].join('\n');
+}
+
+function writeState(folder: string, header: Readonly<Record<string, string>>, stories: readonly string[]): void {
+  const dir = featureDir(folder);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'feature-state.md'), stateText(header, stories));
+}
+
+const commitsOf = (detail: Detail): Commit[] => detail.commits as Commit[];
+
+test('a hostile base or branch is refused: no git option is applied, only the saved commits are listed (AC4)', async () => {
+  const folder = featureRepo();
+  const sha1 = git(folder, ['rev-parse', 'feature/F1-x~1']);
+  const sha2 = git(folder, ['rev-parse', 'feature/F1-x']);
+  const out = tempDir('worker-option-');
+  // The directory the option would write into already exists, so a applied --output would really create a file.
+  fs.mkdirSync(path.join(out, 'x..refs', 'heads'), { recursive: true });
+  const stories = [
+    `story S1: status=committed title=Add alpha blockers= commit=${sha1} attempts=1`,
+    `story S2: status=committed title=Add beta blockers=S1 commit=${sha2} attempts=1`,
+  ];
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const cases = [
+      { base: `--output=${out}/x`, branch: 'y', refused: '--output' },
+      { base: '-n1', branch: 'feature/F1-x', refused: '-n1' },
+      { base: 'main', branch: 'x;touch pwned', refused: 'x;touch pwned' },
+    ];
+    for (const c of cases) {
+      writeState(folder, { base: c.base, 'feature-branch': c.branch }, stories);
+      const detail = await getDetail(worker);
+      assert.deepEqual(fs.readdirSync(path.join(out, 'x..refs', 'heads')), [], `${c.refused}: no option wrote a file`);
+      const shas = commitsOf(detail).map((x) => x.sha);
+      assert.equal(shas.length, 2, `${c.refused}: commits hold only the two saved story commits: ${JSON.stringify(detail.commits)}`);
+      assert.ok(shas.every((s) => sha1.startsWith(s) || sha2.startsWith(s)), `${c.refused}: every commit is a saved one: ${JSON.stringify(shas)}`);
+      assert.ok(!JSON.stringify(detail.commits).includes(MAIN_SUBJECT), `${c.refused}: nothing came from git log`);
+      assert.equal(detail.changes, null, `${c.refused}: no changes`);
+      assert.ok(detail.warnings.some((w) => w.includes(c.refused)), `${c.refused}: a warning names the refused ref: ${JSON.stringify(detail.warnings)}`);
+    }
+    assert.deepEqual(fs.readdirSync(path.join(out, 'x..refs', 'heads')), [], 'the --output option wrote no file');
+    assert.deepEqual(fs.readdirSync(out), ['x..refs'], 'nothing else was created beside it');
+    for (const dir of [folder, path.dirname(folder), process.cwd()]) assert.equal(fs.existsSync(path.join(dir, 'pwned')), false, `no pwned file in ${dir}`);
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('the detail has exactly the Interface keys; a deleted branch gives changes null and a warning with the reason (AC1)', async () => {
+  const folder = featureRepo();
+  writeState(folder, {}, ['story S1: status=pending title=Add alpha blockers= attempts=0']);
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const live = await getDetail(worker);
+    assert.deepEqual(Object.keys(live).sort(), INTERFACE_KEYS, 'the keys are the 11 of the Interface');
+    assert.ok(live.changes !== null, 'the branch exists: changes are there');
+
+    git(folder, ['branch', '-D', 'feature/F1-x']);
+    const gone = await getDetail(worker);
+    assert.deepEqual(Object.keys(gone).sort(), INTERFACE_KEYS, 'no changesReason or other extra key, even without the branch');
+    assert.equal(gone.changes, null, 'a deleted branch gives changes null');
+    assert.ok(gone.warnings.some((w) => w.includes('feature/F1-x') && /exist|gone|missing|deleted/i.test(w)), `a warning gives the reason: ${JSON.stringify(gone.warnings)}`);
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+test('readOnly follows the board: false with no run, true for a run the worker did not start (AC1)', async () => {
+  const folder = featureRepo();
+  writeState(folder, { 'plan-approved': 'no', 'gate-shown': 'no' }, ['story S1: status=pending title=Add alpha blockers= attempts=0', 'story S2: status=pending title=Add beta blockers=S1 attempts=0']);
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    assert.equal((await getDetail(worker)).readOnly, false, 'a Feature that has not run is not read-only');
+    writeState(folder, {}, ['story S1: status=running step=code title=Add alpha blockers= attempts=1', 'story S2: status=pending title=Add beta blockers=S1 attempts=0']);
+    assert.equal((await getDetail(worker)).readOnly, true, 'a run started from a terminal is read-only');
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+test('an unreadable plan.md is a warning naming plan.md, not an empty plan in silence (AC1)', { skip: process.platform === 'win32' ? 'chmod 000 does not block reads on Windows' : process.getuid?.() === 0 ? 'running as root: chmod 000 does not block reads' : false }, async () => {
+  const folder = featureRepo();
+  writeState(folder, {}, ['story S1: status=pending title=Add alpha blockers= attempts=0']);
+  const plan = path.join(featureDir(folder), 'plan.md');
+  fs.writeFileSync(plan, '# Plan\n');
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    assert.ok(!(await getDetail(worker)).warnings.some((w) => w.includes('plan.md')), 'a readable plan.md gives no warning about it');
+    fs.chmodSync(plan, 0o000);
+    const detail = await getDetail(worker);
+    assert.equal(detail.plan.text, '', 'the unreadable plan has no text');
+    assert.ok(detail.warnings.some((w) => w.includes('plan.md')), `a warning names plan.md: ${JSON.stringify(detail.warnings)}`);
+  } finally {
+    fs.chmodSync(plan, 0o644);
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+test('a feature-worktree outside the project is not used: git runs in the project (AC6)', async () => {
+  const folder = featureRepo();
+  // Another repo with the same branch name and different work.
+  const other = makeFolder(tempDir('worker-other-'), 'elsewhere');
+  git(other, ['init', '-q', '-b', 'main']);
+  fs.writeFileSync(path.join(other, 'o.txt'), 'o\n');
+  git(other, ['add', '-A']);
+  git(other, ['commit', '-q', '-m', 'other base']);
+  git(other, ['checkout', '-q', '-b', 'feature/F1-x']);
+  fs.writeFileSync(path.join(other, 'foreign.txt'), 'foreign\n');
+  git(other, ['add', '-A']);
+  git(other, ['commit', '-q', '-m', 'foreign work']);
+  const plain = tempDir('worker-plain-');
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const targets = [other, path.relative(folder, other), plain];
+    for (const target of targets) {
+      writeState(folder, { 'feature-worktree': target }, ['story S1: status=pending title=Add alpha blockers= attempts=0']);
+      const detail = await getDetail(worker);
+      const changes = detail.changes as { files: { path: string }[] } | null;
+      assert.deepEqual(changes?.files.map((f) => f.path).sort(), ['alpha.txt', 'beta.txt'], `${target}: the changes are the project's`);
+      const subjects = commitsOf(detail).map((c) => c.subject).sort();
+      assert.deepEqual(subjects, [S1_SUBJECT, S2_SUBJECT], `${target}: the commits are the project's`);
+    }
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+    cleanAll(other, tempHome());
+    fs.rmSync(plain, { recursive: true, force: true });
+  }
+});
+
+test('a story commit saved as 7 characters matches git\'s longer %h: each commit once, with its subject (AC1)', async () => {
+  const folder = featureRepo();
+  git(folder, ['config', 'core.abbrev', '12']);
+  const sha1 = git(folder, ['rev-parse', '--short=7', 'feature/F1-x~1']);
+  const sha2 = git(folder, ['rev-parse', '--short=7', 'feature/F1-x']);
+  writeState(folder, {}, [
+    `story S1: status=committed title=Add alpha blockers= commit=${sha1} attempts=1`,
+    `story S2: status=committed title=Add beta blockers=S1 commit=${sha2} attempts=1`,
+  ]);
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const commits = commitsOf(await getDetail(worker));
+    assert.equal(commits.length, 2, `each commit appears once: ${JSON.stringify(commits)}`);
+    const byStory = (sid: string) => commits.filter((c) => c.story === sid);
+    assert.deepEqual(byStory('S1').map((c) => c.subject), [S1_SUBJECT], 'S1 once, with its subject');
+    assert.deepEqual(byStory('S2').map((c) => c.subject), [S2_SUBJECT], 'S2 once, with its subject');
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+test('started falls back to claim.md; commits are entries with their story link (AC1)', async () => {
+  const folder = featureRepo();
+  const sha1 = git(folder, ['rev-parse', 'feature/F1-x~1']);
+  const sha2 = git(folder, ['rev-parse', 'feature/F1-x']);
+  writeState(folder, {}, [
+    `story S1: status=committed title=Add alpha blockers= commit=${sha1} attempts=1`,
+    `story S2: status=committed title=Add beta blockers=S1 commit=${sha2} attempts=1`,
+  ]);
+  const dir = featureDir(folder);
+  // A log with other events but no run-started.
+  fs.writeFileSync(path.join(dir, 'progress.log'), '[harness] ts=2026-12-05T03:21:00Z feature=F1 story=S1 event=story-started phase=coding\n');
+  fs.writeFileSync(path.join(dir, 'claim.md'), 'session: s\nclaimed: 2026-12-07T00:00:00Z\n');
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const detail = await getDetail(worker);
+    assert.equal(detail.started, '2026-12-07T00:00:00Z', 'started is the claim time when the log has no run-started');
+    const short = (sha: string) => git(folder, ['rev-parse', '--short', sha]);
+    const sorted = [...commitsOf(detail)].sort((a, b) => a.subject.localeCompare(b.subject));
+    assert.deepEqual(sorted, [
+      { sha: short(sha1), subject: S1_SUBJECT, story: 'S1' },
+      { sha: short(sha2), subject: S2_SUBJECT, story: 'S2' },
+    ]);
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+test('an unreadable claim.md is a warning naming claim.md, not a silent empty started (AC1)', { skip: process.platform === 'win32' ? 'chmod 000 does not block reads on Windows' : process.getuid?.() === 0 ? 'running as root: chmod 000 does not block reads' : false }, async () => {
+  const folder = featureRepo();
+  writeState(folder, {}, ['story S1: status=pending title=Add alpha blockers= attempts=0']);
+  const claim = path.join(featureDir(folder), 'claim.md');
+  fs.writeFileSync(claim, 'session: s\nclaimed: 2026-12-07T00:00:00Z\n');
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    assert.equal((await getDetail(worker)).started, '2026-12-07T00:00:00Z', 'a readable claim.md gives started');
+    fs.chmodSync(claim, 0o000);
+    const detail = await getDetail(worker);
+    assert.equal(detail.started, '', 'the unreadable claim gives no started');
+    assert.ok(detail.warnings.some((w) => w.includes('claim.md')), `a warning names claim.md: ${JSON.stringify(detail.warnings)}`);
+  } finally {
+    fs.chmodSync(claim, 0o644);
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+test('readOnly is false for a run the worker started (workerRuns holds the fid) and true otherwise (AC1)', async () => {
+  const folder = featureRepo();
+  writeState(folder, {}, ['story S1: status=running step=code title=Add alpha blockers= attempts=1']);
+  try {
+    const project = { id: 'proj', path: folder };
+    assert.equal((await featureDetail(project, 'F1', new Set())).readOnly, true, 'a run nobody here started is read-only');
+    assert.equal((await featureDetail(project, 'F1', new Set(['F2']))).readOnly, true, 'another Feature\'s run does not count');
+    assert.equal((await featureDetail(project, 'F1', new Set(['F1']))).readOnly, false, 'a run the worker started is not read-only');
+  } finally {
+    cleanup(path.dirname(folder));
+  }
+});
