@@ -619,7 +619,7 @@ function markStuck(root, fid, state, sid, reason) {
   if (dependents.length) out(`held: ${dependents.join(' ')}`);
 }
 
-// The approval step of a plan gate lives in approve.js (private to this file); it is given this file's state
+// The approval step of a plan gate lives in approve.js (private to the implement skill's bin/; this file owns the approve command); it is given this file's state
 // reader and writer and its output helpers.
 const cmdApprove = (root, opts) => approve.cmdApprove({ readState, writeState, clean, out, fail }, root, opts);
 

@@ -1,5 +1,6 @@
 // approve.js — the approval step of a plan gate, done by a script (D16.3, D16.5). Private to
-// feature-state.js, which owns the `approve` command and its arguments; nothing else calls this file.
+// the implement skill's bin/: feature-state.js owns the `approve` command and its arguments, and run-report.js
+// imports only PLAN_GATE_MARKER.
 //
 // cmdApprove(deps, root, opts): deps = { readState, writeState, clean, out, fail } are feature-state.js's own
 // state reader and writer and its output helpers (passed in so the two files do not require each other).

@@ -132,8 +132,8 @@ test('RunReport_PlanGateAnswers_OwnSection_NotUnderDecisions (C4)', () => {
   const decisions = at(/^## Decisions made on your behalf$/m);
   assert.notEqual(answers, -1, 'the report has a "Your answers at the plan gate" section');
   assert.notEqual(decisions, -1);
-  const answersPart = answers < decisions ? out.slice(answers, decisions) : out.slice(answers);
-  const decisionsPart = decisions < answers ? out.slice(decisions, answers) : out.slice(decisions);
+  const answersPart = out.slice(answers, decisions);
+  const decisionsPart = out.slice(decisions);
   assert.match(answersPart, /Which store\? → Postgres/);
   assert.match(answersPart, /Retry limit\? → 3/);
   assert.doesNotMatch(decisionsPart, /plan gate\)/, 'no plan-gate answer under "Decisions made on your behalf"');
@@ -147,6 +147,15 @@ test('RunReport_LineEndingLikeAnAnswerWithoutMarker_StaysUnderDecisions (C4)', (
   const out = run(dir).out;
   assert.doesNotMatch(out, /^## Your answers at the plan gate$/m, 'a line without the plan-gate marker is not the person\'s answer');
   assert.match(out, /^## Decisions made on your behalf\n\n- Skip the cache\?/m);
+});
+
+test('RunReport_MarkerMidLine_StaysUnderDecisions (C4)', () => {
+  const { dir, f } = setupCommitted();
+  fs.writeFileSync(path.join(f, 'decisions-log.md'),
+    '- #201: Quote the [plan-gate] marker? → yes (reversible; it is only text)\n');
+  const out = run(dir).out;
+  assert.doesNotMatch(out, /^## Your answers at the plan gate$/m, 'a marker in the middle of a line is not a plan-gate answer');
+  assert.match(out, /^## Decisions made on your behalf\n\n- #201: Quote the \[plan-gate\] marker\?/m);
 });
 
 test('RunReport_NoState_Fails', () => {
