@@ -504,7 +504,7 @@ run pauses if it only shows up mid-build. In every mode.
 irreversible action, a scope change, scope narrowing, a missing dependency, or the 3-failed-attempts
 rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
-**The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log verbatim — so you see every reversible call made without
+**The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own plan-gate answers (those appear under "Your answers at the plan gate") — so you see every reversible call made without
 you. There is no auto-merge: the PR always waits for your verdict — approve to merge, or request
 changes and then re-enter the PR yourself with `/implement --rework <PR#>` (see the reject loop below).
 

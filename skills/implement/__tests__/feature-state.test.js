@@ -1149,8 +1149,8 @@ test('Approve_WritesEachAnswerToPlanAndDecisionsLog', () => {
   assert.ok(lines(tail).includes(`- q1 ${Q1_TEXT} → orders_v2`), tail);
   assert.ok(lines(tail).includes(`- q2 ${Q2_TEXT} → Label other`), tail);
   const decisions = lines(readText(featureFolder(dir), 'decisions-log.md'));
-  assert.ok(decisions.includes(`- ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
-  assert.ok(decisions.includes(`- ${Q2_TEXT} → Label other (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- [plan-gate] ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- [plan-gate] ${Q2_TEXT} → Label other (the person's answer at the plan gate)`), decisions.join('\n'));
   assert.equal(decisions.filter((l) => l.startsWith('- ')).length, 2, 'one line per answer, no more');
   assert.equal(fs.existsSync(path.join(featureFolder(dir), 'questions.json')), true, 'questions.json is never deleted');
 });
@@ -1227,8 +1227,8 @@ test('Approve_TakeRecommended_FillsOnlyNulls', () => {
   assert.deepEqual(saved.find((q) => q.id === 'q1').answer, { custom: 'orders_v2' }, 'the person\'s custom answer is kept');
   assert.equal(saved.find((q) => q.id === 'q2').answer, 'nearest', 'the null answer became the recommended option id');
   const decisions = lines(readText(featureFolder(dir), 'decisions-log.md'));
-  assert.ok(decisions.includes(`- ${Q2_TEXT} → Label nearest (recommended answer taken at the plan gate)`), decisions.join('\n'));
-  assert.ok(decisions.includes(`- ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- [plan-gate] ${Q2_TEXT} → Label nearest (recommended answer taken at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- [plan-gate] ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
   assert.equal(readState(dir, '123').header['plan-approved'], 'yes');
 });
 
@@ -1373,7 +1373,7 @@ test('Approve_TakeRecommendedCrashBeforeQuestionsJson_RerunKeepsRecommendedMark'
   try { crashed = approve(dir, '--take-recommended', '--tracker-dir', stubAdapter().folder); } finally { fs.chmodSync(folder, 0o755); }
   assert.notEqual(crashed.code, 0, crashed.out);
   assert.match(readText(folder, 'plan.md'), /^## Answers$/m, 'the plan and the log are written before questions.json');
-  assert.ok(lines(readText(folder, 'decisions-log.md')).includes(`- ${Q2_TEXT} → Label nearest (recommended answer taken at the plan gate)`));
+  assert.ok(lines(readText(folder, 'decisions-log.md')).includes(`- [plan-gate] ${Q2_TEXT} → Label nearest (recommended answer taken at the plan gate)`));
   assert.equal(JSON.parse(readText(folder, 'questions.json')).find((q) => q.id === 'q2').answer, null, 'the null is still there');
   assert.equal(approve(dir).code, 1, 'without --take-recommended the open question still refuses');
   const again = approve(dir, '--take-recommended', '--tracker-dir', stubAdapter().folder);
@@ -1389,7 +1389,7 @@ test('Approve_RerunAfterPartialApprove_OneAnswersOneLogLineEachOneRunStarted', (
   const folder = featureFolder(dir);
   fs.writeFileSync(path.join(folder, 'plan.md'), `${PLAN_TEXT}\n## Answers\n\n- q1 ${Q1_TEXT} → Label orders\n- q2 ${Q2_TEXT} → Label nearest\n`);
   fs.writeFileSync(path.join(folder, 'decisions-log.md'),
-    `- ${Q1_TEXT} → Label orders (the person's answer at the plan gate)\n- ${Q2_TEXT} → Label nearest (the person's answer at the plan gate)\n`);
+    `- [plan-gate] ${Q1_TEXT} → Label orders (the person's answer at the plan gate)\n- [plan-gate] ${Q2_TEXT} → Label nearest (the person's answer at the plan gate)\n`);
   const r = approve(dir, '--tracker-dir', stubAdapter().folder);
   assert.equal(r.code, 0, r.out);
   assert.equal((readText(folder, 'plan.md').match(/^## Answers$/gm) || []).length, 1);
@@ -1466,8 +1466,8 @@ test('ApproveStory_AllAnswered_WritesAnswersAndApproval', () => {
   assert.ok(lines(tail).includes(`- q1 ${Q1_TEXT} → orders_v2`), tail);
   assert.ok(lines(tail).includes(`- q2 ${Q2_TEXT} → Label nearest`), tail);
   const decisions = lines(readText(storyFolder(dir), 'decisions-log.md'));
-  assert.ok(decisions.includes(`- ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
-  assert.ok(decisions.includes(`- ${Q2_TEXT} → Label nearest (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- [plan-gate] ${Q1_TEXT} → orders_v2 (the person's answer at the plan gate)`), decisions.join('\n'));
+  assert.ok(decisions.includes(`- [plan-gate] ${Q2_TEXT} → Label nearest (the person's answer at the plan gate)`), decisions.join('\n'));
   assert.equal(fs.existsSync(stub.record), false, 'no tracker move for a story');
   assert.equal(Object.keys(snapshot(dir)).some((f) => f.endsWith('progress.log')), false, 'no progress.log anywhere');
   assert.equal(fs.existsSync(path.join(storyFolder(dir), 'questions.json')), true);

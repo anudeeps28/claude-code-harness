@@ -121,8 +121,8 @@ test('RunReport_DecisionsFromTheFeatureLog', () => {
 test('RunReport_PlanGateAnswers_OwnSection_NotUnderDecisions (C4)', () => {
   const { dir, f } = setupCommitted();
   fs.writeFileSync(path.join(f, 'decisions-log.md'), [
-    "- Which store? → Postgres (the person's answer at the plan gate)",
-    '- Retry limit? → 3 (recommended answer taken at the plan gate)',
+    "- [plan-gate] Which store? → Postgres (the person's answer at the plan gate)",
+    '- [plan-gate] Retry limit? → 3 (recommended answer taken at the plan gate)',
     '- #201: Page size? → 20 (reversible; the default elsewhere)',
     '',
   ].join('\n'));
@@ -138,6 +138,15 @@ test('RunReport_PlanGateAnswers_OwnSection_NotUnderDecisions (C4)', () => {
   assert.match(answersPart, /Retry limit\? → 3/);
   assert.doesNotMatch(decisionsPart, /plan gate\)/, 'no plan-gate answer under "Decisions made on your behalf"');
   assert.match(decisionsPart, /^- #201: Page size\?/m, 'companion: a real decision stays under Decisions');
+});
+
+test('RunReport_LineEndingLikeAnAnswerWithoutMarker_StaysUnderDecisions (C4)', () => {
+  const { dir, f } = setupCommitted();
+  fs.writeFileSync(path.join(f, 'decisions-log.md'),
+    "- Skip the cache? → yes (the person's answer at the plan gate)\n");
+  const out = run(dir).out;
+  assert.doesNotMatch(out, /^## Your answers at the plan gate$/m, 'a line without the plan-gate marker is not the person\'s answer');
+  assert.match(out, /^## Decisions made on your behalf\n\n- Skip the cache\?/m);
 });
 
 test('RunReport_NoState_Fails', () => {

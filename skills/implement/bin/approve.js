@@ -80,10 +80,13 @@ function writeAnswersToPlan(deps, scope, list) {
   appendText(file, `${old === '' ? '' : '\n'}## Answers\n\n${lines.join('\n')}\n`);
 }
 
+// Starts every answer line `approve` writes to a decisions log; run-report.js matches only lines that start with it.
+const PLAN_GATE_MARKER = '[plan-gate] ';
+
 function writeAnswersToDecisions(deps, scope, list, takenIds) {
   const file = path.join(scope.dir, 'decisions-log.md');
   const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
-  const lines = list.map((q) => `- ${deps.clean(q.text)} → ${deps.clean(answerLabel(q))} (${takenIds.has(q.id) ? 'recommended answer taken' : "the person's answer"} at the plan gate)`)
+  const lines = list.map((q) => `- ${PLAN_GATE_MARKER}${deps.clean(q.text)} → ${deps.clean(answerLabel(q))} (${takenIds.has(q.id) ? 'recommended answer taken' : "the person's answer"} at the plan gate)`)
     .filter((l) => !have.includes(l));
   if (lines.length > 0) appendText(file, `${lines.join('\n')}\n`);
 }
@@ -157,4 +160,4 @@ function cmdApprove(deps, root, opts) {
   return 0;
 }
 
-module.exports = { cmdApprove, unansweredLine };
+module.exports = { cmdApprove, unansweredLine, PLAN_GATE_MARKER };

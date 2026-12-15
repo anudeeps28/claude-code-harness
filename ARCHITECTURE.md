@@ -272,7 +272,7 @@ The same safety rules as `phase.md` `detail` ([phase-markers.md](rules/phase-mar
 Written at the end and included in the PR:
 - per story: time taken, attempts, findings;
 - **measured agent count and tokens**. Every agent result already returns its tokens, tool calls and duration, so the orchestrator adds up the totals of every builder, runner, reviewer and panel agent it started. This fills in §3;
-- decisions made on your behalf, and anything that needs a person.
+- your own answers at the plan gate ("Your answers at the plan gate"), the decisions made on your behalf, and anything that needs a person.
 
 ### Alerts
 

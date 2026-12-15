@@ -539,7 +539,7 @@ tests builder wrote is not reverted (a `git add -N` file still shows in `git dif
 why the list decides). The restore never restores a path listed under `## Interface files` either. The same under `--no-ship`, where nothing is staged and the list is the only
 record. Never a blanket `git checkout .` or `git stash`. For `interface` nothing is restored: the job runs again from its verbatim After text and `module-lines.js interface` judges the result. Every other step changes no story file before it finishes.
 
-**d2. Read the questions.** Before the step is re-entered, run `node "<skill-dir>/bin/questions.js" list --root "<home>" --story <id>`. An answered question is taken as the person's answer, in place of the recommended option. A `{custom}` answer, or one that changes a criterion, goes back through the planner as a revision before anything is built (as "Record each answer in `brief.md`" says). An unanswered question is never taken as its recommended option by a resume on its own.
+**d2. Read the questions.** Before the step is re-entered, run `node "<skill-dir>/bin/questions.js" list --root "<home>" --story <id>`. An answered question is taken as the person's answer, in place of the recommended option. A custom answer (printed quoted by `list`), or one that changes a criterion, goes back through the planner as a revision before anything is built (as "Record each answer in `brief.md`" says). An unanswered question is never taken as its recommended option by a resume on its own.
 
 **e. Re-enter.** (After d2.) Print `event=run-resumed` with the `step` as the detail, then carry on at **The story
 loop**: `interface` (the job runs again; `module-lines.js` checks its output, so a second run is a no-op when the text is already there), `tests`, `red`, `code`, `green`, `review` (at the saved `round`, round 1 when none) and `commit`
@@ -1294,7 +1294,7 @@ node "<skill-dir>/bin/feature-state.js" claim --feature <fid> --session "${CLAUD
 node "<skill-dir>/bin/feature-state.js" resume --feature <fid> --feature-worktree "<feature-worktree>"
 ```
 
-**Read the questions first.** Run `node "<skill-dir>/bin/questions.js" list --root "<home>" --feature <fid>`. An answered question is taken as the person's answer, in place of the recommended option. A `{custom}` answer, or one that changes a criterion, is a plan revision (as at **The plan gate**) before anything is built. An unanswered question is never taken as its recommended option by a resume on its own.
+**Read the questions first.** Run `node "<skill-dir>/bin/questions.js" list --root "<home>" --feature <fid>`. An answered question is taken as the person's answer, in place of the recommended option. A custom answer (printed quoted by `list`), or one that changes a criterion, is a plan revision (as at **The plan gate**) before anything is built. An unanswered question is never taken as its recommended option by a resume on its own.
 
 **The resume can be the plan approval, once every question is answered.** The plan gate tells the person to
 approve by running `/implement --resume <fid>`. When `feature-state.md` still says `plan-approved: no` and
@@ -1549,7 +1549,7 @@ When the gate is open (`feature-state.js set --feature <fid> phase=shipping`):
    summary and Demo, then
    `node "<skill-dir>/bin/run-report.js" --feature <fid>` — the run report (time, attempts, findings,
    agents and tokens per story, and in total) and **"Decisions made on your behalf"**, from the Feature's
-   one `tasks/features/<fid>/decisions-log.md`, each line prefixed `#<sid>:`; the lines `approve` wrote at the gate (ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers, so render them under their own heading **"Your answers at the plan gate"**, not under "Decisions made on your behalf". Then a **Review**
+   one `tasks/features/<fid>/decisions-log.md`, each line prefixed `#<sid>:`; the lines `approve` wrote at the gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers, so render them under their own heading **"Your answers at the plan gate"**, not under "Decisions made on your behalf". Then a **Review**
    section: one line per panel reviewer with its finding count, the findings fixed, any not fixed with
    the reason, follow-up Features by id, and every person's choice; a **Prove it** section: per
    criterion its status and break result, shape only; **"Costs money or changes operations"** from the
@@ -2022,7 +2022,7 @@ Spawn a **`story-pr-agent`** (foreground, model: `sonnet`) with:
 - Front doors repaired: only the `#<sid>: freshness edited <module> Interface: <part>` lines of the story's decisions log whose module is in the story's `## Interface gaps` (or `none`); ordinary freshness edits to a Modules-touched block are not repairs and stay out; the PR description lists them under a "Front doors repaired" heading
 - Docs: the freshness check is done (step 6b ran per story), so the brief says so and does not set `mode: freshness`. Anything it still finds the session commits as one `docs:` commit, staged by path, with `git diff --cached --name-only` holding only those paths, as in the Feature PR.
 - Pack: [`enterprise` or `solo`] — its Step 6 updates the sprint file's Master Status Table only on `enterprise`
-- Decisions log (every run past its plan gate; empty only under `--step`): the contents of `tasks/stories/<id>/decisions-log.md` (the shared sink that `/implement` **and** every inherited sub-skill appended to) — the PR body MUST include a **"Decisions made on your behalf"** section rendering this list verbatim, so the reviewer sees every reversible call made without them. The lines `feature-state.js approve` wrote at the plan gate (ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers: render them under their own heading **"Your answers at the plan gate"**, never under "Decisions made on your behalf".
+- Decisions log (every run past its plan gate; empty only under `--step`): the contents of `tasks/stories/<id>/decisions-log.md` (the shared sink that `/implement` **and** every inherited sub-skill appended to) — the PR body MUST include a **"Decisions made on your behalf"** section rendering this list verbatim, so the reviewer sees every reversible call made without them. The lines `feature-state.js approve` wrote at the plan gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers: render them under their own heading **"Your answers at the plan gate"**, never under "Decisions made on your behalf".
 
 Output the PR preparation report.
 

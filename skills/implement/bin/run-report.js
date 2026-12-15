@@ -2,18 +2,20 @@
 // run-report.js — the run report and combined decisions log for a Feature's one PR (F4 #47;
 // ARCHITECTURE.md §7). Reads tasks/features/<fid>/feature-state.md and the Feature's one
 // tasks/features/<fid>/decisions-log.md (primary); each story's own tasks/stories/<sid>/decisions-log.md
-// is a fallback for single-story runs and older Feature runs. Prints Markdown for the PR body.
+// is a fallback for single-story runs and older Feature runs. Prints Markdown for the PR body: the run table,
+// "Your answers at the plan gate" (the lines approve.js marked) and "Decisions made on your behalf" (every other line).
 //
 // Usage: node run-report.js --feature <fid> [--root <home folder>]
 //
 // Per story it shows time taken (started → finished), attempts, findings, and the measured agent
 // count, tokens and agents per model the orchestrator recorded from each agent's result (agents=,
 // tokens=, models=sonnet:7,opus:2). A story with no measurement shows "not measured" rather than a
-// guess. Decisions come from the Feature's own decisions-log.md, then any per-story logs.
+// guess. Decisions and the person's plan-gate answers come from the Feature's own decisions-log.md, then any per-story logs.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { readState } = require('./feature-state.js');
+const { PLAN_GATE_MARKER } = require('./approve.js');
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -35,9 +37,6 @@ const num = (v) => (v !== undefined && v !== '' && Number.isFinite(Number(v)) ? 
 const fmtNum = (n) => n.toLocaleString('en-US');
 
 // The "- " lines of a decisions log, without the dash; [] when the file does not exist.
-// What approve.js ends each answer line with (the person's answer, or the recommended one taken).
-const PLAN_GATE_ANSWER = /\((?:the person's answer|recommended answer taken) at the plan gate\)$/;
-
 function logLines(file) {
   if (!fs.existsSync(file)) return [];
   const out = [];
@@ -84,7 +83,7 @@ function main() {
   // The Feature's own log first (since F72 the main session builds every story and writes here, each
   // line already prefixed "#<sid>:" when it is a story's), shown as written.
   // The lines `approve` wrote at the plan gate are the person's own answers: their own section.
-  const isAnswer = (text) => PLAN_GATE_ANSWER.test(text);
+  const isAnswer = (text) => text.startsWith(PLAN_GATE_MARKER);
   for (const text of logLines(path.join(root, 'tasks', 'features', fid, 'decisions-log.md'))) (isAnswer(text) ? answers : decisions).push(`- ${text}`);
   // Then any per-story logs (older runs, and /implement's single-story runs).
   for (const s of state.stories) {
