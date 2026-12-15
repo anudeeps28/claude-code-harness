@@ -205,3 +205,69 @@ test('a symlinked Feature folder gives a board warning naming it (G3)', async (t
     cleanup(path.dirname(folder), outside);
   }
 });
+
+// ---- Round 4 K1: tasks/issues and the issue files are never followed ----
+
+function issueText(title: string): string {
+  return `---\ntitle: ${title}\nstate: open\ntype: Feature\n---\nbody\n`;
+}
+
+function allTitles(board: Awaited<ReturnType<typeof buildBoard>>): string[] {
+  return [...Object.values(board.columns).flat(), ...board.completed].map((c) => c.title);
+}
+
+async function issueBoard(folder: string) {
+  return buildBoard([{ id: 'proj', path: folder }], { now: new Date('2026-12-10T10:01:00Z'), workerRuns: none });
+}
+
+function issueProject(): string {
+  const folder = tempProject('proj', [RUNNING_S1]);
+  fs.mkdirSync(path.join(folder, 'tasks', 'issues'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'tasks', 'issues', '1.md'), issueText('Plain issue'));
+  return folder;
+}
+
+test('a plain tasks/issues still gives its card (K1 companion)', async () => {
+  const folder = issueProject();
+  try {
+    const board = await issueBoard(folder);
+    assert.ok(allTitles(board).includes('Plain issue'), `the plain issue has a card: ${JSON.stringify(allTitles(board))}`);
+  } finally {
+    cleanup(path.dirname(folder));
+  }
+});
+
+for (const level of [['tasks'], ['tasks', 'issues']] as const) {
+  const name = level.join('/');
+  test(`${name} that is a symlink: the board shows no issue card from it, with a warning (K1)`, async (t) => {
+    const folder = issueProject();
+    const outside = tempDir('worker-link-target-');
+    try {
+      // Companion: the issue has a card before the swap.
+      assert.ok(allTitles(await issueBoard(folder)).includes('Plain issue'), 'companion: the issue has a card before the swap');
+      if (!redirect(t, folder, outside, level)) return;
+      fs.writeFileSync(path.join(outside, 'tasks', 'issues', '1.md'), issueText(MARKER));
+      const board = await issueBoard(folder);
+      assert.equal(allTitles(board).some((title) => title.includes(MARKER) || title === 'Plain issue'), false, `no issue card comes from ${name}: ${JSON.stringify(allTitles(board))}`);
+      assert.ok(board.warnings.some((w) => w.includes('issues') || w.includes('tasks')), `a warning names the symlinked folder: ${JSON.stringify(board.warnings)}`);
+    } finally {
+      cleanup(path.dirname(folder), outside);
+    }
+  });
+}
+
+test('tasks/issues/2.md that is a symlink: no card, a warning naming 2.md (K1)', async (t) => {
+  const folder = issueProject();
+  const outside = tempDir('worker-link-target-');
+  try {
+    const target = path.join(outside, 'two.md');
+    fs.writeFileSync(target, issueText(MARKER));
+    if (!link(t, target, path.join(folder, 'tasks', 'issues', '2.md'), 'file')) return;
+    const board = await issueBoard(folder);
+    assert.ok(allTitles(board).includes('Plain issue'), 'companion: the regular issue 1.md has its card');
+    assert.equal(allTitles(board).some((title) => title.includes(MARKER)), false, 'no card comes from the symlinked issue file');
+    assert.ok(board.warnings.some((w) => w.includes('2.md')), `a warning names 2.md: ${JSON.stringify(board.warnings)}`);
+  } finally {
+    cleanup(path.dirname(folder), outside);
+  }
+});

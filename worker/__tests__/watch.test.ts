@@ -224,3 +224,25 @@ test('a watcher that errors again and again is re-armed with a back-off (AC4, N5
     cleanup(root);
   }
 });
+
+test('a project added after start is watched at once (K2, AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const p = project(root, 'added');
+  const { changes, onChange } = collector();
+  // Started with no projects, so nothing is armed yet.
+  const watcher = watchProjects([], onChange);
+  try {
+    const addedAt = Date.now();
+    watcher.add(p);
+    // The same ARM_MS the other tests use lets the OS watcher start; it is far under the 1 s retry tick.
+    // Timing is the criterion: the event must arrive within 1000 ms of add(), before any retry tick could arm it.
+    await sleep(ARM_MS);
+    touch(p);
+    const seen = await waitFor(() => changes[0], 3000, 'an event for the project added after start');
+    assert.equal(seen.change.project, 'added');
+    assert.ok(seen.at - addedAt < 1000, `the event came ${seen.at - addedAt} ms after add(), under 1000 ms`);
+  } finally {
+    watcher.close();
+    cleanup(root);
+  }
+});

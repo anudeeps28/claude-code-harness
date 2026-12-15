@@ -25,8 +25,11 @@ We will add `worker/`, a local background worker, with these limits:
   the plan gate was shown, only where git ignores the path, and never edits or deletes one afterwards. Its own
   state is `<home>/settings.json` and `<home>/projects.json`. One writer per file still holds
   (ARCHITECTURE.md section 4).
-- **It never follows a symbolic link under a project's `tasks/`**, at any level (`tasks/`, `tasks/features/`, a Feature or story
-  folder, or a file in one): it is treated as missing, with a warning. It runs git with argument arrays, with no shell
+- **It does not follow a symbolic link under a project's `tasks/`** when the link is `tasks/`, `tasks/features/`,
+  `tasks/issues/`, a Feature or story folder, or a file it reads in one (including issue files): it is treated as
+  missing, with a warning on the board, and a refused Feature folder is a 404 on the detail. Files are opened with
+  `O_NOFOLLOW` where the platform has it; on Windows it is lstat then read. The folder is re-checked just before a plan
+  copy is written, which narrows the window but does not close it. It runs git with argument arrays, with no shell
   and no textconv or fsmonitor command from the project's config.
 - **The installer never copies it.**
 

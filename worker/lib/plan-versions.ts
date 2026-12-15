@@ -56,7 +56,8 @@ async function isGitRepository(dir: string): Promise<boolean> {
   return (await runGit(dir, ['rev-parse', '--is-inside-work-tree'])).code === 0;
 }
 
-// The folder is checked again just before the write, so a swap since the reads is not written through.
+// The folder is checked again just before the write. That narrows the window but does not close it: a swap between
+// the re-check and the write is still possible (inherent to path APIs).
 function writeCopy(projectDir: string, fid: string, name: string, plan: Buffer): SyncResult {
   const again = checkedFolder(projectDir, 'features', fid);
   if (again.dir === null) return { warnings: [again.warning ?? `tasks/features/${fid} is gone`] };

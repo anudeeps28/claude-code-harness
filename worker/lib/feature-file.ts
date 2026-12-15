@@ -1,5 +1,5 @@
-// The one reader for every file under tasks/features/<fid>/. A symbolic link is never followed: it is treated as
-// missing, with a warning that names the file by its label (never an absolute path).
+// The one reader for the Feature, story and issue files, and the check of their folders. A symbolic link is never
+// followed: it is treated as missing, with a warning that names the file by its label (never an absolute path).
 import fs from 'node:fs';
 import path from 'node:path';
 import { stripBom } from './common.js';
@@ -43,7 +43,8 @@ function readByLstat(file: string, label: string): FileBytes {
 }
 
 // A missing file is null bytes with no warning; a symlink, a non-file or any other failure is null with a warning.
-// The file is opened once, without following a link, and read from that handle, so it cannot be swapped between check and read.
+// Where O_NOFOLLOW exists the file is opened once, without following a link, and read from that handle, so it cannot be
+// swapped between check and read. On Windows it is lstat then read by path, so that window is not closed there.
 export function readFeatureBytes(file: string, label: string): FileBytes {
   if (NOFOLLOW === undefined) return readByLstat(file, label);
   let fd: number | null = null;
@@ -63,16 +64,17 @@ export interface CheckedFolder {
   readonly warning?: string;
 }
 
-// The real path of tasks/<kind>/<id> when it lies inside the project's own real tasks/<kind> and no part of the path
-// from the project root down is a symbolic link; otherwise null with a warning. A missing folder is null with no warning.
-// Build every file path from `dir`.
-export function checkedFolder(projectDir: string, kind: 'features' | 'stories', id: string): CheckedFolder {
-  const label = `tasks/${kind}/${id}`;
+// The real path of tasks/<kind>/<id> (tasks/issues for the kind 'issues', which has no id) when it lies inside the
+// project's own real tasks/ and no part of the path from the project root down is a symbolic link; otherwise null with
+// a warning. A missing folder is null with no warning. Build every file path from `dir`.
+export function checkedFolder(projectDir: string, kind: 'features' | 'stories' | 'issues', id = ''): CheckedFolder {
+  const parts = kind === 'issues' ? ['tasks', 'issues'] : ['tasks', kind, id];
+  const label = parts.join('/');
   try {
-    const expected = path.join(fs.realpathSync.native(projectDir), 'tasks', kind, id);
-    const actual = fs.realpathSync.native(path.join(projectDir, 'tasks', kind, id));
+    const expected = path.join(fs.realpathSync.native(projectDir), ...parts);
+    const actual = fs.realpathSync.native(path.join(projectDir, ...parts));
     if (actual !== expected) return { dir: null, warning: `${label} is, or is inside, a symbolic link and was not read` };
-    if (!fs.statSync(actual).isDirectory()) return { dir: null, warning: `${label} cannot be read (not a folder)` };
+    if (!fs.statSync(actual).isDirectory()) return { dir: null, warning: `${label} cannot be read (ENOTDIR)` };
     return { dir: actual };
   } catch (error) {
     const code = codeOf(error);

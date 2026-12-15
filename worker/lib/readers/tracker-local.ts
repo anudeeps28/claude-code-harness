@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { stripBom } from '../common.js';
+import { checkedFolder, readFeatureText } from '../feature-file.js';
 
 export interface TrackerItem {
   readonly id: string;
@@ -56,34 +57,32 @@ function codeOf(error: unknown): string {
   return (error as NodeJS.ErrnoException).code ?? 'ERROR';
 }
 
-// One item: null with a warning when it is unreadable, null without one when it is a symlink (never followed).
+// One item, read through the shared reader: null with a warning when it is unreadable or a symlink (never followed).
 function readOne(file: string, name: string): { item: TrackerItem | null; warning: string | null } {
-  const label = `tasks/issues/${name}`;
+  const read = readFeatureText(file, `tasks/issues/${name}`);
+  if (read.text === null) return { item: null, warning: read.warning ?? null };
+  return { item: toItem(read.text, name.slice(0, -3)), warning: null };
+}
+
+function listIssueNames(dir: string): { names: string[]; warnings: string[] } {
   try {
-    const info = fs.lstatSync(file);
-    if (info.isSymbolicLink()) return { item: null, warning: null };
-    if (!info.isFile()) return { item: null, warning: `${label} cannot be read (not a file)` };
-    return { item: toItem(fs.readFileSync(file, 'utf8'), name.slice(0, -3)), warning: null };
+    return { names: fs.readdirSync(dir).filter((n) => n.endsWith('.md')), warnings: [] };
   } catch (error) {
-    return { item: null, warning: `${label} cannot be read (${codeOf(error)})` };
+    const code = codeOf(error);
+    return { names: [], warnings: code === 'ENOENT' ? [] : [`tasks/issues cannot be read (${code})`] };
   }
 }
 
 export function readTrackerItemsChecked(projectDir: string): TrackerRead {
-  const dir = path.join(projectDir, 'tasks', 'issues');
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir).filter((n) => n.endsWith('.md'));
-  } catch (error) {
-    const code = codeOf(error);
-    return { value: [], warnings: code === 'ENOENT' ? [] : [`tasks/issues cannot be read (${code})`] };
-  }
-  const reads = names.map((name) => readOne(path.join(dir, name), name));
+  const folder = checkedFolder(projectDir, 'issues');
+  if (folder.dir === null) return { value: [], warnings: folder.warning === undefined ? [] : [folder.warning] };
+  const listed = listIssueNames(folder.dir);
+  const reads = listed.names.map((name) => readOne(path.join(folder.dir as string, name), name));
   const num = (id: string): number => (/^\d+$/.test(id) ? Number(id) : Number.MAX_SAFE_INTEGER);
   const items = reads.flatMap((r) => (r.item === null ? [] : [r.item]));
   return {
     value: [...items].sort((a, b) => num(a.id) - num(b.id) || a.id.localeCompare(b.id)),
-    warnings: reads.flatMap((r) => (r.warning === null ? [] : [r.warning])),
+    warnings: [...listed.warnings, ...reads.flatMap((r) => (r.warning === null ? [] : [r.warning]))],
   };
 }
 
