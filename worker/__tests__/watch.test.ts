@@ -208,6 +208,23 @@ test('a real non-ENOENT failure (ENOTDIR) warns once (AC4)', { skip: process.pla
   }
 });
 
+test('a tasks that is a file, not a folder, warns once on every platform (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const p = project(root, 'filetasks', false);
+  // fs.watch on a regular file succeeds on Linux (inotify), so this is the watcher's own folder check.
+  fs.writeFileSync(path.join(p.path, 'tasks'), 'not a folder');
+  const warnings: string[] = [];
+  const watcher = watchWithWarnings([p], () => undefined, { onWarning: (message) => warnings.push(message) });
+  try {
+    await sleep(2500);
+    assert.equal(warnings.length, 1, `exactly one warning, got ${warnings.length}: ${warnings.join(' | ')}`);
+    assert.match(warnings[0] ?? '', /not a directory/i);
+  } finally {
+    watcher.close();
+    cleanup(root);
+  }
+});
+
 test('a watcher that errors again and again is re-armed with a back-off (AC4, N5)', async () => {
   const root = tempDir('worker-watch-');
   const p = project(root, 'flaky');

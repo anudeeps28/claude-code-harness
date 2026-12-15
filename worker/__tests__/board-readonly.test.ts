@@ -22,7 +22,9 @@ test('a terminal-started run shows as running, read-only (AC2)', async () => {
     ];
     fs.writeFileSync(path.join(project, 'stories.json'), JSON.stringify(stories));
     featureState(project, ['init', '--feature', 'fterm', '--title', 'Terminal run', '--stories', path.join(project, 'stories.json'), '--repo-name', 'proj', '--base', 'main']);
-    featureState(project, ['set', '--feature', 'fterm', 'plan-approved=yes', 'gate-shown=yes', 'phase=coding']);
+    featureState(project, ['set', '--feature', 'fterm', 'gate-shown=yes']);
+    // plan-approved=yes is written only by approve (set refuses it); with no questions it needs nothing else.
+    featureState(project, ['approve', '--feature', 'fterm', '--tracker-dir', path.join(project, 'no-adapter')]);
     featureState(project, ['set', '--feature', 'fterm', '--story', 's1', 'status=running']);
 
     // The story's phase marker, fresh: written in the form rules/phase-markers.md describes.

@@ -74,7 +74,9 @@ test('writes only into HARNESS_HOME, nothing tracked in a project, no database (
   }
 
   const manifest = JSON.parse(fs.readFileSync(path.join(workerDir, 'package.json'), 'utf8')) as Record<string, unknown>;
-  assert.equal('dependencies' in manifest, false, 'worker/package.json has no dependencies key');
+  // No runtime dependency. An empty `dependencies: {}` counts as none: some npm versions on Windows add it when
+  // `npm install` runs, and it changes nothing about what the worker needs at run time.
+  assert.deepEqual(Object.keys((manifest['dependencies'] ?? {}) as Record<string, unknown>), [], 'worker/package.json declares no runtime dependency');
   assert.ok('devDependencies' in manifest, 'companion: it is the real worker manifest');
 
   const libDir = path.join(workerDir, 'dist', 'lib');

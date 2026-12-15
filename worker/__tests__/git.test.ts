@@ -203,3 +203,31 @@ test('a numstat cut off by the buffer keeps no half-line as a file, and is flagg
     cleanup(path.dirname(folder));
   }
 });
+
+// A git run cut off by the buffer must be over, not still running, when runGit returns: on Windows a child that is
+// still alive holds its working folder open, so the folder cannot be deleted (EBUSY).
+test('a git run cut off by the buffer has exited when runGit returns (AC3)', async () => {
+  const folder = makeFolder(tempDir('worker-git-'), 'proj');
+  try {
+    git(folder, ['init', '-q', '-b', 'main']);
+    // Many commits with long messages, made by one fast-import: `git log` of them is over the 5 MB buffer.
+    const lines: string[] = [];
+    const total = 40000;
+    const message = `message ${'x'.repeat(200)}`;
+    for (let i = 1; i <= total; i += 1) {
+      lines.push('commit refs/heads/main', `mark :${i}`, `committer t <t@example.invalid> ${1700000000 + i} +0000`, `data ${message.length}`, message);
+      if (i > 1) lines.push(`from :${i - 1}`);
+      lines.push('');
+    }
+    execFileSync('git', ['-C', folder, 'fast-import', '--quiet'], { input: lines.join('\n') });
+    const before = Date.now();
+    const run = await runGit(folder, ['log', '--format=%H %B']);
+    assert.equal(run.overflow, true, 'the log is longer than the 5 MB buffer');
+    assert.ok(Date.now() - before < 9000, 'a cut-off run returns long before the 10 s timeout');
+    // The folder can be removed at once: nothing still holds it.
+    fs.rmSync(folder, { recursive: true, force: false });
+    assert.equal(fs.existsSync(folder), false);
+  } finally {
+    cleanup(path.dirname(folder));
+  }
+});

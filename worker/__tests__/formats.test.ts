@@ -28,7 +28,9 @@ test('the readers parse what /implement writes: feature-state.js init, set and s
     fs.writeFileSync(path.join(root, 'stories.json'), JSON.stringify(stories));
     run(root, ['init', '--feature', 'f9', '--title', 'My feature', '--stories', path.join(root, 'stories.json'), '--repo-name', 'proj', '--base', 'main']);
     run(root, ['set', '--feature', 'f9', '--story', 's1', 'status=committed', 'commit=abc1234', 'base=def5678']);
-    run(root, ['set', '--feature', 'f9', 'gate-shown=yes', 'plan-approved=yes']);
+    run(root, ['set', '--feature', 'f9', 'gate-shown=yes']);
+    // plan-approved=yes is written only by approve (set refuses it); no questions, no card to move.
+    run(root, ['approve', '--feature', 'f9', '--tracker-dir', path.join(root, 'no-adapter')]);
     run(root, ['stuck', '--feature', 'f9', '--story', 's2', '--reason', 'tests keep failing']);
 
     const text = fs.readFileSync(path.join(root, 'tasks', 'features', 'f9', 'feature-state.md'), 'utf8');
@@ -38,6 +40,7 @@ test('the readers parse what /implement writes: feature-state.js init, set and s
     assert.equal(state.header['title'], 'My feature');
     assert.equal(state.header['base'], 'main');
     assert.equal(state.header['plan-approved'], 'yes');
+    assert.equal(state.header['phase'], 'coding', 'approve also moves the phase to coding');
     assert.equal(state.header['gate-shown'], 'yes');
     assert.equal(state.header['feature-branch'], 'feature/f9-my-feature');
     assert.match(state.header['updated'] ?? '', /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);

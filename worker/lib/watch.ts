@@ -94,6 +94,11 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
     const tryWatch = (): boolean => {
       if (!live()) return true;
       try {
+        // fs.watch accepts a plain file on some platforms (inotify) and its recursive mode on Linux can swallow
+        // an unwatchable path, so check on every OS that tasks/ is a folder: a missing one is ENOENT (quiet, retried).
+        if (!fs.statSync(tasksDir).isDirectory()) {
+          throw Object.assign(new Error(`ENOTDIR: not a directory, watch '${tasksDir}'`), { code: 'ENOTDIR' });
+        }
         const watcher = fs.watch(tasksDir, { recursive: true }, (event, filename) => {
           if (!live()) return;
           // Linux gives no error when the watched folder itself goes away: a rename event is the cue to look.
