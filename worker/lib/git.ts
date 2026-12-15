@@ -1,5 +1,7 @@
 // Git for the Feature detail: argument arrays only, never a shell.
 import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export interface GitRun {
   readonly code: number;
@@ -34,33 +36,77 @@ const MAX_BUFFER_CODE = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 // After this long past the callback, a child that has not reported 'close' is given up on, so a caller never hangs.
 const EXIT_WAIT_MS = 5000;
 
-// The promise settles only when the child has exited ('close'), so a run cut off by the buffer or the timeout never
-// leaves a git process holding the folder after it returns. execFile's own cut-off calls child.kill() and calls back
-// at once: on Windows git.exe can be a launcher for the real git, which that leaves running with its working folder
-// open (EBUSY on removal), so there the whole process tree is taken down with taskkill.
+// The git that runs is found once, from the absolute entries of PATH only. A bare `git` would be searched for in the
+// project folder (the cwd) first on Windows, and through an empty or relative PATH entry on POSIX, so a cloned repo
+// holding its own git would run it.
+function isRunnable(file: string): boolean {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    if (process.platform !== 'win32') fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The absolute path of git in `pathValue`, or null. Empty and relative entries are skipped. Private to lib (tests use it).
+export function resolveGit(pathValue: string): string | null {
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  for (const raw of pathValue.split(path.delimiter)) {
+    const entry = raw.trim().replace(/^"(.*)"$/, '$1');
+    if (entry === '' || !path.isAbsolute(entry)) continue;
+    const candidate = path.join(entry, name);
+    if (isRunnable(candidate)) return candidate;
+  }
+  return null;
+}
+
+let gitPath: string | null | undefined;
+function gitExecutable(): string | null {
+  if (gitPath === undefined) gitPath = resolveGit(process.env.PATH ?? process.env.Path ?? '');
+  return gitPath;
+}
+
+// Private to lib: lets a test change PATH and resolve again.
+export function resetGitPathCache(): void {
+  gitPath = undefined;
+}
+
+// The promise settles only when the child has exited ('close'), so a run cut off by the buffer or the timeout is
+// over, not still running, when runGit returns. The callback fires first; 'close' follows once the child's output
+// is closed. If 'close' has not come EXIT_WAIT_MS after the callback, the run is given up on so a caller never hangs.
 function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
   return new Promise((resolve) => {
+    const executable = gitExecutable();
+    // No git on PATH is the same failure a missing git gives: a code, never an exception.
+    if (executable === null) {
+      resolve({ code: FAILED_CODE, stdout: Buffer.alloc(0), overflow: false });
+      return;
+    }
     let result: GitBytes | null = null;
     let closed = false;
+    let fallback: NodeJS.Timeout | null = null;
     const settle = (): void => {
-      if (result !== null && closed) resolve(result);
+      if (result === null || !closed) return;
+      if (fallback !== null) clearTimeout(fallback);
+      resolve(result);
     };
     // fsmonitor is a project-config hook that runs a command; it is switched off for every call.
-    const child = execFile('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
+    const child = execFile(executable, ['-c', 'core.fsmonitor=false', ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
       if (error === null) result = { code: 0, stdout, overflow: false };
       else {
         const code = (error as { code?: unknown }).code;
         // Output past the buffer is cut off, not an error: the patch is capped anyway.
         if (code === MAX_BUFFER_CODE) result = { code: 0, stdout: stdout ?? Buffer.alloc(0), overflow: true };
         else result = { code: typeof code === 'number' ? code : FAILED_CODE, stdout: Buffer.alloc(0), overflow: false };
-        if (process.platform === 'win32' && child.pid !== undefined && !closed) {
-          execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => undefined);
-        }
       }
-      setTimeout(() => {
-        closed = true;
-        settle();
-      }, EXIT_WAIT_MS).unref();
+      if (!closed) {
+        fallback = setTimeout(() => {
+          closed = true;
+          settle();
+        }, EXIT_WAIT_MS);
+        fallback.unref();
+      }
       settle();
     });
     child.on('close', () => {

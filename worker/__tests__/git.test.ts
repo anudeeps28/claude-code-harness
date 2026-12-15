@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { git, makeFolder, tempDir, cleanup } from './helpers.js';
-import { branchChanges, runGit } from '../lib/git.js';
+import { branchChanges, runGit, resolveGit, resetGitPathCache } from '../lib/git.js';
 
 // main has a.txt (one line); feature/x adds 3 lines to a.txt; then main MOVES (adds b.txt, edits c.txt),
 // so base..branch (two dots) differs from base...branch (three dots).
@@ -229,5 +229,47 @@ test('a git run cut off by the buffer has exited when runGit returns (AC3)', asy
     assert.equal(fs.existsSync(folder), false);
   } finally {
     cleanup(path.dirname(folder));
+  }
+});
+
+// A git planted in the project folder must never run: a relative or empty PATH entry is searched from the cwd.
+const POSIX_ONLY = process.platform === 'win32' ? 'the planted-git script is POSIX-only' : false;
+
+test('a git planted in the project folder is never run, through "." or an empty PATH entry', { skip: POSIX_ONLY }, async () => {
+  const folder = makeFolder(tempDir('worker-planted-'), 'proj');
+  git(folder, ['init', '-q', '-b', 'main']);
+  const marker = path.join(folder, 'PLANTED-RAN');
+  const planted = path.join(folder, 'git');
+  fs.writeFileSync(planted, `#!/bin/sh\necho ran > "${marker}"\nexit 0\n`);
+  fs.chmodSync(planted, 0o755);
+  const saved = process.env.PATH ?? '';
+  try {
+    for (const lead of ['.', '', './', 'nowhere']) {
+      process.env.PATH = `${lead}:${saved}`;
+      resetGitPathCache();
+      const run = await runGit(folder, ['rev-parse', '--is-inside-work-tree']);
+      assert.equal(fs.existsSync(marker), false, `the planted git ran with PATH starting "${lead}"`);
+      assert.equal(run.code, 0, 'the real git answered');
+      assert.equal(run.stdout.trim(), 'true', 'the real git answered');
+    }
+  } finally {
+    process.env.PATH = saved;
+    resetGitPathCache();
+    cleanup(folder);
+  }
+});
+
+test('resolveGit takes only absolute PATH entries and gives null when none holds git', { skip: POSIX_ONLY }, () => {
+  const bin = tempDir('worker-bin-');
+  const file = path.join(bin, 'git');
+  fs.writeFileSync(file, '#!/bin/sh\n');
+  fs.chmodSync(file, 0o755);
+  try {
+    assert.equal(resolveGit(`.${path.delimiter}${path.delimiter}rel${path.delimiter}${bin}`), file);
+    assert.equal(resolveGit(`.${path.delimiter}${path.delimiter}rel`), null);
+    fs.chmodSync(file, 0o644);
+    assert.equal(resolveGit(bin), null, 'a file without an executable bit is not git');
+  } finally {
+    cleanup(bin);
   }
 });

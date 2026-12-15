@@ -22,6 +22,24 @@ function jobText(yaml: string, name: string): string | null {
   return lines.slice(start, end).join('\n');
 }
 
+// The steps of a job: each "      - ..." item with its continuation lines.
+function stepsOf(job: string): string[] {
+  const steps: string[] = [];
+  for (const line of job.split(/\r?\n/)) {
+    if (/^ {6}- /.test(line)) steps.push(line);
+    else if (steps.length > 0 && /^ {8}\S/.test(line)) steps[steps.length - 1] += `\n${line}`;
+  }
+  return steps;
+}
+
+// True when a step runs `npm <verb>` for the worker folder: `npm --prefix worker <verb>`, or `npm <verb>` with
+// working-directory: worker.
+function runsInWorker(step: string, verbs: readonly string[]): boolean {
+  const run = /(?:^|\n|- )\s*(?:run:\s*)(.+)/.exec(step)?.[1]?.trim() ?? '';
+  const folder = /working-directory:\s*(\S+)/.exec(step)?.[1];
+  return verbs.some((v) => run === `npm --prefix worker ${v}` || (run === `npm ${v}` && folder === 'worker'));
+}
+
 test('root npm test and CI run the worker tests (AC7)', () => {
   const root = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   const testScript = root.scripts['test'] ?? '';
@@ -61,12 +79,22 @@ test('CI runs the worker tests on Windows (AC9)', () => {
   assert.ok(job !== null, 'ci.yml has no worker-windows job');
   assert.match(job, /runs-on:\s*windows-latest/);
   assert.match(job, /node:\s*\[\s*20\s*,\s*22\s*\]/);
-  assert.ok(job.includes('npm --prefix worker install'), 'the Windows job installs the worker packages');
-  assert.ok(job.includes('npm --prefix worker test'), 'the Windows job runs the worker tests');
+  const steps = stepsOf(job);
+  assert.ok(steps.some((s) => runsInWorker(s, ['install', 'ci'])), 'the Windows job installs the worker packages');
+  assert.ok(steps.some((s) => runsInWorker(s, ['test'])), 'the Windows job runs the worker tests');
+});
+
+test('the Windows job check fails a job that only installs, or runs in the wrong folder (AC9)', () => {
+  const only = '  worker-windows:\n    steps:\n      - run: npm install\n        working-directory: worker\n';
+  assert.equal(stepsOf(only).some((s) => runsInWorker(s, ['test'])), false, 'an install-only job has no test step');
+  const wrongFolder = '  worker-windows:\n    steps:\n      - run: npm test\n';
+  assert.equal(stepsOf(wrongFolder).some((s) => runsInWorker(s, ['test'])), false, 'npm test from the root is not the worker tests');
+  const prefixed = '  worker-windows:\n    steps:\n      - run: npm --prefix worker test\n';
+  assert.equal(stepsOf(prefixed).some((s) => runsInWorker(s, ['test'])), true, 'the --prefix form is accepted');
 });
 
 test('the job reader accepts a CRLF checkout of ci.yml (finding 2)', () => {
   const crlf = ci().replace(/\r?\n/g, '\r\n');
   const job = jobText(crlf, 'worker-windows');
-  assert.ok(job !== null && job.includes('npm --prefix worker test'), 'jobText cannot read CRLF text');
+  assert.ok(job !== null && job.includes('npm test'), 'jobText cannot read CRLF text');
 });

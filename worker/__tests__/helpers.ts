@@ -260,5 +260,5 @@ export function readProjectsFile(home: string): string | null {
 }
 
 export function cleanup(...folders: string[]): void {
-  for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }

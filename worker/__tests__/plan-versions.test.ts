@@ -30,8 +30,16 @@ function bytesOf(file: string): Buffer {
   return fs.readFileSync(file);
 }
 
-async function untilFile(file: string, what: string): Promise<void> {
-  await waitFor(() => (fs.existsSync(file) ? true : undefined), 2000, what);
+// Waits until the copy holds the expected full content (not just exists), so a read never races the write.
+async function untilFile(file: string, what: string, expected: string): Promise<void> {
+  const read = (): boolean | undefined => {
+    try {
+      return fs.readFileSync(file).equals(Buffer.from(expected)) ? true : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  await waitFor(read, 2000, what);
 }
 
 test('a plan change after the gate writes plan.v2.md and detail reports version 2 (AC2)', async () => {
@@ -41,7 +49,7 @@ test('a plan change after the gate writes plan.v2.md and detail reports version 
   try {
     // The edit is made on disk, under the running worker; the test never calls syncPlanVersions.
     fs.writeFileSync(planPath(folder), PLAN_EDIT_1);
-    await untilFile(versionPath(folder, 2), 'plan.v2.md within 2 s of the edit');
+    await untilFile(versionPath(folder, 2), 'plan.v2.md within 2 s of the edit', PLAN_EDIT_1);
     assert.ok(bytesOf(versionPath(folder, 2)).equals(Buffer.from(PLAN_EDIT_1)), 'plan.v2.md is byte-equal to the new plan.md');
     assert.ok(bytesOf(versionPath(folder, 1)).equals(Buffer.from(PLAN_TEXT)), 'plan.v1.md still holds the old plan');
     const detail = await getDetail(worker);
@@ -50,7 +58,7 @@ test('a plan change after the gate writes plan.v2.md and detail reports version 
 
     // Every later change writes the next number.
     fs.writeFileSync(planPath(folder), PLAN_EDIT_2);
-    await untilFile(versionPath(folder, 3), 'plan.v3.md within 2 s of the second edit');
+    await untilFile(versionPath(folder, 3), 'plan.v3.md within 2 s of the second edit', PLAN_EDIT_2);
     assert.ok(bytesOf(versionPath(folder, 3)).equals(Buffer.from(PLAN_EDIT_2)), 'plan.v3.md is byte-equal to the second new plan.md');
     assert.ok(bytesOf(versionPath(folder, 2)).equals(Buffer.from(PLAN_EDIT_1)), 'plan.v2.md was not rewritten');
     assert.equal((await getDetail(worker)).plan.version, 3);
@@ -73,7 +81,7 @@ test('no copy before the gate; a copy on start for edits made while off (AC3)', 
     assert.deepEqual(versionFiles(early), [], 'no plan.v*.md before the gate is shown');
     const statePath = path.join(featureDir(early), 'feature-state.md');
     fs.writeFileSync(statePath, `${fs.readFileSync(statePath, 'utf8').replace('phase: coding\n', 'phase: coding\ngate-shown: yes\n')}`);
-    await untilFile(versionPath(early, 1), 'plan.v1.md once the gate is shown');
+    await untilFile(versionPath(early, 1), 'plan.v1.md once the gate is shown', PLAN_EDIT_2);
     assert.ok(bytesOf(versionPath(early, 1)).equals(Buffer.from(PLAN_EDIT_2)), 'v1 is a copy of the plan as it was when the gate was first seen');
   } finally {
     await first.worker.stop();
@@ -86,13 +94,13 @@ test('no copy before the gate; a copy on start for edits made while off (AC3)', 
   assert.deepEqual(versionFiles(folder), [], 'the fixture starts with no copies');
   let run = await startOn(folder, home);
   try {
-    await untilFile(versionPath(folder, 1), 'plan.v1.md on start');
+    await untilFile(versionPath(folder, 1), 'plan.v1.md on start', PLAN_TEXT);
     assert.ok(bytesOf(versionPath(folder, 1)).equals(Buffer.from(PLAN_TEXT)));
     await run.worker.stop();
     fs.writeFileSync(planPath(folder), PLAN_EDIT_1);
     assert.deepEqual(versionFiles(folder), ['plan.v1.md'], 'nothing is written while the worker is off');
     run = await startOn(folder, home);
-    await untilFile(versionPath(folder, 2), 'plan.v2.md on the next start');
+    await untilFile(versionPath(folder, 2), 'plan.v2.md on the next start', PLAN_EDIT_1);
     assert.ok(bytesOf(versionPath(folder, 2)).equals(Buffer.from(PLAN_EDIT_1)), 'v2 is the plan as edited while the worker was off');
     // An unchanged plan writes nothing new.
     await run.worker.stop();
@@ -109,7 +117,7 @@ test('no copy before the gate; a copy on start for edits made while off (AC3)', 
   const keptHome = tempHome();
   const third = await startOn(kept, keptHome);
   try {
-    await untilFile(versionPath(kept, 2), 'plan.v2.md beside the old v1');
+    await untilFile(versionPath(kept, 2), 'plan.v2.md beside the old v1', PLAN_EDIT_1);
     assert.ok(bytesOf(versionPath(kept, 2)).equals(Buffer.from(PLAN_EDIT_1)), 'v2 is a copy of plan.md');
     assert.equal(bytesOf(versionPath(kept, 1)).toString('utf8'), 'ORIGINAL v1 bytes\n', 'plan.v1.md was not rewritten');
   } finally {

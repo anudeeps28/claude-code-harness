@@ -61,10 +61,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      - run: npm --prefix worker install
+      # Run from the worker folder: `npm --prefix worker install` run from the root adds the root package into worker/package.json on Windows.
+      - run: npm install
+        working-directory: worker
 
       - name: Worker tests
-        run: npm --prefix worker test
+        run: npm test
+        working-directory: worker
 
   shellcheck:
     name: ShellCheck
