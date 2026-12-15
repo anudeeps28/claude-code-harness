@@ -59,12 +59,16 @@ tasks/admin.md
 tasks/tracker-config.md
 tasks/sprint*.md
 tasks/stories/
+tasks/features/
 tasks/sessions*.jsonl*
 tasks/metrics*.jsonl*
+_prototype/
+grill-summary.md
+operator-state.md
 # <<< claude-code-harness managed <<<
 ```
 
-The block is idempotent — re-running the installer replaces an existing block in place. The manifest (`.claude/.harness-manifest.json`) is a committed file and is **not** in this block.
+The block is idempotent — re-running the installer replaces an existing block in place, and `--update` refreshes it too, so an older install gains new entries (such as `tasks/features/`). The list above matches `MANAGED_GITIGNORE_ENTRIES` in `install/install.js`. The manifest (`.claude/.harness-manifest.json`) is a committed file and is **not** in this block.
 
 If your repo's own `.gitignore` rules hide the manifest (e.g. a blanket `.claude/` ignore), the installer prints the offending rule and suggests a fix — but never edits rules outside the managed block.
 

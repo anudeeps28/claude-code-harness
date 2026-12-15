@@ -111,6 +111,40 @@ test('install.js --yes --global --dry-run completes without hanging', () => {
   assert.ok(out.includes('solo'), 'should default to solo pack');
 });
 
+// A throwaway home folder: HOME and USERPROFILE both point into it, so a global run can only write there.
+function runWithHome(args, home) {
+  return runInstallJs(args, { env: { ...process.env, HOME: home, USERPROFILE: home } }).toString();
+}
+
+test('install.js --update --dry-run: the global text does not claim a .gitignore refresh, and nothing is written (panel F8)', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-home-'));
+  try {
+    const out = runWithHome(['--update', '--global', '--dry-run', '--yes'], home);
+    assert.ok(/dry run/i.test(out), `companion: it printed its dry-run line: ${out}`);
+    assert.ok(/Nothing was written/.test(out), `it says nothing was written: ${out}`);
+    assert.ok(!/gitignore/i.test(out), `a global install has no managed .gitignore block, yet the output says: ${out}`);
+    assert.deepStrictEqual(fs.readdirSync(home), [], 'a dry run writes nothing into the home folder');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('install.js --update --dry-run: the project text names the managed .gitignore block, and nothing is written (panel F8)', () => {
+  const dir = makeTempProject();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-home-'));
+  try {
+    const before = fs.readdirSync(dir).sort();
+    const out = runWithHome(['--update', '--project', dir, '--dry-run', '--yes'], home);
+    assert.ok(/Nothing was written/.test(out), `it says nothing was written: ${out}`);
+    assert.ok(/\.gitignore/.test(out), `a project update refreshes the managed block, so the output names it: ${out}`);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), before, 'a dry run writes nothing into the project');
+    assert.deepStrictEqual(fs.readdirSync(home), [], 'a dry run writes nothing into the home folder');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('install.js --yes --project installs without enterprise agents', () => {
   const dir = makeTempProject();
   try {

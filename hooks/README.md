@@ -81,7 +81,8 @@ Both are soft warnings only. They're opt-in to keep hook latency predictable on 
 Unit tests use `node:test` (no runtime deps; `npm install` brings in eslint and c8 for development only):
 
 ```bash
-npm test                 # all hook + tracker tests
+npm --prefix worker install   # once, before npm test: it also runs the worker's tests
+npm test                 # all hook + tracker tests, the boundary checks and the worker's tests
 npm run test:hooks       # hooks only
 npm run test:trackers    # tracker conformance suite
 npm run test:coverage    # with c8 coverage report

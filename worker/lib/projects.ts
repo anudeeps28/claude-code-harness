@@ -1,14 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from './http-json.js';
-import { stripBom, writeFileAtomic } from './settings.js';
+import { ID_PATTERN, stripBom } from './common.js';
+import { writeFileAtomic } from './settings.js';
 
 export interface Project {
   readonly id: string;
   readonly path: string;
 }
-
-const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 function projectsFile(home: string): string {
   return path.join(home, 'projects.json');

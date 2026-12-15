@@ -1,12 +1,15 @@
 // Decides a Feature's column, status word, dot and story bars from its facts (DESIGN.md section 2).
 import type { FeatureFacts } from './board-files.js';
 import type { Bar, BoardCard, BoardStory, Dot } from './board-types.js';
+import { isBranchName } from './git.js';
 import { mergedAt } from './readers/git.js';
 
 export type Column = 'needsYou' | 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
 export interface Placed {
   readonly column: Column;
   readonly card: BoardCard;
+  // Board warnings about this card (a base git refuses is one).
+  readonly warnings?: readonly string[];
 }
 
 const MINUTE = 60 * 1000;
@@ -90,9 +93,12 @@ async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null
   const committed = facts.state.stories.filter((s) => s.status === 'committed' && s.commit);
   const head = facts.state.header['panel-head'] || committed[committed.length - 1]?.commit || '';
   const base = facts.state.header['base'] || 'main';
-  const merge = head === '' ? null : await mergedAt(ctx.dir, head, base);
+  const usable = await isBranchName(ctx.dir, base);
+  const merge = head === '' || !usable ? null : await mergedAt(ctx.dir, head, base);
   if (merge === null) {
-    return { column: 'inPr', card: card(facts, ctx, { status: opened.detail.startsWith('PR') ? opened.detail : 'PR open', dot: 'pr' }) };
+    const inPr = card(facts, ctx, { status: opened.detail.startsWith('PR') ? opened.detail : 'PR open', dot: 'pr' });
+    const warnings = usable ? [] : [`${ctx.project}: tasks/features/${facts.fid}: base "${base}" is not a valid branch name, so the merge was not checked`];
+    return { column: 'inPr', card: inPr, warnings };
   }
   // The time comes from git; the log's last line is only the fallback for a date git did not give.
   const merged = Math.min(merge.at ?? stamp(facts.log[facts.log.length - 1]?.ts ?? '') ?? ctx.now, ctx.now);

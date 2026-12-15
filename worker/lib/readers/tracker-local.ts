@@ -2,6 +2,7 @@
 // Absent keys are '' (lists: []); items come back in numeric id order.
 import fs from 'node:fs';
 import path from 'node:path';
+import { stripBom } from '../common.js';
 
 export interface TrackerItem {
   readonly id: string;
@@ -15,7 +16,7 @@ export interface TrackerItem {
 
 function frontmatter(text: string): Map<string, string> {
   const fields = new Map<string, string>();
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/);
+  const lines = stripBom(text).split(/\r?\n/);
   if (lines[0]?.trim() !== '---') return fields;
   for (const line of lines.slice(1)) {
     if (line.trim() === '---') break;

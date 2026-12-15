@@ -239,6 +239,7 @@ What the checks do not see, one sentence each:
 
 - Check 6 reads only JS requires and Markdown file pointers: not shell or PowerShell scripts, not a folder
   linked by a literal path (`dogfood-links.js`), and not a code module's Markdown.
+- Checks 1, 5 and 6 read only `.js` files, so the TypeScript of `worker/` (its imports and its `.ts` tests) is not read by them (tracker 6j9XXQw4G64WWjgR).
 - Check 5 does not see a read made by a child process.
 - The pointer scan skips Markdown files over 2 MB.
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { stripBom } from './common.js';
 
 export interface Settings {
   readonly port: number;
@@ -23,10 +24,6 @@ export function writeFileAtomic(file: string, text: string): void {
   } finally {
     fs.rmSync(temp, { force: true });
   }
-}
-
-export function stripBom(text: string): string {
-  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
 function parsePort(value: unknown, key: string): number {

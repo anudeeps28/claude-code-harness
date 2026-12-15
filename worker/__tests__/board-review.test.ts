@@ -249,7 +249,8 @@ test('a symlinked tracker item is skipped and an unreadable one is a warning (AC
       fs.symlinkSync(path.join(outside, 'secret.md'), path.join(folder, 'tasks', 'issues', '50.md'));
     } catch (error) {
       console.log(`symlink case skipped: cannot create a symlink here (${(error as Error).message})`);
-      t.skip('symlink creation failed');
+      const why = error as NodeJS.ErrnoException;
+      t.skip(`symlink creation failed: ${why.code ?? 'ERROR'} ${why.message}`);
       return;
     }
     const board = await build(folder, 'tracker-only', T0 + 5 * MINUTE);

@@ -33,7 +33,8 @@ const MAX_BUFFER_CODE = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
 
 function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
   return new Promise((resolve) => {
-    execFile('git', [...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer' }, (error, stdout) => {
+    // fsmonitor is a project-config hook that runs a command; it is switched off for every call.
+    execFile('git', ['-c', 'core.fsmonitor=false', ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer' }, (error, stdout) => {
       if (error === null) return resolve({ code: 0, stdout, overflow: false });
       const code = (error as { code?: unknown }).code;
       // Output past the buffer is cut off, not an error: the patch is capped anyway.
@@ -85,8 +86,8 @@ export async function branchChanges(dir: string, base: string, branch: string): 
   const exists = await runGit(dir, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
   if (exists.code !== 0) return none(`branch ${branch} no longer exists`);
   const range = `${base}...${ref}`;
-  const numstat = await runGit(dir, ['-c', 'core.quotepath=off', 'diff', '--numstat', '--no-renames', '--end-of-options', range, '--']);
-  const patch = await runGitBytes(dir, ['diff', '--no-color', '--no-ext-diff', '--end-of-options', range, '--']);
+  const numstat = await runGit(dir, ['-c', 'core.quotepath=off', 'diff', '--numstat', '--no-textconv', '--no-renames', '--end-of-options', range, '--']);
+  const patch = await runGitBytes(dir, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--end-of-options', range, '--']);
   if (numstat.code !== 0 || patch.code !== 0) return none(`git could not compare ${base} and ${branch}`);
   const truncated = patch.stdout.length > PATCH_CAP || patch.overflow || numstat.overflow === true;
   return {

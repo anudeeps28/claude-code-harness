@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from './http-json.js';
 import { loadFeature } from './board-files.js';
+import { isSymlink, readFeatureText } from './feature-file.js';
 import { branchChanges, isBranchName, runGit } from './git.js';
 import { hasRun } from './board-classify.js';
 import type { BranchChanges } from './git.js';
@@ -31,19 +32,15 @@ export interface FeatureDetail {
 
 type Stories = FeatureDetail['stories'];
 
+// A missing file is an empty text; a symlink or any other read error is a warning naming the file.
+function readText(file: string): Read {
+  const read = readFeatureText(file, path.basename(file));
+  return read.warning === undefined ? { text: read.text ?? '' } : { text: '', warning: read.warning };
+}
+
 interface Read {
   readonly text: string;
   readonly warning?: string;
-}
-
-// A missing file is an empty text; any other read error is a warning naming the file.
-function readText(file: string): Read {
-  try {
-    return { text: fs.readFileSync(file, 'utf8') };
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === 'ENOENT' ? { text: '' } : { text: '', warning: `${path.basename(file)} cannot be read (${code ?? 'ERROR'})` };
-  }
 }
 
 const real = (p: string): string => fs.realpathSync(p);
@@ -107,7 +104,7 @@ async function changesOf(cwd: string, base: string, branch: string): Promise<Bra
 // `fid` must already be checked against the id pattern. 404 when the Feature has no folder.
 export async function featureDetail(project: Project, fid: string, workerRuns: ReadonlySet<string> = new Set()): Promise<FeatureDetail> {
   const dir = path.join(project.path, 'tasks', 'features', fid);
-  if (!fs.existsSync(dir)) throw new HttpError(404, `unknown feature: ${fid}`);
+  if (isSymlink(dir) || !fs.existsSync(dir)) throw new HttpError(404, `unknown feature: ${fid}`);
   const loaded = loadFeature(project.path, project.id, fid);
   const facts = loaded.value;
   const header = facts?.state.header ?? {};

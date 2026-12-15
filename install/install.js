@@ -123,6 +123,7 @@ for (let i = 0; i < args.length; i++) {
     node install/install.js --yes --global      # non-interactive (solo pack, defaults)
     node install/install.js --uninstall         # remove installed files
     node install/install.js --dry-run           # show what would be done
+    node install/install.js --update --dry-run  # only says what an update would refresh; writes nothing
     node install/install.js --check --project /my/app   # check for updates (read-only)
     node install/install.js --update --project /my/app  # apply updates
 
@@ -337,7 +338,8 @@ async function main() {
   // ── Update mode ────────────────────────────────────────────────────────────
   if (updateMode) {
     if (dryRun) {
-      console.log('  Dry run: --update would refresh the installed files and the managed .gitignore block. Nothing was written.');
+      const refreshed = mode === 'project' ? 'the installed files and the managed .gitignore block' : 'the installed files';
+      console.log(`  Dry run: --update would refresh ${refreshed}. Nothing was written.`);
     } else {
       runUpdate(target);
       // An update refreshes the managed block too, so an older install gains new entries (tasks/features/).

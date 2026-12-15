@@ -73,6 +73,7 @@ One row per skill, shared or person agent, and code module. An agent a skill own
 | Feature | A group of stories built one after another on one branch in one worktree, with one review panel and one PR. |
 | Story | One unit of work with acceptance criteria, built and committed on its own. |
 | Plan gate | The single point where a person approves the plan, after which an `/implement` run is autonomous. |
+| Worker | The local background process in `worker/` (TypeScript, listens on 127.0.0.1): it shows the board and Feature detail. Not a story-builder or other agent. |
 | Tracker adapter | A script set under `trackers/` that hides which issue tracker (github, ado, todoist, local) is in use. |
 
 ---

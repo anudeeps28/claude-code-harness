@@ -367,6 +367,7 @@ const TWIN_DIRS = [
 const REPO_QUESTIONS = 'scripts/__tests__/boundaries-repo.test.js';
 
 // The comparison of two modules' derivations, which only the boundary family may read both sides of.
+// Only `.js` tests are scanned here (and in the checks below); the worker's `.ts` tests are not.
 const LOCK_AGENTS = 'scripts/__tests__/boundaries-lock-agents.test.js';
 
 function twinTexts(except) {

@@ -2,6 +2,8 @@
 // A warning names the project id and a path relative to the project, plus the error code, never an absolute path.
 import fs from 'node:fs';
 import path from 'node:path';
+import { ID_PATTERN } from './common.js';
+import { readFeatureText } from './feature-file.js';
 import { readFeatureState } from './readers/feature-state.js';
 import type { FeatureState } from './readers/feature-state.js';
 import { readPhaseMarker } from './readers/phase-marker.js';
@@ -10,8 +12,6 @@ import { readProgressLog } from './readers/progress-log.js';
 import type { ProgressLine } from './readers/progress-log.js';
 import { readQuestions } from './readers/questions.js';
 import type { Question } from './readers/questions.js';
-
-export const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export interface Read<T> {
   readonly value: T;
@@ -37,18 +37,10 @@ function rel(...parts: readonly string[]): string {
   return parts.join('/');
 }
 
-function codeOf(error: unknown): string {
-  return (error as NodeJS.ErrnoException).code ?? 'ERROR';
-}
-
-// The text of a file: null with no warning when it is absent, null with a warning for any other failure.
+// The text of a file: null with no warning when it is absent, null with a warning for a symlink or any other failure.
 function readText(file: string, label: string): Read<string | null> {
-  try {
-    return { value: fs.readFileSync(file, 'utf8').replace(/^﻿/, ''), warnings: [] };
-  } catch (error) {
-    const code = codeOf(error);
-    return { value: null, warnings: code === 'ENOENT' ? [] : [`${label} cannot be read (${code})`] };
-  }
+  const read = readFeatureText(file, label);
+  return { value: read.text, warnings: read.warning === undefined ? [] : [read.warning] };
 }
 
 export function featureFolders(projectDir: string): readonly string[] {

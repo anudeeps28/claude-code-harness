@@ -16,7 +16,8 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
     loaded.flatMap((r) => (r.value === null ? [] : [place(r.value, project.id, project.path, now, options.workerRuns)])),
   );
   const tracked = withTracker(project, placed);
-  return { value: tracked.value, warnings: [...loaded.flatMap((r) => r.warnings), ...tracked.warnings] };
+  const placedWarnings = placed.flatMap((p) => p.warnings ?? []);
+  return { value: tracked.value, warnings: [...loaded.flatMap((r) => r.warnings), ...placedWarnings, ...tracked.warnings] };
 }
 
 export async function buildBoard(projects: readonly Project[], options: BoardOptions): Promise<Board> {

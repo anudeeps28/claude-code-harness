@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
 import { buildBoard } from './board.js';
-import { ID_PATTERN } from './board-files.js';
+import { ID_PATTERN } from './common.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject } from './projects.js';
 import { createEventHub } from './events.js';
@@ -87,7 +87,25 @@ async function openStream(res: ServerResponse, hub: EventHub): Promise<void> {
   }
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, home: string, version: string, live: Live): Promise<void> {
+interface Request {
+  readonly req: IncomingMessage;
+  readonly res: ServerResponse;
+  readonly home: string;
+  readonly method: string;
+  readonly target: string;
+  readonly pathname: string;
+  readonly rawPath: string;
+}
+
+// True when the method is allowed; otherwise the 405 is already sent.
+function allows(request: Request, ...methods: string[]): boolean {
+  if (methods.includes(request.method)) return true;
+  request.res.setHeader('allow', methods.join(', '));
+  sendError(request.res, 405, `method ${request.method} is not allowed here`);
+  return false;
+}
+
+function parseRequest(req: IncomingMessage, res: ServerResponse, home: string): Request {
   const method = req.method ?? 'GET';
   const target = req.url ?? '/';
   if (!target.startsWith('/') || target.startsWith('//')) throw new HttpError(400, 'request target must be an absolute path');
@@ -97,52 +115,64 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
   } catch {
     throw new HttpError(400, 'request target is not a valid URL path');
   }
-  const rawPath = target.split('?')[0] as string;
-  const allow = (...methods: string[]) => {
-    if (methods.includes(method)) return true;
-    res.setHeader('allow', methods.join(', '));
-    sendError(res, 405, `method ${method} is not allowed here`);
-    return false;
-  };
+  return { req, res, home, method, target, pathname, rawPath: target.split('?')[0] as string };
+}
+
+async function projectsRoute(request: Request, live: Live): Promise<void> {
+  if (!allows(request, 'GET', 'POST')) return;
+  const { req, res, home } = request;
+  if (request.method === 'GET') return sendJson(res, 200, readProjects(home));
+  const body = (await readJsonBody(req, BODY_LIMIT)) as { path?: unknown } | null;
+  const before = readProjects(home);
+  const after = addProject(home, body?.path as string);
+  const added = after.find((p) => !before.some((b) => b.id === p.id));
+  if (added !== undefined) {
+    live.watcher.add(added);
+    void syncProject(added);
+  }
+  sendJson(res, 201, added);
+}
+
+function removeRoute(request: Request, live: Live): void {
+  if (!allows(request, 'DELETE')) return;
+  const id = decodeURIComponent(request.pathname.slice(PROJECT_PREFIX.length));
+  removeProject(request.home, id);
+  live.watcher.remove(id);
+  request.res.writeHead(204);
+  request.res.end();
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, home: string, version: string, live: Live): Promise<void> {
+  const request = parseRequest(req, res, home);
+  const { pathname, rawPath } = request;
   if (pathname === '/api/health') {
-    if (allow('GET')) sendJson(res, 200, { ok: true, version });
+    if (allows(request, 'GET')) sendJson(res, 200, { ok: true, version });
   } else if (pathname === '/api/projects') {
-    if (!allow('GET', 'POST')) return;
-    if (method === 'GET') {
-      sendJson(res, 200, readProjects(home));
-      return;
-    }
-    const body = (await readJsonBody(req, BODY_LIMIT)) as { path?: unknown } | null;
-    const before = readProjects(home);
-    const after = addProject(home, body?.path as string);
-    const added = after.find((p) => !before.some((b) => b.id === p.id));
-    if (added !== undefined) {
-      live.watcher.add(added);
-      void syncProject(added);
-    }
-    sendJson(res, 201, added);
+    await projectsRoute(request, live);
   } else if (pathname === '/api/events') {
-    if (allow('GET')) await openStream(res, live.hub);
+    if (allows(request, 'GET')) await openStream(res, live.hub);
   } else if (rawPath.startsWith(FEATURE_PREFIX)) {
-    if (allow('GET')) await sendFeature(res, home, rawPath);
+    if (allows(request, 'GET')) await sendFeature(res, home, rawPath);
   } else if (pathname === '/api/board') {
-    if (!allow('GET')) return;
-    await sendBoard(res, home, new URL(target, 'http://127.0.0.1').searchParams);
+    if (allows(request, 'GET')) await sendBoard(res, home, new URL(request.target, 'http://127.0.0.1').searchParams);
   } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
-    if (!allow('DELETE')) return;
-    const id = decodeURIComponent(pathname.slice(PROJECT_PREFIX.length));
-    removeProject(home, id);
-    live.watcher.remove(id);
-    res.writeHead(204);
-    res.end();
+    removeRoute(request, live);
   } else {
     sendError(res, 404, `no such route: ${pathname}`);
   }
 }
 
-export function startServer(options: { home: string; port: number }): Promise<RunningServer> {
-  const version = packageVersion();
-  const hub = createEventHub({ board: () => buildBoard(readProjects(options.home), { now: new Date(), workerRuns: new Set() }) });
+function sendFailure(res: ServerResponse, error: unknown): void {
+  if (error instanceof HttpError) sendError(res, error.status, error.message);
+  else if (error instanceof URIError) sendError(res, 400, 'bad URL encoding');
+  else {
+    console.error(error);
+    sendError(res, 500, 'internal error');
+  }
+}
+
+// Starts the watcher and the plan-version sync; returns what a caller needs to stop them.
+function startLive(options: { home: string }, hub: EventHub): { readonly live: Live; readonly teardown: () => void } {
   let initial: readonly Project[] = [];
   try {
     initial = readProjects(options.home);
@@ -159,7 +189,20 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
     }
   });
   for (const project of initial) void syncProject(project);
-  const live: Live = { hub, watcher };
+  return {
+    live: { hub, watcher },
+    teardown: () => {
+      stopPlanSync();
+      watcher.close();
+      hub.close();
+    },
+  };
+}
+
+export function startServer(options: { home: string; port: number }): Promise<RunningServer> {
+  const version = packageVersion();
+  const hub = createEventHub({ board: () => buildBoard(readProjects(options.home), { now: new Date(), workerRuns: new Set() }) });
+  const { live, teardown } = startLive(options, hub);
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const refused = guard(req, (server.address() as AddressInfo).port);
@@ -167,19 +210,10 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
         sendError(res, 403, refused);
         return;
       }
-      route(req, res, options.home, version, live).catch((error: unknown) => {
-        if (error instanceof HttpError) sendError(res, error.status, error.message);
-        else if (error instanceof URIError) sendError(res, 400, 'bad URL encoding');
-        else {
-          console.error(error);
-          sendError(res, 500, 'internal error');
-        }
-      });
+      route(req, res, options.home, version, live).catch((error: unknown) => sendFailure(res, error));
     });
     server.once('error', (error) => {
-      stopPlanSync();
-      watcher.close();
-      hub.close();
+      teardown();
       reject(error);
     });
     server.listen(options.port, LOOPBACK_HOST, () => {
@@ -189,9 +223,7 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
         port,
         close: () =>
           new Promise<void>((done) => {
-            stopPlanSync();
-            watcher.close();
-            hub.close();
+            teardown();
             server.close(() => done());
             server.closeAllConnections();
           }),

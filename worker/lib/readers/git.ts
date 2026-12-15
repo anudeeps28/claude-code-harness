@@ -1,28 +1,23 @@
 // Git facts about a Feature's last commit and its base branch. A sha that is not 4 to 40 hex digits and a base that is not a
-// plain branch name are refused before git runs; git always gets an argument array, never a shell string.
-import { execFile } from 'node:child_process';
+// branch name (git.ts isBranchName) are refused before any history is read; git always gets an argument array, never a shell string.
+import { isBranchName, runGit } from '../git.js';
 
 const SHA = /^[0-9a-f]{4,40}$/;
-const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
-const TIMEOUT_MS = 15000;
 
 interface GitResult {
   readonly code: number;
   readonly out: string;
 }
 
-function run(projectDir: string, args: readonly string[]): Promise<GitResult> {
-  return new Promise((resolve) => {
-    execFile('git', ['-C', projectDir, ...args], { timeout: TIMEOUT_MS }, (error, stdout) => {
-      if (error === null) resolve({ code: 0, out: stdout });
-      else resolve({ code: typeof (error as { code?: unknown }).code === 'number' ? (error as { code: number }).code : 128, out: '' });
-    });
-  });
+// The one git runner (../git.ts), in the project folder; the result is shaped for the readers below.
+async function run(projectDir: string, args: readonly string[]): Promise<GitResult> {
+  const result = await runGit(projectDir, args);
+  return { code: result.code, out: result.stdout };
 }
 
 // The ref that holds `sha`: the local base, else origin/<base> (a clone's local branch may be behind), else null.
 async function refHolding(projectDir: string, sha: string, base: string): Promise<string | null> {
-  if (!SHA.test(sha) || !BRANCH.test(base)) return null;
+  if (!SHA.test(sha) || !(await isBranchName(projectDir, base))) return null;
   for (const ref of [base, `origin/${base}`]) {
     if ((await run(projectDir, ['merge-base', '--is-ancestor', sha, ref])).code === 0) return ref;
   }

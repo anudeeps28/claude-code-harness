@@ -29,6 +29,33 @@ function importSpecifiers(source: string): string[] {
   return specs;
 }
 
+// Every compiled .js file under `dir`, as a path relative to it with "/" separators, subfolders included.
+function compiledFiles(dir: string): string[] {
+  const found: string[] = [];
+  const walk = (folder: string) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith('.js')) found.push(path.relative(dir, full).split(path.sep).join('/'));
+    }
+  };
+  walk(dir);
+  return found.sort();
+}
+
+// One line per import in `dir` that is neither a relative file nor a node: built-in, or that is the database.
+function foreignImports(dir: string): string[] {
+  const offences: string[] = [];
+  for (const name of compiledFiles(dir)) {
+    for (const spec of importSpecifiers(fs.readFileSync(path.join(dir, ...name.split('/')), 'utf8'))) {
+      if (spec.startsWith('./') || spec.startsWith('../')) continue;
+      if (!spec.startsWith('node:')) offences.push(`${name} imports the non-built-in ${spec}`);
+      else if (spec === 'node:sqlite') offences.push(`${name} imports a database (${spec})`);
+    }
+  }
+  return offences;
+}
+
 test('writes only into HARNESS_HOME, nothing tracked in a project, no database (AC3)', async () => {
   const home = tempHome();
   const project = tempGitProject('tracked');
@@ -51,13 +78,23 @@ test('writes only into HARNESS_HOME, nothing tracked in a project, no database (
   assert.ok('devDependencies' in manifest, 'companion: it is the real worker manifest');
 
   const libDir = path.join(workerDir, 'dist', 'lib');
-  const compiled = fs.readdirSync(libDir).filter((name) => name.endsWith('.js'));
+  const compiled = compiledFiles(libDir);
   assert.ok(compiled.includes('main.js') && compiled.includes('server.js'), 'companion: the compiled worker is there');
-  for (const name of compiled) {
-    for (const spec of importSpecifiers(fs.readFileSync(path.join(libDir, name), 'utf8'))) {
-      if (spec.startsWith('./') || spec.startsWith('../')) continue;
-      assert.ok(spec.startsWith('node:'), `${name} imports the non-built-in ${spec}`);
-      assert.notEqual(spec, 'node:sqlite', `${name} imports a database`);
-    }
+  assert.ok(compiled.some((name) => name.startsWith('readers/')), `companion: the scan walks into subfolders: ${compiled.join(', ')}`);
+  assert.deepEqual(foreignImports(libDir), []);
+});
+
+test('the imports scan reaches subfolders: a planted import in readers/ is named (AC3, panel F4)', () => {
+  const root = tempDir('worker-scan-');
+  try {
+    fs.mkdirSync(path.join(root, 'readers'));
+    fs.writeFileSync(path.join(root, 'main.js'), "import fs from 'node:fs';\nimport './readers/x.js';\n");
+    fs.writeFileSync(path.join(root, 'readers', 'x.js'), "import left from 'left-pad';\nimport { DatabaseSync } from 'node:sqlite';\n");
+    const found = foreignImports(root);
+    assert.ok(found.some((f) => f.includes('readers/x.js') && f.includes('left-pad')), `the third-party import in a subfolder is named: ${found.join('; ')}`);
+    assert.ok(found.some((f) => f.includes('readers/x.js') && f.includes('node:sqlite')), `the database import in a subfolder is named: ${found.join('; ')}`);
+    assert.equal(found.some((f) => f.startsWith('main.js')), false, 'companion: the clean top-level file is not named');
+  } finally {
+    cleanup(root);
   }
 });

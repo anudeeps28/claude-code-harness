@@ -2,7 +2,9 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ID_PATTERN } from './board-files.js';
+import { ID_PATTERN } from './common.js';
+import { isSymlink, readFeatureBytes } from './feature-file.js';
+import type { FileBytes } from './feature-file.js';
 import { runGit } from './git.js';
 
 export interface SyncResult {
@@ -23,21 +25,13 @@ export function planWarnings(projectDir: string, fid: string): readonly string[]
   return lastWarnings.get(keyOf(projectDir, fid)) ?? [];
 }
 
-interface FileRead {
-  readonly bytes: Buffer | null;
-  readonly warning?: string;
+// A missing file is null bytes; a symlink or any other read error is a warning naming the file.
+function readFile(file: string): FileBytes {
+  const read = readFeatureBytes(file, path.basename(file));
+  return read.warning === undefined ? read : { bytes: null, warning: `${read.warning}: no plan copy was written` };
 }
 
-// A missing file is null bytes; any other read error is a warning naming the file.
-function readFile(file: string): FileRead {
-  try {
-    return { bytes: fs.readFileSync(file) };
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT') return { bytes: null };
-    return { bytes: null, warning: `${path.basename(file)} cannot be read (${code ?? 'ERROR'}): no plan copy was written` };
-  }
-}
+type FileRead = FileBytes;
 
 const refused = (read: FileRead): SyncResult => ({ warnings: read.warning === undefined ? [] : [read.warning] });
 
@@ -66,6 +60,7 @@ async function isGitRepository(dir: string): Promise<boolean> {
 
 async function syncOnce(projectDir: string, fid: string): Promise<SyncResult> {
   const dir = path.join(projectDir, 'tasks', 'features', fid);
+  if (isSymlink(dir)) return { warnings: [`tasks/features/${fid} is a symbolic link and was not read`] };
   const state = readFile(path.join(dir, 'feature-state.md'));
   if (state.warning !== undefined) return refused(state);
   if (!gateIn(state)) return NONE;

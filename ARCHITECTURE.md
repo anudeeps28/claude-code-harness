@@ -27,11 +27,13 @@ flowchart TB
     panel["Feature panel: seven checks (security + /security-review, architect, acceptance, made-false, complexity, dead code, loosened)"]
     prove["Prove it (prover), PR gate, gh pr create to main"]
   end
+  worker["worker: local process on 127.0.0.1 (worker/), reads tasks/ for the board and Feature detail; writes only plan.v-n.md"]
   app[("Project app, via the Observe section: launch, screenshot, read-only API, read-only DB")]
 
   human -->|"/implement 123, one plan approval"| orch
   orch <--> trk
   orch <--> state
+  worker -.->|"reads; writes plan.v-n.md"| state
   orch -->|"next story, in plan order"| iface
   iface -.->|"or straight to tests when there is no Interface change"| tests
   tests --> code --> rev
@@ -54,6 +56,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 | **Feature worktree** | The Feature branch and every story's code, kept out of the home folder so home stays on main ([git-worktrees.md](rules/git-worktrees.md)) | none |
 | **`story-builder`, `suite-runner`, `story-reviewer`, `story-pr-agent`** | The per-story work: the approved Interface edit (job `interface`, when the story's plan changes an Interface), tests then code, the suite run, the two reviews, and the docs freshness call (`story-pr-agent` in `mode: freshness`, every story, before its commit). The plan is checked first with `module-lines.js check`. Each gets a **work folder** (the Feature worktree) and a **state folder** (home `tasks/`) | Stage, commit or push (the orchestrator commits) |
 | **`tracker-helper`** (Haiku) | Every tracker read and write, so tickets stay out of the main session | Anything but the tracker adapters |
+| **Worker** (local process, `worker/`, [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md)) | Reads every registered project's `tasks/` for the board, live updates and Feature detail on 127.0.0.1, and writes `tasks/features/<fid>/plan.v<n>.md` | Edit any other file, listen beyond 127.0.0.1 or call out to the network |
 | **Feature panel** | The whole-branch review on `git diff main...feature/<fid>` | Edits the tree while it reads (Hydra rule: commit first, change nothing during the reviews) |
 
 **How deep agents go:** main → builder, runner or reviewer is 1 layer below the main session, and none of them starts agents of its own.
@@ -130,6 +133,7 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 |---|---|---|---|
 | `tasks/features/<fid>/feature-state.md` | orchestrator only | run mode, plan approved yes/no, Feature branch and worktree, current phase. Per story: status (`pending` / `running` / `committed` / `stuck` / `held` / `skipped`), base ref, commit sha, attempts. Saved after every step. Resume checks it against the `Story:` commits on the Feature branch, which win if they disagree | kept |
 | `tasks/features/<fid>/plan.md` | orchestrator | story order, Demo, proof and observation per criterion | kept |
+| `tasks/features/<fid>/plan.v<n>.md` | worker only (a new numbered copy of `plan.md`, written once after the plan gate was shown, never edited) | the plan as it stood at each version | kept |
 | `tasks/features/<fid>/phase.md` | orchestrator | Feature-level marker | kept |
 | `tasks/features/<fid>/progress.log` | orchestrator | progress lines, appended (§7) | kept |
 | `tasks/features/<fid>/review/*.md`, `prove-it.md`, `pr-body.md`, `decisions-log.md` | orchestrator | panel reports, proof results, PR body, and the one decisions log, each line starting `#<sid>:` | kept |

@@ -1,5 +1,7 @@
 // Reads questions.json tolerantly (DATA.md section 3.1): a top-level array or {"questions": [...]}.
 // `answer` is null while the question is open. An unparsable file gives no questions and one warning.
+import { stripBom } from '../common.js';
+
 export interface Question {
   readonly id: string;
   readonly text: string;
@@ -26,7 +28,7 @@ function toQuestion(raw: unknown): Question | null {
 export function readQuestions(text: string): QuestionsRead {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text.replace(/^﻿/, ''));
+    parsed = JSON.parse(stripBom(text));
   } catch {
     return { questions: [], warnings: ['questions.json is not valid JSON'] };
   }
