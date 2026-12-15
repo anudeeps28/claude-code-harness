@@ -1,0 +1,53 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { buildBoard } from '../lib/board.js';
+import { cleanup, repoRoot, tempDir } from './helpers.js';
+
+// The state file is written by /implement's own feature-state.js (a Callable part of its Interface), never by hand.
+const featureStateScript = path.join(repoRoot, 'skills', 'implement', 'bin', 'feature-state.js');
+
+function featureState(root: string, args: readonly string[]): void {
+  execFileSync(process.execPath, [featureStateScript, ...args, '--root', root], { encoding: 'utf8' });
+}
+
+test('a terminal-started run shows as running, read-only (AC2)', async () => {
+  const project = tempDir('worker-terminal-run-');
+  try {
+    const stories = [
+      { id: 's1', title: 'First story', state: 'open', blockers: [] },
+      { id: 's2', title: 'Second story', state: 'open', blockers: ['s1'] },
+    ];
+    fs.writeFileSync(path.join(project, 'stories.json'), JSON.stringify(stories));
+    featureState(project, ['init', '--feature', 'fterm', '--title', 'Terminal run', '--stories', path.join(project, 'stories.json'), '--repo-name', 'proj', '--base', 'main']);
+    featureState(project, ['set', '--feature', 'fterm', 'plan-approved=yes', 'gate-shown=yes', 'phase=coding']);
+    featureState(project, ['set', '--feature', 'fterm', '--story', 's1', 'status=running']);
+
+    // The story's phase marker, fresh: written in the form rules/phase-markers.md describes.
+    const now = new Date('2026-12-10T12:00:00Z');
+    const updated = new Date(now.getTime() - 2 * 60 * 1000).toISOString().replace(/\.\d+Z$/, 'Z');
+    const marker = ['schemaVersion: 1', 'phase: coding', 'role: builder', `updated: ${updated}`, 'skill: implement', 'detail: Phase 2 — story-builder, code', 'feature: fterm', 'story: s1', ''];
+    fs.mkdirSync(path.join(project, 'tasks', 'stories', 's1'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'tasks', 'stories', 's1', 'phase.md'), marker.join('\n'));
+
+    const terminal = await buildBoard([{ id: 'proj', path: project }], { now, workerRuns: new Set() });
+    assert.equal(terminal.columns.running.length, 1, 'the run is in Running');
+    const card = terminal.columns.running[0];
+    assert.equal(card?.fid, 'fterm');
+    assert.equal(card?.title, 'Terminal run');
+    assert.equal(card?.readOnly, true);
+    assert.equal(card?.readOnlyReason, 'started in a terminal');
+    assert.equal(card?.stale, false);
+    assert.deepEqual(card?.stories.map((s) => s.bar), ['inProgress', 'empty']);
+
+    // The same files, with the worker holding the run: not read-only.
+    const started = await buildBoard([{ id: 'proj', path: project }], { now, workerRuns: new Set(['fterm']) });
+    assert.equal(started.columns.running.length, 1);
+    assert.equal(started.columns.running[0]?.readOnly, false);
+    assert.equal(started.columns.running[0]?.readOnlyReason, null);
+  } finally {
+    cleanup(project);
+  }
+});

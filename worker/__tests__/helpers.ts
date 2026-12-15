@@ -177,6 +177,80 @@ export function tempGitProject(name = 'proj'): string {
   return folder;
 }
 
+export const fixturesDir = path.join(workerDir, '__tests__', 'fixtures', 'board');
+
+// A copy of one board fixture project, so a test can edit it. The folder is named `asName`, which becomes its project id.
+// Remove it with cleanup(path.dirname(folder)).
+export function copyFixture(name: string, asName: string = name): string {
+  const parent = tempDir('worker-board-');
+  const target = path.join(parent, asName);
+  fs.cpSync(path.join(fixturesDir, name), target, { recursive: true });
+  return fs.realpathSync.native(target);
+}
+
+// The moment every git fixture's history is dated, so a test's `now` can be written relative to it.
+export const FIXTURE_TIME = '2026-12-10T10:00:00Z';
+
+export function git(folder: string, args: readonly string[], dated = true): string {
+  const env = { ...process.env };
+  if (dated) {
+    env.GIT_AUTHOR_DATE = FIXTURE_TIME;
+    env.GIT_COMMITTER_DATE = FIXTURE_TIME;
+  }
+  const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid'];
+  return execFileSync('git', ['-C', folder, ...identity, ...args], { encoding: 'utf8', env }).trim();
+}
+
+export interface GitProject {
+  readonly folder: string;
+  // The tip of the feature branch (the "story commit"), a real commit.
+  readonly sha: string;
+}
+
+// A real repo on `main` holding `files`' one base commit, plus a feature branch with one more commit.
+// With merged = true the branch is merged into main, so its commit is an ancestor of main; otherwise it is not.
+export function tempRepoWithBranch(files: Readonly<Record<string, string>>, merged: boolean): GitProject {
+  const folder = makeFolder(tempDir('worker-repo-'), 'proj');
+  git(folder, ['init', '-q', '-b', 'main']);
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(folder, ...name.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+  fs.writeFileSync(path.join(folder, 'base.txt'), 'base\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', 'base']);
+  git(folder, ['checkout', '-q', '-b', 'feature/work']);
+  fs.writeFileSync(path.join(folder, 'work.txt'), 'work\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', 'Story: #s1']);
+  const sha = git(folder, ['rev-parse', 'HEAD']);
+  git(folder, ['checkout', '-q', 'main']);
+  if (merged) git(folder, ['merge', '-q', '--no-ff', '-m', 'merge feature', 'feature/work']);
+  return { folder, sha };
+}
+
+// A board fixture that needs real commits (in-pr, merged-today, merged-old): its files are copied into a temp repo,
+// and the placeholder @SHA@ in each feature-state.md becomes the feature branch's real commit.
+export function gitFixtureProject(fixture: string, merged: boolean): GitProject {
+  const source = path.join(fixturesDir, fixture);
+  const files: Record<string, string> = {};
+  const walk = (dir: string, prefix: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), `${prefix}${entry.name}/`);
+      else files[`${prefix}${entry.name}`] = fs.readFileSync(path.join(dir, entry.name), 'utf8');
+    }
+  };
+  walk(source, '');
+  const project = tempRepoWithBranch(files, merged);
+  for (const name of Object.keys(files)) {
+    if (!name.endsWith('/feature-state.md')) continue;
+    const file = path.join(project.folder, ...name.split('/'));
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('@SHA@').join(project.sha));
+  }
+  return project;
+}
+
 export function readProjectsFile(home: string): string | null {
   try {
     return fs.readFileSync(path.join(home, 'projects.json'), 'utf8');

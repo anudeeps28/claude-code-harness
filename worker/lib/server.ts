@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
+import { buildBoard } from './board.js';
+import { ID_PATTERN } from './board-files.js';
 import { addProject, readProjects, removeProject } from './projects.js';
 
 export interface RunningServer {
@@ -35,6 +37,19 @@ function guard(req: IncomingMessage, port: number): string | null {
   return null;
 }
 
+// ?project=<id> is checked against the id pattern before it is compared to the registered projects.
+async function sendBoard(res: ServerResponse, home: string, query: URLSearchParams): Promise<void> {
+  let projects = readProjects(home);
+  const id = query.get('project');
+  if (id !== null) {
+    if (!ID_PATTERN.test(id)) throw new HttpError(400, 'project must be a project id');
+    projects = projects.filter((p) => p.id === id);
+    if (projects.length === 0) throw new HttpError(404, `unknown project: ${id}`);
+  }
+  // No run registry yet: every run is read-only ("started in a terminal").
+  sendJson(res, 200, await buildBoard(projects, { now: new Date(), workerRuns: new Set() }));
+}
+
 async function route(req: IncomingMessage, res: ServerResponse, home: string, version: string): Promise<void> {
   const method = req.method ?? 'GET';
   const target = req.url ?? '/';
@@ -63,6 +78,9 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
     const before = readProjects(home);
     const after = addProject(home, body?.path as string);
     sendJson(res, 201, after.find((p) => !before.some((b) => b.id === p.id)));
+  } else if (pathname === '/api/board') {
+    if (!allow('GET')) return;
+    await sendBoard(res, home, new URL(target, 'http://127.0.0.1').searchParams);
   } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
     if (!allow('DELETE')) return;
     removeProject(home, decodeURIComponent(pathname.slice(PROJECT_PREFIX.length)));
