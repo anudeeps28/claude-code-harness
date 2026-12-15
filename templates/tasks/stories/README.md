@@ -9,7 +9,8 @@ These files are the **formal contracts** between phases. Each phase reads the pr
 ```
 tasks/stories/<story-id>/
 ├── brief.md          # Phase 1 output — the understanding brief, source lines, Goal, answers
-├── plan.md           # Phase 1c output — Demo, probes and one "## Story #<id>" section
+├── plan.md           # Phase 1c output — Demo, probes, a Coverage table and one "## Story #<id>" section
+├── questions.json    # every question asked a person and its answer — written only by bin/questions.js
 ├── executor-state.md # the saved state — step, review round, red evidence, updated live
 ├── phase.md          # Current phase marker — written by the build skill at every phase
 │                      # boundary; see rules/phase-markers.md. Machine-read by external
@@ -25,7 +26,7 @@ tasks/stories/<story-id>/
 4. Phase 3 reads `plan.md` + `executor-state.md`, creates `evaluation.md` and the other review reports
 5. The PR step reads all files to draft the PR description
 
-`/implement --resume <id>` reads `executor-state.md` and `plan.md` to carry on a stopped run.
+`/implement --resume <id>` reads `executor-state.md`, `plan.md` and `questions.json` to carry on a stopped run.
 6. After PR merges: archive the directory or delete it
 
 ## Notes

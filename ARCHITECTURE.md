@@ -18,7 +18,7 @@ flowchart TB
     orch["/implement: Feature orchestrator (main session)"]
     state[("tasks/features/fid/ + tasks/stories/sid/")]
   end
-  trk[["Tracker adapters (bash): get-issue, get-issue-children, get-blockers, set-status, create-issue (run by tracker-helper, Haiku)"]]
+  trk[["Tracker adapters (bash): get-issue, get-issue-children, get-blockers, set-status, create-issue (run by tracker-helper, Haiku; except the Feature's approval move to in-progress, made by feature-state.js approve)"]]
   subgraph fwt["Feature worktree: repo-f123, branch feature/123-slug"]
     iface["story-builder: interface (only when the plan changes an Interface; module-lines.js checked the plan)"]
     tests["story-builder: tests, then the suite-runner shows them red"]
@@ -128,12 +128,14 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 
 | Location | Writer | What lives here | Retention |
 |---|---|---|---|
-| `tasks/features/<fid>/feature-state.md` | orchestrator only | run mode, plan approved yes/no, Feature branch and worktree, current phase. Per story: status (`pending` / `running` / `committed` / `stuck` / `held` / `skipped`), base ref, commit sha, attempts. Saved after every step. Resume checks it against the `Story:` commits on the Feature branch, which win if they disagree | kept |
+| `tasks/features/<fid>/feature-state.md` | orchestrator only | run mode, plan approved yes/no, Feature branch and worktree, current phase. Per story: status (`pending` / `running` / `committed` / `stuck` / `held` / `skipped`), base ref, commit sha, attempts, and `tests=<passed>/<total>` from the story's last scoped run. Saved after every step. Resume checks it against the `Story:` commits on the Feature branch, which win if they disagree | kept |
 | `tasks/features/<fid>/plan.md` | orchestrator | story order, Demo, proof and observation per criterion | kept |
 | `tasks/features/<fid>/phase.md` | orchestrator | Feature-level marker | kept |
 | `tasks/features/<fid>/progress.log` | orchestrator | progress lines, appended (§7) | kept |
+| `tasks/features/<fid>/questions.json` | `bin/questions.js` only | every question asked a person, with its options and the answer given | kept |
+| `tasks/features/<fid>/review/status.log` | `bin/panel-status.js` | one status line per Feature panel check | kept |
 | `tasks/features/<fid>/review/*.md`, `prove-it.md`, `pr-body.md`, `decisions-log.md` | orchestrator | panel reports, proof results, PR body, and the one decisions log, each line starting `#<sid>:` | kept |
-| `tasks/stories/<sid>/` | orchestrator (`ticket.md`: `tracker-helper`) | `ticket.md`, `executor-state.md` (+ `feature: <fid>`, the red evidence, the review round, `## Interface files` (the approved Interface edit's paths, never restored) and `## Interface gaps` (each builder's report that its Interface was not enough)), `phase.md`, `.tree-baseline` (every story writes its own at step 1, with `git -C <work folder>`, only when absent), `stuck.diff` when a story is stuck. In a Feature the story's plan is its `## Story #<sid>` section of the Feature `plan.md`, so there is no per-story plan or test-strategy; a standalone run writes `plan.md` and `brief.md` there (the brief holds the story's Goal) | kept |
+| `tasks/stories/<sid>/` | orchestrator (`ticket.md`: `tracker-helper`) | `ticket.md`, `questions.json` (a standalone run's questions, written by `bin/questions.js`), `executor-state.md` (+ `feature: <fid>`, the `gate-shown:` and `plan-approved:` header lines, the standalone run's `tests:` header line, the red evidence, the review round, `## Interface files` (the approved Interface edit's paths, never restored) and `## Interface gaps` (each builder's report that its Interface was not enough)), `phase.md`, `.tree-baseline` (every story writes its own at step 1, with `git -C <work folder>`, only when absent), `stuck.diff` when a story is stuck. In a Feature the story's plan is its `## Story #<sid>` section of the Feature `plan.md`, so there is no per-story plan or test-strategy; a standalone run writes `plan.md` and `brief.md` there (the brief holds the story's Goal) | kept |
 
 **One commit per story**, with the trailer `Story: #<sid>`, on the Feature branch. The Feature worktree is the only place story code lives.
 
@@ -270,7 +272,7 @@ The same safety rules as `phase.md` `detail` ([phase-markers.md](rules/phase-mar
 Written at the end and included in the PR:
 - per story: time taken, attempts, findings;
 - **measured agent count and tokens**. Every agent result already returns its tokens, tool calls and duration, so the orchestrator adds up the totals of every builder, runner, reviewer and panel agent it started. This fills in §3;
-- decisions made on your behalf, and anything that needs a person.
+- your own answers at the plan gate ("Your answers at the plan gate"), the decisions made on your behalf, and anything that needs a person.
 
 ### Alerts
 

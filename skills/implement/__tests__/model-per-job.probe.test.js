@@ -406,9 +406,9 @@ test('PlanGate_SingleStoryTellsThePersonToRunModelSonnetBeforeApproving', () => 
   assert.ok(singleGateNote(sec), 'the single-story plan gate must tell the person to run `/model sonnet` before replying to approve (a skill\'s `model:` lasts one turn) and must not tell them to approve by --resume');
 });
 
-// A resume of a Feature whose plan gate was shown and not approved is the approval; one whose gate was
-// never shown approves nothing. A single story has no such branch.
-test('Resume_OfAnUnapprovedFeaturePlanIsTheApproval', () => {
+// A resume of a Feature whose plan gate was shown and not approved is the approval once every question is
+// answered; one whose gate was never shown approves nothing. A single story has no such branch.
+test('Resume_OfAnUnapprovedFeaturePlanIsTheApprovalOnceEveryQuestionIsAnswered', () => {
   const featureOk = (t) => { const f = flat(t); return /`plan-approved: no`/.test(f) && /`phase:\s*planning`/.test(f) && /`gate-shown: yes`/.test(f) && /\bresume\b[^.]*\bis the approval\b/i.test(f) && /`plan-approved=yes phase=coding`/.test(f) && /\bcarry on with \*\*Run the stories\*\*/.test(f) && /`show-gate:`/.test(f); };
   assert.ok(!featureOk('A resume carries on with Run the stories.'), 'planted text without the approval branch must be rejected');
   assert.ok(!featureOk('When plan-approved: no in phase: planning, that resume is the approval, whether or not the gate was shown.'), 'planted approval without the gate-shown condition must be rejected');

@@ -10,13 +10,13 @@
 //          stories.json: [{"id","title","state","blockers":[ids of stories in this Feature]}]
 //          Orders the stories by dependency, rejects a cycle or a blocker outside the Feature, and
 //          writes the state. Closed stories are "skipped". Prints the order. Refuses to overwrite.
-//   set    --feature <fid> [--story <sid>] key=value ...     update a story, or the header
+//   set    --feature <fid> [--story <sid>] key=value ...     update a story, or the header (refuses plan-approved=yes: use approve)
 //   next   --feature <fid>   the stories are built one after another (F72 #78): prints
 //          "running <sid>" while one runs; otherwise "story <sid>" for the first pending story whose
 //          blockers are all committed or skipped; or "done" (every story committed or skipped), or
 //          "held: ..." (stuck, nothing left to start).
 //          A story's keys: status (pending running committed stuck held skipped), step, base (the
-//          commit it started from), commit, models (sonnet:<n>,opus:<n>,...), agents, tokens.
+//          commit it started from), commit, tests (<passed>/<total>, total at least 1), models (sonnet:<n>,opus:<n>,...), agents, tokens.
 //   sequence --feature <fid>   reads the Feature's progress.log: prints "ok", or "overlap:
 //          story-started #<b> while #<a> in flight" (exit 1) when a story started before the one
 //          in flight was committed or stuck
@@ -28,9 +28,25 @@
 //          commit on the Feature branch with the line "Story: #<sid>" means "skip <sid>: committed <sha>"
 //          (and the state is brought up to date); a running one with no commit is "restart <sid>: from
 //          step <step>"; a committed one whose commit is gone is "redo <sid>: ..."; then next or
-//          done. A first line "approve: ..."
-//          when plan-approved is still no in phase planning and gate-shown is yes (the resume is the
-//          plan approval); "show-gate: ..." instead when gate-shown is absent or no
+//          done. When plan-approved is still no in phase planning and gate-shown is yes, a first line:
+//          "answer-first: <n> unanswered; ..." and one "unanswered: <qid> "<text>"" line per open question
+//          (nothing is approved); a questions.json that is not valid prints "answer-first: questions.json is not
+//          valid; fix it first" and its problems instead; with every question answered or no questions file,
+//          "approve: ..." naming `feature-state.js approve --feature <fid> --root <root>` (the resume is the plan approval);
+//          "show-gate: ..." instead when gate-shown is absent or no
+//   approve (--feature <fid> | --story <id>) [--take-recommended] [--tracker-dir <dir>]   (--tracker-dir is for tests only: it points the card move at a stub adapter)
+//          the approval step of a plan gate (D16.3, D16.5). Refuses (exit 1, nothing written) with no state,
+//          a gate not shown, an invalid questions.json, or an unanswered question; --take-recommended (only when
+//          the person said to take every recommended answer) first fills each unanswered question with its
+//          recommended option. Then, each step skipped when already done: the answers into plan.md ("## Answers",
+//          none when there are no questions) and decisions-log.md, then questions.json (taken answers only; last, so
+//          a crash leaves the nulls). A Feature only, and skipped once a run-started line exists (so the card move
+//          is not retried after that): the card to in-progress (<tracker-dir>/set-status.sh run in <root>, default
+//          <root>/.claude/trackers/active; a failure is logged as event=tracker-error, "warn:" when that cannot be
+//          written, and never stops the approval) and the run-started line (cannot be written: exit 1, nothing
+//          approved, approve can run again). Last: plan-approved=yes phase=coding (a Feature) or the header line
+//          "plan-approved: yes" of the story's executor-state.md. Prints "approved <id>"; "already approved <id>"
+//          (exit 0, nothing written) the second time. questions.json is never deleted.
 //   stuck  --feature <fid> --story <sid> --reason <text>
 //          marks the story stuck and every story that depends on it, directly or not, held; prints
 //          "needs-person: <sid>" (the card to move) and, on its own line, "held: <ids>" when any
@@ -54,15 +70,16 @@
 //          Feature falls between the other's first story-started and its last story-committed (a story
 //          still in flight runs to the latest event of either log), else "apart: ..." (exit 1)
 //
-// Exit codes: 0 ok, 1 refused (cycle, bad value, no state), 2 usage error.
+// Exit codes: 0 ok, 1 refused (cycle, bad value, no state, an approval that cannot be made), 2 usage error.
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const questions = require('./questions');
+const approve = require('./approve');
 
 const HANG_MINUTES = 30;      // rules/phase-markers.md freshness
 
-const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const STATUSES = ['pending', 'running', 'committed', 'stuck', 'held', 'skipped'];
 // The base reaches git as an argument (`<base>..HEAD`), so it must look like a branch or a sha, never an option.
 const BASE_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
@@ -92,7 +109,7 @@ function readState(root, fid) {
   for (const line of fs.readFileSync(file, 'utf8').replace(/\r/g, '').split('\n')) {
     const s = line.match(/^story ([^:\s]+): (.*)$/);
     if (s) {
-      if (!ID_RE.test(s[1]) || s[1].includes('..')) {   // a story id reaches paths and git: drop a bad row, and say so
+      if (!questions.validId(s[1])) {   // a story id reaches paths and git: drop a bad row, and say so
         process.stderr.write(`warn: dropped story row "${clean(s[1])}": bad id\n`);
         continue;
       }
@@ -109,7 +126,7 @@ function readState(root, fid) {
 }
 
 const STORY_KEYS = ['status', 'step', 'title', 'blockers', 'base', 'commit', 'attempts',
-  'started', 'finished', 'findings', 'agents', 'tokens', 'models', 'reason'];
+  'started', 'finished', 'findings', 'tests', 'agents', 'tokens', 'models', 'reason'];
 
 function writeState(root, fid, state) {
   const file = stateFile(root, fid);
@@ -162,7 +179,7 @@ function cmdInit(root, opts) {
   let input;
   try { input = JSON.parse(fs.readFileSync(opts.stories, 'utf8')); } catch (e) { return fail(2, `cannot read ${opts.stories}: ${e.message}`); }
   const stories = input.map((s) => ({ id: String(s.id), title: clean(s.title || ''), state: String(s.state || ''), blockers: (s.blockers || []).map(String) }));
-  for (const s of stories) if (!ID_RE.test(s.id)) return fail(1, `bad story id: ${JSON.stringify(s.id)}`);
+  for (const s of stories) if (!questions.validId(s.id)) return fail(1, `bad story id: ${JSON.stringify(s.id)}`);
   const ids = new Set(stories.map((s) => s.id));
   for (const s of stories) {
     for (const b of s.blockers) {
@@ -222,7 +239,11 @@ function cmdSet(root, opts, pairs) {
   for (const pair of pairs) {
     const m = pair.match(/^([a-z-]+)=([\s\S]*)$/);
     if (!m) return fail(2, `expected key=value, got ${JSON.stringify(pair)}`);
+    // The plan is approved only through `approve` (it checks the questions and moves the card); `set` cannot do it.
+    if (!opts.story && m[1] === 'plan-approved' && clean(m[2]) === 'yes') return fail(1, 'set cannot write plan-approved=yes: approve the plan with `feature-state.js approve --feature ' + opts.feature + ' --root ' + root + '`');
     if (opts.story && m[1] === 'status' && !STATUSES.includes(m[2])) return fail(1, `unknown status "${m[2]}" (one of ${STATUSES.join(', ')})`);
+    const tv = m[1] === 'tests' && m[2].match(/^(\d+)\/(\d+)$/);
+    if (m[1] === 'tests' && (!tv || +tv[1] > +tv[2] || +tv[2] < 1)) return fail(1, `bad tests value "${m[2]}": write <passed>/<total>`);
     if (m[1] === 'base' && !BASE_RE.test(clean(m[2]))) return fail(1, `bad branch name for base: ${m[2]}`);
     // The hang counter counts relaunches of the same step only: a new step starts it again.
     if (opts.story && m[1] === 'step' && target.step !== clean(m[2])) delete target.hangs;
@@ -252,7 +273,7 @@ function cmdNext(root, opts) {
 // only, never a longer id or prose), or '' when there is none or the worktree is not usable.
 function storyCommit(wt, sid, base) {
   if (!wt || !fs.existsSync(wt)) return '';
-  if (!BASE_RE.test(base || 'main') || !ID_RE.test(sid)) return '';
+  if (!BASE_RE.test(base || 'main') || !questions.validId(sid)) return '';
   // The id is matched as text: a "." in story 1.2 must not match "Story: #1x2".
   const text = String(sid).replace(/[.[\]\\*^$]/g, '\\$&');
   const r = spawnSync('git', ['-C', wt, 'log', '--format=%H', '--grep', `^Story: #${text}$`, '--end-of-options', `${base || 'main'}..HEAD`], { encoding: 'utf8' });
@@ -273,6 +294,16 @@ function savedStep(root, s) {
   return 'tests';
 }
 
+// What a resume of a Feature at its gate prints about its questions: the file's problems, or the open questions.
+function questionLines(root, fid) {
+  const list = questions.readQuestions(root, { feature: fid });
+  const problems = list === null ? ['questions.json: not valid JSON'] : questions.checkFile(list);
+  if (problems.length > 0) return ['answer-first: questions.json is not valid; fix it first', ...problems];
+  const open = questions.unanswered(list);
+  if (open.length === 0) return [];
+  return [`answer-first: ${open.length} unanswered; answer each one, or say to take every recommended answer, then approve`, ...open.map((q) => approve.unansweredLine(clean, q))];
+}
+
 function cmdResume(root, opts) {
   const state = load(root, opts.feature);
   const { header, stories } = state;
@@ -283,15 +314,16 @@ function cmdResume(root, opts) {
   if (!git && stories.some((s) => s.status === 'committed')) {
     out(`warn: no Feature worktree at ${wt || '(none recorded)'}; committed stories are taken from the state file`);
   }
-  // A plan gate that stops the run tells the person to approve by running --resume (a skill's
-  // `model:` lasts one turn), so a resume of a Feature whose gate was SHOWN and not yet approved IS
-  // the approval. A crash between init and printing the gate leaves nothing the person saw: show it.
+  // A plan gate that stops the run tells the person to answer each question (or say to take every
+  // recommended answer) and then approve by running --resume (a skill's `model:` lasts one turn), so a
+  // resume of a Feature whose gate was SHOWN and not yet approved IS the approval, once every question is
+  // answered. A crash between init and printing the gate leaves nothing the person saw: show it.
   if (header['plan-approved'] === 'no' && header.phase === 'planning') {
     if (header['gate-shown'] === 'yes') {
-      out('approve: the plan was not approved yet; this resume is the approval. Run the approval step (plan-approved=yes phase=coding, the Feature card to in-progress, event=run-started) first');
-    } else {
-      out('show-gate: the plan gate was never shown, so there is nothing to approve. Show the plan gate again (gate-shown=yes once it is printed)');
-    }
+      const open = questionLines(root, opts.feature);
+      if (open.length > 0) open.forEach(out);
+      else out('approve: the plan was not approved yet; this resume is the approval. Run feature-state.js approve --feature ' + opts.feature + ' --root ' + root + ' first (it writes plan-approved=yes phase=coding, moves the Feature card to in-progress and logs event=run-started)');
+    } else out('show-gate: the plan gate was never shown, so there is nothing to approve. Show the plan gate again (gate-shown=yes once it is printed)');
   }
   for (const s of stories) {
     // The Feature branch's own commits are the truth about a finished story; the state may lag.
@@ -550,7 +582,7 @@ function storyWindow(root, fid) {
 }
 
 function cmdTogether(root, opts) {
-  if (!opts.with || !ID_RE.test(opts.with) || opts.with.includes('..')) return fail(2, '--with <fid> is required, letters, digits, . _ - only');
+  if (!questions.validId(opts.with)) return fail(2, '--with <fid> is required, letters, digits, . _ - only');
   const a = storyWindow(root, opts.feature);
   const b = storyWindow(root, opts.with);
   const latestOfBoth = Math.max(a.latest === null ? -Infinity : a.latest, b.latest === null ? -Infinity : b.latest);
@@ -587,6 +619,10 @@ function markStuck(root, fid, state, sid, reason) {
   if (dependents.length) out(`held: ${dependents.join(' ')}`);
 }
 
+// The approval step of a plan gate lives in approve.js (private to the implement skill's bin/; this file owns the approve command); it is given this file's state
+// reader and writer and its output helpers.
+const cmdApprove = (root, opts) => approve.cmdApprove({ readState, writeState, clean, out, fail }, root, opts);
+
 function out(line) { process.stdout.write(line + '\n'); }
 function fail(code, message) {
   process.stderr.write(`${message}\n`);
@@ -599,6 +635,7 @@ function parse(argv) {
   const pairs = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--take-over') opts['take-over'] = 'true';
+    else if (rest[i] === '--take-recommended') opts['take-recommended'] = 'true';
     else if (rest[i].startsWith('--')) {
       if (rest[i + 1] === undefined) fail(2, `${rest[i]} needs a value`);
       opts[rest[i].slice(2)] = rest[++i];
@@ -610,14 +647,18 @@ function parse(argv) {
 function main() {
   const { command, opts, pairs } = parse(process.argv.slice(2));
   const root = opts.root || process.cwd();
-  if (!opts.feature || !ID_RE.test(opts.feature) || opts.feature.includes('..')) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
-  if (opts.story !== undefined && (!ID_RE.test(opts.story) || opts.story.includes('..'))) fail(2, `bad --story id`);
+  if (command === 'approve') {
+    if ((opts.feature === undefined) === (opts.story === undefined)) fail(2, 'approve needs exactly one of --feature <fid> or --story <id>');
+  } else if (!opts.feature) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
+  const badId = (id) => id !== undefined && !questions.validId(id);
+  if (badId(opts.feature)) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
+  if (badId(opts.story)) fail(2, `bad --story id`);
   const commands = {
     init: () => cmdInit(root, opts), set: () => cmdSet(root, opts, pairs), next: () => cmdNext(root, opts),
     resume: () => cmdResume(root, opts), stuck: () => cmdStuck(root, opts), hung: () => cmdHung(root, opts),
-    sequence: () => cmdSequence(root, opts), claim: () => cmdClaim(root, opts), live: () => cmdLive(root, opts), together: () => cmdTogether(root, opts),
+    sequence: () => cmdSequence(root, opts), approve: () => cmdApprove(root, opts), claim: () => cmdClaim(root, opts), live: () => cmdLive(root, opts), together: () => cmdTogether(root, opts),
   };
-  if (!commands[command]) fail(2, 'usage: feature-state.js init|set|next|resume|stuck|hung|sequence|claim|live|together --feature <fid> [...] (see the header of this file)');
+  if (!commands[command]) fail(2, 'usage: feature-state.js init|set|next|resume|stuck|hung|sequence|claim|live|together|approve --feature <fid> [...] (see the header of this file)');
   process.exit(commands[command]());
 }
 

@@ -20,6 +20,13 @@ Seen through: [screenshot, api, database, test, log, person]
 ## Probes
 - Build the probe: [entry]
 
+## Coverage
+Every source requirement line is mapped to a criterion (or to an owner-approved `Out of scope — <reason>`); `source-lines.js plan-coverage` checks it before the gate.
+
+| Id | Requirement | Mapped to |
+|---|---|---|
+| [id] | [the source requirement line, verbatim] | #STORY_ID AC1 |
+
 ## Story #STORY_ID — [title]
 
 **Modules touched:** [modules, or "none"]
@@ -53,11 +60,26 @@ Source: [path of the source document, or "none"]
 
 **Open questions:**
 1. [question] — Recommended: [answer, and why in one line]
+   - Option [oid]: [label] (recommended)
+     - Means: [what choosing it does]
+     - Pros: [pro]; [pro]
+     - Cons: [con]; [con]
+     - Pick if: [when to choose it]
+     - Skip if: [when not to]
+   - Option [oid]: [label]
+     - Means: [...]
+     - Pros: [...]
+     - Cons: [...]
+     - Pick if: [...]
+     - Skip if: [...]
+   (two or more options, exactly one recommended, each with all five lines; or "none" when there is no question)
 
 <!-- One story section, no task XML. Every story is test first: the story loop writes the tests
      from the criteria, sees them fail, then writes the code (see rules/test-philosophy.md). A bug's first test reproduces the bug.
      When Interface changes is not "none", the Interface edit comes first (Interface first, rules/modules.md): the approved After lines
      are written into the modules' `## Interface` blocks before the story's tests and code. -->
+
+<!-- `feature-state.js approve --story` appends the `## Answers` section at the plan gate: each question with the answer given, or the recommended answer taken. Do not write the heading here: approve skips writing when it exists. -->
 
 ## Corrections from YOUR_NAME
 

@@ -45,7 +45,7 @@ flowchart TB
 
 The red box is the one place you decide: the plan gate shows the plan, how every requirement line of
 the source document is covered, and every question the run has, each with a recommended answer. After
-your go it runs straight to the PR, stopping only for something genuinely new (a contradiction, an
+your answers to the questions (or your word to take every recommended answer) and your go, it runs straight to the PR, stopping only for something genuinely new (a contradiction, an
 irreversible action, a scope change, a failure it cannot fix). The amber PR gate is automatic — no PR
 while a criterion is unmet. Every step is saved, so `/implement --resume <id>` carries on after a crash.
 
@@ -453,9 +453,11 @@ Phase 1.5: GOAL DEFINITION
 Phase 1c: PLAN
   → Spawns implement-planner-agent with brief + goal as input
   → Writes tasks/stories/<id>/plan.md: the Demo, the probes and one "## Story #<id>" section
-    (files, tests to write first, criteria with their proofs, source lines, commands, questions)
+    (files, tests to write first, criteria with their proofs, source lines, commands, questions) and
+    a Coverage table mapping every source line to a criterion
   → Every story is test first (a bug's first test reproduces the bug); --tdd changes nothing
-  → Checks: Demo never weaker, a proof per criterion, probes planned, every source line kept verbatim
+  → Checks: Demo never weaker, a proof per criterion, probes planned, every source line kept verbatim,
+    every source line mapped in the Coverage table (source-lines.js plan-coverage)
   → THE PLAN GATE (the one stop): plan, coverage, every open question with a recommended answer
 
 Phase 2: BUILD THE STORY (the story loop, as in a Feature)
@@ -485,7 +487,7 @@ finished step after a crash, a closed terminal or a compaction.
 
 **Every run is autonomous after its plan gate.** Understand, goal and plan run back to back and end at
 one gate: the plan, the coverage of the source requirement lines, and every open question with a
-recommended answer. After your go, build → local tests → review → fix loop → PR run without stopping.
+recommended answer. After your answers and your go, build → local tests → review → fix loop → PR run without stopping.
 At each point that would once have been a stop, the run takes the recommended option if the decision
 is reversible, and logs one line to `tasks/stories/<id>/decisions-log.md`.
 
@@ -502,7 +504,7 @@ run pauses if it only shows up mid-build. In every mode.
 irreversible action, a scope change, scope narrowing, a missing dependency, or the 3-failed-attempts
 rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
-**The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log verbatim — so you see every reversible call made without
+**The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own plan-gate answers (those appear under "Your answers at the plan gate") — so you see every reversible call made without
 you. There is no auto-merge: the PR always waits for your verdict — approve to merge, or request
 changes and then re-enter the PR yourself with `/implement --rework <PR#>` (see the reject loop below).
 
