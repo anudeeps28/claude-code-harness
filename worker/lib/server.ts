@@ -7,7 +7,17 @@ import { fileURLToPath } from 'node:url';
 import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
 import { buildBoard } from './board.js';
 import { ID_PATTERN } from './board-files.js';
+import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject } from './projects.js';
+import { createEventHub } from './events.js';
+import type { EventHub } from './events.js';
+import { watchProjects } from './watch.js';
+import type { ProjectWatcher } from './watch.js';
+
+interface Live {
+  readonly hub: EventHub;
+  readonly watcher: ProjectWatcher;
+}
 
 export interface RunningServer {
   readonly url: string;
@@ -50,7 +60,18 @@ async function sendBoard(res: ServerResponse, home: string, query: URLSearchPara
   sendJson(res, 200, await buildBoard(projects, { now: new Date(), workerRuns: new Set() }));
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, home: string, version: string): Promise<void> {
+async function openStream(res: ServerResponse, hub: EventHub): Promise<void> {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+  res.flushHeaders();
+  try {
+    await hub.addClient(res);
+  } catch (error) {
+    console.error(error);
+    res.end();
+  }
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, home: string, version: string, live: Live): Promise<void> {
   const method = req.method ?? 'GET';
   const target = req.url ?? '/';
   if (!target.startsWith('/') || target.startsWith('//')) throw new HttpError(400, 'request target must be an absolute path');
@@ -77,13 +98,19 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
     const body = (await readJsonBody(req, BODY_LIMIT)) as { path?: unknown } | null;
     const before = readProjects(home);
     const after = addProject(home, body?.path as string);
-    sendJson(res, 201, after.find((p) => !before.some((b) => b.id === p.id)));
+    const added = after.find((p) => !before.some((b) => b.id === p.id));
+    if (added !== undefined) live.watcher.add(added);
+    sendJson(res, 201, added);
+  } else if (pathname === '/api/events') {
+    if (allow('GET')) await openStream(res, live.hub);
   } else if (pathname === '/api/board') {
     if (!allow('GET')) return;
     await sendBoard(res, home, new URL(target, 'http://127.0.0.1').searchParams);
   } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
     if (!allow('DELETE')) return;
-    removeProject(home, decodeURIComponent(pathname.slice(PROJECT_PREFIX.length)));
+    const id = decodeURIComponent(pathname.slice(PROJECT_PREFIX.length));
+    removeProject(home, id);
+    live.watcher.remove(id);
     res.writeHead(204);
     res.end();
   } else {
@@ -93,6 +120,15 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
 
 export function startServer(options: { home: string; port: number }): Promise<RunningServer> {
   const version = packageVersion();
+  const hub = createEventHub({ board: () => buildBoard(readProjects(options.home), { now: new Date(), workerRuns: new Set() }) });
+  let initial: readonly Project[] = [];
+  try {
+    initial = readProjects(options.home);
+  } catch (error) {
+    console.warn(`watch: projects cannot be read: ${(error as Error).message}`);
+  }
+  const watcher = watchProjects(initial, (change) => hub.notify(change));
+  const live: Live = { hub, watcher };
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const refused = guard(req, (server.address() as AddressInfo).port);
@@ -100,7 +136,7 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
         sendError(res, 403, refused);
         return;
       }
-      route(req, res, options.home, version).catch((error: unknown) => {
+      route(req, res, options.home, version, live).catch((error: unknown) => {
         if (error instanceof HttpError) sendError(res, error.status, error.message);
         else if (error instanceof URIError) sendError(res, 400, 'bad URL encoding');
         else {
@@ -109,7 +145,11 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
         }
       });
     });
-    server.once('error', reject);
+    server.once('error', (error) => {
+      watcher.close();
+      hub.close();
+      reject(error);
+    });
     server.listen(options.port, LOOPBACK_HOST, () => {
       const port = (server.address() as AddressInfo).port;
       resolve({
@@ -117,6 +157,8 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
         port,
         close: () =>
           new Promise<void>((done) => {
+            watcher.close();
+            hub.close();
             server.close(() => done());
             server.closeAllConnections();
           }),

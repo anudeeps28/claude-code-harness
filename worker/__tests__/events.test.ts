@@ -1,0 +1,179 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnWorker, postJson, request, tempHome, cleanup } from './helpers.js';
+import type { Worker } from './helpers.js';
+import { openEvents, waitFor, now, featureState, featureStatePath, tempProject, writeProjectsFile } from './sse.js';
+import type { SseClient, SseFrame } from './sse.js';
+
+const WITHIN_MS = 1000;
+
+interface FeatureData {
+  readonly project: string;
+  readonly fid: string;
+  readonly column: string;
+  readonly card: { readonly title: string; readonly stale: boolean; readonly status: string; readonly stories: readonly { sid: string; bar: string }[] };
+}
+
+interface IssueData {
+  readonly project: string;
+  readonly id: string;
+  readonly card: { readonly title: string; readonly fid: string };
+}
+
+interface BoardData {
+  readonly columns: Record<string, readonly { fid: string; stale: boolean }[]>;
+}
+
+// Waits for the stream's headers and its `board` greeting; the greeting is never the change under test.
+async function connect(worker: Worker): Promise<SseClient> {
+  const client = await openEvents(worker.port);
+  assert.equal(client.status, 200, 'GET /api/events must answer 200');
+  assert.match(client.contentType, /^text\/event-stream/);
+  assert.match(client.cacheControl, /no-cache/);
+  await waitFor(() => client.parser.frames.find((f) => f.event === 'board'), 3000, 'the board greeting');
+  assert.equal(client.parser.frames[0]?.event, 'board', 'the first frame must be the board greeting');
+  return client;
+}
+
+function frameOf<T>(client: SseClient, event: string, match: (data: T) => boolean, after: number, ms = WITHIN_MS): Promise<SseFrame> {
+  return waitFor(
+    () => client.parser.frames.find((f) => f.event === event && f.at >= after && match(f.data as T)),
+    ms,
+    `an "event: ${event}" frame`,
+  );
+}
+
+function issueText(title: string): string {
+  return ['---', 'id: 7', `title: ${title}`, 'state: open', 'labels: []', 'type: Feature', 'parent: null', 'assignee: null', 'blocked_by: []', 'created: 2026-12-01T09:00:00Z', 'closed: null', 'close_reason: null', '---', '', 'Body of 7.', ''].join('\n');
+}
+
+test('feature-state.md edit streams a feature event within 1 s (AC1)', async () => {
+  const home = tempHome();
+  const folder = tempProject('proj', ['story S1: status=pending title=First story blockers= attempts=0']);
+  writeProjectsFile(home, [{ id: 'proj', path: folder }]);
+  const worker = await spawnWorker({ home });
+  let client: SseClient | undefined;
+  try {
+    client = await connect(worker);
+    const greeting = client.parser.frames[0]?.data as BoardData;
+    assert.ok(greeting.columns['upNext']?.some((c) => c.fid === 'F1'), 'the greeting holds F1 in Up next before the edit');
+    // The timer starts at the write, on disk, before the worker can have seen it.
+    const started = now();
+    fs.writeFileSync(featureStatePath(folder), featureState(['story S1: status=running step=code title=First story blockers= attempts=1']));
+    const frame = await frameOf<FeatureData>(client, 'feature', (d) => d.fid === 'F1' && d.column === 'running', started);
+    const delay = frame.at - started;
+    console.log(`AC1 feature event arrived ${delay.toFixed(0)} ms after the write`);
+    const data = frame.data as FeatureData;
+    assert.equal(data.project, 'proj');
+    assert.equal(data.fid, 'F1');
+    assert.equal(data.column, 'running');
+    assert.ok(delay <= WITHIN_MS, `the event arrived ${delay} ms after the write, limit ${WITHIN_MS}`);
+    assert.equal(
+      client.parser.frames.filter((f) => f.event === 'feature' && f.at < started).length,
+      0,
+      'no feature frame arrived before the write',
+    );
+  } finally {
+    client?.close();
+    await worker.stop();
+    cleanup(home, path.dirname(folder));
+  }
+});
+
+test('a tasks/issues edit streams an issue event (AC2)', async () => {
+  const home = tempHome();
+  const folder = tempProject('proj', ['story S1: status=pending title=First story blockers= attempts=0']);
+  fs.mkdirSync(path.join(folder, 'tasks', 'issues'), { recursive: true });
+  const issueFile = path.join(folder, 'tasks', 'issues', '7.md');
+  fs.writeFileSync(issueFile, issueText('Old title'));
+  writeProjectsFile(home, [{ id: 'proj', path: folder }]);
+  const worker = await spawnWorker({ home });
+  let client: SseClient | undefined;
+  try {
+    client = await connect(worker);
+    const started = now();
+    fs.writeFileSync(issueFile, issueText('New title'));
+    const frame = await frameOf<IssueData>(client, 'issue', (d) => d.id === '7' && d.card.title === 'New title', started);
+    const data = frame.data as IssueData;
+    assert.equal(data.project, 'proj');
+    assert.equal(data.id, '7');
+    assert.equal(data.card.title, 'New title');
+    assert.ok(frame.at - started <= WITHIN_MS, `the issue event arrived ${frame.at - started} ms after the write`);
+    assert.ok(!client.parser.frames.some((f) => f.event === 'feature' && f.at >= started), 'an issue edit is not a feature event');
+  } finally {
+    client?.close();
+    await worker.stop();
+    cleanup(home, path.dirname(folder));
+  }
+});
+
+test("a story's phase.md change streams its Feature (AC3)", async () => {
+  const home = tempHome();
+  // S1 is already running in feature-state.md, with no phase marker and no log: the card is stale until a marker is fresh.
+  const folder = tempProject('proj', ['story S1: status=running step=code title=First story blockers= attempts=1']);
+  fs.mkdirSync(path.join(folder, 'tasks', 'stories', 'S1'), { recursive: true });
+  writeProjectsFile(home, [{ id: 'proj', path: folder }]);
+  const worker = await spawnWorker({ home });
+  let client: SseClient | undefined;
+  try {
+    client = await connect(worker);
+    const greeting = client.parser.frames[0]?.data as BoardData;
+    assert.equal(greeting.columns['running']?.find((c) => c.fid === 'F1')?.stale, true, 'before the marker the card is stale');
+    const started = now();
+    // feature-state.md is not touched: only the story's marker changes.
+    const updated = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    fs.writeFileSync(
+      path.join(folder, 'tasks', 'stories', 'S1', 'phase.md'),
+      ['schemaVersion: 1', 'phase: coding', 'role: builder', `updated: ${updated}`, 'skill: implement', 'detail: Phase 2 - story-builder, code', 'feature: F1', 'story: S1', ''].join('\n'),
+    );
+    const frame = await frameOf<FeatureData>(client, 'feature', (d) => d.fid === 'F1' && d.card.stale === false, started);
+    const data = frame.data as FeatureData;
+    assert.equal(data.fid, 'F1');
+    assert.equal(data.card.stale, false);
+    assert.equal(data.card.stories.find((s) => s.sid === 'S1')?.bar, 'inProgress');
+    assert.ok(frame.at - started <= WITHIN_MS, `the feature event arrived ${frame.at - started} ms after the write`);
+  } finally {
+    client?.close();
+    await worker.stop();
+    cleanup(home, path.dirname(folder));
+  }
+});
+
+test('a project added is watched at once and a removed one is not (AC4)', async () => {
+  const home = tempHome();
+  const first = tempProject('proja', ['story S1: status=pending title=First story blockers= attempts=0']);
+  const second = tempProject('projb', ['story S1: status=pending title=First story blockers= attempts=0']);
+  writeProjectsFile(home, [{ id: 'proja', path: first }]);
+  const worker = await spawnWorker({ home });
+  let client: SseClient | undefined;
+  try {
+    client = await connect(worker);
+    const added = await postJson(worker.port, '/api/projects', { path: second });
+    assert.equal(added.status, 201);
+    const id = (added.json as { id: string }).id;
+    assert.equal(id, 'projb');
+    // Edited straight after the reply: the watcher must already be in place.
+    let started = now();
+    fs.writeFileSync(featureStatePath(second), featureState(['story S1: status=running step=code title=First story blockers= attempts=1']));
+    const frame = await frameOf<FeatureData>(client, 'feature', (d) => d.project === id && d.column === 'running', started);
+    assert.ok(frame.at - started <= WITHIN_MS, `the added project's event arrived ${frame.at - started} ms after the write`);
+
+    const removed = await request(worker.port, 'DELETE', `/api/projects/${id}`);
+    assert.equal(removed.status, 204);
+    started = now();
+    fs.writeFileSync(featureStatePath(second), featureState(['story S1: status=stuck step=code title=First story blockers= attempts=3']));
+    // The still-watched project is edited too: its event proves the stream was alive while the removed one stayed silent.
+    fs.writeFileSync(featureStatePath(first), featureState(['story S1: status=running step=code title=First story blockers= attempts=1']));
+    await frameOf<FeatureData>(client, 'feature', (d) => d.project === 'proja' && d.column === 'running', started, 3000);
+    // Timing is the criterion: a removed project's late event would show within this window.
+    await new Promise((r) => setTimeout(r, Math.max(0, 2000 - (now() - started))));
+    const late = client.parser.frames.filter((f) => f.event !== 'board' && f.at >= started && (f.data as { project?: string }).project === id);
+    assert.equal(late.length, 0, 'a removed project must stream nothing for 2 s');
+  } finally {
+    client?.close();
+    await worker.stop();
+    cleanup(home, path.dirname(first), path.dirname(second));
+  }
+});
