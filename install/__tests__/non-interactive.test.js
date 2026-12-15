@@ -111,6 +111,40 @@ test('install.js --yes --global --dry-run completes without hanging', () => {
   assert.ok(out.includes('solo'), 'should default to solo pack');
 });
 
+// A throwaway home folder: HOME and USERPROFILE both point into it, so a global run can only write there.
+function runWithHome(args, home) {
+  return runInstallJs(args, { env: { ...process.env, HOME: home, USERPROFILE: home } }).toString();
+}
+
+test('install.js --update --dry-run: the global text does not claim a .gitignore refresh, and nothing is written (panel F8)', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-home-'));
+  try {
+    const out = runWithHome(['--update', '--global', '--dry-run', '--yes'], home);
+    assert.ok(/dry run/i.test(out), `companion: it printed its dry-run line: ${out}`);
+    assert.ok(/Nothing was written/.test(out), `it says nothing was written: ${out}`);
+    assert.ok(!/gitignore/i.test(out), `a global install has no managed .gitignore block, yet the output says: ${out}`);
+    assert.deepStrictEqual(fs.readdirSync(home), [], 'a dry run writes nothing into the home folder');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('install.js --update --dry-run: the project text names the managed .gitignore block, and nothing is written (panel F8)', () => {
+  const dir = makeTempProject();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-home-'));
+  try {
+    const before = fs.readdirSync(dir).sort();
+    const out = runWithHome(['--update', '--project', dir, '--dry-run', '--yes'], home);
+    assert.ok(/Nothing was written/.test(out), `it says nothing was written: ${out}`);
+    assert.ok(/\.gitignore/.test(out), `a project update refreshes the managed block, so the output names it: ${out}`);
+    assert.deepStrictEqual(fs.readdirSync(dir).sort(), before, 'a dry run writes nothing into the project');
+    assert.deepStrictEqual(fs.readdirSync(home), [], 'a dry run writes nothing into the home folder');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('install.js --yes --project installs without enterprise agents', () => {
   const dir = makeTempProject();
   try {
@@ -839,6 +873,102 @@ test('install.js --update --project after install succeeds and bumps manifest', 
     assert.ok(snapshots.length > 0, 'at least one snapshot should exist');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const GITIGNORE_START = '# >>> claude-code-harness managed';
+const GITIGNORE_END = '# <<< claude-code-harness managed <<<';
+
+// The managed block's entries, one per line, between the two sentinel lines.
+function managedEntries(projectDir) {
+  const lines = fs.readFileSync(path.join(projectDir, '.gitignore'), 'utf8').split(/\r?\n/);
+  const start = lines.findIndex((l) => l.startsWith(GITIGNORE_START));
+  const end = lines.indexOf(GITIGNORE_END);
+  assert.ok(start !== -1 && end > start, 'the .gitignore holds one managed block');
+  return lines.slice(start + 1, end);
+}
+
+test('the managed gitignore block lists tasks/features/ (AC5)', () => {
+  const dir = makeTempProject();
+  try {
+    runInstallJs(['--yes', '--project', dir, ...LOCAL]);
+    const fresh = managedEntries(dir);
+    const stories = fresh.indexOf('tasks/stories/');
+    assert.ok(stories !== -1, 'the block still lists tasks/stories/');
+    assert.equal(fresh[stories + 1], 'tasks/features/', 'tasks/features/ comes right after tasks/stories/');
+    assert.equal(fresh.filter((l) => l === 'tasks/features/').length, 1, 'it is listed once');
+
+    // An older install: the block exists without the entry, and the user has lines of their own around it.
+    const file = path.join(dir, '.gitignore');
+    const old = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l !== 'tasks/features/').join('\n');
+    fs.writeFileSync(file, `my-own-rule/\n${old}`);
+    assert.ok(!managedEntries(dir).includes('tasks/features/'), 'the fixture block lacks the entry');
+
+    runInstallJs(['--update', '--skip-pull', '--project', dir]);
+    const updated = managedEntries(dir);
+    assert.equal(updated[updated.indexOf('tasks/stories/') + 1], 'tasks/features/', 'an update adds tasks/features/ right after tasks/stories/');
+    assert.equal(updated.filter((l) => l === 'tasks/features/').length, 1, 'it is listed once after the update');
+    assert.ok(fs.readFileSync(file, 'utf8').startsWith('my-own-rule/\n'), 'the user\'s own line outside the block is kept');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('install.js --update --dry-run leaves .gitignore byte-identical, and absent stays absent (AC5)', () => {
+  const dir = makeTempProject();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-home-'));
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  try {
+    runInstallJs(['--yes', '--project', dir, ...LOCAL], { env });
+    const file = path.join(dir, '.gitignore');
+    // An older install: the block lacks tasks/features/, so a real update would change the file.
+    const old = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l !== 'tasks/features/').join('\n');
+    fs.writeFileSync(file, `my-own-rule/\n${old}`);
+    const before = fs.readFileSync(file);
+    runInstallJs(['--update', '--dry-run', '--skip-pull', '--project', dir], { env });
+    assert.ok(fs.readFileSync(file).equals(before), '--dry-run left .gitignore byte-identical');
+
+    fs.rmSync(file);
+    runInstallJs(['--update', '--dry-run', '--skip-pull', '--project', dir], { env });
+    assert.equal(fs.existsSync(file), false, 'an absent .gitignore stays absent');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// Every file under `dir` mapped to its bytes, for an exact before/after comparison.
+function treeSnapshot(dir) {
+  const out = new Map();
+  const walk = (d) => {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      const full = path.join(d, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else out.set(path.relative(dir, full), fs.readFileSync(full).toString('base64'));
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+test('install.js --update --dry-run skips the update: .claude/ and the manifest are byte-identical (AC5)', () => {
+  const dir = makeTempProject();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-home-'));
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  try {
+    runInstallJs(['--yes', '--project', dir, ...LOCAL], { env });
+    const claude = path.join(dir, '.claude');
+    const manifestPath = path.join(claude, '.harness-manifest.json');
+    const before = treeSnapshot(claude);
+    assert.ok(before.has('.harness-manifest.json'), 'the manifest is part of the snapshot');
+    runInstallJs(['--update', '--dry-run', '--skip-pull', '--project', dir], { env });
+    const after = treeSnapshot(claude);
+    assert.deepEqual([...after.keys()].sort(), [...before.keys()].sort(), '--dry-run added or removed no file under .claude/');
+    for (const [rel, bytes] of before) assert.equal(after.get(rel), bytes, `${rel} is byte-identical after --dry-run`);
+    assert.ok(fs.readFileSync(manifestPath).equals(Buffer.from(before.get('.harness-manifest.json'), 'base64')), 'the manifest is byte-identical');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });
 

@@ -26,7 +26,7 @@ test('check 4 — every code module has README.md and only what its Interface na
   const problems = codeProblems(run(repoRoot, { exempt: EXEMPT_SKILLS }));
   assert.deepEqual(problems, []);
   // Companion: every code module is really there with a README.
-  for (const mod of ['hooks', 'trackers', 'code-platform', 'install', 'scripts']) {
+  for (const mod of ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker']) {
     assert.ok(fs.existsSync(path.join(repoRoot, mod, 'README.md')), `${mod}/README.md was not found`);
   }
 });
@@ -78,6 +78,30 @@ test('check 4 names a code module with no README (AC9, AC10, AC19)', () => {
   inFixture({ 'hooks/lib/x.js': 'x' }, (root) => {
     const problems = codeProblems(run(root)).filter((p) => p.startsWith('hooks'));
     assert.ok(problems.includes('hooks: no README.md'), problems.join('\n'));
+  });
+});
+
+test("a code module's node_modules/ and dist/ are not counted (AC8)", () => {
+  const readme = '# worker\n\nIntro.\n\n## Interface\n\n**Inputs:** a\n**Outputs:** b\n**Callable parts:** Top-level files: `package.json`, `package-lock.json` and `tsconfig.json`.\n**Never breaks:** c\n';
+  const files = {
+    'worker/README.md': readme,
+    'worker/package.json': '{}',
+    'worker/package-lock.json': '{}',
+    'worker/tsconfig.json': '{}',
+    'worker/lib/main.ts': 'x',
+    'worker/__tests__/t.test.ts': 'x',
+    'worker/node_modules/dep/index.js': 'x',
+    'worker/dist/lib/main.js': 'x',
+  };
+  inFixture(files, (root) => {
+    const problems = codeProblems(run(root)).filter((p) => p.startsWith('worker'));
+    assert.deepEqual(problems, []);
+  });
+  // Companion: an entry the Interface does not name is still reported, so the scan did look at worker/.
+  inFixture({ ...files, 'worker/foo.txt': 'x' }, (root) => {
+    const problems = codeProblems(run(root)).filter((p) => p.startsWith('worker'));
+    assert.equal(problems.length, 1, problems.join('\n'));
+    assert.ok(problems[0].includes('worker/foo.txt'), problems[0]);
   });
 });
 

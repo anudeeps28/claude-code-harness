@@ -40,7 +40,7 @@ Your skill instructions here...
 4. Add supporting files in the same folder if needed, and only in the folders a skill may have: scripts in `bin/`, reference docs in `reference/`, files it copies or fills in in `templates/`, and tests in `__tests__/` (the shape check fails on anything else). A file another module points at must be listed in Callable parts.
 5. Add a `/your-skill` row to the Architecture map in `CONTEXT.md` (the first table; its Kind is `skill` and its Interface link is `skills/your-skill/SKILL.md#interface`)
 6. Add your skill to the table in `README.md`
-7. Run `npm test`: the boundary checks name any missing block part, map row or Callable parts entry
+7. Run `npm --prefix worker install` once, then `npm test` (it also runs the worker's tests): the boundary checks name any missing block part, map row or Callable parts entry
 
 ### Cross-phase task file convention
 
@@ -127,7 +127,7 @@ Your agent instructions here...
 3. Put the four-part `## Interface` block right after the frontmatter, as above. Its Outputs start with the `STATUS:` line, except for `owner: person`, which may say "none (person-launched)". A shared agent's Inputs name every skill that calls it. See `rules/modules.md`.
 4. Add the agent to `CONTEXT.md`'s Architecture map: an agent owned by a skill goes in that skill's **Private agents** cell and has no row; a `shared` or `person` agent gets its own row (Kind `agent (shared)` or `agent (person)`, Interface link `agents/your-agent.md#interface`).
 5. Add your agent to the table in `README.md`
-6. Run `npm test`: the boundary checks name a missing owner, block part or map entry
+6. Run `npm --prefix worker install` once, then `npm test` (it also runs the worker's tests): the boundary checks name a missing owner, block part or map entry
 
 ### Agent guidelines
 

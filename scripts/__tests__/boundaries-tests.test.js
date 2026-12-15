@@ -103,6 +103,18 @@ test('check 5 names a test that reads another module\'s body (AC1, AC4)', () => 
   assert.ok(mine[0].includes('interfaceOf'), mine[0]);
 });
 
+test('a test under dist/ is not scanned (AC8)', () => {
+  const text = src(...HEAD3, "const body = fs.readFileSync(path.join(root, 'agents', 'b.md'), 'utf8');");
+  const built = 'worker/dist/__tests__/x.test.js';
+  const problems = problemsFor({ [built]: text });
+  assert.deepEqual(inFile(problems, built), [], `a compiled test under dist/ was scanned: ${JSON.stringify(problems)}`);
+  // Companion: the same text outside dist/ is reported, so the scan does read tests of worker/.
+  const source = 'worker/__tests__/x.test.js';
+  const sourceText = src(...HEAD2, "const body = fs.readFileSync(path.join(root, 'agents', 'b.md'), 'utf8');");
+  const mine = inFile(problemsFor({ [source]: sourceText }), source);
+  assert.equal(mine.length, 1, `expected one problem, got ${JSON.stringify(mine)}`);
+});
+
 test('check 5 names a read of another skill, not just another top-level folder (AC3)', () => {
   const text = src(...HEAD3, "const body = fs.readFileSync(path.join(root, 'skills', 'b', 'SKILL.md'), 'utf8');");
   const mine = inFile(problemsFor({ 'skills/a/__tests__/x.test.js': text }), 'skills/a/__tests__/x.test.js');
@@ -353,6 +365,8 @@ const TWIN_DIRS = [
 // The whole-repo questions (does any file name X, is this file gone) are asked in the boundary family, which
 // the rule lets read every module: scripts/__tests__/boundaries-repo.test.js.
 const REPO_QUESTIONS = 'scripts/__tests__/boundaries-repo.test.js';
+
+// Only `.js` tests are scanned here (and in the checks below); the worker's `.ts` tests are not.
 
 // The comparison of two modules' derivations, which only the boundary family may read both sides of.
 const LOCK_AGENTS = 'scripts/__tests__/boundaries-lock-agents.test.js';
