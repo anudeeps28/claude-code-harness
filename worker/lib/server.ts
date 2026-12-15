@@ -1,0 +1,108 @@
+import http from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
+import { addProject, readProjects, removeProject } from './projects.js';
+
+export interface RunningServer {
+  readonly url: string;
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+const LOOPBACK_HOST = '127.0.0.1';
+const BODY_LIMIT = 64 * 1024;
+const PROJECT_PREFIX = '/api/projects/';
+
+function packageVersion(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  // dist/lib/server.js: the package.json is two folders up.
+  const manifest = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'package.json'), 'utf8')) as { version: string };
+  return manifest.version;
+}
+
+// A request is refused unless its Host (and Origin, when sent) is this server's own loopback name.
+function guard(req: IncomingMessage, port: number): string | null {
+  const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+  if (!hosts.includes((req.headers.host ?? '').toLowerCase())) return 'Host is not a loopback address of this worker';
+  const origin = req.headers.origin;
+  if (origin !== undefined && !hosts.map((h) => `http://${h}`).includes(origin.toLowerCase())) {
+    return 'Origin is not a loopback address of this worker';
+  }
+  return null;
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, home: string, version: string): Promise<void> {
+  const method = req.method ?? 'GET';
+  const target = req.url ?? '/';
+  if (!target.startsWith('/') || target.startsWith('//')) throw new HttpError(400, 'request target must be an absolute path');
+  let pathname: string;
+  try {
+    pathname = new URL(target, 'http://127.0.0.1').pathname;
+  } catch {
+    throw new HttpError(400, 'request target is not a valid URL path');
+  }
+  const allow = (...methods: string[]) => {
+    if (methods.includes(method)) return true;
+    res.setHeader('allow', methods.join(', '));
+    sendError(res, 405, `method ${method} is not allowed here`);
+    return false;
+  };
+  if (pathname === '/api/health') {
+    if (allow('GET')) sendJson(res, 200, { ok: true, version });
+  } else if (pathname === '/api/projects') {
+    if (!allow('GET', 'POST')) return;
+    if (method === 'GET') {
+      sendJson(res, 200, readProjects(home));
+      return;
+    }
+    const body = (await readJsonBody(req, BODY_LIMIT)) as { path?: unknown } | null;
+    const before = readProjects(home);
+    const after = addProject(home, body?.path as string);
+    sendJson(res, 201, after.find((p) => !before.some((b) => b.id === p.id)));
+  } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
+    if (!allow('DELETE')) return;
+    removeProject(home, decodeURIComponent(pathname.slice(PROJECT_PREFIX.length)));
+    res.writeHead(204);
+    res.end();
+  } else {
+    sendError(res, 404, `no such route: ${pathname}`);
+  }
+}
+
+export function startServer(options: { home: string; port: number }): Promise<RunningServer> {
+  const version = packageVersion();
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const refused = guard(req, (server.address() as AddressInfo).port);
+      if (refused !== null) {
+        sendError(res, 403, refused);
+        return;
+      }
+      route(req, res, options.home, version).catch((error: unknown) => {
+        if (error instanceof HttpError) sendError(res, error.status, error.message);
+        else if (error instanceof URIError) sendError(res, 400, 'bad URL encoding');
+        else {
+          console.error(error);
+          sendError(res, 500, 'internal error');
+        }
+      });
+    });
+    server.once('error', reject);
+    server.listen(options.port, LOOPBACK_HOST, () => {
+      const port = (server.address() as AddressInfo).port;
+      resolve({
+        url: `http://${LOOPBACK_HOST}:${port}`,
+        port,
+        close: () =>
+          new Promise<void>((done) => {
+            server.close(() => done());
+            server.closeAllConnections();
+          }),
+      });
+    });
+  });
+}

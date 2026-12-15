@@ -15,7 +15,7 @@ reaches inside. In this harness the modules are:
 
 | Kind | Modules | Its interface (the only part others may use) |
 |---|---|---|
-| Code module | `hooks`, `trackers`, `code-platform`, `install`, `scripts` | What it exports, plus the arguments and output of each script that other modules call |
+| Code module | `hooks`, `trackers`, `code-platform`, `install`, `scripts`, `worker` | What it exports, plus the arguments and output of each script that other modules call |
 | Skill | each `skills/<name>/` | Its frontmatter and usage line, plus the files it reads and writes under `tasks/` |
 | Agent | each `agents/<name>.md` | Its frontmatter, what its brief must contain, and its report (the `STATUS:` line and what follows) |
 
@@ -50,7 +50,7 @@ agents/<name>.md  frontmatter (with owner:), then ## Interface, then the body
 ```
 
 A code module may also hold a top-level script or folder (an adapter folder, say) that its README
-`## Interface` block names. Nothing else sits at the top of a module's folder. The boundary check enforces this shape.
+`## Interface` block names. Nothing else sits at the top of a module's folder. `node_modules/` and `dist/` (gitignored install and build output) are never counted. The boundary check enforces this shape.
 **Known exception:** `skills/frontend-design/` is a bundle of sub-skills, not one skill, and is
 exempt until it is reshaped.
 

@@ -5,7 +5,8 @@
   "description": "Dev-only manifest for tests and lint. Not copied by the installer; runtime stays zero-dep.",
   "scripts": {
     "dogfood": "node scripts/dogfood.js",
-    "test": "node --test hooks/__tests__/*.test.js agents/__tests__/*.test.js trackers/__tests__/*.test.js code-platform/__tests__/*.test.js install/__tests__/*.test.js skills/*/__tests__/*.test.js scripts/__tests__/*.test.js",
+    "test": "node --test hooks/__tests__/*.test.js agents/__tests__/*.test.js trackers/__tests__/*.test.js code-platform/__tests__/*.test.js install/__tests__/*.test.js skills/*/__tests__/*.test.js scripts/__tests__/*.test.js && npm --prefix worker test",
+    "test:worker": "npm --prefix worker test",
     "test:agents": "node --test agents/__tests__/*.test.js",
     "test:hooks": "node --test hooks/__tests__/*.test.js",
     "test:trackers": "node --test trackers/__tests__/*.test.js",

@@ -16,8 +16,8 @@ const readmeText = (over = {}, intro = 'Purpose of the module.') => {
 const allReadmes = (override = {}) => Object.fromEntries(
   CODE_MODULES.map((m) => [`${m}/README.md`, override[m] === undefined ? readmeText() : override[m]]));
 
-test('the code modules are the five the rule names (AC3)', () => {
-  assert.deepEqual([...CODE_MODULES].sort(), ['code-platform', 'hooks', 'install', 'scripts', 'trackers']);
+test('the code modules are the six the rule names (AC8)', () => {
+  assert.deepEqual([...CODE_MODULES].sort(), ['code-platform', 'hooks', 'install', 'scripts', 'trackers', 'worker']);
 });
 
 test('every code module README has the 4 parts (AC1, AC2, AC3)', () => {
@@ -53,7 +53,7 @@ test('README check rejects the four words as prose, an empty label, a missing fi
   });
 });
 
-test('README check passes five complete READMEs (AC1, AC3)', () => {
+test('README check passes six complete READMEs (AC1, AC3)', () => {
   inFixture(allReadmes(), (root) => assert.deepEqual(checkReadmes(root), []));
 });
 
@@ -247,7 +247,7 @@ test('check 1 checks a require into a skill against its SKILL.md Callable parts 
   }, (root) => assert.deepEqual(checkReadmeCallable(root), []));
 });
 
-test('check 1 scans JS outside the five code modules (AC2)', () => {
+test('check 1 scans JS outside the six code modules (AC2)', () => {
   inFixture({
     ...allReadmes(),
     'hooks/lib/private.js': 'module.exports = {};\n',

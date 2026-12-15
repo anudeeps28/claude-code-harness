@@ -13,7 +13,7 @@ const { readInterface } = require('./interface.js');
 const { CODE_MODULES, resolveTarget } = require('./readmes.js');
 const { fileContext, readsOf, requiresOf } = require('./testpaths.js');
 
-const SKIP_ANYWHERE = new Set(['node_modules', '.git']);
+const SKIP_ANYWHERE = new Set(['node_modules', 'dist', '.git']);
 const SKIP_AT_ROOT = new Set(['tasks', '.claude', '_local']);
 
 // The boundary check's own files (the rule's carve-out): they read module bodies to check them.

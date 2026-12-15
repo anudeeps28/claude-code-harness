@@ -14,6 +14,8 @@ const { CODE_MODULES } = require('./readmes.js');
 const SKILL_ENTRIES = new Set(['SKILL.md', 'bin', 'reference', 'templates', '__tests__']);
 const CODE_ENTRIES = new Set(['README.md', 'lib', '__tests__']);
 const IGNORED = new Set(['.DS_Store']);
+// Gitignored install and build output inside a code module is never counted.
+const CODE_IGNORED = new Set(['node_modules', 'dist']);
 
 const odd = (rel) => `${rel}: not part of the standard shape (rules/modules.md)`;
 
@@ -62,6 +64,7 @@ function checkShape(root, options = {}) {
     }
     const named = namesInInterface(readme);
     for (const e of entries(dir)) {
+      if (CODE_IGNORED.has(e)) continue;
       if (!CODE_ENTRIES.has(e) && !named.has(e)) problems.push(odd(`${mod}/${e}`));
     }
   }
