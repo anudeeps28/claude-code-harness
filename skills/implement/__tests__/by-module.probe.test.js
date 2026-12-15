@@ -49,7 +49,7 @@ test('the plan checks run module-lines.js before the gate, standalone and Featur
   assert.ok(FEATURE_STEP_5.length > 200, 'companion: Feature step 5 was found');
   assert.ok(runsCheck(PHASE_1C), 'Phase 1c check block runs module-lines.js check');
   assert.ok(runsCheck(FEATURE_STEP_5), 'Feature step 5 check block runs module-lines.js check');
-  assert.ok(/five plan checks/i.test(flat(PHASE_1C)), 'Phase 1c says "five plan checks"');
+  assert.ok(/six plan checks/i.test(flat(PHASE_1C)), 'Phase 1c says "six plan checks"');
   assert.ok(!/\bfour (plan )?checks\b/i.test(flat(PHASE_1C)), 'Phase 1c no longer says four checks');
   assert.ok(/module-lines\.js[^.]{0,200}stories\.json/.test(flat(FEATURE_STEP_5)),
     'Feature step 5 says module-lines.js runs once per story in stories.json');

@@ -22,6 +22,10 @@
 //                                                          the same, over that story's "## Story #<sid>"
 //                                                          section of the Feature plan only
 //   node source-lines.js coverage <coverage.md>            every requirement row is mapped
+//   node source-lines.js plan-coverage <plan.md> <ticket.md>...
+//                                                          the plan's "## Coverage" table has a mapped row
+//                                                          for every source line of those tickets (a
+//                                                          Feature ticket's "## Coverage" lines too)
 //   node source-lines.js audit <coverage.md> [--items <id,id>]
 //                                                          every in-scope row's Audit is Built
 //
@@ -193,6 +197,51 @@ function checkAudit(text, items) {
   return { problems, complete: problems.length === 0 };
 }
 
+/** The "- [<id>] <line>" lines of a ticket's "## Source requirements" and "## Coverage" sections; map rows ("→ ...") add no line. */
+function ticketLines(text) {
+  const found = readSource(text).lines.slice();
+  let inCov = false;
+  for (const line of unfenced(text)) {
+    if (/^## Coverage\s*$/.test(line)) { inCov = true; continue; }
+    if (/^#{1,6} /.test(line)) inCov = false;
+    const m = inCov && line.match(LINE);
+    if (m && !/^→/.test(m[2])) found.push({ id: m[1], text: m[2] });
+  }
+  return found;
+}
+
+/** The text under the plan's `## Coverage` heading, up to the next `## ` heading; null when there is none. */
+function coverageSection(planText) {
+  const lines = unfenced(planText);
+  const start = lines.findIndex((l) => /^## Coverage\s*$/.test(l));
+  if (start === -1) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^## /.test(lines[i])) { end = i; break; }
+  }
+  return lines.slice(start + 1, end).join('\n');
+}
+
+/** A Mapped to cell counts only as `#<id> AC<n>` or `Out of scope`; anything else is unmapped. */
+const isMapped = (mapped) => /^#\S+\s+AC\d+/i.test(mapped) || isOutOfScope(mapped);
+
+function planCoverage(planText, ticketTexts) {
+  const section = coverageSection(planText);
+  const cov = section === null ? null : readCoverage(section);
+  if (!cov) return ['no "## Coverage" table in the plan: add one with | Id | Requirement | Mapped to | and a row per source requirement line'];
+  const rows = new Map(cov.rows.map((r) => [r.id, r]));
+  const problems = [];
+  const seen = new Set();
+  for (const l of ticketTexts.flatMap(ticketLines)) {
+    if (seen.has(l.id)) continue;
+    seen.add(l.id);
+    const row = rows.get(l.id);
+    if (!row) problems.push(`missing [${l.id}] ${l.text}`);
+    else if (PLACEHOLDER.test(row.mapped) || !isMapped(row.mapped)) problems.push(`unmapped [${l.id}]: map it to "#<sid> AC<n>", or "Out of scope — <reason>"`);
+  }
+  return problems;
+}
+
 function read(file) {
   try { return fs.readFileSync(file, 'utf8'); } catch {
     process.stderr.write(`cannot read ${file}\n`);
@@ -201,7 +250,7 @@ function read(file) {
 }
 
 function usage() {
-  process.stderr.write('usage: source-lines.js read <file> | compare <ticket-or-brief> <test-strategy.md|feature-plan.md> [--story <sid>] | coverage <coverage.md> | audit <coverage.md> [--items <id,id>]\n');
+  process.stderr.write('usage: source-lines.js read <file> | compare <ticket-or-brief> <test-strategy.md|feature-plan.md> [--story <sid>] | coverage <coverage.md> | plan-coverage <plan.md> <ticket.md>... | audit <coverage.md> [--items <id,id>]\n');
   process.exit(2);
 }
 
@@ -223,6 +272,9 @@ function main(argv) {
     failed = out.length > 0;
   } else if (cmd === 'coverage' && rest.length === 1) {
     out = checkCoverage(read(rest[0]));
+    failed = out.length > 0;
+  } else if (cmd === 'plan-coverage' && rest.length >= 2) {
+    out = planCoverage(read(rest[0]), rest.slice(1).map(read));
     failed = out.length > 0;
   } else if (cmd === 'audit' && (rest.length === 1 || (rest.length === 3 && rest[1] === '--items'))) {
     const items = rest.length === 3 ? rest[2].split(',').map((s) => s.trim().replace(/^#/, '')).filter(Boolean) : null;

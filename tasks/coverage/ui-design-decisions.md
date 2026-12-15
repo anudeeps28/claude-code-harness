@@ -53,7 +53,7 @@ F13 6j2VQj7wVmmf5Mq2 · F14 6j2VQmJ8Qxv2MRP2
 | D16.2 | Answers are written to the questions file by the worker; **Approve and build** is enabled only when code confirms all are answered. | story 31 (#6j2VjG4g28qV4rH2) AC2 | |
 | D16.3 | On approve, **the worker performs the approval step itself** with existing scripts: `plan-approved: yes` via `feature-state.js`, answers into the plan and decisions log, tracker card to in-progress, `run-started` progress line; the feature joins Up next. | story 3 (#6j2VQr5PCV64PGx2) AC1 | |
 | D16.4 | A slot frees → `/implement --resume <fid>` reads the approval from disk and builds. The worker never resumes a feature at the gate without the click. | story 31 (#6j2VjG4g28qV4rH2) AC3 | |
-| D16.5 | Terminal runs keep today's behaviour (a resume after the gate is the approval) | story 3 (#6j2VQr5PCV64PGx2) AC3 | |
+| D16.5 | Terminal runs follow the same rule as the app: a resume approves the plan only when every question is answered, or when the person says to take every recommended answer. | story 3 (#6j2VQr5PCV64PGx2) AC3 | |
 | D17.1 | Plan version: the worker keeps numbered copies (`plan.v<n>.md`) each time the plan changes after the gate is shown (code). | story 20 (#6j2VRQHCh84G4jmR) AC2 | |
 | D17.2 | Coverage table: the planner saves it into the plan; `source-lines.js` checks every spec line is listed. | story 4 (#6j2VQvgJmRRPvVr2) AC1 | |
 | D17.3 | Tests passed: the orchestrator saves suite-runner counts per story via `feature-state.js` (e.g. `tests=18/18`). | story 4 (#6j2VQvgJmRRPvVr2) AC2 | |

@@ -118,6 +118,46 @@ test('RunReport_DecisionsFromTheFeatureLog', () => {
   assert.doesNotMatch(r.out, /^None\.$/m);
 });
 
+test('RunReport_PlanGateAnswers_OwnSection_NotUnderDecisions (C4)', () => {
+  const { dir, f } = setupCommitted();
+  fs.writeFileSync(path.join(f, 'decisions-log.md'), [
+    "- [plan-gate] Which store? → Postgres (the person's answer at the plan gate)",
+    '- [plan-gate] Retry limit? → 3 (recommended answer taken at the plan gate)',
+    '- #201: Page size? → 20 (reversible; the default elsewhere)',
+    '',
+  ].join('\n'));
+  const out = run(dir).out;
+  const at = (re) => out.search(re);
+  const answers = at(/^## Your answers at the plan gate$/m);
+  const decisions = at(/^## Decisions made on your behalf$/m);
+  assert.notEqual(answers, -1, 'the report has a "Your answers at the plan gate" section');
+  assert.notEqual(decisions, -1);
+  const answersPart = out.slice(answers, decisions);
+  const decisionsPart = out.slice(decisions);
+  assert.match(answersPart, /Which store\? → Postgres/);
+  assert.match(answersPart, /Retry limit\? → 3/);
+  assert.doesNotMatch(decisionsPart, /plan gate\)/, 'no plan-gate answer under "Decisions made on your behalf"');
+  assert.match(decisionsPart, /^- #201: Page size\?/m, 'companion: a real decision stays under Decisions');
+});
+
+test('RunReport_LineEndingLikeAnAnswerWithoutMarker_StaysUnderDecisions (C4)', () => {
+  const { dir, f } = setupCommitted();
+  fs.writeFileSync(path.join(f, 'decisions-log.md'),
+    "- Skip the cache? → yes (the person's answer at the plan gate)\n");
+  const out = run(dir).out;
+  assert.doesNotMatch(out, /^## Your answers at the plan gate$/m, 'a line without the plan-gate marker is not the person\'s answer');
+  assert.match(out, /^## Decisions made on your behalf\n\n- Skip the cache\?/m);
+});
+
+test('RunReport_MarkerMidLine_StaysUnderDecisions (C4)', () => {
+  const { dir, f } = setupCommitted();
+  fs.writeFileSync(path.join(f, 'decisions-log.md'),
+    '- #201: Quote the [plan-gate] marker? → yes (reversible; it is only text)\n');
+  const out = run(dir).out;
+  assert.doesNotMatch(out, /^## Your answers at the plan gate$/m, 'a marker in the middle of a line is not a plan-gate answer');
+  assert.match(out, /^## Decisions made on your behalf\n\n- #201: Quote the \[plan-gate\] marker\?/m);
+});
+
 test('RunReport_NoState_Fails', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-empty-'));
   assert.equal(run(dir).code, 1);
