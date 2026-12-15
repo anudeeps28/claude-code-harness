@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from './http-json.js';
 import { loadFeature } from './board-files.js';
-import { isSymlink, readFeatureText } from './feature-file.js';
+import { checkedFolder, readFeatureText } from './feature-file.js';
 import { branchChanges, isBranchName, runGit } from './git.js';
 import { hasRun } from './board-classify.js';
 import type { BranchChanges } from './git.js';
@@ -103,8 +103,9 @@ async function changesOf(cwd: string, base: string, branch: string): Promise<Bra
 
 // `fid` must already be checked against the id pattern. 404 when the Feature has no folder.
 export async function featureDetail(project: Project, fid: string, workerRuns: ReadonlySet<string> = new Set()): Promise<FeatureDetail> {
-  const dir = path.join(project.path, 'tasks', 'features', fid);
-  if (isSymlink(dir) || !fs.existsSync(dir)) throw new HttpError(404, `unknown feature: ${fid}`);
+  const folder = checkedFolder(project.path, 'features', fid);
+  if (folder.dir === null) throw new HttpError(404, `unknown feature: ${fid}`);
+  const dir = folder.dir;
   const loaded = loadFeature(project.path, project.id, fid);
   const facts = loaded.value;
   const header = facts?.state.header ?? {};

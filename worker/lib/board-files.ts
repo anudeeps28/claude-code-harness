@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ID_PATTERN } from './common.js';
-import { readFeatureText } from './feature-file.js';
+import { checkedFolder, readFeatureText } from './feature-file.js';
 import { readFeatureState } from './readers/feature-state.js';
 import type { FeatureState } from './readers/feature-state.js';
 import { readPhaseMarker } from './readers/phase-marker.js';
@@ -47,7 +47,8 @@ export function featureFolders(projectDir: string): readonly string[] {
   try {
     return fs
       .readdirSync(path.join(projectDir, 'tasks', 'features'), { withFileTypes: true })
-      .filter((e) => e.isDirectory() && ID_PATTERN.test(e.name))
+      // A symlink is listed too, so that loadFeature can refuse it with a warning.
+      .filter((e) => (e.isDirectory() || e.isSymbolicLink()) && ID_PATTERN.test(e.name))
       .map((e) => e.name)
       .sort();
   } catch {
@@ -63,24 +64,32 @@ function readMarker(file: string, label: string, fid: string): Read<readonly Pha
   return { value: own ? [marker] : [], warnings: read.warnings };
 }
 
-function heartbeatTime(dir: string): readonly number[] {
+// The heartbeat's own mtime; a symlink is never followed (ignored, with a warning).
+function heartbeatTime(dir: string, label: string): Read<readonly number[]> {
   try {
-    return [fs.statSync(path.join(dir, 'heartbeat')).mtimeMs];
+    const info = fs.lstatSync(path.join(dir, 'heartbeat'));
+    if (info.isSymbolicLink()) return { value: [], warnings: [`${label} is a symbolic link and was not read`] };
+    return { value: [info.mtimeMs], warnings: [] };
   } catch {
-    return [];
+    return { value: [], warnings: [] };
   }
 }
 
-function claimTime(dir: string): readonly number[] {
-  const text = readText(path.join(dir, 'claim.md'), '').value;
-  const at = Date.parse((text ?? '').match(/^claimed:\s*(\S+)/m)?.[1] ?? '');
-  return Number.isFinite(at) ? [at] : [];
+function claimTime(dir: string, label: string): Read<readonly number[]> {
+  const read = readText(path.join(dir, 'claim.md'), label);
+  const at = Date.parse((read.value ?? '').match(/^claimed:\s*(\S+)/m)?.[1] ?? '');
+  return { value: Number.isFinite(at) ? [at] : [], warnings: read.warnings };
 }
 
 function storyMarkers(projectDir: string, projectId: string, fid: string, state: FeatureState): Read<readonly PhaseMarker[]> {
   const reads = state.stories
     .filter((s) => s.status === 'running' && ID_PATTERN.test(s.sid))
-    .map((s) => readMarker(path.join(projectDir, 'tasks', 'stories', s.sid, 'phase.md'), `${projectId}: ${rel('tasks', 'stories', s.sid, 'phase.md')}`, fid));
+    .map((s) => {
+      const label = `${projectId}: ${rel('tasks', 'stories', s.sid)}`;
+      const folder = checkedFolder(projectDir, 'stories', s.sid);
+      if (folder.dir === null) return { value: [] as readonly PhaseMarker[], warnings: folder.warning === undefined ? [] : [`${projectId}: ${folder.warning}`] };
+      return readMarker(path.join(folder.dir, 'phase.md'), rel(label, 'phase.md'), fid);
+    });
   return { value: reads.flatMap((r) => r.value), warnings: reads.flatMap((r) => r.warnings) };
 }
 
@@ -91,10 +100,13 @@ function openQuestionsOf(dir: string, label: string): Read<readonly Question[]> 
   return { value: parsed.questions.filter((q) => q.answer === null), warnings: parsed.warnings.map((w) => rel(label, w)) };
 }
 
-// Null (and a warning) when feature-state.md exists but cannot be read; a missing one is a Feature still being planned.
+// Null (and a warning) when feature-state.md exists but cannot be read, or the folder is or lies behind a symlink;
+// a missing feature-state.md is a Feature still being planned.
 export function loadFeature(projectDir: string, projectId: string, fid: string): Read<FeatureFacts | null> {
-  const dir = path.join(projectDir, 'tasks', 'features', fid);
   const label = `${projectId}: ${rel('tasks', 'features', fid)}`;
+  const folder = checkedFolder(projectDir, 'features', fid);
+  if (folder.dir === null) return { value: null, warnings: folder.warning === undefined ? [] : [`${projectId}: ${folder.warning}`] };
+  const dir = folder.dir;
   const stateRead = readText(path.join(dir, 'feature-state.md'), rel(label, 'feature-state.md'));
   if (stateRead.warnings.length > 0) return { value: null, warnings: stateRead.warnings };
   const state = stateRead.value === null ? EMPTY_STATE : readFeatureState(stateRead.value);
@@ -102,6 +114,8 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
   const own = readMarker(path.join(dir, 'phase.md'), rel(label, 'phase.md'), fid);
   const stories = storyMarkers(projectDir, projectId, fid, state);
   const questions = openQuestionsOf(dir, label);
+  const beat = heartbeatTime(dir, rel(label, 'heartbeat'));
+  const claim = claimTime(dir, rel(label, 'claim.md'));
   return {
     value: {
       fid,
@@ -109,7 +123,7 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
       state,
       log: log.value === null ? [] : readProgressLog(log.value),
       markers: [...own.value, ...stories.value],
-      signals: [...heartbeatTime(dir), ...claimTime(dir)],
+      signals: [...beat.value, ...claim.value],
       openQuestions: questions.value,
     },
     warnings: [
@@ -118,6 +132,8 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
       ...own.warnings,
       ...stories.warnings,
       ...questions.warnings,
+      ...beat.warnings,
+      ...claim.warnings,
     ],
   };
 }

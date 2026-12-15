@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ID_PATTERN } from './common.js';
-import { isSymlink, readFeatureBytes } from './feature-file.js';
+import { checkedFolder, readFeatureBytes } from './feature-file.js';
 import type { FileBytes } from './feature-file.js';
 import { runGit } from './git.js';
 
@@ -31,9 +31,7 @@ function readFile(file: string): FileBytes {
   return read.warning === undefined ? read : { bytes: null, warning: `${read.warning}: no plan copy was written` };
 }
 
-type FileRead = FileBytes;
-
-const refused = (read: FileRead): SyncResult => ({ warnings: read.warning === undefined ? [] : [read.warning] });
+const refused = (read: FileBytes): SyncResult => ({ warnings: read.warning === undefined ? [] : [read.warning] });
 
 const sha256 = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
@@ -52,15 +50,29 @@ export function copyNumbers(dir: string): readonly number[] {
   }
 }
 
-const gateIn = (read: FileRead): boolean => /^gate-shown:[ \t]*yes[ \t]*$/m.test(read.bytes?.toString('utf8') ?? '');
+const gateIn = (read: FileBytes): boolean => /^gate-shown:[ \t]*yes[ \t]*$/m.test(read.bytes?.toString('utf8') ?? '');
 
 async function isGitRepository(dir: string): Promise<boolean> {
   return (await runGit(dir, ['rev-parse', '--is-inside-work-tree'])).code === 0;
 }
 
+// The folder is checked again just before the write, so a swap since the reads is not written through.
+function writeCopy(projectDir: string, fid: string, name: string, plan: Buffer): SyncResult {
+  const again = checkedFolder(projectDir, 'features', fid);
+  if (again.dir === null) return { warnings: [again.warning ?? `tasks/features/${fid} is gone`] };
+  try {
+    fs.writeFileSync(path.join(again.dir, name), plan, { flag: 'wx' });
+  } catch (error) {
+    // A copy that is already there is never rewritten.
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return { warnings: [`${name} cannot be written (${(error as NodeJS.ErrnoException).code ?? 'ERROR'})`] };
+  }
+  return NONE;
+}
+
 async function syncOnce(projectDir: string, fid: string): Promise<SyncResult> {
-  const dir = path.join(projectDir, 'tasks', 'features', fid);
-  if (isSymlink(dir)) return { warnings: [`tasks/features/${fid} is a symbolic link and was not read`] };
+  const folder = checkedFolder(projectDir, 'features', fid);
+  if (folder.dir === null) return folder.warning === undefined ? NONE : { warnings: [folder.warning] };
+  const dir = folder.dir;
   const state = readFile(path.join(dir, 'feature-state.md'));
   if (state.warning !== undefined) return refused(state);
   if (!gateIn(state)) return NONE;
@@ -81,13 +93,7 @@ async function syncOnce(projectDir: string, fid: string): Promise<SyncResult> {
   if ((await runGit(projectDir, ['check-ignore', '-q', '--', rel])).code !== 0) {
     return { warnings: [`${name} would be tracked by git: add tasks/features/ to .gitignore`] };
   }
-  try {
-    fs.writeFileSync(path.join(dir, name), plan, { flag: 'wx' });
-  } catch (error) {
-    // A copy that is already there is never rewritten.
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return { warnings: [`${name} cannot be written (${(error as NodeJS.ErrnoException).code ?? 'ERROR'})`] };
-  }
-  return NONE;
+  return writeCopy(projectDir, fid, name, plan);
 }
 
 export function syncPlanVersions(projectDir: string, fid: string): Promise<SyncResult> {

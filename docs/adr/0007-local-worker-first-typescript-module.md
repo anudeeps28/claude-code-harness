@@ -25,13 +25,14 @@ We will add `worker/`, a local background worker, with these limits:
   the plan gate was shown, only where git ignores the path, and never edits or deletes one afterwards. Its own
   state is `<home>/settings.json` and `<home>/projects.json`. One writer per file still holds
   (ARCHITECTURE.md section 4).
-- **It reads Feature files without following symbolic links**, and runs git with argument arrays, with no shell
+- **It never follows a symbolic link under a project's `tasks/`**, at any level (`tasks/`, `tasks/features/`, a Feature or story
+  folder, or a file in one): it is treated as missing, with a warning. It runs git with argument arrays, with no shell
   and no textconv or fsmonitor command from the project's config.
 - **The installer never copies it.**
 
 ## Consequences
 
-- CI runs the worker's tests on Windows as well as the other systems, so the code stays portable.
+- CI runs the worker's tests on Windows as well as Linux, so the code stays portable.
 - A person runs `npm --prefix worker install` once before `npm test`, because the root `npm test` now also builds
   and runs the worker's tests.
 - The TypeScript is not yet read by the boundary checks (checks 1, 5 and 6 read only `.js` files); tracker

@@ -1,6 +1,7 @@
 // The one reader for every file under tasks/features/<fid>/. A symbolic link is never followed: it is treated as
 // missing, with a warning that names the file by its label (never an absolute path).
 import fs from 'node:fs';
+import path from 'node:path';
 import { stripBom } from './common.js';
 
 export interface FileBytes {
@@ -17,25 +18,65 @@ function codeOf(error: unknown): string {
   return (error as NodeJS.ErrnoException).code ?? 'ERROR';
 }
 
-// True when `dir` is a symbolic link (a Feature folder that is one is refused).
-export function isSymlink(dir: string): boolean {
+const SYMLINK = (label: string): FileBytes => ({ bytes: null, warning: `${label} is a symbolic link and was not read` });
+
+// O_NOFOLLOW (where the platform has it) makes the open itself refuse a symlink; O_NONBLOCK keeps a FIFO from hanging it.
+const NOFOLLOW = fs.constants.O_NOFOLLOW as number | undefined;
+const OPEN_FLAGS = fs.constants.O_RDONLY | (NOFOLLOW ?? 0) | ((fs.constants.O_NONBLOCK as number | undefined) ?? 0);
+
+function failure(error: unknown, label: string): FileBytes {
+  const code = codeOf(error);
+  if (code === 'ENOENT') return { bytes: null };
+  return code === 'ELOOP' ? SYMLINK(label) : { bytes: null, warning: `${label} cannot be read (${code})` };
+}
+
+// Windows has no O_NOFOLLOW: lstat first, then read by path.
+function readByLstat(file: string, label: string): FileBytes {
   try {
-    return fs.lstatSync(dir).isSymbolicLink();
-  } catch {
-    return false;
+    const info = fs.lstatSync(file);
+    if (info.isSymbolicLink()) return SYMLINK(label);
+    if (!info.isFile()) return { bytes: null, warning: `${label} cannot be read (not a file)` };
+    return { bytes: fs.readFileSync(file) };
+  } catch (error) {
+    return failure(error, label);
   }
 }
 
 // A missing file is null bytes with no warning; a symlink, a non-file or any other failure is null with a warning.
+// The file is opened once, without following a link, and read from that handle, so it cannot be swapped between check and read.
 export function readFeatureBytes(file: string, label: string): FileBytes {
+  if (NOFOLLOW === undefined) return readByLstat(file, label);
+  let fd: number | null = null;
   try {
-    const info = fs.lstatSync(file);
-    if (info.isSymbolicLink()) return { bytes: null, warning: `${label} is a symbolic link and was not read` };
-    if (!info.isFile()) return { bytes: null, warning: `${label} cannot be read (not a file)` };
-    return { bytes: fs.readFileSync(file) };
+    fd = fs.openSync(file, OPEN_FLAGS);
+    if (!fs.fstatSync(fd).isFile()) return { bytes: null, warning: `${label} cannot be read (not a file)` };
+    return { bytes: fs.readFileSync(fd) };
+  } catch (error) {
+    return failure(error, label);
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
+export interface CheckedFolder {
+  readonly dir: string | null;
+  readonly warning?: string;
+}
+
+// The real path of tasks/<kind>/<id> when it lies inside the project's own real tasks/<kind> and no part of the path
+// from the project root down is a symbolic link; otherwise null with a warning. A missing folder is null with no warning.
+// Build every file path from `dir`.
+export function checkedFolder(projectDir: string, kind: 'features' | 'stories', id: string): CheckedFolder {
+  const label = `tasks/${kind}/${id}`;
+  try {
+    const expected = path.join(fs.realpathSync.native(projectDir), 'tasks', kind, id);
+    const actual = fs.realpathSync.native(path.join(projectDir, 'tasks', kind, id));
+    if (actual !== expected) return { dir: null, warning: `${label} is, or is inside, a symbolic link and was not read` };
+    if (!fs.statSync(actual).isDirectory()) return { dir: null, warning: `${label} cannot be read (not a folder)` };
+    return { dir: actual };
   } catch (error) {
     const code = codeOf(error);
-    return code === 'ENOENT' ? { bytes: null } : { bytes: null, warning: `${label} cannot be read (${code})` };
+    return code === 'ENOENT' ? { dir: null } : { dir: null, warning: `${label} cannot be read (${code})` };
   }
 }
 

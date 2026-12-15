@@ -122,11 +122,11 @@ test('close leaves no further events (AC4)', async () => {
     touch(p);
     await waitFor(() => changes[0], 3000, 'an event before close');
     watcher.close();
-    const mark = Date.now();
+    const seen = changes.length;
     touch(p);
     // Timing is the criterion: an absence needs a window.
     await sleep(1500);
-    assert.equal(changes.filter((c) => c.at >= mark).length, 0, 'no event after close');
+    assert.equal(changes.length, seen, 'no event after close');
   } finally {
     watcher.close();
     cleanup(root);
