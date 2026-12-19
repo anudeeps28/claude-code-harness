@@ -1,0 +1,283 @@
+// Shared helpers for the worker tests (not a test file itself).
+import { spawn, execFileSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+// Compiled to worker/dist/__tests__, so the worker folder is two up and the repo root three.
+export const workerDir = path.resolve(here, '..', '..');
+export const repoRoot = path.resolve(workerDir, '..');
+const mainFile = path.join(workerDir, 'dist', 'lib', 'main.js');
+const START_LINE = /worker listening on http:\/\/127\.0\.0\.1:(\d+)/;
+const START_TIMEOUT_MS = 15000;
+
+export interface SpawnOptions {
+  readonly home: string;
+  // A value of null removes the variable from the child's environment.
+  readonly env?: Readonly<Record<string, string | null>>;
+}
+
+export interface Worker {
+  readonly url: string;
+  readonly port: number;
+  readonly home: string;
+  stop(): Promise<void>;
+}
+
+export interface Exited {
+  readonly code: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+function childEnv(options: SpawnOptions): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: options.home, HARNESS_WORKER_PORT: '0' };
+  for (const [key, value] of Object.entries(options.env ?? {})) {
+    if (value === null) delete env[key];
+    else env[key] = value;
+  }
+  return env;
+}
+
+// Spawns the real built entry file and settles when it prints the start line or exits.
+function launch(options: SpawnOptions): Promise<{ worker?: Worker; exited?: Exited }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [mainFile], { cwd: workerDir, env: childEnv(options), stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const exitPromise = new Promise<void>((done) => child.once('close', () => done()));
+    const finish = (value: { worker?: Worker; exited?: Exited }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish({ exited: { code: null, stdout, stderr: `${stderr}\n(no start line within ${START_TIMEOUT_MS} ms)` } });
+    }, START_TIMEOUT_MS);
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString();
+      const match = START_LINE.exec(stdout);
+      if (match) {
+        const port = Number(match[1]);
+        finish({
+          worker: {
+            url: `http://127.0.0.1:${port}`,
+            port,
+            home: options.home,
+            stop: async () => {
+              child.kill();
+              await exitPromise;
+            },
+          },
+        });
+      }
+    });
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    child.once('close', (code) => finish({ exited: { code, stdout, stderr } }));
+  });
+}
+
+// The worker must start; a worker that exits or prints no start line is an assertion failure.
+export async function spawnWorker(options: SpawnOptions): Promise<Worker> {
+  const result = await launch(options);
+  assert.ok(
+    result.worker,
+    `the worker did not print its start line (exit code ${result.exited?.code}); stderr: ${result.exited?.stderr.trim()}`,
+  );
+  return result.worker;
+}
+
+// For the case where the worker must refuse to start: returns how it exited.
+export async function spawnWorkerExpectExit(options: SpawnOptions): Promise<Exited> {
+  const result = await launch(options);
+  if (result.worker) {
+    await result.worker.stop();
+    assert.fail('the worker started, but it was expected to exit');
+  }
+  assert.ok(result.exited, 'no exit information');
+  return result.exited;
+}
+
+export interface Reply {
+  readonly status: number;
+  readonly headers: http.IncomingHttpHeaders;
+  readonly text: string;
+  readonly json: unknown;
+}
+
+export function request(
+  port: number,
+  method: string,
+  urlPath: string,
+  options: { headers?: Record<string, string>; body?: string } = {},
+): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, method, path: urlPath, headers: options.headers },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json: unknown = null;
+          try {
+            json = JSON.parse(text);
+          } catch {
+            json = null;
+          }
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, text, json });
+        });
+      },
+    );
+    req.on('error', reject);
+    req.end(options.body);
+  });
+}
+
+export function postJson(port: number, urlPath: string, body: unknown): Promise<Reply> {
+  const text = typeof body === 'string' ? body : JSON.stringify(body);
+  return request(port, 'POST', urlPath, {
+    headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(text)) },
+    body: text,
+  });
+}
+
+export function tempDir(prefix = 'worker-test-'): string {
+  return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+}
+
+export function tempHome(): string {
+  return path.join(tempDir('worker-home-'), 'harness-home');
+}
+
+export function makeFolder(parent: string, name: string): string {
+  const folder = path.join(parent, name);
+  fs.mkdirSync(folder, { recursive: true });
+  return fs.realpathSync.native(folder);
+}
+
+// A real git repo with one committed feature folder, so `git status` has a clean state to be compared with.
+export function tempGitProject(name = 'proj'): string {
+  const folder = makeFolder(tempDir('worker-proj-'), name);
+  const git = (...args: string[]) => execFileSync('git', ['-C', folder, ...NO_AUTO_MAINTENANCE, ...args], { encoding: 'utf8' });
+  git('init', '-q');
+  fs.mkdirSync(path.join(folder, 'tasks', 'features', 'f1'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'tasks', 'features', 'f1', 'feature-state.md'), 'status: planned\n');
+  git('add', '-A');
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'init');
+  return folder;
+}
+
+export const fixturesDir = path.join(workerDir, '__tests__', 'fixtures', 'board');
+
+// A copy of one board fixture project, so a test can edit it. The folder is named `asName`, which becomes its project id.
+// Remove it with cleanup(path.dirname(folder)).
+export function copyFixture(name: string, asName: string = name): string {
+  const parent = tempDir('worker-board-');
+  const target = path.join(parent, asName);
+  fs.cpSync(path.join(fixturesDir, name), target, { recursive: true });
+  return fs.realpathSync.native(target);
+}
+
+// The moment every git fixture's history is dated, so a test's `now` can be written relative to it.
+export const FIXTURE_TIME = '2026-12-10T10:00:00Z';
+
+// A fixture repo never starts `git maintenance` or `gc` on its own: on Windows that detached child keeps the repo folder
+// locked after the test, and cleanup fails with EBUSY.
+export const NO_AUTO_MAINTENANCE = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'core.fsmonitor=false'] as const;
+
+export function git(folder: string, args: readonly string[], dated = true): string {
+  const env = { ...process.env };
+  if (dated) {
+    env.GIT_AUTHOR_DATE = FIXTURE_TIME;
+    env.GIT_COMMITTER_DATE = FIXTURE_TIME;
+  }
+  const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...NO_AUTO_MAINTENANCE];
+  return execFileSync('git', ['-C', folder, ...identity, ...args], { encoding: 'utf8', env }).trim();
+}
+
+export interface GitProject {
+  readonly folder: string;
+  // The tip of the feature branch (the "story commit"), a real commit.
+  readonly sha: string;
+}
+
+// A real repo on `main` holding `files`' one base commit, plus a feature branch with one more commit.
+// With merged = true the branch is merged into main, so its commit is an ancestor of main; otherwise it is not.
+export function tempRepoWithBranch(files: Readonly<Record<string, string>>, merged: boolean): GitProject {
+  const folder = makeFolder(tempDir('worker-repo-'), 'proj');
+  git(folder, ['init', '-q', '-b', 'main']);
+  for (const [name, text] of Object.entries(files)) {
+    const file = path.join(folder, ...name.split('/'));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  }
+  fs.writeFileSync(path.join(folder, 'base.txt'), 'base\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', 'base']);
+  git(folder, ['checkout', '-q', '-b', 'feature/work']);
+  fs.writeFileSync(path.join(folder, 'work.txt'), 'work\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', 'Story: #s1']);
+  const sha = git(folder, ['rev-parse', 'HEAD']);
+  git(folder, ['checkout', '-q', 'main']);
+  if (merged) git(folder, ['merge', '-q', '--no-ff', '-m', 'merge feature', 'feature/work']);
+  return { folder, sha };
+}
+
+// A board fixture that needs real commits (in-pr, merged-today, merged-old): its files are copied into a temp repo,
+// and the placeholder @SHA@ in each feature-state.md becomes the feature branch's real commit.
+export function gitFixtureProject(fixture: string, merged: boolean): GitProject {
+  const source = path.join(fixturesDir, fixture);
+  const files: Record<string, string> = {};
+  const walk = (dir: string, prefix: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(path.join(dir, entry.name), `${prefix}${entry.name}/`);
+      else files[`${prefix}${entry.name}`] = fs.readFileSync(path.join(dir, entry.name), 'utf8');
+    }
+  };
+  walk(source, '');
+  const project = tempRepoWithBranch(files, merged);
+  for (const name of Object.keys(files)) {
+    if (!name.endsWith('/feature-state.md')) continue;
+    const file = path.join(project.folder, ...name.split('/'));
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('@SHA@').join(project.sha));
+  }
+  return project;
+}
+
+export function readProjectsFile(home: string): string | null {
+  try {
+    return fs.readFileSync(path.join(home, 'projects.json'), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+const RETRYABLE_RM = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EMFILE', 'ENFILE']);
+const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+
+// Node 20/22 fs.rmSync ignores retryDelay in sync mode, burning all retries in <1 ms; sleep between retries on Windows locks.
+export function cleanup(...folders: string[]): void {
+  for (const folder of folders) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.rmSync(folder, { recursive: true, force: true });
+        break;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code ?? '';
+        if (!RETRYABLE_RM.has(code) || attempt >= 50) throw err;
+        Atomics.wait(sleepBuf, 0, 0, 100);
+      }
+    }
+  }
+}

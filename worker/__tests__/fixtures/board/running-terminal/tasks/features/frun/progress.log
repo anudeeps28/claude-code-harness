@@ -1,0 +1,3 @@
+[harness] ts=2026-12-10T10:00:00Z feature=frun event=run-started phase=planning
+[harness] ts=2026-12-10T10:00:00Z feature=frun story=s1 event=story-committed phase=coding
+[harness] ts=2026-12-10T10:00:00Z feature=frun story=s2 event=story-started phase=coding

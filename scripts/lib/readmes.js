@@ -7,11 +7,11 @@ const path = require('node:path');
 const { readInterface, PART_LABELS } = require('./interface.js');
 const { checkOptions } = require('./common.js');
 
-const CODE_MODULES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts'];
+const CODE_MODULES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker'];
 // Folders the require scan does not enter. node_modules and .git are skipped at any depth. tasks, .claude
 // and _local are skipped only at the repo root, where they hold run state, installed copies and scratch;
 // a nested folder that happens to share the name (skills/x/tasks/) is real code and is scanned.
-const SKIP_ANYWHERE = new Set(['node_modules', '.git']);
+const SKIP_ANYWHERE = new Set(['node_modules', 'dist', '.git']);
 const SKIP_AT_ROOT = new Set(['tasks', '.claude', '_local']);
 // __tests__ is skipped at any depth: a test is not a requirer of a module's interface, it is checked
 // against it ("Tests check the interface" in rules/modules.md).

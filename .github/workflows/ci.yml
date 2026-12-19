@@ -31,6 +31,8 @@ jobs:
 
       - run: npm install
 
+      - run: npm --prefix worker install
+
       - name: Lint
         run: npm run lint
 
@@ -39,6 +41,33 @@ jobs:
 
       - name: Test with coverage
         run: npm run test:coverage
+
+      - name: Worker tests
+        run: npm --prefix worker test
+
+  worker-windows:
+    name: Worker tests (Windows, Node ${{ matrix.node }})
+    runs-on: windows-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # Run from the worker folder: `npm --prefix worker install` run from the root adds the root package into worker/package.json on Windows.
+      - run: npm install
+        working-directory: worker
+
+      - name: Worker tests
+        run: npm test
+        working-directory: worker
 
   shellcheck:
     name: ShellCheck

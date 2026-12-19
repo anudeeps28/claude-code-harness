@@ -11,14 +11,14 @@ const { bare, linkTarget, cellNames } = require('../lib/context.js');
 // ── The architecture map in CONTEXT.md (rules/modules.md, "The architecture map") ──────────────────
 
 const MAP_COLUMNS = ['Module', 'Kind', 'Owns', 'Private agents', 'Depends on', 'Interface'];
-const CODE_MODULE_NAMES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts'];
+const CODE_MODULE_NAMES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker'];
 
 const mapRow = (module, kind, priv, link) => `| ${module} | ${kind} | owns x | ${priv} | none | ${link} |`;
 const mapText = (rows, first = '## Architecture map') =>
   `# CONTEXT.md\n\nintro\n\n${first}\n\n| ${MAP_COLUMNS.join(' | ')} |\n|---|---|---|---|---|---|\n${rows.join('\n')}\n\n## Domain glossary\n\n| Term | Definition |\n|---|---|\n| a | b |\n`;
 const BLOCK = '## Interface\n\n**Inputs:** x\n';
 
-// A repo with one skill (implement), one owned agent (prover), one shared agent (x) and the five code modules.
+// A repo with one skill (implement), one owned agent (prover), one shared agent (x) and the six code modules.
 function contextRepo(overrides = {}) {
   const files = {
     'skills/implement/SKILL.md': `---\nname: implement\ndescription: d\n---\n${BLOCK}`,
