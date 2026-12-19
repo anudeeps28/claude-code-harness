@@ -49,6 +49,21 @@ function isRunnable(file: string): boolean {
   }
 }
 
+// On Windows, Git for Windows puts a launcher at <root>/cmd/git.exe that spawns <root>/<arch>/bin/git.exe.
+// When execFile cuts off the launcher on maxBuffer or timeout, child.kill() ends the launcher only and leaves
+// the real git.exe running with the repo folder open (EBUSY). Running the real binary directly lets child.kill()
+// end git itself. Private to lib (tests use it).
+export function unwrapGitLauncher(candidate: string): string {
+  if (path.basename(path.dirname(candidate)).toLowerCase() !== 'cmd') return candidate;
+  const root = path.dirname(path.dirname(candidate));
+  const exe = path.basename(candidate);
+  for (const arch of ['mingw64', 'clangarm64', 'mingw32']) {
+    const real = path.join(root, arch, 'bin', exe);
+    if (isRunnable(real)) return real;
+  }
+  return candidate;
+}
+
 // The absolute path of git in `pathValue`, or null. Empty and relative entries are skipped. Private to lib (tests use it).
 export function resolveGit(pathValue: string): string | null {
   const name = process.platform === 'win32' ? 'git.exe' : 'git';
@@ -56,7 +71,7 @@ export function resolveGit(pathValue: string): string | null {
     const entry = raw.trim().replace(/^"(.*)"$/, '$1');
     if (entry === '' || !path.isAbsolute(entry)) continue;
     const candidate = path.join(entry, name);
-    if (isRunnable(candidate)) return candidate;
+    if (isRunnable(candidate)) return process.platform === 'win32' ? unwrapGitLauncher(candidate) : candidate;
   }
   return null;
 }
@@ -92,7 +107,7 @@ function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
       resolve(result);
     };
     // fsmonitor is a project-config hook that runs a command; it is switched off for every call.
-    const child = execFile(executable, ['-c', 'core.fsmonitor=false', ...args], { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
+    const child = execFile(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], { cwd: path.dirname(executable), timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
       if (error === null) result = { code: 0, stdout, overflow: false };
       else {
         const code = (error as { code?: unknown }).code;

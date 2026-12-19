@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { git, makeFolder, tempDir, cleanup, NO_AUTO_MAINTENANCE } from './helpers.js';
-import { branchChanges, runGit, resolveGit, resetGitPathCache } from '../lib/git.js';
+import { branchChanges, runGit, resolveGit, resetGitPathCache, unwrapGitLauncher } from '../lib/git.js';
 
 // main has a.txt (one line); feature/x adds 3 lines to a.txt; then main MOVES (adds b.txt, edits c.txt),
 // so base..branch (two dots) differs from base...branch (three dots).
@@ -271,5 +271,32 @@ test('resolveGit takes only absolute PATH entries and gives null when none holds
     assert.equal(resolveGit(bin), null, 'a file without an executable bit is not git');
   } finally {
     cleanup(bin);
+  }
+});
+
+test('unwrapGitLauncher resolves a cmd launcher to the sibling real git binary when present', () => {
+  const root = tempDir('worker-launcher-');
+  const exe = process.platform === 'win32' ? 'git.exe' : 'git';
+  const launcher = path.join(root, 'cmd', exe);
+  const real = path.join(root, 'mingw64', 'bin', exe);
+  const plain = path.join(root, 'bin', exe);
+  try {
+    fs.mkdirSync(path.dirname(launcher), { recursive: true });
+    fs.mkdirSync(path.dirname(plain), { recursive: true });
+    fs.writeFileSync(launcher, '#!/bin/sh\n');
+    fs.writeFileSync(plain, '#!/bin/sh\n');
+    if (process.platform !== 'win32') {
+      fs.chmodSync(launcher, 0o755);
+      fs.chmodSync(plain, 0o755);
+    }
+    assert.equal(unwrapGitLauncher(launcher), launcher, 'without a sibling binary, the launcher itself is kept');
+    assert.equal(unwrapGitLauncher(plain), plain, 'a non-cmd path is left alone');
+
+    fs.mkdirSync(path.dirname(real), { recursive: true });
+    fs.writeFileSync(real, '#!/bin/sh\n');
+    if (process.platform !== 'win32') fs.chmodSync(real, 0o755);
+    assert.equal(unwrapGitLauncher(launcher), real, 'cmd/<exe> unwraps to sibling mingw64/bin/<exe>');
+  } finally {
+    cleanup(root);
   }
 });
