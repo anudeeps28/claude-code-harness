@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { git, makeFolder, tempDir, cleanup } from './helpers.js';
+import { git, makeFolder, tempDir, cleanup, NO_AUTO_MAINTENANCE } from './helpers.js';
 import { branchChanges, runGit, resolveGit, resetGitPathCache } from '../lib/git.js';
 
 // main has a.txt (one line); feature/x adds 3 lines to a.txt; then main MOVES (adds b.txt, edits c.txt),
@@ -189,7 +189,7 @@ test('a numstat cut off by the buffer keeps no half-line as a file, and is flagg
     const names = Array.from({ length: count }, (_, i) => `d${String(i).padStart(6, '0')}/`.padEnd(length, 'x'));
     // Hyphen-free fixed-width names: every complete row is exactly rowBytes long and every path exactly `length`.
     const entries = names.map((n) => `100644 ${blob}\t${n}\n`).join('');
-    execFileSync('git', ['-C', folder, 'update-index', '--add', '--index-info'], { input: entries });
+    execFileSync('git', ['-C', folder, ...NO_AUTO_MAINTENANCE, 'update-index', '--add', '--index-info'], { input: entries });
     git(folder, ['-c', 'user.name=test', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'many files']);
     git(folder, ['checkout', '-q', '-f', 'main']);
     const result = await branchChanges(folder, 'main', 'feature/many');
@@ -219,7 +219,7 @@ test('a git run cut off by the buffer has exited when runGit returns (AC3)', asy
       if (i > 1) lines.push(`from :${i - 1}`);
       lines.push('');
     }
-    execFileSync('git', ['-C', folder, 'fast-import', '--quiet'], { input: lines.join('\n') });
+    execFileSync('git', ['-C', folder, ...NO_AUTO_MAINTENANCE, 'fast-import', '--quiet'], { input: lines.join('\n') });
     const before = Date.now();
     const run = await runGit(folder, ['log', '--format=%H %B']);
     assert.equal(run.overflow, true, 'the log is longer than the 5 MB buffer');

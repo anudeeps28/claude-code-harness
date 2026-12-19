@@ -168,7 +168,7 @@ export function makeFolder(parent: string, name: string): string {
 // A real git repo with one committed feature folder, so `git status` has a clean state to be compared with.
 export function tempGitProject(name = 'proj'): string {
   const folder = makeFolder(tempDir('worker-proj-'), name);
-  const git = (...args: string[]) => execFileSync('git', ['-C', folder, ...args], { encoding: 'utf8' });
+  const git = (...args: string[]) => execFileSync('git', ['-C', folder, ...NO_AUTO_MAINTENANCE, ...args], { encoding: 'utf8' });
   git('init', '-q');
   fs.mkdirSync(path.join(folder, 'tasks', 'features', 'f1'), { recursive: true });
   fs.writeFileSync(path.join(folder, 'tasks', 'features', 'f1', 'feature-state.md'), 'status: planned\n');
@@ -191,13 +191,17 @@ export function copyFixture(name: string, asName: string = name): string {
 // The moment every git fixture's history is dated, so a test's `now` can be written relative to it.
 export const FIXTURE_TIME = '2026-12-10T10:00:00Z';
 
+// A fixture repo never starts `git maintenance` or `gc` on its own: on Windows that detached child keeps the repo folder
+// locked after the test, and cleanup fails with EBUSY.
+export const NO_AUTO_MAINTENANCE = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0'] as const;
+
 export function git(folder: string, args: readonly string[], dated = true): string {
   const env = { ...process.env };
   if (dated) {
     env.GIT_AUTHOR_DATE = FIXTURE_TIME;
     env.GIT_COMMITTER_DATE = FIXTURE_TIME;
   }
-  const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid'];
+  const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...NO_AUTO_MAINTENANCE];
   return execFileSync('git', ['-C', folder, ...identity, ...args], { encoding: 'utf8', env }).trim();
 }
 
