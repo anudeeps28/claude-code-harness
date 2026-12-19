@@ -263,6 +263,21 @@ export function readProjectsFile(home: string): string | null {
   }
 }
 
+const RETRYABLE_RM = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EMFILE', 'ENFILE']);
+const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+
+// Node 20/22 fs.rmSync ignores retryDelay in sync mode, burning all retries in <1 ms; sleep between retries on Windows locks.
 export function cleanup(...folders: string[]): void {
-  for (const folder of folders) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  for (const folder of folders) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        fs.rmSync(folder, { recursive: true, force: true });
+        break;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code ?? '';
+        if (!RETRYABLE_RM.has(code) || attempt >= 50) throw err;
+        Atomics.wait(sleepBuf, 0, 0, 100);
+      }
+    }
+  }
 }
