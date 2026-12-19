@@ -193,7 +193,7 @@ export const FIXTURE_TIME = '2026-12-10T10:00:00Z';
 
 // A fixture repo never starts `git maintenance` or `gc` on its own: on Windows that detached child keeps the repo folder
 // locked after the test, and cleanup fails with EBUSY.
-export const NO_AUTO_MAINTENANCE = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0'] as const;
+export const NO_AUTO_MAINTENANCE = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', '-c', 'core.fsmonitor=false'] as const;
 
 export function git(folder: string, args: readonly string[], dated = true): string {
   const env = { ...process.env };

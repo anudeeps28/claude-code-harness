@@ -49,12 +49,13 @@ function isRunnable(file: string): boolean {
   }
 }
 
-// On Windows, Git for Windows puts a launcher at <root>/cmd/git.exe that spawns <root>/<arch>/bin/git.exe.
+// On Windows, Git for Windows puts a launcher at <root>/cmd/git.exe or <root>/bin/git.exe that spawns <root>/<arch>/bin/git.exe.
 // When execFile cuts off the launcher on maxBuffer or timeout, child.kill() ends the launcher only and leaves
 // the real git.exe running with the repo folder open (EBUSY). Running the real binary directly lets child.kill()
 // end git itself. Private to lib (tests use it).
 export function unwrapGitLauncher(candidate: string): string {
-  if (path.basename(path.dirname(candidate)).toLowerCase() !== 'cmd') return candidate;
+  const dirName = path.basename(path.dirname(candidate)).toLowerCase();
+  if (dirName !== 'cmd' && dirName !== 'bin') return candidate;
   const root = path.dirname(path.dirname(candidate));
   const exe = path.basename(candidate);
   for (const arch of ['mingw64', 'clangarm64', 'mingw32']) {

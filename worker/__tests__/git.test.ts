@@ -274,28 +274,29 @@ test('resolveGit takes only absolute PATH entries and gives null when none holds
   }
 });
 
-test('unwrapGitLauncher resolves a cmd launcher to the sibling real git binary when present', () => {
+test('unwrapGitLauncher resolves cmd or bin launchers to the sibling real git binary when present', () => {
   const root = tempDir('worker-launcher-');
   const exe = process.platform === 'win32' ? 'git.exe' : 'git';
-  const launcher = path.join(root, 'cmd', exe);
+  const cmdLauncher = path.join(root, 'cmd', exe);
+  const binLauncher = path.join(root, 'bin', exe);
   const real = path.join(root, 'mingw64', 'bin', exe);
-  const plain = path.join(root, 'bin', exe);
+  const other = path.join(root, 'other', exe);
   try {
-    fs.mkdirSync(path.dirname(launcher), { recursive: true });
-    fs.mkdirSync(path.dirname(plain), { recursive: true });
-    fs.writeFileSync(launcher, '#!/bin/sh\n');
-    fs.writeFileSync(plain, '#!/bin/sh\n');
-    if (process.platform !== 'win32') {
-      fs.chmodSync(launcher, 0o755);
-      fs.chmodSync(plain, 0o755);
+    for (const f of [cmdLauncher, binLauncher, other]) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, '#!/bin/sh\n');
+      if (process.platform !== 'win32') fs.chmodSync(f, 0o755);
     }
-    assert.equal(unwrapGitLauncher(launcher), launcher, 'without a sibling binary, the launcher itself is kept');
-    assert.equal(unwrapGitLauncher(plain), plain, 'a non-cmd path is left alone');
+    assert.equal(unwrapGitLauncher(cmdLauncher), cmdLauncher, 'without a sibling binary, cmd launcher is kept');
+    assert.equal(unwrapGitLauncher(binLauncher), binLauncher, 'without a sibling binary, bin launcher is kept');
 
     fs.mkdirSync(path.dirname(real), { recursive: true });
     fs.writeFileSync(real, '#!/bin/sh\n');
     if (process.platform !== 'win32') fs.chmodSync(real, 0o755);
-    assert.equal(unwrapGitLauncher(launcher), real, 'cmd/<exe> unwraps to sibling mingw64/bin/<exe>');
+    assert.equal(unwrapGitLauncher(cmdLauncher), real, 'cmd/<exe> unwraps to sibling mingw64/bin/<exe>');
+    assert.equal(unwrapGitLauncher(binLauncher), real, 'bin/<exe> unwraps to sibling mingw64/bin/<exe>');
+    assert.equal(unwrapGitLauncher(other), other, 'a non-cmd/bin path is left alone');
+    assert.equal(unwrapGitLauncher(real), real, 'already-unwrapped mingw64/bin/<exe> stays itself');
   } finally {
     cleanup(root);
   }
