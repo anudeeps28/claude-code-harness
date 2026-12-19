@@ -186,7 +186,7 @@ test('a numstat cut off by the buffer keeps no half-line as a file, and is flagg
     const length = pathLengthCutMidRow();
     const rowBytes = ROW_PREFIX + length + 1;
     const count = Math.ceil((BUFFER_BYTES * 1.2) / rowBytes);
-    const names = Array.from({ length: count }, (_, i) => `d${String(i).padStart(6, '0')}/`.padEnd(length, 'x'));
+    const names = Array.from({ length: count }, (_, i) => `dir/f${String(i).padStart(6, '0')}`.padEnd(length, 'x'));
     // Hyphen-free fixed-width names: every complete row is exactly rowBytes long and every path exactly `length`.
     const entries = names.map((n) => `100644 ${blob}\t${n}\n`).join('');
     execFileSync('git', ['-C', folder, ...NO_AUTO_MAINTENANCE, 'update-index', '--add', '--index-info'], { input: entries });
