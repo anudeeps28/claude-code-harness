@@ -160,7 +160,7 @@ test('an all-"none" plan still self-approves: the log lines stay (AC2, AC7)', ()
   try {
     const plan = path.join(dir, 'plan.md');
     fs.writeFileSync(plan, '## Story #1 — t\n\n**Modules touched:** /a\n**Interface changes:** none\n**New dependencies:** none\n**Never-breaks at risk:** none\n\n**Files:**\n- x\n');
-    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'module-lines.js'), 'check', plan, '--root', dir], { encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'module-lines.js'), 'check', plan, '--root', dir], { encoding: 'utf8', cwd: dir });
     assert.strictEqual(r.status, 0, 'an all-"none" plan passes the check: ' + r.stdout + r.stderr);
     assert.strictEqual(r.stdout, '', 'and has nothing to ask: ' + r.stdout);
   } finally {
