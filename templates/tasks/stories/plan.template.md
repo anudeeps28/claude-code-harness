@@ -29,7 +29,7 @@ Every source requirement line is mapped to a criterion (or to an owner-approved 
 
 ## Story #STORY_ID — [title]
 
-**Modules touched:** [modules, or "none"]
+**Modules touched:** [modules only, comma-separated, or "none"; files of no module (docs/, rules/, templates/) are left out or noted in parentheses]
 **Interface changes:** [module — what changes]   or "none"
 **New dependencies:** [module → module; new packages]   or "none"
 **Never-breaks at risk:** [promise (ADR) — why it must change]   or "none"

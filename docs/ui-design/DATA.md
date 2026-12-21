@@ -12,7 +12,10 @@
 | Live phase of a story | `tasks/stories/<sid>/phase.md` | `phase`, `role`, `updated`, `detail`. Staleness → "No new step for …" |
 | Step position / resume point | `tasks/stories/<sid>/executor-state.md` | `step:`, `round:` |
 | Event feed, story bars | `tasks/features/<fid>/progress.log` | `[harness] ts=… feature=… story=… event=… phase=… detail="…"` |
-| Plan, coverage | plan files under `tasks/` (templates in `templates/tasks/stories/`) | Plan gate state: `plan-approved`, `gate-shown` |
+| Plan, coverage | `tasks/features/<fid>/plan.md` (a Feature) or `tasks/stories/<sid>/plan.md` (a story); its `## Coverage` table maps each source requirement line to `#<sid> AC<n>` | Plan gate state: `plan-approved`, `gate-shown` |
+| Questions the run asks | `tasks/features/<fid>/questions.json` (a Feature) or `tasks/stories/<sid>/questions.json` (a story), written only through `skills/implement/bin/questions.js` | The §3.1 shape: options with `means`, `pros`, `cons`, `pickIf`, `skipIf`, one `recommended`; `answer` is null until answered |
+| Story test counts | `tests=<passed>/<total>` on the story line of `tasks/features/<fid>/feature-state.md`; a standalone run's `tests:` line in `tasks/stories/<sid>/executor-state.md` | Written at the story's commit |
+| Review panel status | `tasks/features/<fid>/review/status.log` | One line per check: `check=<name> findings=<n> result=clean\|findings\|failed updated=<iso>`; a re-check replaces its line |
 | One session per feature | `tasks/features/<fid>/claim.md` | |
 | Session history | `tasks/sessions.jsonl` | |
 | PR number | `pr-opened` event | |
@@ -23,8 +26,7 @@
 2. **Feature-to-feature dependencies.** A `depends-on:` header line in feature-state.md. **Changed in v2:** a dependent starts only when its dependency is **merged**, not when it reaches its PR.
 3. **Per-step log for Dig deeper:** `tasks/features/<fid>/steps.jsonl`, `{ts, agent, story, step, tool, input, result, files}`. Reasoning text comes from the session transcript.
 4. **Messages to the orchestrator:** an inbox the orchestrator reads at each step boundary. See §3.2 for read receipts.
-5. **Questions file:** `tasks/features/<fid>/questions.json`. Now with option detail (§3.1).
-6. **PR watcher:** see §3.8 for the new rules.
+5. **PR watcher:** see §3.8 for the new rules.
 
 ## 3. NEW in version 2
 
@@ -75,6 +77,7 @@ Every place answers appear reads the same shape:
 
 ### 3.6 Review panel size and re-checks (B8)
 - In feature-state.md (or steps.jsonl): `review: light | full`, `reviewReason: "120 lines, nothing sensitive" | "touches login"`, plus the checks run (light = 4 of 8).
+- Already in the harness (§1): the per-check status of a Feature's panel, in `tasks/features/<fid>/review/status.log`. `review: light | full`, `reviewReason` and each finding's status are still NEW.
 - The full panel is chosen when the diff touches a **sensitive area** (§3.11).
 - Each finding: `{check, text, status: "open" | "fixed" | "still-there"}`, updated after the re-check.
 

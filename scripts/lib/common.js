@@ -95,4 +95,17 @@ function pointerSources(root) {
   });
 }
 
-module.exports = { PATH_BOUNDARY, escapeRe, mdFiles, skillFolders, fenceMask, unfenced, checkOptions, exemptSet, pointerSources, isLaunchLine };
+// Whether `text` names `rel` as a whole path token (not a substring of a longer identifier/path).
+function mentions(text, rel) {
+  let from = 0;
+  for (;;) {
+    const i = text.indexOf(rel, from);
+    if (i === -1) return false;
+    const before = i === 0 ? '' : text[i - 1];
+    const after = text[i + rel.length] || '';
+    if (!/[A-Za-z0-9_.-]/.test(before) && !/[A-Za-z0-9_-]/.test(after)) return true;
+    from = i + 1;
+  }
+}
+
+module.exports = { PATH_BOUNDARY, escapeRe, mdFiles, skillFolders, fenceMask, unfenced, checkOptions, exemptSet, pointerSources, isLaunchLine, mentions };

@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { parse } = require('../../hooks/lib/frontmatter.js');
 const { listModules, readModule, readInterface } = require('./interface.js');
-const { PATH_BOUNDARY, skillFolders, checkOptions, exemptSet, pointerSources } = require('./common.js');
+const { PATH_BOUNDARY, skillFolders, checkOptions, exemptSet, pointerSources, mentions } = require('./common.js');
 
 // Folders whose files may point at a skill's files. Tests (__tests__) are not pointers.
 const POINTER_DIRS = ['agents', 'rules', 'skills', 'hooks', 'install', 'templates', 'trackers', 'code-platform', 'worker'];
@@ -78,18 +78,6 @@ function buildPointerIndex(root) {
 
 function namedFiles(root, skill, index = buildPointerIndex(root)) {
   return [...(index.get(skill) || new Map()).keys()].sort();
-}
-
-function mentions(text, rel) {
-  let from = 0;
-  for (;;) {
-    const i = text.indexOf(rel, from);
-    if (i === -1) return false;
-    const before = i === 0 ? '' : text[i - 1];
-    const after = text[i + rel.length] || '';
-    if (!/[A-Za-z0-9_.-]/.test(before) && !/[A-Za-z0-9_-]/.test(after)) return true;
-    from = i + 1;
-  }
 }
 
 function checkCallableParts(root, options = {}) {
