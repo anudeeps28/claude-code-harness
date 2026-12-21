@@ -207,7 +207,9 @@ boundary automatically, it does.
 
 1. **Code imports** — a JS file imports from another module only what that module's Interface lists (a code module's README, a skill's `SKILL.md`).
 2. **File pointers** — a skill, agent or rule names another module's main file (`SKILL.md`, the agent's
-   `.md`, the `README.md`); a deeper file only when that module's Interface lists it.
+   `.md`, the `README.md`); a deeper file only when that module's Interface lists it. A runnable script
+   in a skill's own `bin/` (a shebang or `process.argv`) is listed in its Callable parts; a helper with
+   neither stays private.
 3. **Agent owners** — a skill uses only its own agents and `shared` ones.
 4. **Interface blocks and shape** — every skill and agent has an Interface block, and every module has
    the standard shape.
@@ -225,7 +227,8 @@ wording can slip past the check; the architect reviewer remains the backstop for
 Every item above is enforced: `npm test` runs all seven. Their limits are listed after this paragraph. It checks agent owners, and that a skill launching an agent owns it or it is shared (item 3); every skill's
 and agent's Interface block with its four parts; file pointers (item 2): a skill file another module points
 at is listed in its Callable parts, a path into a code module or an agent is a main file or one its
-Interface lists, and a path to a main file followed by a quoted or bold heading names `"Interface"`;
+Interface lists, and a path to a main file followed by a quoted or bold heading names `"Interface"`,
+and every runnable script in a skill's `bin/` is listed in that skill's Callable parts (`checkRunnableBins`);
 each code module's `README.md`; every non-test `.js` file's relative imports into another module,
 against that module's Interface (a code module's `README.md`, a skill's `SKILL.md`) (item 1); the ADR `Modules:`
 lines and the ADRs cited in Interface blocks (item 7); and the architecture map's rows, kinds, private

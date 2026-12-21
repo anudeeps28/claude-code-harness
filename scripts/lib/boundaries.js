@@ -10,6 +10,7 @@ const path = require('node:path');
 const iface = require('./interface.js');
 const { mdFiles, checkOptions } = require('./common.js');
 const pointers = require('./pointers.js');
+const bins = require('./bins.js');
 const headings = require('./headings.js');
 const readmes = require('./readmes.js');
 const adrs = require('./adrs.js');
@@ -60,6 +61,7 @@ module.exports = {
   checkRulesTable,
   ...iface,
   ...pointers,
+  checkRunnableBins: bins.checkRunnableBins,
   ...headings,
   CODE_MODULES: readmes.CODE_MODULES,
   checkReadmes: readmes.checkReadmes,
