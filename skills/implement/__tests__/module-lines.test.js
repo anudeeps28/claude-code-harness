@@ -23,9 +23,11 @@ const section = (sid, over = {}) => {
 };
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'modlines-')); }
-// Runs the script with `args`; { code, out, err }.
+const EMPTY_CWD = tmp();
+process.on('exit', () => fs.rmSync(EMPTY_CWD, { recursive: true, force: true }));
+// Runs the script with `args` in an empty temp cwd so no test silently reads the repo's real CONTEXT.md.
 function cli(args) {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', cwd: EMPTY_CWD });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 function run(content, extra = [], map = null) {
@@ -193,7 +195,7 @@ test('module-lines check ignores a labelled line inside a code fence (AC3)', () 
   const r = run(quoted);
   assert.strictEqual(r.code, 1);
   assert.ok(r.out.includes('"Modules touched" is missing'), r.out);
-  const first = section(1, { mt: '**Modules touched:** /real' }).replace('## Story #1 — title\n', '## Story #1 — title\n\n```\n**Modules touched:** none\n```\n');
+  const first = section(1, { mt: '**Modules touched:** /b' }).replace('## Story #1 — title\n', '## Story #1 — title\n\n```\n**Modules touched:** none\n```\n');
   const ok = run(first, [], MAP);
   assert.strictEqual(ok.code, 0, 'companion: the real line outside the fence is still read: ' + ok.out);
 });
@@ -972,4 +974,49 @@ test('module-lines keeps the underscores inside an app module name (user_account
   const r = runTouched('billing', ['src/user_accounts/login.ts'], { map });
   assert.strictEqual(r.code, 1, r.out + r.err);
   assert.ok(r.out.includes('unlisted user_accounts: src/user_accounts/login.ts'), r.out);
+});
+
+// ── story #6j9VxGV2mJ6RhX22: check rejects pieces naming no module and touched splits on ";" ──
+
+test('module-lines check rejects a Modules touched piece that names no module and says how to write files of no module', () => {
+  const r = run(section(1, { mt: '**Modules touched:** /a (x); plus files of no module: rules/a.md, docs/b.md' }), [], MAP);
+  assert.strictEqual(r.code, 1, 'a piece naming no module must exit 1: ' + r.out + r.err);
+  assert.ok(r.out.includes('story 1: "Modules touched" names "plus files of no module: rules/a.md", which is no module in the map'), r.out);
+  assert.ok(r.out.includes('leave files of no module out'), r.out);
+  assert.ok(r.out.includes('in parentheses after a module'), r.out);
+  assert.ok(r.out.includes('none ('), r.out);
+  assert.ok(!r.out.includes('names "/a"'), 'the valid module /a is not flagged: ' + r.out);
+});
+
+test('module-lines check names each bad piece on its own line', () => {
+  const r = run(section(1, { mt: '**Modules touched:** /a, /nosuch, docs/x.md' }), [], MAP);
+  assert.strictEqual(r.code, 1, r.out + r.err);
+  const lines = r.out.trim().split('\n');
+  assert.strictEqual(lines.length, 2, 'two bad pieces give two lines: ' + r.out);
+  assert.ok(lines[0].includes('"/nosuch"') && lines[1].includes('"docs/x.md"'), r.out);
+});
+
+test('module-lines touched does not report a listed module when the line also holds a no-module note after ";"', () => {
+  const r = runTouched('/a (x); plus files of no module: rules/a.md, docs/b.md', ['skills/a/x.js'], { map: FMAP });
+  assert.strictEqual(r.code, 0, 'listed /a must not be flagged as unlisted: ' + r.out + r.err);
+  assert.strictEqual(r.out, '');
+});
+
+test('module-lines check accepts modules with notes in parentheses, none (…), a private agent and an app module', () => {
+  for (const [mt, map] of [
+    ['**Modules touched:** /a (files of no module too: docs/x.md), /b', MAP],
+    ['**Modules touched:** none (files of no module: docs/x.md)', MAP],
+    ['**Modules touched:** x-agent', MAP],
+    ['**Modules touched:** billing', APP_MAP],
+  ]) {
+    const r = run(section(1, { mt }), [], map);
+    assert.strictEqual(r.code, 0, `${mt} must pass: ${r.out}${r.err}`);
+    assert.strictEqual(r.out, '', `${mt} must print nothing: ${r.out}`);
+  }
+});
+
+test('module-lines check with no readable map does not judge the names', () => {
+  const r = run(section(1, { mt: '**Modules touched:** a, b, c, d' }));
+  assert.strictEqual(r.code, 0, r.out + r.err);
+  assert.ok(r.out.includes('split: story 1 touches 4 modules'), r.out);
 });

@@ -20,6 +20,7 @@
 //
 // Prints, one per line:
 //   story <sid>: "<label>" is missing | is blank — write the change or "none"      (exit 1)
+//   story <sid>: "Modules touched" names "<piece>", which is no module in the map — … (exit 1)
 //   story <sid>: "Interface changes" is not "none" but there is no "Interface before → after"   (exit 1)
 //   story <sid>: Before for <file> <part> is not its current Interface line                 (exit 1)
 //   ask: story <sid>: <label> — <value>                                            (exit 0)
@@ -166,15 +167,15 @@ function parseMap(text) {
 
 const bare = (s) => s.replace(/`/g, '').trim().replace(/^\//, '').toLowerCase();
 
-// The modules a "Modules touched" value names: text in parentheses ignored, split on commas, a private
-// agent counted with the skill whose row lists it.
+// The modules a "Modules touched" value names: text in parentheses ignored, split on commas or semicolons,
+// a private agent counted with the skill whose row lists it.
 function piecesOf(value) {
   let stripped = value;
   for (let prev = null; prev !== stripped;) {
     prev = stripped;
     stripped = stripped.replace(/\([^()]*\)/g, '');
   }
-  const pieces = stripped.split(',').map((p) => p.replace(/`/g, '').trim()).filter(Boolean);
+  const pieces = stripped.split(/[,;]/).map((p) => p.replace(/`/g, '').trim()).filter(Boolean);
   return pieces.length === 1 && NONE.test(pieces[0]) ? [] : pieces;
 }
 
@@ -292,6 +293,18 @@ function checkSection(sid, text, map, ctx) {
     if (label in values && !NONE.test(values[label])) notes.push(`ask: story ${sid}: ${label} — ${values[label]}`);
   }
   if ('Modules touched' in values) {
+    if (map && map.length) {
+      const known = new Set(map.flatMap((r) => [bare(r.name), ...r.agents.map(bare)]));
+      for (const piece of piecesOf(values['Modules touched'])) {
+        if (!known.has(bare(piece))) {
+          problems.push(
+            `story ${sid}: "Modules touched" names "${piece}", which is no module in the map — ` +
+            'list modules only, comma-separated; leave files of no module out (they are never flagged) ' +
+            'or put them in parentheses after a module; with no module at all write none (…)',
+          );
+        }
+      }
+    }
     const mods = modulesOf(values['Modules touched'], map);
     if (mods.length > MAX_MODULES) {
       notes.push(`split: story ${sid} touches ${mods.length} modules (${mods.join(', ')}) — probably should be split`);

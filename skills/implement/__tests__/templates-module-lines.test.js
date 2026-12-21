@@ -40,6 +40,12 @@ test('the plan template story section has the four module lines before Files (AC
   assert.ok(/Interface-first|Interface first/i.test(readTemplate('tasks', 'stories', 'plan.template.md').split('One story section')[1] || ''), 'the closing comment names the Interface-first step');
 });
 
+test('plan template\'s Modules touched placeholder says how to write files of no module', () => {
+  const s = storySection(readTemplate('tasks', 'stories', 'plan.template.md'));
+  const line = s.split('\n').find((l) => l.startsWith('**Modules touched:**')) || '';
+  assert.ok(line.includes('files of no module'), `expected guidance for files of no module, got: ${line}`);
+});
+
 test('a plan from the template with the placeholders filled in with "none" passes module-lines check (AC1)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tpl-modlines-'));
   try {
