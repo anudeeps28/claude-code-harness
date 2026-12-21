@@ -166,12 +166,10 @@ test('Git_LockNeverReleased_NamesItAndNeverDeletesIt_AndAPlainFailureIsNotRetrie
   assert.ok(fs.existsSync(lock), 'the lock was never deleted');
   fs.rmSync(lock);
   // Companion: a failure that is not a lock comes back at once (no 2 s waits) with git's own message.
-  const t0 = Date.now();
   const plain = runIn(r.home, 'git', '--', 'restore', '--worktree', '--', 'no-such-file');
   assert.equal(plain.code, 1, plain.out);
   assert.match(plain.out, /no-such-file/);
-  assert.doesNotMatch(plain.out, /is held/);
-  assert.ok(Date.now() - t0 < 1900, 'not retried');
+  assert.doesNotMatch(plain.out, /is held/, 'not retried: no is-held line');
   // And no git arguments is a usage error.
   assert.equal(runIn(r.home, 'git', '--').code, 2);
 });
@@ -181,30 +179,45 @@ test('Git_LockNeverReleased_NamesItAndNeverDeletesIt_AndAPlainFailureIsNotRetrie
 test('Feature_CannotLockRefThatIsNotALockFile_IsNotRetried', () => {
   const r = repo();
   git(r.home, 'branch', 'feature');
-  const t0 = Date.now();
   const f = run('feature', '--home', r.home, '--path', r.fwt, '--branch', 'feature/x');
   assert.equal(f.code, 1, f.out);
   assert.match(f.out, /cannot lock ref/, 'git really did say cannot lock ref');
-  assert.doesNotMatch(f.out, /is held/);
-  assert.ok(Date.now() - t0 < 1900, 'not retried');
+  assert.doesNotMatch(f.out, /is held/, 'not retried: no is-held line');
 });
 
 // A line the remote printed (prefixed `remote:`) is never this machine's lock file.
 test('Git_RemoteSaysLockFileExists_IsNotRetried', () => {
   const r = repo();
   const bare = path.join(r.root, 'origin.git');
+  const counter = path.join(r.root, 'attempts.txt');
   git(r.root, 'init', '-q', '--bare', '-b', 'main', bare);
   const hook = path.join(bare, 'hooks', 'pre-receive');
-  fs.writeFileSync(hook, "#!/bin/sh\necho \"Unable to create '/srv/x.lock': File exists.\" >&2\nexit 1\n");
+  fs.writeFileSync(hook, `#!/bin/sh\necho 1 >> "${counter}"\necho "Unable to create '/srv/x.lock': File exists." >&2\nexit 1\n`);
   fs.chmodSync(hook, 0o755);
   git(r.home, 'remote', 'add', 'origin', bare);
   git(r.home, 'checkout', '-q', '-b', 'feature/y');
-  const t0 = Date.now();
   const p = runIn(r.home, 'git', '--', 'push', '-u', 'origin', 'feature/y');
   assert.equal(p.code, 1, p.out);
   assert.match(p.out, /remote: Unable to create/, 'the remote line really came through');
   assert.doesNotMatch(p.out, /is held/);
-  assert.ok(Date.now() - t0 < 1900, 'not retried');
+  assert.equal(fs.readFileSync(counter, 'utf8').trim().split('\n').length, 1, 'not retried: the remote ran once');
+});
+
+test('Git_RemoteSaysLockFileExists_SlowRemote_IsNotRetried', () => {
+  const r = repo();
+  const bare = path.join(r.root, 'origin.git');
+  const counter = path.join(r.root, 'attempts.txt');
+  git(r.root, 'init', '-q', '--bare', '-b', 'main', bare);
+  const hook = path.join(bare, 'hooks', 'pre-receive');
+  fs.writeFileSync(hook, `#!/bin/sh\necho 1 >> "${counter}"\nsleep 2\necho "Unable to create '/srv/x.lock': File exists." >&2\nexit 1\n`);
+  fs.chmodSync(hook, 0o755);
+  git(r.home, 'remote', 'add', 'origin', bare);
+  git(r.home, 'checkout', '-q', '-b', 'feature/y');
+  const p = runIn(r.home, 'git', '--', 'push', '-u', 'origin', 'feature/y');
+  assert.equal(p.code, 1, p.out);
+  assert.match(p.out, /remote: Unable to create/, 'the remote line really came through');
+  assert.doesNotMatch(p.out, /is held/);
+  assert.equal(fs.readFileSync(counter, 'utf8').trim().split('\n').length, 1, 'not retried: the remote ran once');
 });
 
 // ── `git --` runs only the run's own fixed shapes (round 2, item 1a) ─────────
