@@ -42,6 +42,8 @@ _local/
 node_modules/
 coverage/
 package-lock.json
+# The worker's lockfile is committed so every install gets the same versions (CI runs npm ci).
+!worker/package-lock.json
 
 # Python (if design scripts use venv)
 __pycache__/

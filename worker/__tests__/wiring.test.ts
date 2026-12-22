@@ -49,11 +49,12 @@ test('root npm test and CI run the worker tests (AC7)', () => {
   assert.ok(testScript.includes('scripts/__tests__/*.test.js'), 'companion: the existing suites are still in the test script');
 
   const yaml = ci();
-  assert.ok(yaml.includes('npm --prefix worker install'), 'CI installs the worker packages');
+  // `npm ci`, not `npm install`: CI installs exactly the versions in the committed worker/package-lock.json.
+  assert.ok(yaml.includes('npm --prefix worker ci'), 'CI installs the worker packages from the lockfile');
   assert.ok(yaml.includes('npm --prefix worker test'), 'CI runs the worker tests');
   const testJob = jobText(yaml, 'test');
-  assert.ok(testJob !== null && testJob.includes('npm --prefix worker install') && testJob.includes('npm --prefix worker test'),
-    'the Linux "test" job installs and runs the worker tests');
+  assert.ok(testJob !== null && testJob.includes('npm --prefix worker ci') && testJob.includes('npm --prefix worker test'),
+    'the Linux "test" job installs from the lockfile and runs the worker tests');
 });
 
 test('the installer never copies worker/ (AC7)', () => {
@@ -80,7 +81,7 @@ test('CI runs the worker tests on Windows (AC9)', () => {
   assert.match(job, /runs-on:\s*windows-latest/);
   assert.match(job, /node:\s*\[\s*20\s*,\s*22\s*\]/);
   const steps = stepsOf(job);
-  assert.ok(steps.some((s) => runsInWorker(s, ['install', 'ci'])), 'the Windows job installs the worker packages');
+  assert.ok(steps.some((s) => runsInWorker(s, ['ci'])), 'the Windows job installs the worker packages from the lockfile');
   assert.ok(steps.some((s) => runsInWorker(s, ['test'])), 'the Windows job runs the worker tests');
 });
 
