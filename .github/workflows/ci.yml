@@ -31,7 +31,7 @@ jobs:
 
       - run: npm install
 
-      - run: npm --prefix worker install
+      - run: npm --prefix worker ci
 
       - name: Lint
         run: npm run lint
@@ -61,8 +61,8 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # Run from the worker folder: `npm --prefix worker install` run from the root adds the root package into worker/package.json on Windows.
-      - run: npm install
+      # Run from the worker folder: npm run from the root with --prefix worker adds the root package into worker/package.json on Windows.
+      - run: npm ci
         working-directory: worker
 
       - name: Worker tests
