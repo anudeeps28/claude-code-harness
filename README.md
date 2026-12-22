@@ -611,7 +611,7 @@ All hooks run on Node.js (>= 20). One cross-platform implementation.
 |---|---|---|
 | `code-style.md` | `src/**` | Code style — defers to `tasks/lessons.md` for stack-specific conventions |
 | `testing.md` | `tests/**` | Unit, integration, and acceptance test rules |
-| `test-philosophy.md` | `**/*` | Testing philosophy — 3 levels of testing, mandatory test strategy, verify commands must include tests |
+| `test-philosophy.md` | `**/*` | Testing philosophy — 3 levels of testing (unit, integration where parts meet, end to end for critical journeys), each behaviour tested once, unit tests under 1 second, mandatory test strategy, verify commands must include tests |
 | `security.md` | `**/*.{cs,ts,js,py}` | No hardcoded secrets, parameterized queries |
 | `documentation.md` | `docs/**`, `*.md` | Don't modify architecture docs |
 

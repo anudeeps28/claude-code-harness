@@ -914,7 +914,17 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
 5. **See them green.** Write `phase: testing`. The `suite-runner` (model: `sonnet`) is started on the
    story's scoped set and must show it **green**. Red goes back to the builder (job `fix`, model:
    `sonnet`) with the failing lines, the map and the front doors (**The builder's front doors**), under the 3-attempt rule (`/debug` after the third; restore the
-   story's code paths before each retry, `rules/wave-execution.md`). Interface check: step 1b, after each fix. Set `step=review`.
+   story's code paths before each retry, `rules/wave-execution.md`). Interface check: step 1b, after each fix.
+   **Unit-test speed** (`rules/test-philosophy.md`, "Three Levels of Testing"). The `suite-runner` also gets
+   the unit-test limit, from the `Unit test limit:` line of `tasks/lessons.md`, else `tasks/notes.md` (a line
+   empty in the first and set in the second: the set one is used; 1 second when unset or unreadable, said
+   once), and which tests are unit tests with their time-printing command, both from the story's
+   **Commands** in the plan; a unit test a fix added counts too. A
+   `slow:` line for a test this story added or changed goes to `story-builder` (job `fix`, model: `sonnet`)
+   like a red one, under the same 3-attempt rule. The limit is never raised to pass. A `slow:` line for an
+   older test is logged in `decisions-log.md` with its name and time, not fixed here.
+   `unit test times: not measured (<why>)` also goes in the decisions log, and so into the PR.
+   Set `step=review`.
    **STOP 2 (`--step` only, and not with `--auto`).** Add the question as `step-<n>` (`questions.js add`), then say "The tests are green. Continue to the review?" and wait.
 6. **Review.** Write `phase: reviewing`. There are **at most 5 rounds**:
    - Round 1, the full review: two `story-reviewer` calls in one message, each in the foreground
@@ -922,6 +932,12 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    - Rounds 2–3: one `story-reviewer` Re-review over the fix diff only (model: `sonnet`), with the map path.
    - Rounds 4–5: relaunch `story-builder` (job `fix`, model: `opus`), given the map and the front doors (**The builder's front doors**), and a `story-reviewer`
      Re-review (model: `opus`), with the map path.
+
+   The Rules and quality brief names the story's added and changed tests and carries the critical journeys:
+   those on the notes file's `Critical journeys:` line when it lists them, plus the plan's Goal and Demo. A
+   test-rule finding is never
+   dropped as minor: the story is not committed until it is fixed, or shown wrong with the reason in
+   `decisions-log.md`.
 
    Judge every finding; the right ones go to `story-builder` (job `fix`, model: `sonnet` in rounds 1–3),
    verbatim, with the map and the front doors (**The builder's front doors**). A fix after the build is test first too: the failing test that reproduces the finding comes
@@ -970,7 +986,8 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    Before the commit, `git -C "<feature-worktree>" diff --cached --name-only`
    must hold only that story's paths: anything else in the index (a stuck story's leftovers, someone
    else's staging) is a stop, never committed. Commit only when the scoped set is green on the
-   final state, **never on red**. The message is `<type>: <title>`, then `Acceptance criteria covered:` with one
+   final state, **never on red**. That run is held to the unit-test limit too (step 5): a `slow:` line for a
+   test this story added or changed is fixed before the commit. The message is `<type>: <title>`, then `Acceptance criteria covered:` with one
    line per criterion and its test, then the trailer `Story: #<sid>`. Write it to a file under the
    system temp directory and run the commit (`commit -F <file>`) through `worktree.js` (in a Feature, naming the Feature worktree, like the push:
    `node "<skill-dir>/bin/worktree.js" git -- -C "<feature-worktree>" commit -F <file>`; a standalone run leaves the `-C` out:
@@ -1128,7 +1145,7 @@ guess means two sessions writing one Feature. A session id that is empty or not 
    (missing material, contradictions, each `ask:` and `split:` line) with `questions.js add` (id `gate-<n>`, 2+ options with detail,
    one recommended). Then `node "<skill-dir>/bin/questions.js" validate --root "<home>" --feature <fid>`. A refusal of a
    story's question goes back to the planner (fresh call, the printed lines); a refusal of one you wrote is
-   rewritten by you. Only when `validate` prints nothing, go on. The chat gate lists the same questions, by id. Show the plan, the **coverage** (the plan's `## Coverage` table: each source line of these stories → the story and criterion
+   rewritten by you. Only when `validate` prints nothing, go on. The chat gate lists the same questions, by id. Show the critical journeys the Feature's `## Goal` proposes, when it does. Show the plan, the **coverage** (the plan's `## Coverage` table: each source line of these stories → the story and criterion
    that carries it), and under the heading **"Before I finalize this plan I need"** every open question
    of every story, plus anything else that would otherwise make the build guess, each with
    **a recommended answer** (from Hydra's work-feature):
@@ -1414,7 +1431,8 @@ The one full review, run once on the whole Feature branch after every story is c
    (job `fix`, model: `sonnet`) in the Feature worktree, with the Feature's criteria, the Feature
    `plan.md` path, the path of `reference/test-rules.md` and the map and the front doors (**The builder's front doors**) of the modules the findings land in (`front-doors --paths-file <file of the changed paths> --root "<feature-worktree>" --context "<feature-worktree>/CONTEXT.md"`, no single plan story), **test-first when test-first mode is on**: the failing
    test that reproduces the finding comes first. Then `suite-runner` (model: `sonnet`) re-checks the
-   Feature's build, integration and e2e suites, and the fixes are committed on their own:
+   Feature's build, integration and e2e suites, and the unit tests the fixes added or changed, held to the
+   unit-test limit as in the story loop's step 5, and the fixes are committed on their own:
    `refactor: address review findings for Feature #<fid>`, never folded into a story's commit.
    **Re-review only what changed:** the same checks again, under the same rules (commit first, one
    message, hold edits), only for the dimensions the fixes touched — an endpoint, auth or config →
@@ -1634,7 +1652,7 @@ Define it yourself from the brief — a short, mandatory step. Anything you cann
    | Modality | What it proves | Typical task |
    |---|---|---|
    | **Automated test** (API / integration) | The system returns the right result through its real interface | backend / pipeline / multi-component |
-   | **UI automation** | User clicks through and sees the right thing | UI-facing |
+   | **UI automation** | A screen on its own, or a critical journey end to end | UI-facing |
    | **Domain-specific graded evaluation** | Non-deterministic / AI output is correct, judged vs a ground truth | AI / generative / extraction |
    | **Structured human acceptance** | A human ruling / subjective UX call, signed off against the criteria | no machine oracle exists |
 
@@ -1697,7 +1715,7 @@ Spawn an **`implement-planner-agent`** (foreground, model: `opus`) with the Phas
 >
 > Whole ticket: YOUR_PROJECT_ROOT/tasks/stories/<id>/ticket.md [or "none — from description"]
 >
-> Plan format: one story. Write `tasks/stories/<id>/plan.md` as `## Demo`, `## Probes` (when there are any), `## Coverage` and exactly one `## Story #<id> — <title>` section with its six parts and the four module lines, in the planner's **Plan format**. No task XML, no waves and no separate test strategy file. [A plain description with no tracker id: its slug is `<id>`.]
+> Plan format: one story. Write `tasks/stories/<id>/plan.md` as `## Demo`, `## Probes` (when there are any), `## Goal` (when it proposes critical journeys), `## Coverage` and exactly one `## Story #<id> — <title>` section with its six parts and the four module lines, in the planner's **Plan format**. No task XML, no waves and no separate test strategy file. [A plain description with no tracker id: its slug is `<id>`.]
 >
 > [**Enterprise only**, when the ticket lists child tasks] Child tasks: name each child
 > task in the section's `Files:` lines, one line per child task, so the board and the plan stay one to one.
@@ -1796,7 +1814,7 @@ questions, with their options and detail), add every other item below (missing m
 `node "<skill-dir>/bin/questions.js" validate --root "<home>" --story <id>`. A refusal of a planner question goes back to the
 planner; one you wrote, you rewrite. Only when `validate` prints nothing, show the gate, which lists the same questions by id. Show, in this order:
 
-1. **The plan** — the Demo, each criterion with its proof, the files and the tests to write first, and each story's four module lines with its `**Interface before → after:**` shown verbatim.
+1. **The plan** — the Demo, each criterion with its proof, the files and the tests to write first, and each story's four module lines with its `**Interface before → after:**` shown verbatim. Show too the critical journeys the plan's `## Goal` proposes, when it has one.
 2. **Coverage** — one line per source requirement line: `[<id>] <line> → criterion <n>`. Lines Phase 1
    extracted from a document (the ticket named one but carried none) are marked **extracted — confirm**:
    approving the gate confirms them as the finish line; say which to add or drop. "No source lines"

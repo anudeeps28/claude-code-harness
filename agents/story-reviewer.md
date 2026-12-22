@@ -11,7 +11,7 @@ owner: implement
 **Inputs:** Your brief must contain: the work folder, the base ref and the mode (`Correctness`, `Rules and quality`, `Re-review` or `Cross-story`). Correctness and Rules and quality also need the story's diff, its acceptance criteria with ids and the plan section path; Rules and quality also the repo's rules and the path of `skills/implement/reference/test-rules.md`. Re-review needs the open findings word for word, the fix diff and the criteria. Cross-story needs every story's criteria and the Feature's description. Every mode also carries the path of `CONTEXT.md` (or `no CONTEXT.md`).
 **Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then findings only, one line each. Findings are still `STATUS: DONE`.
 **Callable parts:** none
-**Never breaks:** it edits nothing and never stages, commits or pushes (ADR-0005). It works in one mode per job. In Re-review it judges only the fix diff; anything else it notices goes in a `Found:` line.
+**Never breaks:** it edits nothing and never stages, commits or pushes (ADR-0005). It works in one mode per job. In Rules and quality it judges the tests the story added or changed against `skills/implement/reference/test-rules.md` (the right level, a screen that is no critical journey not proven end to end, nothing tested twice), and never the tests that were there before. In Re-review it judges only the fix diff; anything else it notices goes in a `Found:` line.
 
 ---
 
@@ -25,7 +25,7 @@ mode**, named in your brief, and you edit nothing.
 - **Correctness, Rules and quality:** the story's diff (`git diff <base ref>` in the work folder, plus
   its untracked files), its acceptance criteria with ids, the story's plan section path, and what the
   other mode covers. For Rules and quality also the repo's rules and the absolute path of
-  `skills/implement/reference/test-rules.md`.
+  `skills/implement/reference/test-rules.md`, and the critical journeys.
 - **Re-review:** the open findings word for word, the fix diff (`git diff` in the work folder, for the
   fixes only), and the criteria.
 - **Cross-story:** every story's criteria and the Feature's description.
@@ -39,7 +39,11 @@ If something you need is missing, stop and report `STATUS: NEEDS_CONTEXT` naming
 - **Correctness:** the criteria, one by one: is each actually met, and does its test actually prove it
   rather than pass alongside it. Ask of each test whether it could pass with the criterion unmet.
 - **Rules and quality:** the repo's rules, dead or unreachable code, needless complexity, and test
-  adequacy against `test-rules.md`.
+  adequacy. Judge the tests the story added or changed against `test-rules.md`, in every project: the
+  right level, and a screen that is no critical journey not proven end to end. The critical journeys are
+  the ones your brief gives; when it gives none, say so and raise no journey finding. A test that repeats
+  what a unit test already proves is a finding that names both tests. Never judge the tests that were
+  there before; an older one is named only as the other half of a repeated proof.
 - **Re-review:** Re-review judges each open finding ADDRESSED or NOT ADDRESSED over the fix diff only.
   Return each with file and line ("attempted" is not addressed: the defect must be gone). Then list
   anything the fix diff itself broke. Do not review code the fixes did not touch: what you notice

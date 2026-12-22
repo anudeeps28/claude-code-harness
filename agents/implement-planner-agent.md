@@ -9,7 +9,7 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. Before it writes the plan it reads `CONTEXT.md` (the architecture map), `rules/app-modules.md` when the project is an app, the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block. Each open question carries two or more options, exactly one marked recommended, each with Means, Pros, Cons, Pick if and Skip if lines. Every plan carries a `## Coverage` table (`| Id | Requirement | Mapped to |`), one row per source requirement line.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block. Every section's `**Commands:**` part says which tests are unit tests and gives their command in the form that prints each test's own time. Each open question carries two or more options, exactly one marked recommended, each with Means, Pros, Cons, Pick if and Skip if lines. Every plan carries a `## Coverage` table (`| Id | Requirement | Mapped to |`), one row per source requirement line.
 **Callable parts:** none
 **Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
 
@@ -217,7 +217,8 @@ under "Goal" (`/implement` writes it there; read it from there), and for a Featu
 `tasks/features/<fid>/test-strategy.md`, where **you write it**: the brief gives you each story's goal, and you
 write a `## Goal` section in `tasks/features/<fid>/test-strategy.md` with the e2e modality, the concrete gate and how each
 result is seen. Plan the
-criteria and their proofs to meet it; do not write a `**Goal:**` block into the plan. Only the acceptance
+criteria and their proofs to meet it; do not write a `**Goal:**` block into the plan (a single story's
+`## Goal` section holds proposed critical journeys and nothing else). Only the acceptance
 criteria and their proofs go into the story's section (see **Plan format**), in this shape:
 
 ```
@@ -251,6 +252,18 @@ one unified list, and each one carries three lines (`/implement` rejects a plan 
 A criterion only a person can judge (a walkthrough, a look-and-feel call) gets `Proof: sign-off — <who
 looks at what>`. It is still gated, never skipped: the run cannot close it on its own, so the story
 ends at `needs-person` until that person signs it off.
+
+**Plan each proof at the lowest level that can prove it** (`rules/test-philosophy.md`, "Three Levels of
+Testing"): each behaviour is tested once. A screen that is not on a critical journey gets `ui-automation`
+(the screen on its own, what is behind it faked); `e2e` is only for a critical journey. The critical
+journeys are the `Critical journeys:` line of the notes file plus the Feature's Demo. With no list,
+propose them in the plan's `## Goal`, for a Feature (in `test-strategy.md`) and a single story (a
+`## Goal` section in `plan.md` that holds only them) alike, so the person sees them at the plan gate. It
+is not an open question.
+
+**Commands say how unit tests are timed.** Under each story's **Commands**, say which tests are unit
+tests and write their command in the form that prints each test's own time, taken from the time table in
+`rules/test-philosophy.md`.
 
 If the chosen e2e modality doesn't exist in the project yet, plan the probe or harness as part of the story — coverage is never dropped because tooling is missing. Each line under `Probes to build` gets its own `- Build the probe: <entry>` line under `## Probes` (e.g. `Build the probe: Screenshot`).
 
@@ -356,15 +369,15 @@ story's `ticket.md`, the story order and the goal for each story): you write the
 schedule of parallel work and no per-story `plan.md` or `test-strategy.md`.
 
 **For a single story or bug** (`/implement <id> --standalone`, or a plain description): you write
-**`tasks/stories/<id>/plan.md`** with `## Demo`, `## Probes`, `## Coverage` and exactly **one** `## Story #<id> —
-<title>` section; a single story is one section, with no `## Story order` and no `test-strategy.md`.
+**`tasks/stories/<id>/plan.md`** with `## Demo`, `## Probes`, `## Goal` (only to propose critical journeys),
+`## Coverage` and exactly **one** `## Story #<id> — <title>` section; a single story is one section, with no `## Story order` and no `test-strategy.md`.
 A plain description uses its slug as `<id>`.
 
 A numbered file takes a number that no other `tasks/features/*/plan.md` names, as well as one free on
 the base branch (an ADR, a migration): the orchestrator gives you those paths. Say `Reserves: <name>-<n>`
 (for example `Reserves: ADR-0007`) on the story that creates it.
 
-The file, in this order (a single story leaves out `## Story order`):
+The file, in this order (a single story leaves out `## Story order`, a Feature leaves out `## Goal`):
 
 ```markdown
 ## Story order
@@ -376,6 +389,9 @@ Seen through: <the Feature ticket's kinds, plus any you add>
 
 ## Probes
 - Build the probe: <entry>
+
+## Goal
+<a single story whose notes file lists no critical journeys: the ones you propose>
 
 ## Coverage
 
@@ -413,6 +429,7 @@ Source: <path of the source document>
 
 **Commands:**
 - <the build command, and the scoped test command for this story>
+- <which tests are unit tests, and their command in the form that prints each test's own time>
 
 **Open questions:**
 1. <question> — Recommended: <answer, and why in one line>

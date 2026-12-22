@@ -8,8 +8,8 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: the work folder and the exact build and test commands, in order. It may also carry an output file path, a base ref for a baseline run, a coverage command with a diff, and a `Test lock:` prefix.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then per command its exit code and summary line, the passed, failed and skipped counts or why it did not run, and per failing test its name and first error line. It writes only the output file the brief names.
+**Inputs:** Your brief must contain: the work folder and the exact build and test commands, in order. It may also carry the unit-test limit with which tests are unit tests, an output file path, a base ref for a baseline run, a coverage command with a diff, and a `Test lock:` prefix.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then per command its exit code and summary line, the passed, failed and skipped counts or why it did not run, and per failing test its name and first error line. With a unit-test limit given, it also has one `slow:` line per unit test over it (its name, its measured time and the limit), or `unit test times: not measured (<why>)`. It writes only the output file the brief names.
 **Callable parts:** none
 **Never breaks:** it edits nothing in the repository and never stages, commits or pushes (ADR-0005). A baseline checkout happens only in a scratch copy, never in the work folder (ADR-0004). It reports an empty scaffold or a suite that never started as `no tests` or `did not run`, never as a pass.
 
@@ -44,6 +44,13 @@ baseline run, the checkout happens only in a scratch copy made with `worktree.js
 When the brief gives a coverage command and a diff, run the coverage command and also report the share
 of the diff's changed lines the tests ran, and the uncovered lines as `file:line` ranges.
 
+When the brief gives the unit-test limit, it also says which tests are unit tests. Compare the time the
+runner prints for each of those tests with the limit (never the whole run's time, and not the runner's
+start-up). A test over it is run once more on its own, and the lower time counts, so a busy moment is not
+reported. For each test still over it, report one `slow:` line with its name, its measured time and the
+limit. When the runner prints no per-test times, say `unit test times: not measured (<why>)`; it is never
+read as "all fast".
+
 When the brief gives a `Test lock:` prefix, run every build, test and Observe command with it in front
 (`<prefix> <command>`). A lock wait over 60 minutes (exit 3) is `STATUS: BLOCKED` with the lock's owner.
 A compound command (`a && b`) is not wrapped by it: wrap each command on its own. Never wrap a
@@ -61,5 +68,6 @@ Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, 
   skipped` counts, or `no tests`, `did not run` or `build failed`.
 - Per failing test: its full name and its first error line. When the brief says it is a **baseline**,
   list every failing test, however many; otherwise at most about twenty.
+- With a unit-test limit: the `slow:` lines, or `unit test times: not measured (<why>)`.
 
-No passing test names, no logs.
+No passing test names, no logs. The one exception is a `slow:` line, which names its test even when it passed.
