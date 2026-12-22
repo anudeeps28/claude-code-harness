@@ -305,36 +305,77 @@ test('a client that joins while another card is pending does not make X miss tha
   }
 });
 
-test("a burst on card B while card A's flush runs gives one event for B, sent by B's own flush (AC5, N3)", async () => {
+// Two limits frame this burst, and CI on Windows broke the old fixed count of 12 writes (its timers round 20 ms up
+// to ~31 ms): a gap as wide as the debounce flushes B early, and a burst held past MAX_WAIT_MS is flushed by design.
+// So the burst runs by time, long enough to straddle A's flush and short enough to stay under MAX_WAIT_MS.
+const BURST_DEBOUNCE_MS = 150;
+const BURST_MS = BURST_DEBOUNCE_MS + 60;
+const BURST_TRIES = 3;
+
+interface BurstRun {
+  readonly stalled: string | null;
+  readonly bFrames: readonly { readonly data: unknown; readonly at?: number }[];
+  readonly last: string;
+  readonly lastWriteAt: number;
+}
+
+// One run of the scenario. `stalled` names the reason when the machine broke the burst's own conditions: then two
+// B events would be right, so the run says nothing about the code and is tried again.
+async function burstRun(): Promise<BurstRun> {
   const folder = tempProject('proj', [PENDING_S1]);
   const file2 = addFeature(folder, 'F2', [PENDING_S1]);
-  const hub = createEventHub({ board: boardOf([{ id: 'proj', path: folder }]), debounceMs: 100 });
+  const hub = createEventHub({ board: boardOf([{ id: 'proj', path: folder }]), debounceMs: BURST_DEBOUNCE_MS });
   const c = client();
   try {
     await hub.addClient(c.stream);
-    // Card A changes; its flush runs 100 ms later, in the middle of B's burst below.
+    // Card A changes; its flush runs BURST_DEBOUNCE_MS later, in the middle of B's burst below.
     fs.writeFileSync(featureStatePath(folder), featureState([RUNNING]));
     hub.notify(CHANGE_F1);
+    const firstWriteAt = now();
     let lastWriteAt = 0;
-    for (let i = 0; i < 12; i += 1) {
-      fs.writeFileSync(file2, featureState([storyTitled(`T${i}`)]).replace(/F1/g, 'F2'));
+    let widestGap = 0;
+    let last = '';
+    for (let i = 0; lastWriteAt - firstWriteAt < BURST_MS; i += 1) {
+      last = `T${i}`;
+      fs.writeFileSync(file2, featureState([storyTitled(last)]).replace(/F1/g, 'F2'));
       hub.notify(CHANGE_F2);
-      lastWriteAt = now();
-      // Timing is the criterion: 12 writes 20 ms apart keep B's 100 ms debounce open past A's flush.
+      const at = now();
+      if (lastWriteAt > 0) widestGap = Math.max(widestGap, at - lastWriteAt);
+      lastWriteAt = at;
       await new Promise((r) => setTimeout(r, 20));
     }
-    await waitFor(() => (featureFrames(c.parser).some((f) => (f.data as { fid: string }).fid === 'F2') ? true : undefined), 1500, "B's event");
+    const span = lastWriteAt - firstWriteAt;
+    const stalled = widestGap >= BURST_DEBOUNCE_MS
+      ? `a ${Math.round(widestGap)} ms gap closed B's ${BURST_DEBOUNCE_MS} ms debounce`
+      : span + BURST_DEBOUNCE_MS >= eventsModule.MAX_WAIT_MS
+        ? `the ${Math.round(span)} ms burst ran into MAX_WAIT_MS`
+        : null;
+    await waitFor(() => (featureFrames(c.parser).some((f) => (f.data as { fid: string }).fid === 'F2') ? true : undefined), 2000, "B's event");
     // Timing is the criterion: a second B event, if sent, follows within a debounce or two.
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 2 * BURST_DEBOUNCE_MS));
     const bFrames = featureFrames(c.parser).filter((f) => (f.data as { fid: string }).fid === 'F2');
-    assert.equal(bFrames.length, 1, 'exactly one event for card B');
-    assert.ok(JSON.stringify(bFrames[0]?.data).includes('T11'), 'it carries the last state of B');
-    assert.ok((bFrames[0]?.at ?? 0) >= lastWriteAt, "it is sent by B's own flush, after the last write, not by A's flush");
+    return { stalled, bFrames, last, lastWriteAt };
   } finally {
     hub.close();
     c.stream.destroy();
     cleanup(path.dirname(folder));
   }
+}
+
+test("a burst on card B while card A's flush runs gives one event for B, sent by B's own flush (AC5, N3)", async () => {
+  const stalls: string[] = [];
+  for (let attempt = 1; attempt <= BURST_TRIES; attempt += 1) {
+    const run = await burstRun();
+    if (run.stalled !== null) {
+      stalls.push(run.stalled);
+      continue;
+    }
+    assert.equal(run.bFrames.length, 1, 'exactly one event for card B');
+    assert.ok(JSON.stringify(run.bFrames[0]?.data).includes(run.last), 'it carries the last state of B');
+    assert.ok((run.bFrames[0]?.at ?? 0) >= run.lastWriteAt, "it is sent by B's own flush, after the last write, not by A's flush");
+    return;
+  }
+  assert.fail(`the machine never gave a clean burst in ${BURST_TRIES} tries: ${stalls.join('; ')}`);
 });
 
 test('a changed tasks/issues card never goes out as a feature frame (AC5, N3)', async () => {
