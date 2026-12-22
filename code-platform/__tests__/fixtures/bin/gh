@@ -52,5 +52,51 @@ JSON
   exit 0
 fi
 
+# The PRs of a branch. Like the server, the list holds only what --state and --head ask for, so an
+# adapter that does not ask for merged PRs of the one branch gets PRs it must not list.
+if [ "$1 $2" = "pr list" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ]; then
+    echo "HTTP 502: Bad Gateway" >&2
+    exit 1
+  fi
+  shift 2
+  state="open"
+  head=""
+  filter=""
+  fields=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state|-s) state="$2"; shift ;;
+      --head|-H) head="$2"; shift ;;
+      --jq|-q) filter="$2"; shift ;;
+      --json) fields="$2"; shift ;;
+    esac
+    shift
+  done
+  for f in number headRefOid mergedAt; do
+    case ",$fields," in
+      *",$f,"*) ;;
+      *) echo "gh stub: --json lacks $f" >&2; exit 1 ;;
+    esac
+  done
+  # PR 10 is a fork's PR whose branch has the same name: --head alone matches it too.
+  data='[
+    {"number":10,"state":"merged","headRefName":"feature/1-x","headRefOid":"fff999","mergedAt":"2026-01-04T03:04:05Z","isCrossRepository":true},
+    {"number":7,"state":"merged","headRefName":"feature/1-x","headRefOid":"aaa111","mergedAt":"2026-01-02T03:04:05Z"},
+    {"number":8,"state":"open","headRefName":"feature/2-open","headRefOid":"bbb222","mergedAt":null},
+    {"number":9,"state":"merged","headRefName":"feature/3-other","headRefOid":"ccc333","mergedAt":"2026-01-03T03:04:05Z"}
+  ]'
+  rows=$(echo "$data" | jq -c --arg s "$state" --arg h "$head" \
+    'map(select(($s == "all" or .state == $s) and ($h == "" or .headRefName == $h))) | map({number, headRefOid, mergedAt, isCrossRepository: (.isCrossRepository == true)})')
+  # Like the real gh, only the fields asked for come back.
+  rows=$(echo "$rows" | jq -c --arg f "$fields" '($f | split(",")) as $k | map(with_entries(select(.key as $n | $k | index($n))))')
+  if [ -n "$filter" ]; then
+    echo "$rows" | jq -c "$filter"
+  else
+    echo "$rows"
+  fi
+  exit 0
+fi
+
 echo "gh stub: unexpected call: $*" >&2
 exit 1

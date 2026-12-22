@@ -218,7 +218,7 @@ Claude Code behaviour this section relies on (Claude Code docs, sub-agents and h
 
 | Layer | Mechanism | Details |
 |---|---|---|
-| Allowed commands | **A narrow allowlist, set up before the run** | `git worktree add/remove` (the Feature worktree), `git commit` by path (and the run's other git writes, all through `worktree.js git --`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>`, takes only named files and the branch checked out in the folder git runs in (never main, master or a ref), and which the safety hook judges as the git command it runs, so a commit or push still asks; branch creation and the rework checkout stay plain git), the build and test commands from lessons/notes, `trackers/active/*.sh`, `gh pr create`, the Observe commands. **Never a blanket "allow all Bash"** |
+| Allowed commands | **A narrow allowlist, set up before the run** | `git worktree add/remove` (the Feature worktree), `git commit` by path (and the run's other git writes, all through `worktree.js git --`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>`, takes only named files and the branch checked out in the folder git runs in (never main, master or a ref), and which the safety hook judges as the git command it runs, so a commit or push still asks; when `gitleaks` is installed it first scans what is being committed, or every commit `origin` does not have, and a find stops it; a failed scan stops a push; branch creation and the rework checkout stay plain git), the build and test commands from lessons/notes, `trackers/active/*.sh`, `gh pr create`, the Observe commands. **Never a blanket "allow all Bash"** |
 | Startup check | Plan commands compared with the allowlist | anything missing is listed **before** the run starts, so you approve once at the start |
 | Always blocked (`safety-check.js`) | Hook on every agent's tool call | force-deleting a branch, hard resets, `git checkout --` and `git clean -f`, recursive deletes, destructive cloud and SQL commands, package publishing. Every `git push` and `git commit` asks. A push through `worktree.js git --` refuses force flags and pushes only the branch checked out in its folder, never main, master or a ref (the hook itself does not block a force-push or a push to main; it asks) |
 
@@ -237,6 +237,7 @@ Claude Code behaviour this section relies on (Claude Code docs, sub-agents and h
 | Tracker (`az login`, `gh auth`, Todoist token) | the tool's own login | existing `auth-check.sh`; expired means stop at startup |
 | Read-only API / DB for Observe | environment variables or the OS secret store | the Observe section names the variable, never the value. "Read-only" is enforced by the credential (a read-only database user), never just by an instruction to the agent |
 | Any credential | never in `tasks/` files, `progress.log`, the PR body or an agent prompt | the security reviewer checks those files |
+| One in a commit | never pushed by a run that has `gitleaks` | the scan in `worktree.js` prints commit, file, line and kind, never the value; it finds only the kinds `gitleaks` knows, so a clean scan is not proof |
 
 **Compliance Owner sign-off** (required, because Prove it touches PHI/PII on KBA projects). There is no `tasks/compliance-owners.md` in this project (solo pack); create one from `templates/tasks/compliance-owners.md`. This document stays **Draft** until both are signed:
 - Privacy Officer: (unassigned) Date: (pending)
@@ -262,6 +263,7 @@ A fixed single line, printed in the terminal and appended to `tasks/features/<fi
 | `interface-written` | the approved Interface edit is written (job `interface`), before the story's tests |
 | `review-done` | each panel reviewer, with its finding count |
 | `proof` | each criterion: met / not met / needs-person |
+| `branch-pushed` | the run's one push, right before the PR, with what the password scan said |
 | `pr-opened` | with the PR number |
 
 The same safety rules as `phase.md` `detail` ([phase-markers.md](rules/phase-markers.md)): one line, no control characters, a 200-character limit, no PHI or secrets.

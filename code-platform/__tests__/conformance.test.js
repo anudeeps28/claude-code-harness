@@ -1,8 +1,8 @@
 // Code-platform adapter conformance suite.
 //
 // Validates that each code-platform adapter (github, azure-repos, none) honours
-// the 3-script interface defined in code-platform/README.md:
-//   get-pr-review-threads.sh, reply-pr-thread.sh, resolve-pr-thread.sh
+// the 4-script interface defined in code-platform/README.md:
+//   get-pr-review-threads.sh, reply-pr-thread.sh, resolve-pr-thread.sh, get-merged-pr.sh
 //
 // The `none` backend must exit non-zero with a helpful message (D16: loud failure).
 //
@@ -88,6 +88,7 @@ describe('code-platform-contract-presence', () => {
     'get-pr-review-threads.sh',
     'reply-pr-thread.sh',
     'resolve-pr-thread.sh',
+    'get-merged-pr.sh',
   ];
 
   for (const adapter of ['github', 'azure-repos', 'none']) {
@@ -141,6 +142,7 @@ describe('code-platform-none-loud-failure', () => {
     'get-pr-review-threads.sh',
     'reply-pr-thread.sh',
     'resolve-pr-thread.sh',
+    'get-merged-pr.sh',
   ];
 
   for (const script of CONTRACT_SCRIPTS) {
@@ -151,6 +153,35 @@ describe('code-platform-none-loud-failure', () => {
         `${script} must print a helpful error about no code platform`);
       assert.match(r.stderr, /Re-run the installer/i,
         `${script} must suggest re-running the installer`);
+    });
+  }
+});
+
+// ── get-merged-pr.sh ─────────────────────────────────────────────────
+// The stubs hold one merged PR (feature/1-x), one open PR and one merged PR of another branch, and
+// filter them by the arguments the adapter gives, as the server would.
+
+describe('code-platform-get-merged-pr', () => {
+  const listed = (adapter, branch) => {
+    const r = runScript(adapter, 'get-merged-pr.sh', [branch]);
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+
+  for (const adapter of ['github', 'azure-repos']) {
+    test(`${adapter}_GetMergedPr_Merged_ListsTheThreeKeys (AC4)`, () => {
+      assert.deepEqual(listed(adapter, 'feature/1-x'), [{ number: 7, headSha: 'aaa111', mergedAt: '2026-01-02T03:04:05Z' }]);
+    });
+
+    test(`${adapter}_GetMergedPr_OpenPr_IsNotListed (AC4)`, () => {
+      assert.deepEqual(listed(adapter, 'feature/2-open'), []);
+    });
+
+    test(`${adapter}_GetMergedPr_FailedLookup_IsAnErrorNeverAnEmptyList (AC4)`, () => {
+      const r = runScript(adapter, 'get-merged-pr.sh', ['feature/1-x'], { fixtureMode: 'fail' });
+      assert.notEqual(r.exitCode, 0, `stdout: ${r.stdout}`);
+      assert.match(r.stderr, /\{"error":/);
+      assert.doesNotMatch(r.stdout, /\[/, 'no array is printed');
     });
   }
 });

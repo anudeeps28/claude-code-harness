@@ -21,17 +21,24 @@
 //       pathspec, glob or folder, a tracked folder missing from disk included); push takes only the branch
 //       checked out in the folder git runs in, never main, master, HEAD or a ref (so a feature/, implement/,
 //       fix/ or chore/ branch of the run, or a --rework head). Any other command or flag: exit 2, "refused", git not run.
-//       A git failure exits 1 with git's message.
+//       A git failure exits 1 with git's message; a sign-in inside a remote's address is blanked in it.
+//       commit and push are scanned with gitleaks first, when this computer has it (gitleaks.js): commit the
+//       staged changes, push every commit origin does not have. A find prints commit, file, line and kind,
+//       never the value, and nothing is committed or pushed (exit 8). A failed scan lets a commit through,
+//       saying why, but not a push (exit 9). Without gitleaks both go through and say "not scanned ...".
 //
 // Output and exit codes:
 //   0 ok
 //   1 a git command failed (git's message printed)
 //   2 usage error, or a git command refused
 //   5 "branch-moved: ..." (contradiction: the run stops)
+//   8 the scan found a password or key; nothing was committed or pushed
+//   9 the scan before a push failed; nothing was pushed
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const gitleaks = require('./gitleaks.js');
 
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
@@ -210,15 +217,55 @@ function refusal(args) {
   return shape;
 }
 
+// The folder git runs in: the one -C names, else this one.
+const folderOf = (args) => (args[0] === '-C' ? path.resolve(args[1]) : process.cwd());
+
+// A sign-in inside a remote's address (scheme://user:token@host) is never printed.
+const hideSignIn = (text) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"]*@/gi, '$1***@');
+
+const printable = (text) => String(text).replace(/[\x00-\x1f\x7f]+/g, ' '); // eslint-disable-line no-control-regex
+
+function stopOnFind(result, what) {
+  out(`password-found: ${what}`);
+  for (const f of result.finds) {
+    out(`  find: commit ${f.commit || '(not committed yet)'}, file ${printable(f.file)} line ${f.line}, kind ${printable(f.kind)}`);
+    if (f.ignore) out(`    ignore line: ${printable(f.ignore)}`);
+  }
+  process.exit(8);
+}
+
+// The scan before a commit or a push. Returns the line to print once git has done its part.
+function scanFirst(sub, args) {
+  const base = folderOf(args);
+  const top = git(base, ['rev-parse', '--show-toplevel']);
+  const dir = top.code === 0 ? path.resolve(top.out) : base;
+  if (sub === 'commit') {
+    const result = gitleaks.scanStaged(dir);
+    if (result.state === 'found') stopOnFind(result, 'nothing was committed');
+    return result.note;
+  }
+  const branch = args[args.length - 1];
+  const count = git(dir, ['rev-list', '--count', branch, '--not', '--remotes=origin', '--']);
+  const result = gitleaks.scanUnpushed(dir, branch);
+  if (result.state === 'found') stopOnFind(result, 'nothing was pushed');
+  if (result.state === 'failed') die(9, `${result.note}\nnothing was pushed`);
+  const scanned = count.code === 0 ? `${count.out} commits scanned, ` : '';
+  return result.note || `scanned for passwords: ${scanned}0 found`;
+}
+
 // Arguments go to git as an array, never as shell text.
 function cmdGit(args) {
   if (args.length === 0) die(2, 'usage: worktree.js git -- <git arguments...>');
   const why = refusal(args);
   if (why) die(2, `refused: ${why}`);
+  const sub = args[0] === '-C' ? args[2] : args[0];
+  const note = sub === 'commit' || sub === 'push' ? scanFirst(sub, args) : '';
   const r = git(process.cwd(), args);
-  if (r.out) out(r.out);
-  if (r.code !== 0) die(1, r.err || `git ${args[0]} failed`);
-  if (r.err) process.stderr.write(r.err + '\n');
+  const shown = (text) => (sub === 'push' ? hideSignIn(text) : text);
+  if (r.out) out(shown(r.out));
+  if (r.code !== 0) die(1, shown(r.err) || `git ${sub} failed`);
+  if (r.err) process.stderr.write(shown(r.err) + '\n');
+  if (note) out(note);
   return 0;
 }
 

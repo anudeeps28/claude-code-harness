@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Stub `az` for the code-platform conformance tests. Answers only the calls get-merged-pr.sh makes: the
+# auth check and `az repos pr list`. Like the server, the list holds only what the filters ask for, so an
+# adapter that does not ask for completed PRs of the one branch gets PRs it must not list.
+
+case "$1 $2" in
+  "account show") echo '{"id":"test"}'; exit 0 ;;
+  "account get-access-token") echo '{"accessToken":"x","expiresOn":""}'; exit 0 ;;
+esac
+
+if [ "$1 $2 $3" != "repos pr list" ]; then
+  echo "az stub: unexpected call: $*" >&2
+  exit 1
+fi
+if [ "$FIXTURE_MODE" = "fail" ]; then
+  echo "ERROR: HTTP 502 Bad Gateway" >&2
+  exit 1
+fi
+
+shift 3
+quiet=""
+for a in "$@"; do
+  if [ "$a" = "--only-show-errors" ]; then quiet="1"; fi
+done
+# A successful call of the real az can still warn on stderr.
+if [ -z "$quiet" ]; then
+  echo "WARNING: a newer version of this extension is available." >&2
+fi
+status="active"
+branch=""
+query=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --status) status="$2"; shift ;;
+    --source-branch|-s) branch="${2#refs/heads/}"; shift ;;
+    --query) query="$2"; shift ;;
+  esac
+  shift
+done
+
+data='[
+  {"pullRequestId":7,"status":"completed","sourceRefName":"refs/heads/feature/1-x","closedDate":"2026-01-02T03:04:05Z","lastMergeSourceCommit":{"commitId":"aaa111"}},
+  {"pullRequestId":8,"status":"active","sourceRefName":"refs/heads/feature/2-open","closedDate":null,"lastMergeSourceCommit":{"commitId":"bbb222"}},
+  {"pullRequestId":9,"status":"completed","sourceRefName":"refs/heads/feature/3-other","closedDate":"2026-01-03T03:04:05Z","lastMergeSourceCommit":{"commitId":"ccc333"}}
+]'
+rows=$(echo "$data" | jq -c --arg s "$status" --arg b "$branch" \
+  'map(select(($s == "all" or .status == $s) and ($b == "" or .sourceRefName == "refs/heads/" + $b)))')
+
+# The stub cannot run JMESPath: it checks the three mappings and answers in their shape.
+if [ -n "$query" ]; then
+  flat=$(echo "$query" | tr -d " \n")
+  for pair in number:pullRequestId headSha:lastMergeSourceCommit.commitId mergedAt:closedDate; do
+    case "$flat" in
+      *"$pair"*) ;;
+      *) echo "az stub: --query lacks $pair" >&2; exit 1 ;;
+    esac
+  done
+  rows=$(echo "$rows" | jq -c 'map({number: .pullRequestId, headSha: .lastMergeSourceCommit.commitId, mergedAt: .closedDate})')
+fi
+echo "$rows"

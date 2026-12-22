@@ -7,10 +7,10 @@ model: sonnet
 
 ## Interface
 
-**Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, and the saved state of a run being resumed.
-**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, its `gate-shown:` and `plan-approved:` lines (the single story's plan gate was shown; its plan was approved, written by `bin/feature-state.js approve --story`) and its `tests:` line (a standalone run's test counts, written at its commit), and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json`, `progress.log`, `questions.json` (every question the run asks a person, written only through `bin/questions.js`) and `review/status.log` (one status line per panel check, written through `bin/panel-status.js`), and `tasks/stories/<id>/questions.json` for a story run. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
-**Callable parts:** `bin/worktree.js`, `bin/feature-state.js`, `bin/questions.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/panel-status.js`, `bin/migration-check.js`, `bin/module-lines.js`, `bin/allowlist-check.js`, `bin/disk-check.js`, `bin/progress.js`, `bin/resume-point.js`, `bin/run-report.js`, `bin/startup-check.js`, `reference/test-rules.md`.
-**Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. Every question it asks a person, at the plan gate or at a pause, is written first through `bin/questions.js` with two or more options, one recommended, and each option's detail; it never uses the built-in ask-the-user tool. A plan, a Feature's or a single story's, is approved only through `bin/feature-state.js approve`, which refuses while any question is unanswered unless the person said to take every recommended answer; a terminal resume approves the same way the app does. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session. A build that touches a module the plan's **Modules touched** line does not list stops the story as a scope change.
+**Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, the `gitleaks` program when this computer has it (never installed by a run), and the saved state of a run being resumed.
+**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, its `gate-shown:` and `plan-approved:` lines (the single story's plan gate was shown; its plan was approved, written by `bin/feature-state.js approve --story`) and its `tests:` line (a standalone run's test counts, written at its commit), and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json`, `progress.log`, `questions.json` (every question the run asks a person, written only through `bin/questions.js`) and `review/status.log` (one status line per panel check, written through `bin/panel-status.js`), and `tasks/stories/<id>/questions.json` for a story run. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. The run's branch is pushed to `origin` once, after the full review and right before its PR (logged as `event=branch-pushed`; never forced, no story branch, nothing pushed under `--no-ship`); until then its commits are only on this computer, and when that push fails no PR opens and the person is asked. Where `gitleaks` is not installed, the summary and the PR say `not scanned for passwords: gitleaks is not installed`; a find the person calls no secret becomes one line in the project's `.gitleaksignore`. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
+**Callable parts:** `bin/worktree.js`, `bin/merged-worktrees.js`, `bin/feature-state.js`, `bin/questions.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/panel-status.js`, `bin/migration-check.js`, `bin/module-lines.js`, `bin/allowlist-check.js`, `bin/disk-check.js`, `bin/progress.js`, `bin/resume-point.js`, `bin/run-report.js`, `bin/startup-check.js`, `reference/test-rules.md`.
+**Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. When `gitleaks` is installed, it scans what it is about to commit, and every commit it is about to push, for passwords and keys; nothing with a find is committed or pushed until the value is gone or the person has ruled on it, a scan that failed never counts as clean and nothing is pushed on one, and the value is never printed or logged. It never rewrites a commit. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. Every question it asks a person, at the plan gate or at a pause, is written first through `bin/questions.js` with two or more options, one recommended, and each option's detail; it never uses the built-in ask-the-user tool. A plan, a Feature's or a single story's, is approved only through `bin/feature-state.js approve`, which refuses while any question is unanswered unless the person said to take every recommended answer; a terminal resume approves the same way the app does. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session. A build that touches a module the plan's **Modules touched** line does not list stops the story as a scope change.
 
 ---
 
@@ -489,7 +489,7 @@ which prints, for example:
 ```
 
 Events: `run-started`, `run-resumed`, `run-paused`, `run-finished`, `phase` (entering a phase), `step`
-(a step finished), `review-done`, `pr-opened`, `story-started` and `interface-written` (the approved Interface edit is written and checked) in both modes, a Feature and a standalone run, and `story-committed` and `story-stuck` in a Feature only. Phases:
+(a step finished), `review-done`, `branch-pushed` (the run's branch reached `origin`; the detail is `<n> commits scanned, 0 found` or the `not scanned` line), `pr-opened`, `story-started` and `interface-written` (the approved Interface edit is written and checked) in both modes, a Feature and a standalone run, and `story-committed` and `story-stuck` in a Feature only. Phases:
 the five ids in `rules/phase-markers.md`. Always go through the script — it strips newlines and
 control characters, replaces `"` and cuts the detail to 200 characters, the same rules as `phase.md`'s
 `detail` — never `echo` a line by hand. The detail never carries secrets or PHI.
@@ -751,7 +751,10 @@ session holds; the hook still asks before the commit and the push.)
 Stage only the specific files the fix list actually changed — do **not** `git add -A`, which would
 sweep unrelated local or gitignored files into the PR-updating commit. Do **not** open a new pull
 request and do **not** create a new branch — the push itself is the single human-visible result of
-this mode. Committing and pushing to your own existing branch is reversible
+this mode. The commit and the push are scanned (**A password in a commit**). A push that fails is not
+forced: tell the person git's message and what it means, and stop. A failed push or a failed scan is told in
+chat only here: a `--rework` run has no story or Feature id, so it writes no `questions.js` question and no
+`run-paused`. Committing and pushing to your own existing branch is reversible
 and non-destructive; a force-push is not, and remains a pause-anyway trigger like everywhere else in
 this skill.
 
@@ -992,7 +995,8 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    system temp directory and run the commit (`commit -F <file>`) through `worktree.js` (in a Feature, naming the Feature worktree, like the push:
    `node "<skill-dir>/bin/worktree.js" git -- -C "<feature-worktree>" commit -F <file>`; a standalone run leaves the `-C` out:
    the same git, retried when another session holds a lock file in the shared `.git`; it never deletes one):
-   never message text inside double quotes on the command line. The story's test counts come from its last scoped
+   never message text inside double quotes on the command line. The commit is scanned first, and nothing is
+   pushed here (exit 8, or a `not scanned` line: **A password in a commit**). The story's test counts come from its last scoped
    test run before this commit (after any review fix), skipped tests left out, and are saved with the commit:
    in a Feature `node "<skill-dir>/bin/feature-state.js" set --feature <fid> --story <sid> tests=<passed>/<passed+failed>`
    (refused unless passed is at most the total and the total is 1 or more); in a standalone run, a `tests: <passed>/<passed+failed>` line in
@@ -1029,6 +1033,62 @@ node "<skill-dir>/bin/feature-state.js" sequence --feature <fid>
 
 It must print `ok`. `overlap: story-started #<b> while #<a> in flight` means two stories were in flight
 at once: stop and report it, never go on to the panel.
+
+---
+
+## A password in a commit
+
+Every commit and push of a run goes through `worktree.js git`, which scans with `gitleaks` first when this
+computer has it (a run never installs it): the staged changes before a commit, and every commit `origin`
+does not have before a push. It prints commit, file, line and gitleaks' name for the kind, never the value,
+and under each find its `ignore line:`. The scan before a commit does not see into a file git treats as
+binary; the scan before the push does.
+Whatever this run commits or pushes, `--rework` and repairs included, follows this table:
+
+| What gitleaks does | A commit | A push |
+|---|---|---|
+| finds nothing | made | done |
+| finds something | not made, exit 8 | not done, exit 8 |
+| is not installed | made; prints `not scanned for passwords: gitleaks is not installed` | done; same line |
+| fails | made; prints `not scanned for passwords: gitleaks failed: <why>` (the push scans that commit again) | not done, exit 9 |
+
+A push also scans what resolving a merge changed, which needs git 2.36 or newer: on an older git, a value
+added only while resolving a merge made outside the run is not seen.
+
+The summary and the PR body carry each `not scanned for passwords: ...` line a commit or a push printed (in
+a standalone run it goes into the brief that drafts the PR body). Log each such line in the decisions log when
+it is printed; after the push, add any line the body is missing before the PR is opened (a `--rework` run has
+no log and tells it in chat). A clean scan means "nothing found", not "nothing there".
+
+**A failed scan before a push** (exit 9): try once more; then ask (`questions.js add`, `pause-<n>`): mend
+gitleaks and try again (recommended), or the person pushes the branch themselves. Then `event=run-paused` (in
+a `--rework` run, in chat only: no `questions.js`, no `run-paused`). The run never pushes on a failed scan.
+
+**A clear find before a commit:** `story-builder` (job `fix`) takes the value out, so the code reads it from
+the environment or a settings file that is not committed. The fix is tested and re-reviewed like any other,
+and the commit is tried again, which scans again.
+
+**An unclear find, or one in a commit:** a find is unclear when its kind is `generic-api-key`, or it stands
+in a test, an example or a doc: then the person is asked. One inside a commit already is always asked, clear
+or not. Whether a find is a secret is never self-answered.
+
+**The question** (`questions.js add`, `pause-<n>`, with `"kind": "leak-found"`; then `event=run-paused`; in
+a `--rework` run, in chat only) names commit, file, line and kind, never the value, and says: if it is real,
+change the password now, because taking it out does not make it safe again. Its options, one recommended:
+
+- `take-out` (not committed yet): the builder takes it out. Recommend it when it could be real.
+- `take-out-myself` (in a commit already): the run stops and shows which commits hold it and the steps (an
+  interactive rebase of the never-pushed commits, then `/implement --resume`). Recommend it when it could be
+  real. The run never rewrites a commit; a resume finds its stories again by their `Story:` lines.
+- `changed` (in a commit already): it was real, the password has been changed, and the dead one may stay in
+  the history.
+- `not-secret`: a made-up value or no password. Recommend it for an obvious test or example value.
+
+For `changed` and `not-secret`, and only on the person's answer, add one line to the work folder's
+`.gitleaksignore`: the text printed after `ignore line:` for that find, word for word (it holds no value;
+for a find in a merge its path may start with `b/`, which stays). It is committed with the story, or as its own `chore:` commit when the story
+is already committed, and it counts as the story's own path in the stray-file check.
+The run never adds a `gitleaks:allow` comment; the only ignore is the `.gitleaksignore` line, on the person's answer.
 
 ---
 
@@ -1433,7 +1493,7 @@ The one full review, run once on the whole Feature branch after every story is c
    test that reproduces the finding comes first. Then `suite-runner` (model: `sonnet`) re-checks the
    Feature's build, integration and e2e suites, and the unit tests the fixes added or changed, held to the
    unit-test limit as in the story loop's step 5, and the fixes are committed on their own:
-   `refactor: address review findings for Feature #<fid>`, never folded into a story's commit.
+   `refactor: address review findings for Feature #<fid>`, never folded into a story's commit, and not pushed yet.
    **Re-review only what changed:** the same checks again, under the same rules (commit first, one
    message, hold edits), only for the dimensions the fixes touched — an endpoint, auth or config →
    security; a migration, a boundary → architect; a test or a criterion → acceptance; code shape →
@@ -1560,7 +1620,7 @@ When the gate is open (`feature-state.js set --feature <fid> phase=shipping`):
    `mode: freshness`, the branch's diff against the base ref and every story's `## Interface gaps`, every story's **Modules touched** line and the blocks listed under
    `## Interface files` (read-only), the same job each story ran before its commit; the gap lines are passed with their ids
    (`- <module>: <gap> | #<id>`), and its edits follow the same limits as step 6b: it may change only `CONTEXT.md`, the Interface file of a module in a story's **Modules touched** and the Interface file of a gap module, under the hunk rule. The session runs `touched --gaps <the gap modules>` on the paths it produced, as in step 6b, once per story (`--story <sid>`): a path is a hit only when every story's run prints it `unlisted`, because the branch holds every story's modules. It logs each block it repaired as a `freshness edited <module> Interface` line in the decisions log, with no `#<sid>:` prefix (a late repair belongs to the Feature, not to one story). Anything it still finds is one `docs:` commit made by the session, staged by path with
-   `git -C "<feature-worktree>" diff --cached --name-only` holding only those paths, named in the PR body as a late fix; each
+   `git -C "<feature-worktree>" diff --cached --name-only` holding only those paths, named in the PR body as a late fix (not pushed on its own); each
    `Interface gap:` it reports is registered as in step 6b, and a line that carries an id is never registered again. A
    `STATUS: BLOCKED` is routed as in step 6b (`rules/agent-handoff.md`), with the job's edits put back before a relaunch.
 2. **Build the PR body** (`tasks/features/<fid>/pr-body.md`, written before the gate): the Feature's
@@ -1574,12 +1634,14 @@ When the gate is open (`feature-state.js set --feature <fid> phase=shipping`):
    loosened review, in its plain words; a **Coverage audit** section when the closing check ran (counts
    Built / Partly / Missing, and each open line by id with what was proposed for it); and every
    deferral by its tracker id; a **"Front doors repaired"** section, drawn from the decisions-log
-   `freshness edited <module> Interface` lines whose module is in a story's `## Interface gaps` (one per repaired block, with its story id, or "Feature branch" for a late repair that carries no `#<sid>:`); other freshness edits (ordinary ones to a Modules-touched block) are not repairs and stay out; and anything
+   `freshness edited <module> Interface` lines whose module is in a story's `## Interface gaps` (one per repaired block, with its story id, or "Feature branch" for a late repair that carries no `#<sid>:`); other freshness edits (ordinary ones to a Modules-touched block) are not repairs and stay out; each
+   `not scanned for passwords: ...` line (**A password in a commit**); and anything
    that needs a person. No PHI in the body (ARCHITECTURE.md §4).
-3. **Push the Feature branch and open one PR:**
+3. **Push the Feature branch, then open one PR:**
 
    ```bash
    node "<skill-dir>/bin/worktree.js" git -- -C "<feature-worktree>" push -u origin "<feature-branch>"
+   node "<skill-dir>/bin/progress.js" --feature <fid> - branch-pushed shipping "<the scan line the push printed>"
    gh pr create --base <base> --head feature/<fid>-<slug> --title "$(cat <<'TITLE_END'
 <feature title>
 TITLE_END
@@ -1588,8 +1650,13 @@ TITLE_END
 
    The title is ticket text: it goes in through the single-quoted heredoc, never inside double quotes.
 
-   That is the only push in a Feature run: **no story branch is ever pushed**. Under `--no-ship`, stop
-   before the push and leave the Feature branch ready.
+   `event=branch-pushed` comes after the push and before the PR. It is the only push before the PR is open
+   (until then the commits are only on this computer), and **no story branch is ever pushed**. Under
+   `--no-ship`, stop before the push and leave the Feature branch ready. An exit 8 or 9 is **A password in a
+   commit**. When the push fails, for any reason, no PR is opened: write the question (`questions.js add`,
+   `pause-<n>`) with git's message, what it means in plain words and a recommendation (sign in again, wait
+   for the network, or look at who else pushed to the branch), then `event=run-paused`. It is never forced.
+   After the answer the push is tried again.
 4. Print `event=pr-opened`, move every committed story's card and the Feature's to `done` through tracker-helper (`needs-person`
    for any with an unsigned sign-off criterion), and `event=run-finished`.
 5. **Enterprise only — the sprint file.** There is no per-story `story-pr-agent` step in a Feature, so update
@@ -1964,7 +2031,7 @@ go, word for word, to `story-builder` (job `fix`, model: `sonnet`) with the map 
 reproduces the finding comes first, as the loop does. Then `suite-runner` (model: `sonnet`) shows the
 story's scoped set and the project's build green. The fixes are committed on their own,
 `refactor: address review findings`, never folded into the story's commit (the same rules as step 7 of **The
-story loop**: stage by path, never on red). **Re-review only what changed:** send again only the reviewers whose area the fix touched, each with
+story loop**: stage by path, never on red, nothing pushed yet). **Re-review only what changed:** send again only the reviewers whose area the fix touched, each with
 the model its row gives above — an endpoint, auth or config → the security review; a boundary or a
 layer → the architecture review; a test, a criterion or the plan → the acceptance review; anything
 else in the code → the evaluator — on the fix diff, all in one message, and none while a fix is being
@@ -2048,22 +2115,24 @@ Output the PR preparation report.
 `git branch --show-current` returns `main`, `master` or the repo's default, that is a pause-anyway
 trigger — **never auto-push to the default branch**. The commits are already made, by the loop and
 the review fixes (the commit rules in lessons/notes); `story-pr-agent` drafts the body and checklist and
-commits nothing. Push the branch, and open the PR yourself with the command below, **as a normal (non-draft) PR**: the
+commits nothing. Put each `not scanned for passwords: ...` line in the body (**A password in a commit**). Push the branch, and open the PR yourself with the command below, **as a normal (non-draft) PR**: the
 plan gate was the approval to build through to it, and the PR is the human gate at the end.
 Committing and pushing your own branch and opening a PR are reversible and non-destructive; force-push
 or any history rewrite is NOT, and remains a pause-anyway trigger.
 
 **STOP 3 (`--step` only).** Add the question as `step-<n>` (`questions.js add`). Instead of running the two commands below, show them and say "Review the commits
 and PR description above. The push and `gh pr create` below are yours to run (I do not run them); say 'pushed'
-when the PR is open," and wait for YOUR_NAME. The run then carries on with what follows the PR (the card, the
-`event=pr-opened` line) and never pushes a second time.
+when the PR is open, and paste the last line the push printed," and wait for YOUR_NAME. That line is the
+`branch-pushed` detail. The run then carries on with what follows the PR (the
+`event=branch-pushed` line, the card, the `event=pr-opened` line) and never pushes a second time.
 
 Write the body from `story-pr-agent` to a temp file; the title is ticket text, so it goes in through the
 quoted `TITLE_END` heredoc in the command below, never inside double quotes. Without `--step`, the run runs these two commands itself
-(the push, then `gh pr create`); under `--step` they are the person's, shown above and not run:
+(the push, its progress line, then `gh pr create`); under `--step` they are the person's, shown above and not run:
 
 ```bash
 node "<skill-dir>/bin/worktree.js" git -- push -u origin "<this run's branch>"
+node "<skill-dir>/bin/progress.js" <id> branch-pushed shipping "<the scan line the push printed>"
 gh pr create --title "$(cat <<'TITLE_END'
 <title>
 TITLE_END
@@ -2071,6 +2140,8 @@ TITLE_END
 ```
 
 (The push goes through `worktree.js git`, which retries a lock file another session holds in the shared `.git` and never deletes one.)
+It is the run's only push before the PR is open. When the push fails, handle it as in step 3 of **The
+Feature's PR** (no PR, ask, never forced).
 
 ---
 

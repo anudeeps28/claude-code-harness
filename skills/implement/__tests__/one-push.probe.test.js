@@ -1,0 +1,232 @@
+// Doc-consistency probe for #6j2VQwhfrHJfqMm2: the one push, what happens when it fails, and what a find
+// by the scan leads to. Each check is a whole-claim function that returns the problems it sees, run first
+// on planted text (which must be rejected) and then on the real text. A text probe cannot prove the prose
+// is followed; it pins what it says.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const strip = (t) => t.replace(/\r\n/g, '\n');
+const flat = (t) => t.replace(/\*\*/g, '').replace(/\s+/g, ' ');
+const SKILL = strip(fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8'));
+const AUTONOMOUS = strip(fs.readFileSync(path.join(__dirname, '..', '..', '..', 'rules', 'autonomous-mode.md'), 'utf8'));
+
+// Line numbers [start, end) of the part that opens with a line matching `open` and runs to the next line
+// matching `close`, ignoring fenced blocks.
+function range(lines, open, close) {
+  const start = lines.findIndex((l) => open.test(l));
+  if (start === -1) return null;
+  let fenced = false;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^\s*```/.test(lines[i])) fenced = !fenced;
+    else if (!fenced && close.test(lines[i])) return [start, i];
+  }
+  return [start, lines.length];
+}
+
+function parts(text) {
+  const lines = text.split('\n');
+  const cut = (open, close) => range(lines, open, close);
+  const ranges = {
+    'the Feature PR': cut(/^### The Feature's PR/, /^##/),
+    'Ship it': cut(/^\*\*Ship it/, /^## /),
+    Rework: cut(/^## Rework mode/, /^## /),
+    'step 7': cut(/^7\. \*\*Commit/, /^## /),
+    state: cut(/^## State and progress/, /^## /),
+  };
+  const body = (name) => (ranges[name] ? flat(lines.slice(...ranges[name]).join('\n')) : '');
+  return { lines, ranges, body };
+}
+
+// Every command line that pushes: a line of a fenced block, or an inline code span.
+function pushLines(lines) {
+  const found = [];
+  let fenced = false;
+  lines.forEach((line, i) => {
+    if (/^\s*```/.test(line)) { fenced = !fenced; return; }
+    const commands = fenced ? [line.trim()] : [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+    for (const c of commands) {
+      if (/^git( -C \S+)? push\b|\bgit [^|;&]*\bpush\b.*\borigin\b|worktree\.js"? git -- .*\bpush\b/.test(c)) found.push({ i, command: c });
+    }
+  });
+  return found;
+}
+
+// ── AC1: pushed only at the end ──────────────────────────────────────
+
+function pushProblems(text) {
+  const { lines, ranges, body } = parts(text);
+  const problems = [];
+  const allowed = ['the Feature PR', 'Ship it', 'Rework'];
+  const pushes = pushLines(lines);
+  for (const { i, command } of pushes) {
+    if (!allowed.some((n) => ranges[n] && i >= ranges[n][0] && i < ranges[n][1])) problems.push(`a push outside the three places: ${command}`);
+    if (!/worktree\.js"? git -- /.test(command)) problems.push(`a push that skips the wrapper: ${command}`);
+    if (/--force|\s-f\b|\s\+\S/.test(command)) problems.push(`a forced push: ${command}`);
+  }
+  for (const n of allowed) {
+    if (!pushes.some(({ i }) => ranges[n] && i >= ranges[n][0] && i < ranges[n][1])) problems.push(`${n} has no push line`);
+  }
+  for (const n of ['the Feature PR', 'Ship it']) {
+    const b = body(n);
+    const push = b.search(/push -u origin/);
+    if (push === -1 || b.indexOf('branch-pushed', push) === -1) problems.push(`${n} does not log event=branch-pushed after its push`);
+  }
+  if (!/nothing is pushed here/i.test(body('step 7'))) problems.push('step 7 does not say nothing is pushed here');
+  if (!/only push before the PR is open/i.test(body('the Feature PR'))) problems.push('the Feature PR does not say it is the only push before the PR is open');
+  if (!/no story branch is ever pushed/i.test(body('the Feature PR'))) problems.push('the Feature PR lost "no story branch is ever pushed"');
+  if (!body('state').includes('branch-pushed')) problems.push('the events list lacks branch-pushed');
+  return problems;
+}
+
+const PUSH = 'node "<skill-dir>/bin/worktree.js" git -- push -u origin "<branch>"';
+const GOOD_PUSH = [
+  '## State and progress', 'Events: `branch-pushed`.',
+  '## Rework mode', '```bash', PUSH, '```',
+  '## Phase 2',
+  '7. **Commit.** Commit it; nothing is pushed here.',
+  '## Feature mode',
+  "### The Feature's PR", '```bash', PUSH, '```', 'Then `event=branch-pushed`, then the PR. It is the only push before the PR is open; no story branch is ever pushed.',
+  '## Phase 3',
+  '**Ship it.**', '```bash', PUSH, '```', 'Then `event=branch-pushed`, then the PR.',
+  '## End',
+].join('\n');
+
+test('Skill_PushesOnlyAtTheEnd (AC1)', () => {
+  assert.deepEqual(pushProblems(GOOD_PUSH), [], 'companion: the check can pass');
+  const plant = (after, extra) => GOOD_PUSH.replace(after, `${after}\n${extra}`);
+  const rejected = {
+    'a push in step 7': plant('nothing is pushed here.', `\`\`\`bash\n${PUSH}\n\`\`\``),
+    'a push after a review fix': plant('## Phase 3', `A review fix is committed, then \`${PUSH}\`.`),
+    'a bare git push': GOOD_PUSH.replace(PUSH, 'git push origin "<branch>"'),
+    'a forced push': GOOD_PUSH.replace(PUSH, `${PUSH} --force`),
+  };
+  for (const [what, text] of Object.entries(rejected)) assert.notDeepEqual(pushProblems(text), [], `planted ${what} is rejected`);
+  assert.deepEqual(pushProblems(SKILL), []);
+});
+
+// ── AC3: a failed push opens no PR ───────────────────────────────────
+
+function failedPushProblems(text) {
+  const { body } = parts(text);
+  const problems = [];
+  const claims = {
+    'opens no PR when the push fails': /push fails[\s\S]{0,80}?(\bno PR is opened\b|\bopens? no PR\b)/i,
+    'writes the question': /questions\.js"? add[\s\S]{0,40}?pause-<n>|pause-<n>[\s\S]{0,60}?questions\.js"? add/,
+    "gives git's message": /git's message/i,
+    'recommends': /recommend/i,
+    'pauses the run': /event=run-paused/,
+    'never forces': /never forced|never force/i,
+    'tries again after the answer': /push is tried again|tries the push again|push again/i,
+  };
+  const feature = body('the Feature PR');
+  const ship = body('Ship it');
+  for (const [what, re] of Object.entries(claims)) {
+    if (!re.test(feature)) problems.push(`the Feature PR: ${what}`);
+    if (!re.test(ship) && !/push fails[^.]*as in (the )?(step 3 of )?.{0,5}The Feature's PR/i.test(ship)) problems.push(`Ship it: ${what}`);
+  }
+  if (/\bopen(s|ed)? the PR anyway\b/i.test(`${feature} ${ship}`)) problems.push('opens the PR anyway');
+  return problems;
+}
+
+const ON_FAIL = "When the push fails, for any reason, no PR is opened: `questions.js add` (`pause-<n>`) with git's message and a recommendation, then `event=run-paused`. It is never forced. After the answer the push is tried again.";
+
+test('Skill_FailedPushOpensNoPrAndAsks (AC3)', () => {
+  const good = ["### The Feature's PR", ON_FAIL, '## Phase 3', '**Ship it.**', ON_FAIL, '## End'].join('\n');
+  assert.deepEqual(failedPushProblems(good), [], 'companion: the check can pass');
+  const logged = good.replaceAll('no PR is opened', 'log `event=tracker-error` and open the PR anyway');
+  assert.notDeepEqual(failedPushProblems(logged), [], 'planted text that logs the failure and opens the PR is rejected');
+  assert.deepEqual(failedPushProblems(SKILL), []);
+});
+
+// ── AC7: the run says when nothing was scanned ───────────────────────
+
+function notScannedProblems(text) {
+  const lines = text.split('\n');
+  const problems = [];
+  const says = /(summary and the PR( body)?|PR body and the summary)[^.]*\b(carry|carries|include|say)s?\b[^.]*`not scanned for pass\w+/i;
+  if (!says.test(flat(text))) problems.push('nothing says the summary and the PR body carry the not-scanned line');
+  for (const [name, open, close] of [['the Feature PR', /^### The Feature's PR/, /^##/], ['Phase 3', /^## Phase 3/, /^## /]]) {
+    const r = range(lines, open, close);
+    if (!r || !/not scanned/.test(lines.slice(...r).join('\n'))) problems.push(`${name} does not mention the not-scanned line`);
+  }
+  return problems;
+}
+
+test('Skill_SummaryAndPrCarryTheNotScannedLine (AC7)', () => {
+  const line = 'The summary and the PR body carry the `not scanned for passphrases: ...` line.';
+  const good = ["### The Feature's PR", line, '## Phase 3', line, '## End'].join('\n');
+  assert.deepEqual(notScannedProblems(good), [], 'companion: the check can pass');
+  const terminalOnly = good.replaceAll('The summary and the PR body carry', 'Only the terminal shows, never the PR,');
+  assert.notDeepEqual(notScannedProblems(terminalOnly), [], 'planted text that keeps it out of the PR is rejected');
+  assert.deepEqual(notScannedProblems(SKILL), []);
+});
+
+// ── AC8: a find is taken out or asked ────────────────────────────────
+
+const HOME = /A pass\w+ in a commit/i;
+
+function findProblems(text) {
+  const { lines, body } = parts(text);
+  const problems = [];
+  const r = range(lines, /^#{2,4} A pass\w+ in a commit/i, /^##/);
+  if (!r) return ['no section "A pass... in a commit"'];
+  const f = flat(lines.slice(...r).join('\n'));
+  const claims = {
+    'the builder takes a clear find out': /story-builder[^.]{0,80}\btakes? (the value |it )?out\b/i,
+    'an unclear kind is named': /generic-api-key/,
+    'an unclear one is asked': /person is asked|ask(s)? the person/i,
+    'one inside a commit is always asked': /(inside|in) a commit already[\s\S]{0,60}?always asked/i,
+    'the question is written': /questions\.js/,
+    'the question kind': /leak-found/,
+    'never the value': /never the value/i,
+    'advises to change it': /change (the|that) pass\w+/i,
+    'option take-out': /`take-out`/,
+    'option take-out-myself': /`take-out-myself`/,
+    'option changed': /`changed`/,
+    'option not-a-real-one': /`not-s\w+`/,
+    'the ignore line only on the answer': /only on the person's answer/i,
+    'never rewrites a commit': /never rewrites (a|the) commit/i,
+    'never adds an allow comment': /never adds a `gitleaks:allow` comment/i,
+    'the ignore line is the only ignore': /the only ignore is the `\.gitleaksignore` line, on the person's answer/i,
+  };
+  for (const [what, re] of Object.entries(claims)) if (!re.test(f)) problems.push(`missing: ${what}`);
+  if (/\bthe run (amends|rebases|rewrites)\b/i.test(f)) problems.push('the run rewrites a commit');
+  for (const n of ['step 7', 'the Feature PR', 'Ship it', 'Rework']) {
+    if (!HOME.test(body(n))) problems.push(`${n} does not point at the section`);
+  }
+  return problems;
+}
+
+const neverSelfAnswered = (rule) => /\bfind\b[^.]{0,80}never self-answered|never self-answered[^.]{0,80}\bfind\b/i.test(flat(rule));
+
+const GOOD_FIND = [
+  '## Rework mode', 'See A passphrase in a commit.',
+  '7. **Commit.** See A passphrase in a commit.',
+  '## A passphrase in a commit',
+  'A clear one: `story-builder` takes it out. A `generic-api-key` is unclear and the person is asked. One inside a commit already is always asked.',
+  'The question (`questions.js add`, `leak-found`) names commit, file, line and kind, never the value: if real, change the passphrase now.',
+  'Options: `take-out`, `take-out-myself`, `changed`, `not-sample`. The `.gitleaksignore` line is added only on the person\'s answer. The run never rewrites a commit.',
+  'The run never adds a `gitleaks:allow` comment; the only ignore is the `.gitleaksignore` line, on the person\'s answer.',
+  '## Feature mode',
+  "### The Feature's PR", 'See A passphrase in a commit.',
+  '## Phase 3', '**Ship it.** See A passphrase in a commit.',
+  '## End',
+].join('\n');
+
+test('Skill_FindIsTakenOutOrAsked_NeverRuledOnByTheRun (AC8)', () => {
+  assert.deepEqual(findProblems(GOOD_FIND), [], 'companion: the check can pass');
+  const rejected = {
+    'ignoring a find by itself': GOOD_FIND.replace("is added only on the person's answer", 'is added by the run, which tells the person afterwards'),
+    'rewriting a commit': GOOD_FIND.replace('The run never rewrites a commit.', 'The run rewrites the commit without the value.'),
+    'silencing a find in the code': GOOD_FIND.replace('never adds a `gitleaks:allow` comment', 'may add a `gitleaks:allow` comment'),
+    'asking without the advice': GOOD_FIND.replace(': if real, change the passphrase now', ''),
+  };
+  for (const [what, text] of Object.entries(rejected)) assert.notDeepEqual(findProblems(text), [], `planted text ${what} is rejected`);
+  assert.ok(!neverSelfAnswered('Whether a find is real is self-answered with the recommended option.'), 'planted self-answer is rejected');
+  assert.ok(neverSelfAnswered('Whether a find is real is never self-answered.'), 'companion: the rule check can pass');
+  assert.deepEqual(findProblems(SKILL), []);
+  assert.ok(neverSelfAnswered(AUTONOMOUS), 'autonomous-mode.md says a find is never self-answered');
+});

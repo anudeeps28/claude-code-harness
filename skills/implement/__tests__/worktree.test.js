@@ -437,6 +437,49 @@ test('Git_AddAndRestoreOfATrackedFolderMissingFromDisk_Refused', () => {
   assert.equal(fs.existsSync(path.join(r.home, 'app.txt')), true);
 });
 
+// ── One push at the end (#6j2VQwhfrHJfqMm2) ─────────────────────────
+
+test('Push_TwoStories_OriginHasNothingUntilTheOnePush (AC1)', () => {
+  const r = repo();
+  const bare = withOrigin(r);
+  git(r.home, 'push', '-q', 'origin', 'main');
+  const main = git(r.root, '--git-dir', bare, 'rev-parse', 'main');
+  feature(r);
+  const msg = path.join(r.root, 'msg.txt');
+  const commits = [1, 2].map((story) => {
+    fs.writeFileSync(path.join(r.fwt, `s${story}.txt`), `story ${story}\n`);
+    fs.writeFileSync(msg, `feat: story ${story}\n`);
+    assert.equal(runIn(r.fwt, 'git', '--', 'add', '--', `s${story}.txt`).code, 0);
+    const c = runIn(r.fwt, 'git', '--', 'commit', '-F', msg);
+    assert.equal(c.code, 0, c.out);
+    assert.equal(git(r.fwt, 'ls-remote', '--heads', 'origin', 'feature/1-x'), '', `nothing on origin after story ${story}`);
+    return git(r.fwt, 'rev-parse', 'HEAD');
+  });
+  const p = runIn(r.fwt, 'git', '--', 'push', '-u', 'origin', 'feature/1-x');
+  assert.equal(p.code, 0, p.out);
+  assert.equal(git(r.root, '--git-dir', bare, 'rev-parse', 'feature/1-x'), commits[1]);
+  assert.equal(git(r.root, '--git-dir', bare, 'rev-parse', 'feature/1-x~1'), commits[0]);
+  assert.equal(git(r.root, '--git-dir', bare, 'rev-parse', 'main'), main, 'origin main has not moved');
+  const progress = path.join(__dirname, '..', 'bin', 'progress.js');
+  const logged = spawnSync(process.execPath, [progress, '--root', r.home, '--feature', '1', '-', 'branch-pushed', 'shipping', '2 commits scanned, 0 found'], { encoding: 'utf8' });
+  assert.equal(logged.status, 0, logged.stderr);
+  const log = fs.readFileSync(path.join(r.home, 'tasks', 'features', '1', 'progress.log'), 'utf8');
+  assert.equal(log.match(/event=branch-pushed /g).length, 1);
+});
+
+test('Push_FailureMessage_HidesTheSignIn (AC3)', () => {
+  const r = repo();
+  const bare = withOrigin(r);
+  const hook = path.join(bare, 'hooks', 'pre-receive');
+  fs.writeFileSync(hook, '#!/bin/sh\necho "cannot reach https://SIGNINUSER:PLANTED-FIND@example.invalid/shop.git" >&2\nexit 1\n');
+  fs.chmodSync(hook, 0o755);
+  git(r.home, 'checkout', '-q', '-b', 'feature/y');
+  const p = runIn(r.home, 'git', '--', 'push', '-u', 'origin', 'feature/y');
+  assert.equal(p.code, 1, p.out);
+  assert.match(p.out, /cannot reach https:\/\/\S*example\.invalid\/shop\.git/, "git's message is still there, with the host");
+  assert.doesNotMatch(p.out, /SIGNINUSER|PLANTED-FIND/, 'the sign-in inside the address is blanked');
+});
+
 test('CheckBranch_ReportsAMovedBranch', () => {
   const r = repo();
   feature(r);
