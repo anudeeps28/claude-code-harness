@@ -37,6 +37,16 @@ The Feature's later stories build the parts about the worker and notifications.
   reads it, and shows it as text.
 - **Only one app runs at a time**, and Electron refuses every request of the page that is not for the app itself
   or the worker's current address.
+- **The app and the worker each keep a log** in `<HARNESS_HOME>/logs/`: `app.log` and `worker.log`, one writer
+  per file, in the same line form so they can be read side by side, four files of 1 MB at most for each. It holds
+  starts, stops, crashes, freezes, restarts and errors, never a reply of the worker, a file or the environment.
+  Every text goes through a filter that leaves out keys, passwords, tokens, patches and the file text a JSON error
+  quotes; nothing is sent anywhere, and a log that cannot be written stops neither program. Each module has its own
+  copy of the filter and the writer, because neither may import the other.
+- **The page's errors reach the log without a channel.** The page prints an error nobody caught to its own
+  console with its own mark; Electron reads that console and keeps a marked line whole, and of any other console
+  error only the file and line, because its text could quote a title or a plan. Electron also puts the log's place
+  after the `#`, so the screen can name it.
 - **Electron shows the notifications the worker announces.** A click tells the page only which card to show.
 - **The worker client sits in a folder of its own** (`lib/worker-client/`) that uses nothing else of the module,
   so a later `mobile/` can take it.

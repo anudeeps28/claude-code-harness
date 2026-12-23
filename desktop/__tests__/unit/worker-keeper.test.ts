@@ -4,6 +4,7 @@
 import { expect, test } from 'vitest';
 import { createWorkerKeeper, type KeeperState } from '../../lib/main/worker-keeper.js';
 import type { Probe } from '../../lib/main/worker-probe.js';
+import type { LogFacts } from '../../lib/main/log.js';
 import { PortVariableError } from '../../lib/main/worker-port.js';
 import type { WorkerEnd, WorkerProcess } from '../../lib/main/worker-process.js';
 import { FalseClock, sleepSignals } from './support/false-clock.js';
@@ -20,14 +21,18 @@ interface Own {
   // Set: a stop is only recorded, and the test says when it ends.
   hold: boolean;
   readonly stops: number[];
-  readonly exit: (code: number, lastError?: string) => void;
+  readonly exit: (code: number | null, lastError?: string, more?: Partial<WorkerEnd>) => void;
 }
+
+// One event the keeper handed to the log.
+interface Recorded { readonly event: string; readonly facts: LogFacts; readonly error: string | undefined }
 
 function world(options: { readonly mayStart?: boolean } = {}) {
   const clock = new FalseClock();
   const made: Own[] = [];
   const asked: { readonly port: number; readonly limit: number }[] = [];
   const states: KeeperState[] = [];
+  const records: Recorded[] = [];
   // What a worker of yours, or another program, answers on the configured port.
   const set = {
     yours: 'none' as Probe, settingsError: '', built: true,
@@ -54,7 +59,10 @@ function world(options: { readonly mayStart?: boolean } = {}) {
         const port = given || 50_000 + made.length;
         const started: Own = {
           port: given ?? -1, startedAt: clock.now(), alive: true, answer: 'usable', hold: false, stops: [],
-          exit: (code, lastError) => { started.alive = false; end({ code, ...(lastError ? { lastError } : {}) }); },
+          exit: (code, lastError, more) => {
+            started.alive = false;
+            end({ code, ...(lastError ? { lastError } : {}), ...more });
+          },
         };
         own = started;
         made.push(started);
@@ -63,7 +71,7 @@ function world(options: { readonly mayStart?: boolean } = {}) {
           spawn();
           if (set.failStarts > 0) {
             set.failStarts -= 1;
-            started.exit(1, 'sample: cannot go on');
+            started.exit(1, 'sample: cannot go on', { error: 'sample: cannot go on' });
           } else if (set.listenMs) clock.after(set.listenMs, () => listen({ port, pid }));
           else listen({ port, pid });
         };
@@ -100,11 +108,12 @@ function world(options: { readonly mayStart?: boolean } = {}) {
     clock,
     sleep: sleepSignals().signals,
     changed: (state) => states.push(state),
+    record: (event, facts, error) => { records.push({ event, facts, error }); },
   });
   const last = () => states.at(-1);
   const reason = () => { const s = last(); return s && s.state !== 'ready' ? s.reason : undefined; };
   const ready = () => last()?.state === 'ready';
-  return { clock, made, asked, states, set, keeper, last, reason, ready };
+  return { clock, made, asked, states, records, set, keeper, last, reason, ready };
 }
 
 // The app started its own worker and is connected to it.
@@ -121,7 +130,7 @@ async function connected() {
 async function crash(w: ReturnType<typeof world>) {
   const count = w.made.length;
   const crashed = w.clock.now();
-  w.made[count - 1]!.exit(1, 'sample: cannot go on');
+  w.made[count - 1]!.exit(1, 'sample: cannot go on', { error: 'sample: cannot go on' });
   await w.clock.advance(500);
   const said = w.last();
   expect(await w.clock.runUntil(() => w.made.length > count, 120_000), `start ${count + 1}`).toBe(true);
@@ -134,7 +143,7 @@ const stopped = (reason: 'crashed' | 'keeps-stopping') => ({ state: 'reconnectin
 
 test('closing while it waits for a next try starts nothing more (AC2)', async () => {
   const w = await connected();
-  w.made[0]!.exit(1, 'sample: cannot go on');
+  w.made[0]!.exit(1, 'sample: cannot go on', { error: 'sample: cannot go on' });
   await w.clock.advance(500);
   expect(w.last(), 'it waits for the next try').toEqual(stopped('crashed'));
   let closed = false;
@@ -355,7 +364,7 @@ test('crashes and failed starts share one count, so taking turns still reaches t
     const count = w.made.length;
     const crashed = w.clock.now();
     w.set.failStarts = 1;
-    w.made[count - 1]!.exit(1, 'sample: cannot go on');
+    w.made[count - 1]!.exit(1, 'sample: cannot go on', { error: 'sample: cannot go on' });
     await w.clock.advance(500);
     said.push(w.last());
     expect(await w.clock.runUntil(() => w.made.length === count + 1, 120_000), 'the start that fails').toBe(true);
@@ -371,4 +380,168 @@ test('crashes and failed starts share one count, so taking turns still reaches t
   expect(said).toEqual([
     stopped('crashed'), startFailed, stopped('crashed'), startFailed, stopped('keeps-stopping'), startFailed,
   ]);
+});
+
+const FULL_ERROR = 'Error: the disk is full\n    at listen (main.js:12:11)\nCaused by: Error: the volume is gone';
+
+const events = (w: ReturnType<typeof world>) => w.records.map((r) => r.event);
+const lastOf = (w: ReturnType<typeof world>, event: string) => w.records.filter((r) => r.event === event).at(-1);
+// A record's facts as one text, so no name of a fact is prescribed.
+const factsOf = (w: ReturnType<typeof world>, event: string) => Object.entries(lastOf(w, event)?.facts ?? {})
+  .map(([name, value]) => `${name}=${value}`).join(' ');
+
+test('every start, stop, crash, freeze and restart is handed to the log (AC1)', async () => {
+  const w = await connected();
+  expect(events(w)).toEqual(['worker-started']);
+  for (const fact of [at(PORT), '9001', `${PORT}`]) expect(factsOf(w, 'worker-started')).toContain(fact);
+
+  await w.clock.advance(30_000);
+  w.made[0]!.exit(1, 'Error: the disk is full', { error: FULL_ERROR });
+  expect(await w.clock.runUntil(() => w.made.length === 2, 60_000)).toBe(true);
+  expect(await w.clock.runUntil(w.ready, 10_000)).toBe(true);
+  expect(events(w)).toEqual(['worker-started', 'worker-crashed', 'worker-restarting', 'worker-started']);
+  expect(lastOf(w, 'worker-crashed')!.error, 'the full error').toBe(FULL_ERROR);
+  expect(factsOf(w, 'worker-crashed'), 'the exit code').toMatch(/=1\b/);
+  expect(factsOf(w, 'worker-crashed'), 'how long it lived').toMatch(/=30(000)?(\b|ms|s\b)/);
+  expect(factsOf(w, 'worker-restarting'), 'the number of the try').toMatch(/=1\b/);
+  expect(factsOf(w, 'worker-restarting'), 'the wait').toMatch(/=(1000\b|1000 ?ms|1 ?s\b)/);
+
+  w.made[1]!.exit(null, undefined, { signal: 'SIGKILL' });
+  expect(await w.clock.runUntil(() => w.made.length === 3, 60_000)).toBe(true);
+  expect(await w.clock.runUntil(w.ready, 10_000)).toBe(true);
+  expect(factsOf(w, 'worker-crashed'), 'the signal').toContain('SIGKILL');
+
+  const before = w.records.length;
+  w.made[2]!.answer = 'silent';
+  expect(await w.clock.runUntil(() => w.made.length === 4, 120_000), 'a new one takes over').toBe(true);
+  expect(await w.clock.runUntil(w.ready, 10_000)).toBe(true);
+  const since = events(w).slice(before);
+  expect(since).toContain('worker-frozen');
+  expect(since).toContain('worker-restarting');
+  expect(since.at(-1)).toBe('worker-started');
+  const silentFor = Object.entries(lastOf(w, 'worker-frozen')!.facts)
+    .filter(([name]) => !/pid|process|port|address/i.test(name)).map(([, value]) => Number.parseFloat(`${value}`));
+  expect(silentFor.some((n) => (n >= 5 && n <= 60) || (n >= 5_000 && n <= 60_000)), `how long it was silent: ${silentFor}`)
+    .toBe(true);
+
+  await w.keeper.stop();
+  expect(events(w).at(-1)).toBe('worker-stopped');
+  expect(factsOf(w, 'worker-stopped')).toContain('by itself');
+});
+
+test('a stop by force and a start that fails are handed to the log as such (AC1)', async () => {
+  const w = await connected();
+  w.made[0]!.hold = true;
+  const stopping = w.keeper.stop();
+  await w.clock.advance(15_000);
+  w.made[0]!.exit(1, undefined, { forced: true });
+  await stopping;
+  expect(events(w).at(-1)).toBe('worker-stopped');
+  expect(factsOf(w, 'worker-stopped')).toContain('by force');
+
+  const failing = world();
+  failing.set.failStarts = 1;
+  failing.keeper.start();
+  expect(await failing.clock.runUntil(() => failing.made.length === 2, 60_000)).toBe(true);
+  expect(events(failing).slice(0, 2)).toEqual(['worker-crashed', 'worker-restarting']);
+  expect(factsOf(failing, 'worker-crashed'), 'the exit code').toMatch(/=1\b/);
+  void failing.keeper.stop();
+});
+
+test('a worker of yours that is found, goes away or cannot be used is handed to the log (AC1)', async () => {
+  const w = await found();
+  expect(events(w)).toEqual(['worker-found']);
+  expect(factsOf(w, 'worker-found')).toContain(at(PORT));
+
+  w.set.yours = 'none';
+  expect(await w.clock.runUntil(() => w.reason() === 'gone', 30_000)).toBe(true);
+  expect(events(w)).toContain('worker-gone');
+  expect(factsOf(w, 'worker-gone')).toContain(at(PORT));
+
+  for (const [answer, reason] of [['too-old', 'too-old'], ['silent', 'not-answering']] as const) {
+    const blocked = world();
+    blocked.set.yours = answer === 'silent' ? 'usable' : answer;
+    blocked.keeper.start();
+    if (answer === 'silent') {
+      expect(await blocked.clock.runUntil(blocked.ready, 60_000)).toBe(true);
+      blocked.set.yours = 'silent';
+    }
+    expect(await blocked.clock.runUntil(() => blocked.reason() === reason, 60_000), reason).toBe(true);
+    expect(events(blocked), reason).toContain('worker-blocked');
+    expect(factsOf(blocked, 'worker-blocked'), reason).toContain(at(PORT));
+    expect(factsOf(blocked, 'worker-blocked'), reason).toMatch(reason === 'too-old' ? /old/ : /answer|frozen/);
+    void blocked.keeper.stop();
+  }
+});
+
+test('a reason that comes back after another has its line again (AC1)', async () => {
+  const others = {
+    'not-built': { from: (w: ReturnType<typeof world>) => { w.set.yours = 'none'; w.set.built = false; }, to: () => {} },
+    'settings': {
+      from: (w: ReturnType<typeof world>) => { w.set.settingsError = 'sample: not JSON'; },
+      to: (w: ReturnType<typeof world>) => { w.set.settingsError = ''; },
+    },
+  };
+  const cases = [['too-old', 'not-built'], ['too-old', 'settings'], ['not-answering', 'settings']] as const;
+  for (const [reason, other] of cases) {
+    const what = `${reason}, ${other}, ${reason}`;
+    const w = world();
+    w.set.yours = reason === 'too-old' ? 'too-old' : 'usable';
+    w.keeper.start();
+    if (reason === 'not-answering') {
+      expect(await w.clock.runUntil(w.ready, 60_000), what).toBe(true);
+      // Gone and then quiet: it is back to looking at the port round by round, settings and all.
+      w.set.yours = 'none';
+      expect(await w.clock.runUntil(() => w.reason() === 'gone', 30_000), what).toBe(true);
+      w.set.yours = 'silent';
+    }
+    const lines = () => w.records.filter((r) => r.event === 'worker-blocked' && r.facts['reason'] === reason);
+    expect(await w.clock.runUntil(() => w.reason() === reason, 60_000), what).toBe(true);
+    await w.clock.advance(120_000);
+    expect(lines(), `${what}: one line for all its looks`).toHaveLength(1);
+    others[other].from(w);
+    expect(await w.clock.runUntil(() => w.reason() === other, 120_000), what).toBe(true);
+    others[other].to(w);
+    w.set.yours = reason === 'too-old' ? 'too-old' : 'silent';
+    expect(await w.clock.runUntil(() => w.reason() === reason, 120_000), what).toBe(true);
+    await w.clock.advance(120_000);
+    expect(lines(), `${what}: a line again`).toHaveLength(2);
+    void w.keeper.stop();
+  }
+});
+
+test('every reason that names the log has its line there, once, with the error shown (AC5)', async () => {
+  const cases: [string, (w: ReturnType<typeof world>) => void, string | undefined][] = [
+    ['settings', (w) => { w.set.settingsError = 'sample: not JSON'; }, 'sample: not JSON'],
+    ['port-variable', (w) => { w.set.portError = new PortVariableError('abc is not a port'); }, 'abc is not a port'],
+    ['not-built', (w) => { w.set.built = false; }, undefined],
+    ['no-worker', () => {}, undefined],
+  ];
+  for (const [reason, fail, error] of cases) {
+    const w = world(reason === 'no-worker' ? { mayStart: false } : {});
+    fail(w);
+    w.keeper.start();
+    await w.clock.advance(300_000);
+    expect(w.reason(), reason).toBe(reason);
+    const said = w.records.filter((r) => Object.values(r.facts).includes(reason));
+    expect(said, `${reason}: one line for all its tries`).toHaveLength(1);
+    expect(said[0]!.error, `${reason}: the error text`).toBe(error);
+    void w.keeper.stop();
+  }
+});
+
+test('a start that fails and a worker that keeps stopping are logged with the reason and last line (AC5)', async () => {
+  const failing = world();
+  failing.set.failStarts = 1;
+  failing.keeper.start();
+  expect(await failing.clock.runUntil(() => failing.made.length === 2, 60_000)).toBe(true);
+  // The stand-in's start that fails prints only this line, as a worker whose port is taken does.
+  expect(factsOf(failing, 'worker-crashed')).toContain('start-failed');
+  expect(lastOf(failing, 'worker-crashed')!.error).toBe('sample: cannot go on');
+  void failing.keeper.stop();
+
+  const w = await connected();
+  for (let number = 1; number <= 4; number += 1) await crash(w);
+  expect(factsOf(w, 'worker-crashed')).toContain('keeps-stopping');
+  expect(lastOf(w, 'worker-crashed')!.error).toBe('sample: cannot go on');
 });

@@ -18,6 +18,7 @@ export type Failure = 'worker' | 'blocked';
 export interface Context {
   readonly options: KeeperOptions;
   readonly log: (line: string) => void;
+  readonly record: NonNullable<KeeperOptions['record']>;
   // The sleep signals for one watch at a time, so that endless restarts add no listeners.
   readonly sleep: SleepSignals;
   closed: boolean;
@@ -31,6 +32,8 @@ export interface Context {
   interrupt: () => void;
   // The app's own worker, until it has ended.
   worker?: WorkerProcess | undefined;
+  // The reason last said, so that each change of it has one line.
+  noted?: Reason | undefined;
   listening?: Listening | undefined;
 }
 
@@ -49,6 +52,7 @@ export function createContext(options: KeeperOptions): Context {
   return {
     options,
     log: options.log ?? (() => {}),
+    record: options.record ?? (() => {}),
     sleep: oneWatch(options.sleep),
     closed: false,
     everReady: false,
@@ -91,6 +95,7 @@ export async function retryLater(context: Context, kind: Failure): Promise<void>
   failed(context, kind);
   const wait = WAITS_MS[Math.min(context.tries, WAITS_MS.length - 1)]!;
   context.tries += 1;
+  if (kind === 'worker') context.record('worker-restarting', { try: context.tries, wait: `${wait / 1000} s` });
   await pause(context, wait);
 }
 
@@ -101,14 +106,29 @@ function publish(context: Context, state: KeeperState): void {
   context.options.changed(state);
 }
 
+// The screen names the log below these, and no other line says them. A crash, a failed start and a worker of
+// yours that cannot be used have their own.
+const SAID_ONLY_HERE: ReadonlySet<Reason> = new Set(['settings', 'port-variable', 'not-built', 'no-worker']);
+
 export function say(context: Context, reason: Reason, error?: string): void {
+  if (!context.closed && context.noted !== reason && SAID_ONLY_HERE.has(reason)) {
+    context.record('worker-unavailable', { reason }, error);
+  }
+  context.noted = reason;
   const state = context.everReady ? 'reconnecting' : 'starting';
   publish(context, { state, reason, ...(error === undefined ? {} : { error }) });
 }
 
 export function ready(context: Context, port: number): void {
   context.everReady = true;
+  context.noted = undefined;
   publish(context, { state: 'ready', address: addressOf(port) });
+}
+
+// Once for each time one of yours cannot be used, not at every look.
+export function blocked(context: Context, port: number, reason: 'too-old' | 'not-answering'): void {
+  if (context.noted !== reason) context.record('worker-blocked', { address: addressOf(port), reason });
+  say(context, reason);
 }
 
 export function countAgain(context: Context, readyAt: number, answeredAt: number): void {

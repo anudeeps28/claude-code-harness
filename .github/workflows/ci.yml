@@ -117,6 +117,12 @@ jobs:
         env:
           HARNESS_APP: packaged
 
+      # The cases that need a stand-in worker skip themselves here; they run on the built app above.
+      - name: The logs spec against the packaged app
+        run: npm run e2e -- logs
+        env:
+          HARNESS_APP: packaged
+
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-screenshots-${{ matrix.os }}

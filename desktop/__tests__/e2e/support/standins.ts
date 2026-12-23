@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { desktopDir, removeDir, tempDir } from './world.js';
+import { desktopDir, removeDir, repoRoot, tempDir } from './world.js';
 
 export interface Program { readonly port: number; readonly asked: string[]; readonly close: () => Promise<void> }
 
@@ -79,7 +79,9 @@ const ending = () => {
 };
 process.stdin.on('end', ending).on('error', ending).resume();
 setTimeout(() => process.exit(2), 120000).unref();
-const fail = (line) => process.stderr.write(line + '\\n', () => process.exit(1));
+// Printed as the worker prints the error that ends it: its marker line, then name, message and stack.
+const fail = (line) => process.stderr.write(
+  'harness-worker: ended by this error:\\n' + new Error(line).stack + '\\n', () => process.exit(1));
 const listen = () => {
   const server = http.createServer((req, res) => {
     if (frozen) return;
@@ -110,6 +112,8 @@ export interface AppCopy {
   readonly appDir: string;
   // Puts the stand-in worker beside the app, as building the worker would.
   readonly addWorker: () => void;
+  // Puts the built worker beside the app, inside a file that makes it end with an error when asked to.
+  readonly addCrashingWorker: () => void;
   readonly remove: () => void;
 }
 
@@ -128,9 +132,45 @@ export function copyApp(withWorker: boolean): AppCopy {
     fs.writeFileSync(path.join(root, 'worker', 'package.json'), '{"type":"module","version":"0.1.0"}');
     fs.writeFileSync(path.join(lib, 'main.js'), STAND_IN);
   };
+  const addCrashingWorker = () => {
+    const built = path.join(repoRoot, 'worker', 'dist', 'lib');
+    if (!fs.existsSync(path.join(built, 'main.js'))) throw new Error('the worker is not built');
+    const lib = path.join(root, 'worker', 'dist', 'lib');
+    fs.cpSync(built, lib, { recursive: true });
+    fs.copyFileSync(path.join(repoRoot, 'worker', 'package.json'), path.join(root, 'worker', 'package.json'));
+    fs.renameSync(path.join(lib, 'main.js'), path.join(lib, 'real-main.js'));
+    fs.writeFileSync(path.join(lib, 'main.js'), CRASHING);
+  };
   if (withWorker) addWorker();
-  return { appDir, addWorker, remove: () => removeDir(root) };
+  return { appDir, addWorker, addCrashingWorker, remove: () => removeDir(root) };
 }
+
+// Makes the worker under it end with the error that <HARNESS_HOME>/crash.json describes, once that file is
+// there. "hanging" is a property of the error, which must be printed nowhere.
+export function orderCrash(home: string, crash: { message: string; cause: string; hanging: string }): void {
+  const file = path.join(home, 'crash.json');
+  fs.writeFileSync(`${file}.part`, JSON.stringify(crash));
+  fs.renameSync(`${file}.part`, file);
+}
+
+// What the crashing worker prints on standard error as it starts, which is part of no error.
+export const CHATTER = 'chatter-that-is-part-of-no-error';
+
+const CRASHING = `
+import fs from 'node:fs';
+import path from 'node:path';
+const file = path.join(process.env.HARNESS_HOME, 'crash.json');
+process.stderr.write('${CHATTER}\\n');
+setInterval(() => {
+  if (!fs.existsSync(file)) return;
+  const crash = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.rmSync(file);
+  const error = new Error(crash.message, { cause: new Error(crash.cause) });
+  error.output = crash.hanging;
+  throw error;
+}, 50).unref();
+await import('./real-main.js');
+`;
 
 export const control = (home: string) => {
   const dir = path.join(home, 'standin');

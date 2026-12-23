@@ -20,11 +20,13 @@ export function useToldConnection(): ConnectionProps {
   const reason = told.get('reason');
   const error = told.get('error');
   const worker = told.get('worker');
+  const log = told.get('log');
   return {
     state,
     ...(reason === null ? {} : { reason }),
     ...(error === null ? {} : { error }),
     ...(worker === null ? {} : { worker }),
+    ...(log === null ? {} : { log }),
   };
 }
 

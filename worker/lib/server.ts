@@ -34,7 +34,7 @@ const BODY_LIMIT = 64 * 1024;
 const PROJECT_PREFIX = '/api/projects/';
 const FEATURE_PREFIX = '/api/features/';
 
-function packageVersion(): string {
+export function packageVersion(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
   // dist/lib/server.js: the package.json is two folders up.
   const manifest = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'package.json'), 'utf8')) as { version: string };

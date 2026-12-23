@@ -1,8 +1,10 @@
 // What the app does with its worker: asks the port, starts, watches, starts again, waits.
 import {
-  addressOf, CLOSED, type Context, countAgain, createContext, failed, type Listening, pause, ready, retryLater, say,
+  addressOf, blocked, CLOSED, type Context, countAgain, createContext, failed, type Listening, pause, ready, retryLater, say,
   waitFor,
 } from './keeper-context.js';
+import { errorText } from './log-filter.js';
+import type { LogFacts } from './log.js';
 import { type Clock, type Health, type SleepSignals, watchHealth } from './worker-health.js';
 import { PortVariableError } from './worker-port.js';
 import { PROBE_LIMIT_MS, type Probe } from './worker-probe.js';
@@ -31,6 +33,8 @@ export interface KeeperOptions {
   readonly changed: (state: KeeperState) => void;
   // One line for each worker started, found, lost or stopped.
   readonly log?: (line: string) => void;
+  // Each event for the app's log, with its facts and, when there is one, the full error.
+  readonly record?: (event: string, facts: LogFacts, error?: string) => void;
 }
 
 export interface WorkerKeeper {
@@ -57,18 +61,20 @@ async function useFound(context: Context, port: number): Promise<void> {
   const { clock } = context.options;
   context.yours = true;
   context.log(`worker found, left alone on close: ${addressOf(port)}`);
+  context.record('worker-found', { address: addressOf(port) });
   ready(context, port);
   const readyAt = clock.now();
   let answeredAt = readyAt;
   const gone = await waitFor<'gone'>(context, (done) => watch(context, port, (health) => {
     if (health === 'gone') return done('gone');
-    if (health === 'frozen') return say(context, 'not-answering');
+    if (health === 'frozen') return blocked(context, port, 'not-answering');
     answeredAt = clock.now();
     ready(context, port);
   }));
   if (gone === CLOSED) return;
   countAgain(context, readyAt, answeredAt);
   context.log(`worker lost (gone): ${addressOf(port)}`);
+  context.record('worker-gone', { address: addressOf(port), reason: 'it no longer answers' });
   say(context, context.options.mayStart === false ? 'no-worker' : 'gone');
   await pause(context, ASK_AGAIN_MS);
 }
@@ -105,6 +111,20 @@ function awaitStart(context: Context, worker: WorkerProcess): Promise<Listening 
   });
 }
 
+const seconds = (ms: number) => `${Math.round(ms / 1000)} s`;
+
+// A worker of the app that ended by itself, or did not start.
+function crashed(context: Context, end: WorkerEnd, lived: number, reason: Reason): void {
+  // Below these two the screen names the log, so the line says why. What the screen shows is in the error.
+  const named = reason === 'start-failed' || reason === 'keeps-stopping';
+  context.record('worker-crashed', {
+    what: reason === 'start-failed' ? 'did not start' : 'ended by itself',
+    ...(end.signal ? { signal: end.signal } : end.code === null ? {} : { code: end.code }),
+    lived: seconds(lived),
+    ...(named ? { reason } : {}),
+  }, end.error);
+}
+
 // The worker's end, once it has ended.
 async function ending(context: Context, worker: WorkerProcess, stop: boolean): Promise<WorkerEnd> {
   if (stop) await worker.stop();
@@ -114,8 +134,11 @@ async function ending(context: Context, worker: WorkerProcess, stop: boolean): P
   return end;
 }
 
-async function watchOwn(context: Context, worker: WorkerProcess, { port, pid }: Listening): Promise<void> {
+async function watchOwn(
+  context: Context, worker: WorkerProcess, { port, pid }: Listening, asked: number, startedAt: number,
+): Promise<void> {
   const { clock } = context.options;
+  context.record('worker-started', { address: addressOf(port), pid, 'port-asked': asked });
   ready(context, port);
   const readyAt = clock.now();
   let answeredAt = readyAt;
@@ -133,8 +156,14 @@ async function watchOwn(context: Context, worker: WorkerProcess, { port, pid }: 
   context.log(`worker lost (${loss}): process ${pid} at ${addressOf(port)}`);
   failed(context, 'worker');
   const reason: Reason = loss === 'frozen' ? 'frozen' : context.tries < QUICK_TRIES ? 'crashed' : 'keeps-stopping';
-  if (loss === 'frozen') say(context, reason);
+  if (loss === 'frozen') {
+    context.record('worker-frozen', { address: addressOf(port), pid, 'silent-for': seconds(clock.now() - answeredAt) });
+    say(context, reason);
+  }
+  const lostAt = clock.now();
   const end = await ending(context, worker, loss === 'frozen');
+  // Lived up to its end, not to when its output was read.
+  if (loss === 'crashed') crashed(context, end, lostAt - startedAt, reason);
   say(context, reason, end.lastError);
   await retryLater(context, 'worker');
 }
@@ -142,11 +171,13 @@ async function watchOwn(context: Context, worker: WorkerProcess, { port, pid }: 
 async function runOwn(context: Context, port: number): Promise<void> {
   const worker = context.options.createProcess();
   context.worker = worker;
+  const startedAt = context.options.clock.now();
   worker.start(port);
   const listening = await awaitStart(context, worker);
   if (listening === CLOSED) return;
-  if (listening !== null) return watchOwn(context, worker, listening);
+  if (listening !== null) return watchOwn(context, worker, listening, port, startedAt);
   const end = await ending(context, worker, true);
+  crashed(context, end, context.options.clock.now() - startedAt, 'start-failed');
   say(context, 'start-failed', end.lastError);
   await retryLater(context, 'worker');
 }
@@ -174,7 +205,7 @@ async function round(context: Context): Promise<void> {
   if (answer === 'usable') return useFound(context, port);
   if (answer === 'too-old' || (answer === 'silent' && context.yours)) {
     context.yours = true;
-    say(context, answer === 'too-old' ? 'too-old' : 'not-answering');
+    blocked(context, port, answer === 'too-old' ? 'too-old' : 'not-answering');
     await pause(context, answer === 'too-old' ? ASK_AGAIN_MS : ASK_SILENT_AGAIN_MS);
     return;
   }
@@ -198,6 +229,7 @@ async function keep(context: Context): Promise<void> {
       await round(context);
     } catch (error) {
       context.log(`the worker could not be looked after: ${String(error)}`);
+      context.record('app-error', {}, errorText(error));
       await retryLater(context, 'blocked');
     }
   }
@@ -208,8 +240,13 @@ async function close(context: Context): Promise<void> {
   context.interrupt();
   const { worker } = context;
   if (!worker) return;
-  await worker.stop();
   const { listening } = context;
+  await worker.stop();
+  const end = await worker.ended;
+  context.record('worker-stopped', {
+    how: end.forced ? 'by force after 15 s' : 'by itself',
+    ...(listening ? { pid: listening.pid } : {}),
+  });
   context.log(listening
     ? `worker stopped: process ${listening.pid} at ${addressOf(listening.port)}`
     : 'worker stopped while it was starting');

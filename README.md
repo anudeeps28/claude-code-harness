@@ -748,7 +748,7 @@ claude-code-harness/
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
 ├── worker/           ← local background worker (TypeScript): the board, live updates and Feature detail on 127.0.0.1
-├── desktop/          ← desktop app (Electron, Windows and Mac): every project's Features from the worker, read-only; starts the worker and brings it back
+├── desktop/          ← desktop app (Electron, Windows and Mac): every project's Features from the worker, read-only; starts the worker and brings it back; keeps logs
 ├── scripts/          ← maintainer tooling: dogfood links and the boundary checks `npm test` runs
 ├── CONTEXT.md        ← architecture map, domain glossary and codebase conventions
 ├── LICENSE           ← MIT
@@ -758,6 +758,14 @@ claude-code-harness/
 ├── CONFIGURE.md      ← manual configuration reference
 └── CONTRIBUTING.md   ← how to add skills, agents, or trackers
 ```
+
+---
+
+## When the desktop app breaks: its logs
+
+The desktop app and the worker each write a log, in `~/.harness/logs/` (`<HARNESS_HOME>/logs/`): `app.log` and `worker.log`, with starts, stops, crashes and errors. When the app cannot recover, the window names the file. Nothing is ever sent anywhere, so when something breaks, send the two files (and their older copies, `app.1.log` and so on) by hand.
+
+Keys, passwords, tokens and patches are left out. The paths of files on your computer, local addresses and the names of functions in error stacks stay in, so whoever you send the logs to sees those.
 
 ---
 

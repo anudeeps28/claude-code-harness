@@ -26,7 +26,7 @@ We will add `worker/`, a local background worker, with these limits:
   (ADR-0008).
 - **It writes almost nothing.** In a project it writes only a new `tasks/features/<fid>/plan.v<n>.md`, only after
   the plan gate was shown, only where git ignores the path, and never edits or deletes one afterwards. Its own
-  state is `<home>/settings.json` and `<home>/projects.json`. One writer per file still holds
+  state is `<home>/settings.json`, `<home>/projects.json` and its log under `<home>/logs/`. One writer per file still holds
   (ARCHITECTURE.md section 4).
 - **It does not follow a symbolic link under a project's `tasks/`** when the link is `tasks/`, `tasks/features/`,
   `tasks/issues/`, a Feature or story folder, or a file it reads in one (including issue files): it is treated as

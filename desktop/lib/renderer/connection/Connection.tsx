@@ -13,6 +13,8 @@ export interface ConnectionProps {
   readonly error?: string;
   // With state 'ready': the worker's address, whose /api/health the page also asks itself.
   readonly worker?: string;
+  // Where the app's log is; without it there is none.
+  readonly log?: string;
 }
 
 const REASONS: ReadonlyMap<string, ReactNode> = new Map<string, ReactNode>([
@@ -31,13 +33,19 @@ const REASONS: ReadonlyMap<string, ReactNode> = new Map<string, ReactNode>([
   ['not-answering', 'The worker that is running does not answer. Stop it, and Harness starts its own.'],
 ]);
 
+// The reasons that say a worker is already being started; below every other one the log is named.
+const ON_ITS_WAY: ReadonlySet<string> = new Set(['crashed', 'frozen', 'gone']);
+
+const whereLogged = (log: string | undefined) =>
+  (log === undefined ? 'No log could be written.' : `What happened is in ${log}.`);
+
 // Electron's "ready" counts as connected only once the page has had its own answer.
 function shownState(state: ConnectionState, { answers, everAnswered }: OwnCheck): ConnectionState {
   if (state !== 'ready' || answers === true) return state;
   return answers === false || everAnswered ? 'reconnecting' : 'starting';
 }
 
-export function Connection({ state, reason, error, worker }: ConnectionProps) {
+export function Connection({ state, reason, error, worker, log }: ConnectionProps) {
   const check = useWorkerCheck(state === 'ready' ? worker : undefined);
   const shown = shownState(state, check);
   if (shown === 'ready') return <p className="connection-word">Connected</p>;
@@ -47,6 +55,7 @@ export function Connection({ state, reason, error, worker }: ConnectionProps) {
       <p className="connection-word">{shown === 'starting' ? 'Starting' : 'Reconnecting'}</p>
       {why !== undefined && <p>{why}</p>}
       {why !== undefined && error !== undefined && <p className="connection-error">{error}</p>}
+      {why !== undefined && !ON_ITS_WAY.has(reason!) && <p>{whereLogged(log)}</p>}
     </section>
   );
 }

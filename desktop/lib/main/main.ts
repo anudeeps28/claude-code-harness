@@ -4,7 +4,9 @@ import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { watchMainErrors, watchPageErrors } from './app-errors.js';
 import { NEVER_START_SWITCH } from './launch-flags.js';
+import { type AppLog, createLog } from './log.js';
 import { mayRequest } from './requests.js';
 import { APP_ORIGIN, registerScheme, serveScheme } from './scheme.js';
 import { startedFromTerminal } from './worker-env.js';
@@ -20,6 +22,8 @@ let keeper: WorkerKeeper | undefined;
 let state: KeeperState = { state: 'starting' };
 // A change of address while the page is still loading would cancel the load.
 let loaded = false;
+// Made before anything else, once this is known to be the only app.
+let log: AppLog;
 
 // The page is told through the part of its address after "#", and told nothing else.
 function pageAddress(told: KeeperState): string {
@@ -28,6 +32,8 @@ function pageAddress(told: KeeperState): string {
   else {
     if (told.reason !== undefined) parts.set('reason', told.reason);
     if (told.error !== undefined) parts.set('error', told.error);
+    const place = log.place();
+    if (place !== null) parts.set('log', place);
   }
   return `${APP_ORIGIN}/#${parts.toString()}`;
 }
@@ -92,6 +98,7 @@ function keepWorker(): WorkerKeeper {
       tellPage();
     },
     log: (line) => console.log(line),
+    record: (event, facts, error) => log.write(event, facts, error),
   });
 }
 
@@ -104,6 +111,7 @@ async function openWindow(): Promise<void> {
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   window = opened;
+  watchPageErrors(opened.webContents, log);
   opened.once('ready-to-show', () => opened.show());
   const first = pageAddress(state);
   opened.webContents.once('did-finish-load', () => {
@@ -136,7 +144,28 @@ function stopWorkerBeforeQuitting(): void {
   });
 }
 
+const NO_LOG: AppLog = { write: () => {}, place: () => null, noteLastRun: () => {} };
+
+// The log lies beside the worker's settings, under HARNESS_HOME. The window the screenshot command opens
+// writes none: it may run beside the app, whose log would then tell of a run that ended badly.
+function openLog(): AppLog {
+  if (app.commandLine.hasSwitch(NEVER_START_SWITCH)) return NO_LOG;
+  const home = process.env['HARNESS_HOME'] || path.join(os.homedir(), '.harness');
+  const made = createLog({
+    folder: path.resolve(home, 'logs'),
+    version: app.getVersion(),
+    now: () => Date.now(),
+  });
+  watchMainErrors({ log: made, process, windowOpen: () => loaded, exit: (code) => app.exit(code) });
+  made.noteLastRun();
+  made.write('app-started', { system: `${process.platform} ${os.release()}`, pid: process.pid });
+  // By now the worker the app started has ended: quitting waits for it.
+  app.on('quit', () => made.write('app-closed'));
+  return made;
+}
+
 function run(): void {
+  log = openLog();
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
     contents.on('will-frame-navigate', (event) => {
@@ -162,6 +191,7 @@ function run(): void {
       return opening;
     })
     .catch((error: unknown) => {
+      log.write('app-error', {}, error);
       console.error(`Harness could not open its window: ${String(error)}`);
       app.exit(1);
     });

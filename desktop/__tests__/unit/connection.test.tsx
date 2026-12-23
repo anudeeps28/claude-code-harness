@@ -104,3 +104,26 @@ test('the port variable and a window that starts no worker have their own words 
   expect(said({ state: 'reconnecting', reason: 'no-worker' }))
     .toContain('No worker answers, and this window does not start one.');
 });
+
+// The reasons the app may not clear by itself, or not soon. The other three say it is already starting one.
+const LASTING = [
+  'keeps-stopping', 'start-failed', 'not-built', 'settings', 'port-variable', 'no-worker', 'too-old', 'not-answering',
+];
+
+test('a reason the app cannot clear names the log (AC5)', () => {
+  // Characters that would change the page if the place were shown as HTML.
+  const log = '/tmp/sample <b>home</b> & co/logs/app.log';
+  for (const state of ['starting', 'reconnecting'] as const) {
+    for (const reason of LASTING) {
+      expect(said({ state, reason, log }), `${state} ${reason}`).toContain(`What happened is in ${log}.`);
+      const without = said({ state, reason });
+      expect(without, `${state} ${reason}: without a log`).toContain('No log could be written.');
+      expect(without).not.toContain('What happened is in');
+    }
+    for (const reason of ['crashed', 'frozen', 'gone']) {
+      const text = said({ state, reason, log });
+      expect(text, `${state} ${reason}: its sentence is there`).toMatch(/Starting (it again|one)\./);
+      expect(text, `${state} ${reason}`).not.toMatch(/What happened is in|No log could be written/);
+    }
+  }
+});

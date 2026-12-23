@@ -2,6 +2,7 @@
 // temp HARNESS_HOME, reads what it prints, and closes it again, with any worker it started.
 import { _electron, type ElectronApplication } from '@playwright/test';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { endWorkers, workersOf } from './processes.js';
 import { desktopDir, removeDir, tempDir } from './world.js';
@@ -36,6 +37,18 @@ export interface OpenOptions {
   readonly port?: number;
   // Another copy of the built app (never used with a packaged run).
   readonly appDir?: string;
+  // Added to the app's environment. HARNESS_HOME cannot be changed here.
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+// The app writes its log in its HARNESS_HOME, so a test opens it only on a folder in the system's temporary
+// folder, never on the real ~/.harness.
+function requireTempHome(home: string): void {
+  const real = (folder: string) => fs.realpathSync.native(folder);
+  const within = path.relative(real(os.tmpdir()), real(home));
+  if (within === '' || within === '..' || within.startsWith(`..${path.sep}`) || path.isAbsolute(within)) {
+    throw new Error(`the app is not opened: HARNESS_HOME is not in the system's temporary folder: ${home}`);
+  }
 }
 
 export function appEnv(home: string, port: number): Record<string, string> {
@@ -78,10 +91,16 @@ function readOutput(app: ElectronApplication): () => string {
 export async function openApp(options: OpenOptions = {}): Promise<OpenApp> {
   const userData = tempDir('harness-userdata-');
   const home = options.home ?? tempDir('harness-home-');
-  const env = appEnv(home, options.port ?? 0);
+  const env = { ...appEnv(home, options.port ?? 0), ...options.env, HARNESS_HOME: home };
   const appDir = options.appDir ?? desktopDir;
   const flag = `--user-data-dir=${userData}`;
   const cleanUp = () => { removeDir(userData); if (options.home === undefined) removeDir(home); };
+  try {
+    requireTempHome(home);
+  } catch (error) {
+    cleanUp();
+    throw error;
+  }
   if (!packaged && !fs.existsSync(path.join(appDir, 'dist', 'main', 'main.js'))) {
     cleanUp();
     throw new Error('the app is not built: run "npm run build" first');
