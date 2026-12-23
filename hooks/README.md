@@ -170,7 +170,7 @@ The `env` block (`CLAUDE_HARNESS_WORK_ROOT`) is written only for a global instal
 
 - Hooks receive tool-call context as JSON on **stdin**.
 - Hooks respond on **stdout** with JSON and/or an exit code.
-- **PreToolUse** hooks deny by writing `{"decision":"deny","reason":"..."}` and exiting 2. This prevents the tool call.
+- **PreToolUse** hooks deny by writing `{"decision":"deny","reason":"..."}` and exiting 2. This prevents the tool call. The reason also goes to stderr as one line, `<hook name>: refused: <reason>`, which is what Claude Code shows.
 - **PostToolUse** hooks cannot undo the call (it already ran), but can write `{"decision":"block","reason":"..."}` to tell Claude to stop before further edits.
 - Soft context injection (non-blocking hint) uses `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"..."}}`.
 - Running any hook manually with no stdin works — the helper detects a TTY or empty stdin and exits cleanly.

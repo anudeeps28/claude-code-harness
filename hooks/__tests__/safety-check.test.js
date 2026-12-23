@@ -19,7 +19,7 @@ function runHook(toolName, toolInput, extraEnv = {}) {
   );
   let parsed = null;
   try { parsed = result.stdout ? JSON.parse(result.stdout) : null; } catch { /* not JSON */ }
-  return { exitCode: result.status, stdout: result.stdout, json: parsed };
+  return { exitCode: result.status, stdout: result.stdout, stderr: result.stderr, json: parsed };
 }
 
 function bash(cmd) { return runHook('Bash', { command: cmd }); }
@@ -253,6 +253,22 @@ test('Bash_RmRfOutsideAcrBuild_Denied', () => {
   const r = bash('rm -rf /tmp/random-folder');
   assert.equal(r.exitCode, 2);
   assert.equal(r.json.decision, 'deny');
+});
+
+// ── What a refusal says ───────────────────────────────────────────────
+
+test('Bash_Refused_ReasonOnStderrWithoutTheCommand', () => {
+  const r = bash('echo "the password-scan find was made-up" >> decisions-log.md');
+  assert.equal(r.exitCode, 2);
+  assert.equal(r.json.decision, 'deny');
+  assert.equal(r.stderr, `safety-check: refused: ${r.json.reason}\n`);
+  assert.doesNotMatch(r.stderr, /made-up|decisions-log/, 'the command text is never repeated');
+});
+
+test('Bash_Allowed_NothingOnStderr', () => {
+  const r = bash('git status');
+  assert.equal(r.exitCode, 0);
+  assert.equal(r.stderr, '');
 });
 
 // ── Write rules ───────────────────────────────────────────────────────
