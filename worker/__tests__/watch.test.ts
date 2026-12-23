@@ -36,6 +36,9 @@ function touch(p: Project, name = 'feature-state.md', text = String(Math.random(
   return file;
 }
 
+// True for a change that reports the written file itself: never the synthetic `tasks/` one, which needs no write.
+const wrote = (c: { change: WatchChange }, name = 'feature-state.md') => c.change.relPath === `tasks/features/F1/${name}`;
+
 function collector() {
   const changes: { change: WatchChange; at: number }[] = [];
   return { changes, onChange: (change: WatchChange) => changes.push({ change, at: Date.now() }) };
@@ -50,13 +53,13 @@ test('a removed project stops streaming while a watched one still does (AC4)', a
   try {
     await sleep(ARM_MS);
     touch(a);
-    await waitFor(() => changes.find((c) => c.change.project === 'a'), 3000, 'an event for the project before it is removed');
+    await waitFor(() => changes.find((c) => c.change.project === 'a' && wrote(c)), 3000, 'an event for the project before it is removed');
     watcher.remove('a');
     await sleep(ARM_MS);
     const removedAt = Date.now();
     touch(a);
     touch(b);
-    await waitFor(() => changes.find((c) => c.change.project === 'b' && c.at >= removedAt), 3000, 'the companion event for the still-watched project');
+    await waitFor(() => changes.find((c) => c.change.project === 'b' && c.at >= removedAt && wrote(c)), 3000, 'the companion event for the still-watched project');
     // Timing is the criterion: a removed project's late event would show within this window.
     await sleep(2000);
     const late = changes.filter((c) => c.change.project === 'a' && c.at >= removedAt);
@@ -95,14 +98,14 @@ test('subscribe and unsubscribe add and remove a listener (AC4)', async () => {
     await sleep(ARM_MS);
     const unsubscribe = watcher.subscribe(extra.onChange);
     touch(p);
-    await waitFor(() => extra.changes[0], 3000, 'an event for the subscribed listener');
-    await waitFor(() => main.changes[0], 3000, 'an event for the first listener');
+    await waitFor(() => extra.changes.find((c) => wrote(c)), 3000, 'an event for the subscribed listener');
+    await waitFor(() => main.changes.find((c) => wrote(c)), 3000, 'an event for the first listener');
     // Timing is the criterion: the first write's trailing events must have arrived before the unsubscribe.
     await sleep(500);
     unsubscribe();
     const mark = Date.now();
     touch(p);
-    await waitFor(() => main.changes.find((c) => c.at >= mark), 3000, 'an event for the first listener after the unsubscribe');
+    await waitFor(() => main.changes.find((c) => c.at >= mark && wrote(c)), 3000, 'an event for the first listener after the unsubscribe');
     // Timing is the criterion: an absence needs a window.
     await sleep(500);
     assert.equal(extra.changes.filter((c) => c.at >= mark).length, 0, 'an unsubscribed listener hears nothing more');
@@ -120,7 +123,7 @@ test('close leaves no further events (AC4)', async () => {
   try {
     await sleep(ARM_MS);
     touch(p);
-    await waitFor(() => changes[0], 3000, 'an event before close');
+    await waitFor(() => changes.find((c) => wrote(c)), 3000, 'an event before close');
     watcher.close();
     const seen = changes.length;
     touch(p);
@@ -141,7 +144,7 @@ test('events resume after tasks/ is deleted and created again (AC4)', async () =
   try {
     await sleep(ARM_MS);
     touch(p);
-    await waitFor(() => changes[0], 3000, 'an event before the folder is deleted');
+    await waitFor(() => changes.find((c) => wrote(c)), 3000, 'an event before the folder is deleted');
     fs.rmSync(path.join(p.path, 'tasks'), { recursive: true, force: true });
     await sleep(ARM_MS);
     const mark = Date.now();
@@ -242,6 +245,53 @@ test('a watcher that errors again and again is re-armed with a back-off (AC4, N5
   }
 });
 
+// A write made just after fs.watch returns can go unreported (macOS), so a new watcher owes one "look at all of tasks/".
+const rootChanges = (changes: readonly { change: WatchChange }[]) => changes.filter((c) => c.change.relPath === 'tasks/').length;
+
+test('a newly armed watcher says once that tasks/ may have changed; a removed or closed one never does (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const kept = collector();
+  const gone = collector();
+  const watcher = watchProjects([], kept.onChange);
+  const closed = watchProjects([project(root, 'closed')], gone.onChange);
+  try {
+    closed.close();
+    watcher.subscribe(gone.onChange);
+    watcher.add(project(root, 'removed'));
+    watcher.remove('removed');
+    // Nothing is written from here on.
+    watcher.add(project(root, 'quiet'));
+    await waitFor(() => (rootChanges(kept.changes) > 0 ? true : undefined), 1500, 'the tasks/ change after add()');
+    // Timing is the criterion: a second one, or one for a removed or closed watcher, would show in this window.
+    await sleep(1000);
+    assert.equal(rootChanges(kept.changes), 1, 'exactly one tasks/ change');
+    assert.deepEqual([...new Set(gone.changes.map((c) => c.change.project))], ['quiet'], 'none for a removed or closed watcher');
+  } finally {
+    watcher.close();
+    closed.close();
+    cleanup(root);
+  }
+});
+
+test('a watcher armed again after an error says it once more when it has settled (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const p = project(root, 'rearmed');
+  // Stand-ins that report no file, the first one erroring: every change seen comes from the watcher module itself.
+  const quiet = () => Object.assign(new EventEmitter(), { close: () => undefined }) as unknown as fs.FSWatcher;
+  let starts = 0;
+  const spy = mock.method(fs, 'watch', () => (starts++ === 0 ? failingWatcher() : quiet()));
+  const { changes, onChange } = collector();
+  const watcher = watchWithWarnings([p], onChange, { onWarning: () => undefined });
+  try {
+    // Two: one as it is armed again (what was missed while it was down), one after it has settled.
+    await waitFor(() => (rootChanges(changes) >= 2 ? true : undefined), 1500, 'both tasks/ changes after the re-arm');
+  } finally {
+    watcher.close();
+    spy.mock.restore();
+    cleanup(root);
+  }
+});
+
 test('a project added after start is watched at once (K2, AC4)', async () => {
   const root = tempDir('worker-watch-');
   const p = project(root, 'added');
@@ -255,7 +305,7 @@ test('a project added after start is watched at once (K2, AC4)', async () => {
     // Timing is the criterion: the event must arrive within 1000 ms of add(), before any retry tick could arm it.
     await sleep(ARM_MS);
     touch(p);
-    const seen = await waitFor(() => changes[0], 3000, 'an event for the project added after start');
+    const seen = await waitFor(() => changes.find((c) => wrote(c)), 3000, 'an event for the file written after add()');
     assert.equal(seen.change.project, 'added');
     assert.ok(seen.at - addedAt < 1000, `the event came ${seen.at - addedAt} ms after add(), under 1000 ms`);
   } finally {
