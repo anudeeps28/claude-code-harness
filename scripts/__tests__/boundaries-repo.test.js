@@ -180,8 +180,8 @@ function skipsWhen(condition, constants) {
 }
 
 // The tests of one file that are skipped unless on Windows: by `skip:` in the options or by `.skip()` under an
-// `if` in the body, or by a bare `return;` under one. A test reaches to the next one. Comment lines and lines of
-// text in quotes are not code.
+// `if` in the body, or by a bare `return;` under an `if` one level inside the test (deeper is a callback's). A test
+// reaches to the next one. Comment lines and lines of text in quotes are not code.
 function windowsOnlyTests(file, text) {
   // A test's name on the line after "test(" is joined to it first, or it would go with the lines of text.
   const code = text.replace(/\r\n/g, '\n').replace(/^(\s*(?:test|it|describe)\()\n\s*/gm, '$1').replace(/^\s*(?:\/\/|["'`]).*$/gm, '');
@@ -189,10 +189,15 @@ function windowsOnlyTests(file, text) {
     const when = skipsWhen(value, known);
     return when ? new Map([...known, [name, when]]) : known;
   }, new Map());
-  return code.split(/^(?=\s*(?:test|it|describe)\()/m).flatMap((block) => {
+  // A helper at column 0 ends a test too: its block has no test name, so it is dropped.
+  return code.split(/^(?=\s*(?:test|it|describe)\(|(?:async )?function |const )/m).flatMap((block) => {
     const name = block.match(/^\s*(?:test|it|describe)\((['"`])(.+?)\1/);
-    const conditions = [...block.matchAll(/\bskip:\s*([^,}\n]+)|\bif \(([^\n]*?)\)\s*\{?\s*(?:return\s+)?\w+\.skip\(|\bif \(([^\n]*?)\)\s*return;/g)];
-    return name && conditions.some((m) => skipsWhen(m[1] ?? m[2] ?? m[3], constants) === 'off') ? [{ file, name: name[2] }] : [];
+    const indent = block.match(/^([ \t]*)(?:test|it|describe)\(/m)?.[1] ?? '';
+    const conditions = [
+      ...block.matchAll(/\bskip:\s*([^,}\n]+)|\bif \(([^\n]*?)\)\s*\{?\s*(?:return\s+)?\w+\.skip\(/g),
+      ...block.matchAll(new RegExp(`^${indent}  if \\(([^\\n]*?)\\)\\s*return;`, 'gm')),
+    ];
+    return name && conditions.some((m) => skipsWhen(m[1] ?? m[2], constants) === 'off') ? [{ file, name: name[2] }] : [];
   });
 }
 
@@ -257,6 +262,9 @@ test('Ci_WindowsJobRunsEveryWindowsOnlyTest (AC6)', () => {
     'a skip in the body on Windows': ["test('T', (t) => {", "  if (process.platform === 'win32') return t.skip('POSIX only');", '});'],
     'a branch that skips nothing': ["test('T', () => {", '  if (!WIN) assert.ok(true);', '});'],
     'planted text in a string': ["test('T', () => {", '  "test(\'U\', { skip: !WIN }, () => {});",', '});'],
+    'a bare return in a helper after the test': ["test('T', () => {});", '', 'function lockDown(f) {', '  if (!WIN) return;', '}'],
+    'a bare return in a helper constant after the test': ["test('T', () => {});", 'const lockDown = (f) => {', '  if (!WIN) return;', '};'],
+    'a bare return in a callback': ["test('T', () => {", '  files.forEach((f) => {', '    if (!WIN) return;', '  });', '  assert.ok(true);', '});'],
   })) assert.deepStrictEqual(namesIn(...lines), [], form);
   const workflow = (runsOn, command) => ['jobs:', '  win:', `    runs-on: ${runsOn}`, '    steps:', `      - run: ${command}`, ''].join('\n');
   const good = workflow('windows-latest', 'node --test --test-name-pattern="Lock_Shim" a/x.test.js');

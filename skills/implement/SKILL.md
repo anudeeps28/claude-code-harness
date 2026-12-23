@@ -569,7 +569,7 @@ record. Never a blanket `git checkout .` or `git stash`. For `interface` nothing
 
 **d3. Owed repairs** come after d2: **Red tests this run did not cause**, "On a resume".
 
-**d2. Read the questions.** Before the step is re-entered, run `node "<skill-dir>/bin/questions.js" list --root "<home>" --story <id>`. An answered question is taken as the person's answer, in place of the recommended option. A custom answer (printed quoted by `list`), or one that changes a criterion, goes back through the planner as a revision before anything is built (as "Record each answer in `brief.md`" says). An unanswered question is never taken as its recommended option by a resume on its own.
+**d2. Read the questions.** Before the step is re-entered, run `node "<skill-dir>/bin/questions.js" list --root "<home>" --story <id>`. An answered question is taken as the person's answer, in place of the recommended option. A custom answer (printed quoted by `list`), or one that changes a criterion, goes back through the planner as a revision before anything is built (as "Record each answer in `brief.md`" says) (a custom answer to a CI question: as in **Following CI**). An unanswered question is never taken as its recommended option by a resume on its own.
 
 **e. Re-enter.** (After d2.) Print `event=run-resumed` with the `step` as the detail, then carry on at **The story
 loop**: `interface` (the job runs again; `module-lines.js` checks its output, so a second run is a no-op when the text is already there), `tests`, `red`, `code`, `green`, `review` (at the saved `round`, round 1 when none) and `commit`
@@ -1409,7 +1409,8 @@ echo "$answer"
 
 `ci-checks.js result --pr <PR#> --check <name>` prints `passed`, `failed`, `waiting`, `ran nothing`, `tests skipped`
 or `missing`, and on stderr the counts read in the log; a test command that prints no summary is not seen. The first
-look is after the PR shows the pushed commit as its head. When the PR's head is a commit the work folder does not
+look is after the PR shows the pushed commit as its head. When the work folder is ahead of the PR's head, push first
+(`worktree.js git`, never forced). When the PR's head is a commit the work folder does not
 have, fetch and fast-forward only (that is a new push), then wait; when that is not possible, ask. A check can be listed
 late: one not listed is `waiting` while another check is pending, and `missing` is waited for up to 10 minutes before it
 counts as never appeared, from when none is. A failed lookup is an error, never read as waiting or passed: try once
@@ -1440,11 +1441,14 @@ text, so `ci-waiting` and `ci-result` take their details through `"$(cat <file>)
   the `did not run:` line `run-report.js` prints; the criteria only it proves are `needs-person`. On any other answer (a
   custom one needs no plan revision unless it changes a criterion): do it, re-run the check or push, log `ci-waiting`
   again and wait. The same answer from CI after that is a new question, also when the reason is the same.
+  A CI question's `run-paused` detail is its id, and an answered one is carried out, on a resume too, only while no
+  `ci-waiting` line for that suite is newer than that line.
 - **`waiting`:** still waiting after 60 minutes (or the project's limit), a check stderr still calls not listed counts
   as `missing`; otherwise the run pauses and says so: `event=run-paused`, and `/implement --resume <id>` looks again.
 
 **Finishing.** The run is finished only when every suite once left to CI has passed there or has the person's
-`open-pr`; an unanswered question keeps the run paused, never finished. Only then the criterion is met and the run
+`open-pr`; an unanswered question keeps the run paused, never finished. Before that, make the PR body's lines match what
+`run-report.js` prints (a stopped session may have left one behind). Only then the criterion is met and the run
 finishes: move the cards to `done` (`needs-person` for one with a `needs-person` or unsigned sign-off criterion), write
 `step: done` and print `event=run-finished`.
 
@@ -1795,9 +1799,9 @@ node "<skill-dir>/bin/feature-state.js" resume --feature <fid> --feature-worktre
 
 `resume` also prints one `ci-owed: <suite> = <check name>` line per suite CI still owes. With an `event=pr-opened`
 line in `progress.log`, a `ci-owed:` line in `feature-state.md` and no `event=run-finished`, the PR is open: first
-**Read the questions first** (below), then go to **Following CI** and do nothing else of the lines below.
+**Read the questions first** (below), then run `resume` again and follow what it prints: go to **Following CI** and do nothing else of the lines below.
 
-**Read the questions first.** Run `node "<skill-dir>/bin/questions.js" list --root "<home>" --feature <fid>`. An answered `main-changed` question is carried out as in **A clash with the base branch**, never as a plan revision: the merge is started again with `catch-up --answered`, never left half open. An unanswered one is shown and the run stops. Any other answered question is taken as the person's answer, in place of the recommended option. A custom answer (printed quoted by `list`), or one that changes a criterion, is a plan revision (as at **The plan gate**) before anything is built (to a question of **A big one**, a custom answer is asked once more with the options). An unanswered question is never taken as its recommended option by a resume on its own.
+**Read the questions first.** Run `node "<skill-dir>/bin/questions.js" list --root "<home>" --feature <fid>`. An answered `main-changed` question is carried out as in **A clash with the base branch**, never as a plan revision: the merge is started again with `catch-up --answered`, never left half open. An unanswered one is shown and the run stops. Any other answered question is taken as the person's answer, in place of the recommended option. A custom answer (printed quoted by `list`), or one that changes a criterion, is a plan revision (as at **The plan gate**) before anything is built (to a question of **A big one**, a custom answer is asked once more with the options) (a custom answer to a CI question: as in **Following CI**). An unanswered question is never taken as its recommended option by a resume on its own.
 
 **The resume can be the plan approval, once every question is answered.** The plan gate tells the person to
 approve by running `/implement --resume <fid>`. When `feature-state.md` still says `plan-approved: no` and

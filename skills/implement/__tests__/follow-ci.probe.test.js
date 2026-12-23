@@ -216,6 +216,45 @@ test('Skill_CiQuestionsKeepTheSuiteOwed (AC2, AC3)', () => {
   assert.deepStrictEqual(missing(ROUND2_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
 });
 
+// What was carried into the review panel: a resume that acts on an old answer, an old list or an old PR.
+const CARRIED_CHECKS = {
+  'a CI question is named in the log': has(/CI question's run-paused detail is its id/i),
+  'an old answer is not carried out again': has(/answered one is carried out[^.]*only while no ci-waiting line for that suite is newer than that line/i),
+  'an unpushed commit is pushed first': has(/work folder is ahead of the PR's head, push first/i),
+  'the body matches the report before finished': has(/before that, make the PR body's lines match what run-report\.js prints/i),
+};
+const CARRIED = [
+  'A CI question\'s `run-paused` detail is its id, and an answered one is carried out, on a resume too, only while no `ci-waiting` line for that suite is newer than that line.',
+  'When the work folder is ahead of the PR\'s head, push first.',
+  'Before that, make the PR body\'s lines match what `run-report.js` prints.',
+].join('\n');
+
+test('Skill_AResumeDoesNotActOnWhatIsOutOfDate (AC2, AC3)', () => {
+  rejectsPlants(CARRIED_CHECKS, CARRIED, {
+    'a CI question is named in the log': ['detail is its id', 'detail is free'],
+    'an old answer is not carried out again': ['only while no', 'even when a'],
+    'an unpushed commit is pushed first': ['push first', 'wait'],
+    'the body matches the report before finished': ['Before that', 'Some day'],
+  });
+  assert.deepStrictEqual(missing(CARRIED_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+const CUSTOM = { 'a custom CI answer is not a revision': has(/\(a custom answer to a CI question: as in Following CI\)/i) };
+const AGAIN = { 'the owed list is read again': has(/then run resume again and follow what it prints/i) };
+
+test('Skill_ResumeParagraphsAgreeWithFollowingCi (AC3)', () => {
+  rejectsPlants(CUSTOM, 'A custom answer is a plan revision (a custom answer to a CI question: as in **Following CI**).', {
+    'a custom CI answer is not a revision': ['as in **Following CI**', 'a revision too'],
+  });
+  rejectsPlants(AGAIN, 'Read the questions, then run `resume` again and follow what it prints.', {
+    'the owed list is read again': ['run `resume` again and follow what it prints', 'follow the list printed before'],
+  });
+  const paragraph = (title, start) => section(BODY, title).split(/\n\s*\n/).find((p) => p.startsWith(start)) || '';
+  assert.deepStrictEqual(missing(CUSTOM, paragraph('Resume mode', '**d2.')), [], 'SKILL.md, "Resume mode", d2');
+  assert.deepStrictEqual(missing(CUSTOM, paragraph('Resume a Feature', '**Read the questions first.**')), [], 'SKILL.md, "Resume a Feature", the questions');
+  assert.deepStrictEqual(missing(AGAIN, paragraph('Resume a Feature', '`resume` also prints')), [], 'SKILL.md, "Resume a Feature", the owed list');
+});
+
 // The block the run copies.
 test('Skill_TheCopiedWaitBlockWaitsForTheHeadAndForPendingChecks (AC2)', () => {
   const block = (section(BODY, 'Following CI').match(/```bash\n([\s\S]*?)```/) || [])[1] || '';
