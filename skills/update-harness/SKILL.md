@@ -207,10 +207,10 @@ node "<sourceDir>/install/install.js" --backfill --project "<projectDir>"
 
 The backfill:
 1. **Detects workflowPack** — enterprise-only agents present → `enterprise`, else `solo`.
-2. **Detects tracker** — from the adapter scripts in `<target>/trackers/active/` (`az boards` → ado,
-   `td ` → todoist, else github).
+2. **Detects tracker and code platform** — from the installed adapter scripts. One it cannot tell is
+   recorded as `null`, and an update leaves those scripts as they are.
 3. **Writes the manifest** — including a default `update` block (channel `latest`). No clone path is
-   recorded; future updates fetch on demand.
+   recorded; future updates fetch on demand. No other file is changed.
 
 Narrate the process:
 ```

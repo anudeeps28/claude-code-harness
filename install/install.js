@@ -169,18 +169,22 @@ function runUpdate(target) {
   // --pin / --latest / --local / --repo-url during update re-point the channel.
   const hasChannelFlag = cli.localPath || cli.pinnedVersion || cli.repoUrl || cli.channelLatest;
   const channelOverride = hasChannelFlag ? buildUpdateConfig(cli) : null;
-  const adoValues = Object.fromEntries(ADO_VALUES.filter((v) => cli[v.key]).map((v) => {
+  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride, adoValues: givenAdoValues() });
+}
+
+// The ADO values given by flag, by answers key.
+function givenAdoValues() {
+  return Object.fromEntries(ADO_VALUES.filter((v) => cli[v.key]).map((v) => {
     refuseUnsafeAdoValue(v.flag, cli[v.key]);
     return [v.key, cli[v.key]];
   }));
-  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride, adoValues });
 }
 
 // Exits on a value that cannot be written into an ADO script.
 function refuseUnsafeAdoValue(flag, value) {
   const problem = adoValueProblem(value);
   if (!problem) return;
-  console.error(`\n  Error: ${flag} ${problem} (got: ${value})`);
+  console.error(`\n  Error: ${flag} ${problem}.`);
   process.exit(1);
 }
 
@@ -193,12 +197,25 @@ async function askAdoValues(used, promptValue) {
     values[key] = cli[key] || used.has(key)
       ? await promptValue(cli[key], `    ${question}: `, placeholder)
       : placeholder;
-    refuseUnsafeAdoValue(flag, values[key]);
+    if (values[key] !== placeholder) refuseUnsafeAdoValue(flag, values[key]);
   }
   return values;
 }
-function runSwitchTracker(target, tracker) { return runSwitchTrackerImpl(target, tracker); }
+function runSwitchTracker(target, tracker) { return runSwitchTrackerImpl(target, tracker, { adoValues: givenAdoValues() }); }
 function backfillManifest(target, opts = {}) { return backfillManifestImpl(target, opts); }
+
+// --backfill from the command line.
+function runBackfill(target, installMode) {
+  if (fs.existsSync(path.join(target, '.harness-manifest.json'))) {
+    console.log('  .harness-manifest.json is already there: nothing to backfill.');
+  } else if (dryRun) {
+    console.log('  Dry run: --backfill would write .harness-manifest.json. Nothing was written.');
+  } else {
+    const { detected } = backfillManifest(target, { installMode, update: buildUpdateConfig(cli) });
+    console.log(`  Wrote .harness-manifest.json (pack: ${detected.workflowPack}, tracker: ${detected.tracker || 'unknown'}, code platform: ${detected.codePlatform || 'unknown'})`);
+    if (!detected.tracker) console.log('  trackers/active/ does not show one tracker. Set it with --switch-tracker <github|ado|todoist|local>.');
+  }
+}
 
 // ── Managed gitignore block (D4) ────────────────────────────────────────────
 const GITIGNORE_SENTINEL_START = '# >>> claude-code-harness managed — do not edit inside this block >>>';
@@ -374,6 +391,13 @@ async function main() {
       // An update refreshes the managed block too, so an older install gains new entries (tasks/features/).
       if (mode === 'project') writeManagedGitignore(projectDir);
     }
+    if (rl) rl.close();
+    return;
+  }
+
+  // ── Backfill mode: write a manifest for an install that has none; nothing else changes ──
+  if (args.includes('--backfill')) {
+    runBackfill(target, mode);
     if (rl) rl.close();
     return;
   }
@@ -853,7 +877,7 @@ async function main() {
     console.log('  To disable later, comment that line out. See the rule file for details.\n');
   }
 
-  reportUnfilled(manifest, projectDir);
+  reportUnfilled(manifest);
 
   if (rl) rl.close();
 }

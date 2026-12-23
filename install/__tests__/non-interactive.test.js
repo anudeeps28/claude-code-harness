@@ -1104,11 +1104,13 @@ test('install.js rejects an invalid enum flag value', () => {
   );
 });
 
+// The title and messages are pinned by scripts/__tests__/probe-promises*.js. No command is printed any
+// more (it repeated recorded values): the output says what running the installer again takes.
 test('install.js prints an actionable re-run command when values are left as placeholders', () => {
   const dir = makeTempProject();
   try {
     const out = runInstallJs(['--yes', '--project', dir, ...LOCAL]).toString();
-    assert.ok(out.includes('re-running with:'), 'should offer a re-run command');
+    assert.ok(out.includes('needs every flag you used this time as well'), 'should offer a re-run command');
     assert.ok(out.includes('--name'), 'should name the flag that fills YOUR_NAME');
     assert.ok(out.includes('--project-name'), 'should name the flag that fills YOUR_PROJECT_NAME');
   } finally {

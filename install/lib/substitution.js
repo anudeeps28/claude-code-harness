@@ -39,13 +39,17 @@ function adoValuesUsed(tracker, codePlatform) {
 // An ADO value is written inside a double-quoted bash assignment. These would end the string, or run or
 // expand inside it. Returns why the value is refused, or null.
 function adoValueProblem(value) {
+  // A later replacement would put another, unchecked, value in its place.
+  if (String(value).includes('YOUR_')) return 'cannot hold YOUR_: it is how the installer marks a value that is not filled in';
   return /["$`\r\n]|\\$/.test(value)
     ? 'cannot hold a ", a $, a backtick or a line break, or end with a backslash: it is written into a quoted line of the ADO scripts'
     : null;
 }
 
 // A recorded answer as it may be written into a script: the placeholder when it is missing or refused.
-const adoValueOr = (value, placeholder) => (value && !adoValueProblem(value) ? value : placeholder);
+// Whether an ADO value can be written into the scripts: not empty, not a placeholder, not refused.
+const usableAdoValue = (value) => Boolean(value) && !adoValueProblem(value);
+const adoValueOr = (value, placeholder) => (usableAdoValue(value) ? value : placeholder);
 
 function buildSubstitutions(opts) {
   const subs = [
@@ -196,5 +200,5 @@ function subsFromManifest(manifest, target) {
 module.exports = {
   toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile, substituteText,
   buildSettings, buildManifest, subsFromManifest,
-  ADO_VALUES, adoValuesUsed, adoValueProblem,
+  ADO_VALUES, adoValuesUsed, adoValueProblem, usableAdoValue,
 };

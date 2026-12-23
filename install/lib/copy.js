@@ -51,7 +51,10 @@ function copyGlob(srcDir, destDir, regex, label) {
   if (!fs.existsSync(srcDir)) return installed;
   for (const name of fs.readdirSync(srcDir)) {
     if (!regex.test(name)) continue;
-    fs.copyFileSync(path.join(srcDir, name), path.join(destDir, name));
+    const dest = path.join(destDir, name);
+    // A linked file is replaced, never written through.
+    if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(dest);
+    fs.copyFileSync(path.join(srcDir, name), dest);
     if (label) installed.push(`${label}/${name}`);
   }
   return installed;

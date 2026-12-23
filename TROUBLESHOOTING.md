@@ -190,15 +190,13 @@ You can also import a retired `plan.md`:
 
 ### "ADO_PROJECT not configured" error
 
-This means the placeholder was never replaced during installation. Fix:
+This means the value was never set in the installed scripts. From the harness folder, run:
 
 ```bash
-# Check which scripts still have the placeholder
-grep -rn "YOUR_ADO_PROJECT" .claude/trackers/active/
-
-# Replace in all scripts
-sed -i 's/YOUR_ADO_PROJECT/ActualProjectName/g' .claude/trackers/active/*.sh
+node install/install.js --update --project <project folder> --ado-project "..."
 ```
+
+`--ado-repo` and `--ado-org-path` set the other two values the same way. A global install takes `--global` in place of `--project <project folder>`.
 
 ### get-sprint-issues.sh fails with authentication error
 
