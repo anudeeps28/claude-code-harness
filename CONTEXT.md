@@ -15,7 +15,7 @@ One row per skill, shared or person agent, and code module. An agent a skill own
 |---|---|---|---|---|---|
 | `/architect` | skill | Designs system architecture from a PRD or grill summary into ARCHITECTURE.md. | — | — | [skills/architect/SKILL.md#interface](skills/architect/SKILL.md#interface) |
 | `/architect-critique` | skill | Critiques an ARCHITECTURE.md on five axes and reports severity-tagged findings. | — | — | [skills/architect-critique/SKILL.md#interface](skills/architect-critique/SKILL.md#interface) |
-| `/babysit-pr` | skill | Drives a PR to zero review threads: fetch, categorize, fix, reply, repeat. | `babysit-pr-analyst`, `babysit-pr-fixer` | /debug, code-platform | [skills/babysit-pr/SKILL.md#interface](skills/babysit-pr/SKILL.md#interface) |
+| `/babysit-pr` | skill | Drives a PR to zero review threads: fetch, categorize, fix, reply, repeat. | `babysit-pr-analyst`, `babysit-pr-fixer` | /debug, /implement, code-platform | [skills/babysit-pr/SKILL.md#interface](skills/babysit-pr/SKILL.md#interface) |
 | `/calibrate` | skill | Learning-effectiveness dashboard; promotes high-scoring learnings and archives weak ones. | — | — | [skills/calibrate/SKILL.md#interface](skills/calibrate/SKILL.md#interface) |
 | `/coverage-audit` | skill | The closing check that maps every source requirement line to Built, Partly or Missing. | — | /implement, `coverage-auditor-agent`, trackers | [skills/coverage-audit/SKILL.md#interface](skills/coverage-audit/SKILL.md#interface) |
 | `/debug` | skill | Root-cause diagnosis when the 3-attempt rule fires; builds a feedback loop and tests ranked hypotheses. | — | `debug-agent` | [skills/debug/SKILL.md#interface](skills/debug/SKILL.md#interface) |

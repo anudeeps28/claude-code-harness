@@ -7,9 +7,9 @@ argument-hint: "/babysit-pr 17009"
 ## Interface
 
 **Inputs:** `/babysit-pr <PR_ID>`. Reads the PR's review threads and the commit format in `tasks/lessons.md`.
-**Outputs:** no tasks/ files. Fix commits on the PR branch, replies to review threads, and a report of the threads handled.
+**Outputs:** no tasks/ files. Fix commits on the PR branch, holding only the files its fixes changed, replies to review threads, and a report of the threads handled.
 **Callable parts:** none.
-**Never breaks:** it never skips a gate and always waits for the person's explicit word. It never commits without "commit" at Gate 2, never posts replies without "send" at Gate 3, and never adds a `Co-Authored-By` line to a commit message.
+**Never breaks:** it never skips a gate and always waits for the person's explicit word. It never commits without "commit" at Gate 2, never posts replies without "send" at Gate 3, and never adds a `Co-Authored-By` line to a commit message. It commits only the files its fixes changed, and every commit and push goes through the password scan of `/implement`'s `bin/worktree.js`.
 
 ---
 
@@ -138,14 +138,22 @@ Output the fixer's full report (build status, test status, table of changes, out
 
 ## GATE 2 — Review Fixes Before Committing
 
-Show the diff:
+List every changed file, the diff (what is already staged included) and the commits not on origin yet:
 ```bash
-cd YOUR_PROJECT_ROOT && git diff
+cd YOUR_PROJECT_ROOT && git status --porcelain --untracked-files=all
+cd YOUR_PROJECT_ROOT && git diff HEAD
+cd YOUR_PROJECT_ROOT && git log --oneline HEAD --not --remotes=origin --
 ```
 
-Output the diff under the heading:
+The **fix files** are the files this loop's fixes changed: those `babysit-pr-fixer` reported (or `/debug`, when it took over), plus anything YOUR_NAME asked to change at this gate. Only they are committed.
+
+Output the diff, with the content of any new fix file (the diff leaves untracked files out), under the heading:
 
 ### Changes to commit — PR #$ARGUMENTS
+
+Under it, name:
+- every changed or already staged file that is not a fix file: **it is left out of the commit** (a staged one is unstaged, its changes stay in the file);
+- every commit not on origin yet: **the push sends it too**.
 
 Then say **exactly**:
 
@@ -162,9 +170,21 @@ Do NOT commit until YOUR_NAME says "commit".
 
 When YOUR_NAME says "commit":
 
+Stage by path and go through `/implement`'s wrapper, which scans for passwords before a commit and before a push. Write the commit message (format from `tasks/lessons.md`, e.g. "Fix Code Rabbit review comments") to a file under the system temp folder. Run one command per call, and go on only when it succeeded. The first is only for staged files that are not fix files:
+
 ```bash
-cd YOUR_PROJECT_ROOT && git add -A && git commit -m "Fix Code Rabbit review comments" && git push
+node .claude/skills/implement/bin/worktree.js git -- -C "YOUR_PROJECT_ROOT" restore --staged -- <staged files that are not fix files>
+node .claude/skills/implement/bin/worktree.js git -- -C "YOUR_PROJECT_ROOT" add -- <fix files>
+node .claude/skills/implement/bin/worktree.js git -- -C "YOUR_PROJECT_ROOT" commit -F <message file>
+node .claude/skills/implement/bin/worktree.js git -- -C "YOUR_PROJECT_ROOT" push -u origin "<the PR's branch>"
 ```
+
+When the project has no `.claude/skills/implement`, the path is `~/.claude/skills/implement/bin/worktree.js` (a global install). With neither, stop and say so; never use plain git instead.
+
+What the wrapper answers:
+- **A find (exit 8, `password-found:`):** stop. Nothing was committed, or at the push nothing was pushed (the commit is then only on this computer). Name each file, line and kind (gitleaks' rule), never the value, and ask YOUR_NAME what to do. Do not open the value, and add no ignore line, `gitleaks:allow` comment or `--scan-exempt` unless YOUR_NAME says so. A changed fix goes through Gate 2 again.
+- **A `not scanned for passwords: ...` line** (for example `gitleaks is not installed`): tell YOUR_NAME that line as printed, also in your confirmation below.
+- **Any other failure** (a failed scan before a push is exit 9): stop and show the message. Never force a push.
 
 **CRITICAL: Never add "Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>" or any Co-Authored-By line to the commit message.**
 
@@ -253,6 +273,8 @@ bash "YOUR_PROJECT_ROOT/.claude/code-platform/active/get-pr-review-threads.sh" $
 - Never commit without "commit" at Gate 2
 - Never post replies without "send" at Gate 3
 - Never add "Co-Authored-By" to any commit message
+- Commit only the fix files, by path; never stage everything
+- Commit and push only through `/implement`'s `bin/worktree.js`, never plain git, never a force push
 - 3-attempt rule: same `{file}:{lineStart}:{commentHash}` seen 3 times across loops → skip and flag
 - If YOUR_NAME says **"stop"** at any point → stop immediately, summarize current state (which threads are fixed/replied/pending) and wait
 - Follow the commit format from `tasks/lessons.md`
