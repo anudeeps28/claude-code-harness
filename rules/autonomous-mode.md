@@ -11,7 +11,7 @@ plan gate** (every run, from that moment to the PR), `--autonomous` on an orches
 forward flow), and `--rework <PR#>` on `/implement` (the reject-loop that re-enters an open PR). Each
 is a direct human act whose presence *is* the signal, so each runs under the self-answer rule
 without contradicting "autonomy is only ever inherited from a signal" — the approval or the flag is that signal.
-For a Feature, approving the plan gate means either a reply to it or `/implement --resume <fid>` run after the gate was shown (`gate-shown: yes` in `feature-state.md`); either route approves only once every question is answered or the person said to take every recommended answer. A resume of a Feature whose gate was never shown approves nothing, and a single story's plan is never approved by a resume. The approval is made by `feature-state.js approve` (`--story <id>` for a single story, which a resume never runs).
+For a Feature, approving the plan gate means either a reply to it or `/implement --resume <fid>` run after the gate was shown (`gate-shown: yes` in `feature-state.md`); either route approves only once every question is answered or the person said to take every recommended answer (a `did-not-run` question aside). A resume of a Feature whose gate was never shown approves nothing, and a single story's plan is never approved by a resume. The approval is made by `feature-state.js approve` (`--story <id>` for a single story, which a resume never runs).
 `--rework` is **not** a second `--autonomous`-style flag on sub-skills; it is a mode selector on the
 orchestrator that happens to imply autonomous semantics. A rework run is keyed by PR number and has no
 story workspace, so its decisions log stays inline (see the decisions-log section).
@@ -81,6 +81,8 @@ An autonomous run stops and asks the human on any of these, regardless of the se
 - **A clash with the base branch** — two changes meet and git cannot merge them; `/implement` asks every one.
 - **A password scan's find** — whether a find is a real password or key is never self-answered; the run asks
   (a clear find not yet committed is simply taken out, which decides nothing).
+- **A suite that cannot run** — opening a PR with a suite that did not run is never self-answered; only the
+  person's explicit yes allows it. `/implement` first tries to get the suite running.
 - **3-failed-attempts** — the 3-attempt rule fires (route to `/debug`, which itself runs inherited-
   autonomous; see "How `/debug` behaves" below).
 - **Missing dependency** — a skill, agent, script, or tracker adapter the flow names by identity is

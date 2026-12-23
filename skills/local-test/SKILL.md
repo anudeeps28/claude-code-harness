@@ -7,9 +7,9 @@ argument-hint: Level (1=build+unit, 2=build+unit+integration, 3=Level2+dev serve
 ## Interface
 
 **Inputs:** `/local-test [1|2|3|e2e]` (level 1 = build and unit tests, 2 = plus integration, 3 = plus a dev server for manual testing, `e2e` = the story's e2e goal gate; default 2). Reads `tasks/lessons.md` (or `tasks/notes.md` in the solo pack) for the build, test and Observe commands; for `e2e` it reads `tasks/stories/<id>/brief.md` (the Goal) or `tasks/features/<fid>/test-strategy.md`.
-**Outputs:** no tasks/ files. A pass/fail report per level with each suite's duration in seconds, or per acceptance criterion for the e2e gate (`NOT SET UP (fail)` when no E2E command is declared, `AWAITING HUMAN SIGN-OFF` for structured human acceptance). It reports back to its caller and never pauses for a human.
+**Outputs:** no tasks/ files. A pass/fail report per level with each suite's duration in seconds, or per acceptance criterion for the e2e gate (`NOT SET UP (fail)` when no E2E command is declared, `DID NOT RUN: <reason>` when the command is set but this machine lacks a tool it needs, `AWAITING HUMAN SIGN-OFF` for structured human acceptance). It reports back to its caller and never pauses for a human.
 **Callable parts:** none (the files in `templates/` are samples for a project's own `tasks/lessons.md`, and only the sample `examples/tasks/lessons.md` names them).
-**Never breaks:** it never modifies source code and never commits. It takes every command from `tasks/lessons.md` or `tasks/notes.md` and never guesses or hardcodes one. It never fixes a failure, only reports it to the caller. A missing e2e command is reported as NOT SET UP and counts as a fail, never as a pass or a skip.
+**Never breaks:** it never modifies source code and never commits. It takes every command from `tasks/lessons.md` or `tasks/notes.md` and never guesses or hardcodes one. It never fixes a failure, only reports it to the caller. A missing e2e command is reported as NOT SET UP and counts as a fail, never as a pass or a skip. A suite this machine cannot run is reported as DID NOT RUN with the reason, never as a pass.
 
 ---
 
@@ -20,6 +20,8 @@ argument-hint: Level (1=build+unit, 2=build+unit+integration, 3=Level2+dev serve
 ---
 
 You verify locally at the requested level. If no level is given, default to **Level 2**. `e2e` is a distinct capability (not a numeric level) — the goal gate `/implement` runs before its PR.
+
+**A suite this machine cannot run.** At every level and in the e2e gate, a command that is set but whose tool is missing on this machine (or a service it needs is not there) is reported as `DID NOT RUN: <reason>`, naming what is missing. A suite that started and then crashed did run, and is FAIL. This skill reports and never starts or installs anything to get such a suite running (Level 2's own setup command aside); the caller does the fixing.
 
 **First:** Read `YOUR_PROJECT_ROOT/tasks/lessons.md` to find the project's test configuration. If `lessons.md` does not exist, read `YOUR_PROJECT_ROOT/tasks/notes.md` instead — solo projects store the same test commands there under the "Test Commands" section. All commands come from one of these two files — nothing is hardcoded.
 
@@ -42,7 +44,7 @@ If the build fails, stop immediately — no point running tests.
 Full verification. May require external dependencies (Docker, databases, emulators).
 
 1. **Everything in Level 1**
-2. **Pre-flight check** — if `lessons.md` defines Docker/emulator prerequisites, check they're running. If Docker is required but not running, fall back to Level 1 and say: **"Docker is not running — falling back to Level 1 (build + unit tests only)."** Do NOT attempt to start Docker yourself.
+2. **Pre-flight check** — if `lessons.md` defines Docker/emulator prerequisites, check they're running. If Docker is required but not running, fall back to Level 1 and report the integration suite as `DID NOT RUN: <reason>` (here `DID NOT RUN: Docker is not running`). Do NOT attempt to start Docker yourself.
 3. **Start dependencies** — if `lessons.md` defines a setup command (docker compose, database migration, seed data), run it
 4. **Integration tests** — run the integration test command from `lessons.md`
 5. **Cleanup** — stop any dependencies started in step 3 (docker compose down, etc.)
@@ -129,9 +131,9 @@ Report results as a summary table, with each suite's duration in seconds (wall c
 | Step | Status | Details |
 |------|--------|---------|
 | Build | PASS/FAIL | [error count if failed] |
-| Unit Tests | PASS/FAIL | [N passed, M failed, K skipped, seconds] |
-| Integration Tests | PASS/FAIL/SKIPPED | [N passed, M failed, K skipped, seconds, or why skipped] |
-| e2e gate | PASS/FAIL/NOT SET UP/AWAITING HUMAN SIGN-OFF | [per criterion, seconds; NOT SET UP is a fail] |
+| Unit Tests | PASS/FAIL/COMMAND NOT DECLARED/DID NOT RUN: <reason> | [N passed, M failed, K skipped, seconds] |
+| Integration Tests | PASS/FAIL/COMMAND NOT DECLARED/DID NOT RUN: <reason> | [N passed, M failed, K skipped, seconds] |
+| e2e gate | PASS/FAIL/NOT SET UP/DID NOT RUN: <reason>/AWAITING HUMAN SIGN-OFF | [per criterion, seconds; NOT SET UP is a fail] |
 
 If any step fails:
 1. Show the exact error output to YOUR_NAME
@@ -155,9 +157,9 @@ this skill and there was nothing to change.
 - Never modify source code — this skill only tests, never fixes
 - Never commit anything
 - Always clean up dependencies on exit (even on failure) — don't leave Docker containers or background processes running
-- If Docker/emulators are not available at Level 2+, fall back to Level 1 and say why
+- If Docker/emulators are not available at Level 2+, fall back to Level 1 and report what did not run, with the reason
 - All commands come from `tasks/lessons.md` (enterprise) or `tasks/notes.md` (solo) — never guess or hardcode test commands
-- If neither file defines a required command (e.g., no integration test command), skip that step and note it in the report — **except the e2e gate**, which reports NOT SET UP and fails; a Demo is never skipped
+- A missing unit or integration command (neither file defines it) is reported as COMMAND NOT DECLARED, never PASS and never a skip, and does not fail the level by itself. Only a missing e2e command is NOT SET UP, which is a fail, and a Demo is never skipped
 
 ---
 

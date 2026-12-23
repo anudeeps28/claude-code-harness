@@ -39,9 +39,14 @@ test('SuiteLine_EveryKindOfResultHasItsSeconds (AC3)', () => {
   })) {
     assert.throws(() => suiteLine(record), Error, what);
   }
+  // The word pass would stop the PR gate, so the reason is refused when it is recorded.
+  for (const reason of ['no pass for the lab', 'it passes on CI', 'PASSED there']) {
+    assert.throws(() => suiteLine({ suite: 'e2e', seconds: 1, didNotRun: reason }), /\breason\b.*\bpass/i, reason);
+  }
+  assert.match(suiteLine({ suite: 'e2e', seconds: 1, didNotRun: 'the password is not set' }), /the password is not set/);
 });
 
-test('LatestPerSuite_LastFeatureLevelRecordWins (AC3)', () => {
+test('LatestPerSuite_LastRecordWins: the last Feature-level record of each suite (AC3, AC5)', () => {
   const run = (suite, result, seconds, extra = {}) => ({ suite, result, seconds, ...extra });
   const records = Object.freeze([
     run('unit', 'failed', 10),
@@ -55,6 +60,11 @@ test('LatestPerSuite_LastFeatureLevelRecordWins (AC3)', () => {
     run('e2e', 'did-not-run', 1, { reason: 'docker is not installed' }),
     run('unit', 'passed', 11),
   ]);
+  // Did not run then ran, and ran then did not run: the last one counts either way.
+  const missed = run('e2e', 'did-not-run', 1, { reason: 'docker is not installed' });
+  const ran = run('e2e', 'passed', 30);
+  assert.deepStrictEqual(latestPerSuite([missed, ran]), [ran]);
+  assert.deepStrictEqual(latestPerSuite([ran, missed]), [missed]);
 });
 
 test('SuiteRuns_LineReachesProgressLog (AC3)', (t) => {
@@ -92,4 +102,74 @@ test('SuiteRuns_LineReachesProgressLog (AC3)', (t) => {
   assert.deepStrictEqual(readSuiteRuns(root, { story: '42' }), [
     { suite: 'unit', seconds: 4, result: 'passed', passed: 1, failed: 0, skipped: 0 },
   ]);
+});
+
+// Story #6j2VR4rpGGvvPPgR.
+test('SuiteLine_ReasonIsCheckedAsItIsStored (AC3)', () => {
+  const reasonOf = (line) => line.split('did not run: ')[1];
+  // Cut in the middle of "password", which would leave the word "pass" in the log.
+  const cut = `${'x'.repeat(95)} password is not set`;
+  assert.throws(() => suiteLine({ suite: 'e2e', seconds: 1, didNotRun: cut }), /\breason\b.*\bpass/i);
+  assert.throws(() => suiteLine({ suite: 'e2e', seconds: 1, didNotRun: 'pa\u0007ss there' }), /\breason\b.*\bpass/i);
+  // The same reason is stored the same whatever the run took, and progress.js cuts nothing more off.
+  const long = `the "lab" service is stopped ${'y'.repeat(300)}`;
+  const [quick, slow] = [1, 123456.789].map((seconds) => suiteLine({ suite: 's'.repeat(60), seconds, didNotRun: long }));
+  assert.strictEqual(reasonOf(quick), reasonOf(slow));
+  assert.match(reasonOf(quick), /^the 'lab' service is stopped y+$/);
+  assert.ok(slow.length <= 200, `${slow.length} characters`);
+});
+
+test('LatestPerSuite_NamesAreTheSameInAnyCase (AC4)', () => {
+  const run = (suite, result) => ({ suite, result, seconds: 1 });
+  assert.deepStrictEqual(latestPerSuite([run('E2E', 'did-not-run'), run('e2e', 'passed')]), [run('e2e', 'passed')]);
+});
+
+test('SuiteRuns_StoryRunInAFeatureAndABadListLeaveTheNamesAlone (AC1)', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skipped-story-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const list = (text) => {
+    const file = path.join(root, 'list.txt');
+    fs.writeFileSync(file, text);
+    return file;
+  };
+  const record = (...args) => spawnSync(process.execPath, [SCRIPT, 'record', '--root', root, '--feature', '1', '--suite', 'unit',
+    '--seconds', '1', ...args], { encoding: 'utf8' });
+  const counted = (skipped) => ['--passed', '1', '--failed', '0', '--skipped', String(skipped)];
+  const folder = path.join(root, 'tasks', 'features', '1');
+  const read = (name) => fs.readFileSync(path.join(folder, name), 'utf8');
+  assert.strictEqual(record(...counted(1), '--skipped-here', list('Feature_Level: no links here\n')).status, 0);
+  const [names, log] = [read('skipped-here.md'), read('progress.log')];
+
+  assert.strictEqual(record('--story', '201', ...counted(0)).status, 0);
+  assert.strictEqual(read('skipped-here.md'), names, 'a story-level run clears nothing');
+
+  const logged = read('progress.log');
+  const bad = record(...counted(1), '--skipped-here', list('a line with no reason\n'));
+  assert.strictEqual(bad.status, 2, bad.stderr);
+  assert.deepStrictEqual([read('skipped-here.md'), read('progress.log')], [names, logged], 'a bad list records nothing');
+  assert.notStrictEqual(logged, log, 'companion: the story-level run was recorded');
+});
+
+test('SuiteRuns_SkippedHereHoldsTheLatestRunOfEachSuite (AC1, AC5)', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skipped-here-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Records one run of a suite, then says which of the named tests the file holds.
+  const record = (suite, skipped, result = ['--passed', '1', '--failed', '0', '--skipped', skipped ? '1' : '0']) => {
+    const list = path.join(root, 'list.txt');
+    if (skipped) fs.writeFileSync(list, `${skipped}: this machine cannot make links\n`);
+    const r = spawnSync(process.execPath, [SCRIPT, 'record', '--root', root, '--feature', '1', '--suite', suite, '--seconds', '1',
+      ...result, ...(skipped ? ['--skipped-here', list] : [])], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    const file = path.join(root, 'tasks', 'features', '1', 'skipped-here.md');
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    return ['Unit_First', 'Integration_One', 'Unit_Second'].filter((name) => text.includes(name));
+  };
+  record('unit', 'Unit_First');
+  assert.deepStrictEqual(record('integration', 'Integration_One'), ['Unit_First', 'Integration_One']);
+  assert.deepStrictEqual(record('unit', 'Unit_Second'), ['Integration_One', 'Unit_Second'], 'a new run replaces its own suite only');
+  // An agent that gives only counts says nothing about the names.
+  const onlyCounts = ['--passed', '1', '--failed', '0', '--skipped', '1'];
+  assert.deepStrictEqual(record('unit', null, onlyCounts), ['Integration_One', 'Unit_Second'], 'skips with no names keep those on file');
+  assert.deepStrictEqual(record('unit'), ['Integration_One'], 'a run with no skip clears its own suite only');
+  assert.deepStrictEqual(record('integration', null, ['--did-not-run', 'the service is stopped']), [], 'so does a suite that did not run');
 });

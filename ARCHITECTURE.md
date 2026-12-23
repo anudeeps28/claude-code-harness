@@ -146,6 +146,7 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 | `tasks/features/<fid>/questions.json` | `bin/questions.js` only | every question asked a person, with its options and the answer given | kept |
 | `tasks/features/<fid>/review/status.log` | `bin/panel-status.js` | one status line per Feature panel check | kept |
 | `tasks/features/<fid>/red-tests.json` (`tasks/stories/<id>/` in a standalone run) | `bin/red-tests.js` only | each red or too slow test the run judged: its evidence, whether the base branch or this run broke it, and the commit or item that settled it | kept |
+| `tasks/features/<fid>/skipped-here.md` (`tasks/stories/<id>/` in a standalone run) | `bin/suite-runs.js` only | per suite, the tests last named as skipped because of the machine, with why; a run with no skip clears them | kept |
 | `tasks/features/<fid>/review/*.md`, `prove-it.md`, `pr-body.md`, `decisions-log.md` | orchestrator | panel reports, proof results, PR body, and the one decisions log, each line starting `#<sid>:` | kept |
 | `tasks/stories/<sid>/` | orchestrator (`ticket.md`: `tracker-helper`) | `ticket.md`, `questions.json` (a standalone run's questions, written by `bin/questions.js`), `executor-state.md` (+ `feature: <fid>`, the `gate-shown:` and `plan-approved:` header lines, the standalone run's `tests:` header line, the red evidence, the review round, `## Interface files` (the approved Interface edit's paths, never restored) and `## Interface gaps` (each builder's report that its Interface was not enough)), `phase.md`, `.tree-baseline` (every story writes its own at step 1, with `git -C <work folder>`, only when absent), `stuck.diff` when a story is stuck. In a Feature the story's plan is its `## Story #<sid>` section of the Feature `plan.md`, so there is no per-story plan or test-strategy; a standalone run writes `plan.md` and `brief.md` there (the brief holds the story's Goal) | kept |
 
@@ -286,8 +287,13 @@ The same safety rules as `phase.md` `detail` ([phase-markers.md](rules/phase-mar
 
 Written at the end and included in the PR:
 - per story: time taken, attempts, findings;
+- each suite's latest result (`## Tests`), a suite that did not run with its reason, and each test skipped because of the machine;
 - **measured agent count and tokens**. Every agent result already returns its tokens, tool calls and duration, so the orchestrator adds up the totals of every builder, runner, reviewer and panel agent it started. This fills in §3;
 - your own answers at the plan gate ("Your answers at the plan gate"), the decisions made on your behalf, and anything that needs a person.
+
+### A suite that cannot run
+
+The run first tries to get it running, then asks. A PR opens with a suite that did not run only on the person's explicit `open-pr` answer: `bin/pr-gate.js` stays closed without it, without the `<suite>: did not run: <reason>` line in the PR body, when a line about that suite says pass, when a criterion is marked met while the suite named for its kind did not run (with no such suite on record: one of that kind did not run and none ran), and when no suite run is recorded at all. A standalone run has no PR gate and follows the same steps in the skill.
 
 ### Alerts
 

@@ -9,9 +9,9 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: the work folder and the exact build and test commands, in order. It may also carry one failing test to run alone (with a longer limit when told), the unit-test limit with which tests are unit tests, an output file path, a base ref for a baseline run, a coverage command with a diff, and a `Test lock:` prefix.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then per command its exit code, its duration in seconds and its summary line, the passed, failed and skipped counts or why it did not run, and per failing test its name, its first error line and, when it only ran out of time, `timeout` with the limit it hit. With a unit-test limit given, it also has one `slow:` line per unit test over it (its name, its measured time and the limit), or `unit test times: not measured (<why>)`. It writes only the output file the brief names.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then per command its exit code, its duration in seconds and its summary line, the passed, failed and skipped counts or `did not run: <reason>`, each test skipped because of this machine as `did not run: <test>: <reason>`, and per failing test its name, its first error line and, when it only ran out of time, `timeout` with the limit it hit. With a unit-test limit given, it also has one `slow:` line per unit test over it (its name, its measured time and the limit), or `unit test times: not measured (<why>)`. It writes only the output file the brief names.
 **Callable parts:** none
-**Never breaks:** it edits nothing in the repository and never stages, commits or pushes (ADR-0005). A baseline checkout happens only in a scratch copy, never in the work folder (ADR-0004). It reports an empty scaffold or a suite that never started as `no tests` or `did not run`, never as a pass.
+**Never breaks:** it edits nothing in the repository and never stages, commits or pushes (ADR-0005). A baseline checkout happens only in a scratch copy, never in the work folder (ADR-0004). It reports an empty scaffold or a suite that never started as `no tests` or `did not run: <reason>`, never as a pass; a suite that started and then crashed did run, and is red.
 
 ---
 
@@ -38,8 +38,13 @@ was red. Three results are not a pass and look like one in a summary:
 | What it says | What it means |
 |---|---|
 | `No test is available in ...` | An empty scaffold project. It proved nothing: `no tests` |
-| A blank line where a result should be | The runner did not get that far: `did not run` |
-| A suite that never started | A prerequisite this machine lacks: `did not run`, and name it |
+| A blank line where a result should be | The runner did not get that far: `did not run: <reason>`, unless it had started (below) |
+| A suite that never started | A prerequisite this machine lacks: `did not run: <reason>`, naming the missing tool or prerequisite |
+
+A suite that started and then crashed did run, and is red.
+
+A test the runner skipped because of the operating system or a missing tool is listed as
+`did not run: <test>: <reason>`; one skipped on purpose is only counted.
 
 When the brief names an output file, save each command's complete output there (the calling skill may
 keep it as evidence), and still read the whole of it yourself. When the brief names a base ref for a
@@ -69,7 +74,9 @@ build) runs in place or in a copy outside the repository, never under its git fo
 Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, `STATUS: BLOCKED` or `STATUS: NEEDS_CONTEXT` (`rules/agent-handoff.md`). Red tests are still `DONE`: the status is about your job. Then:
 
 - Per command: its exit code, its duration in seconds (wall clock), the runner's own summary line word for
-  word, and `passed / failed / skipped` counts, or `no tests`, `did not run` or `build failed`.
+  word, and `passed / failed / skipped` counts, or `no tests`, `did not run: <reason>` or `build failed`.
+- Each test skipped because of this machine: `did not run: <test>: <reason>`.
+- A suite that crashed after it started is counted with at least 1 failed.
 - Per failing test: its full name and its first error line. One that only ran out of time is `timeout` with
   the limit it hit. When the brief says it is a **baseline**,
   list every failing test, however many; otherwise at most about twenty.

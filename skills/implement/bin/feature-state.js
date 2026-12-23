@@ -38,7 +38,8 @@
 //          the approval step of a plan gate (D16.3, D16.5). Refuses (exit 1, nothing written) with no state,
 //          a gate not shown, an invalid questions.json, or an unanswered question; --take-recommended (only when
 //          the person said to take every recommended answer) first fills each unanswered question with its
-//          recommended option. Then, each step skipped when already done: the answers into plan.md ("## Answers",
+//          recommended option, except a `did-not-run` question, which it refuses while unanswered.
+//          Then, each step skipped when already done: the answers into plan.md ("## Answers",
 //          none when there are no questions) and decisions-log.md, then questions.json (taken answers only; last, so
 //          a crash leaves the nulls). A Feature only, and skipped once a run-started line exists (so the card move
 //          is not retried after that): the card to in-progress (<tracker-dir>/set-status.sh run in <root>, default

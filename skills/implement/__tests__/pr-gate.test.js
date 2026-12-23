@@ -14,6 +14,7 @@ const { BRANCH, git, commit, originRepo, advanceMain } = require('./origin-repo.
 
 const SCRIPT = path.join(__dirname, '..', 'bin', 'pr-gate.js');
 const WORKTREE = path.join(__dirname, '..', 'bin', 'worktree.js');
+const SUITE_RUNS = path.join(__dirname, '..', 'bin', 'suite-runs.js');
 
 // One up-to-date Feature worktree for every test that does not move main.
 let shared;
@@ -31,7 +32,7 @@ const STRATEGY = (n) => [
 ].join('\n');
 
 // Feature 1 with stories 201 (two criteria) and 202 (one), both committed, plus a fake tracker in which
-// #90 is open and #91 is closed.
+// #90 is open and #91 is closed. One whole-suite run is recorded: a Feature with none has no PR.
 function setup({ gate, body = '', stories = 'committed', feature, repo = upToDate() } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
   const fdir = path.join(root, 'tasks', 'features', '1');
@@ -50,6 +51,9 @@ function setup({ gate, body = '', stories = 'committed', feature, repo = upToDat
   if (feature) fs.writeFileSync(path.join(fdir, 'test-strategy.md'), STRATEGY(feature));
   if (gate !== undefined) fs.writeFileSync(path.join(fdir, 'prove-it.md'), `# Prove it — Feature 1\n\n## Gate\n\n${gate.join('\n')}\n`);
   fs.writeFileSync(path.join(fdir, 'pr-body.md'), body);
+  const suite = spawnSync(process.execPath, [SUITE_RUNS, 'record', '--root', root, '--feature', '1', '--suite', 'unit',
+    '--seconds', '1', '--passed', '1', '--failed', '0', '--skipped', '0'], { encoding: 'utf8' });
+  assert.equal(suite.status, 0, suite.stderr);
   const tracker = path.join(root, 'tracker');
   fs.mkdirSync(tracker);
   fs.writeFileSync(path.join(tracker, 'get-issue.sh'), [
@@ -367,4 +371,172 @@ test('Gate_AddedStoryNotInThePr_Closed (AC4)', () => {
   const open = run(s);
   assert.strictEqual(open.code, 0, open.out);
   assert.match(open.out, /^gate: open$/m);
+});
+
+// Story #6j2VR4rpGGvvPPgR: say "did not run", never "passed".
+const REASON = 'made-up-tool is not installed';
+const ran = (suite) => ({ suite, seconds: 3, result: 'passed', passed: 3, failed: 0, skipped: 0 });
+const notRun = (suite, reason = REASON) => ({ suite, seconds: 1, result: 'did-not-run', reason });
+const notRunLine = (suite, reason = REASON) => `- ${suite}: did not run: ${reason}`;
+const didNotRunQuestion = (suite, answer, extra = {}) => ({
+  id: 'pause-1', kind: 'did-not-run', suite, reason: REASON, text: `${suite} cannot run. What now?`,
+  options: [
+    { id: 'install', label: 'Install the tool', recommended: false },
+    { id: 'open-pr', label: 'Open the PR saying it did not run', recommended: true },
+  ].map((o) => ({ ...o, means: 'm', pros: ['p'], cons: ['c'], pickIf: 'p', skipIf: 's' })),
+  answer, ...extra,
+});
+const yes = (suite, reason = REASON) => [didNotRunQuestion(suite, 'open-pr', { reason })];
+const problemsOf = (...args) => require(SCRIPT).testProblems(...args);
+// A problem that names the suite itself, not one whose name only starts with it.
+const names = (problems, suite) => problems.some((p) => new RegExp(`(?<![\\w-])${suite}(?![\\w-])`).test(p));
+
+test('TestProblems_OmittedCalledPassedOrNoneRecorded (AC2)', () => {
+  const suites = [ran('unit'), notRun('e2e')];
+  const body = (...lines) => ['## Tests', '', '- unit: 3 passed, 0 failed, 0 skipped (3s)', ...lines, ''].join('\n');
+  const withReason = (reason) => problemsOf([ran('unit'), notRun('e2e', reason)], yes('e2e', reason), body(notRunLine('e2e', reason)), []);
+  const right = body(notRunLine('e2e'));
+  assert.deepStrictEqual(problemsOf(suites, yes('e2e'), right, []), [], 'the right line, and the unit line says passed');
+  assert.deepStrictEqual(problemsOf(suites, yes('e2e'), right.replace(/\n/g, '\r\n'), []), [], 'CRLF line ends');
+
+  assert.ok(problemsOf([], [], right, []).length > 0, 'no suite run recorded at all');
+  for (const [what, text] of Object.entries({
+    'the suite is left out': body(),
+    'there is no PR body': null,
+    'its line has no reason': body('- e2e: did not run'),
+    'passed on its own line': body(`${notRunLine('e2e')} (passed last week)`),
+    'pass on its own line': body(`${notRunLine('e2e')}; expected to pass`),
+    'another reason than the recorded one': body(notRunLine('e2e', 'the service is stopped')),
+    'the recorded reason with more after it': body(`${notRunLine('e2e')} today`),
+    'the line under another heading': `${body()}\n## Decisions made on your behalf\n\n${notRunLine('e2e')}\n`,
+    'a second line says passed': body(notRunLine('e2e'), '- e2e: passed'),
+    'a second line says passes': body(notRunLine('e2e'), 'e2e passes on CI'),
+    'a second line says PASSED': body(notRunLine('e2e'), '- e2e: PASSED'),
+    'only the longer-named suite has a line': body(notRunLine('e2e-mobile')),
+  })) {
+    const found = problemsOf(suites, yes('e2e'), text, []);
+    assert.ok(names(found, 'e2e'), `${what}: ${JSON.stringify(found)}`);
+  }
+  // An older log may hold such a reason: its line still cannot say the word.
+  for (const reason of ['it passed on the other machine', 'nothing to sign in with, so no pass']) {
+    assert.ok(names(withReason(reason), 'e2e'), reason);
+  }
+  assert.deepStrictEqual(withReason('the database password is not set'), [], '"password" is not the word "pass"');
+
+  // `e2e` is the start of `e2e-mobile`, which is another suite.
+  const both = [ran('e2e-mobile'), notRun('e2e')];
+  assert.deepStrictEqual(problemsOf(both, yes('e2e'), body(notRunLine('e2e'), '- e2e-mobile: 4 passed, 0 failed, 0 skipped (9s)'), []), []);
+
+  // A suite that did not run and later ran needs no line and no question.
+  assert.deepStrictEqual(problemsOf([notRun('e2e'), ran('e2e')], [], body('- e2e: 3 passed, 0 failed, 0 skipped (3s)'), []), []);
+});
+
+test('TestProblems_OnlyTheOpenPrAnswerIsAYes (AC3)', () => {
+  const suites = [notRun('e2e')];
+  const body = `## Tests\n\n${notRunLine('e2e')}\n`;
+  for (const [what, questions] of Object.entries({
+    'never asked': [],
+    'unanswered, open-pr only recommended': [didNotRunQuestion('e2e', null)],
+    'another option': [didNotRunQuestion('e2e', 'install')],
+    'free text that waits': [didNotRunQuestion('e2e', { custom: 'wait, I will install it' })],
+    'free text that says yes': [didNotRunQuestion('e2e', { custom: 'yes, open the PR' })],
+    'free text that is the option id': [didNotRunQuestion('e2e', { custom: 'open-pr' })],
+    'a question of another kind': [didNotRunQuestion('e2e', 'open-pr', { kind: 'main-changed' })],
+    'the question of another suite': yes('integration'),
+    'the question of a longer-named suite': yes('e2e-mobile'),
+  })) {
+    const found = problemsOf(suites, questions, body, []);
+    assert.ok(names(found, 'e2e'), `${what}: ${JSON.stringify(found)}`);
+  }
+  assert.deepStrictEqual(problemsOf(suites, yes('e2e'), body, []), [], 'the open-pr answer is the yes');
+  assert.deepStrictEqual(problemsOf(suites, yes('E2E'), body, []), [], 'the suite name in any case');
+});
+
+test('TestProblems_AnOldYesDoesNotCountForEver (AC3)', () => {
+  const suites = [notRun('e2e')];
+  const body = `## Tests\n\n${notRunLine('e2e')}\n`;
+  for (const [what, questions] of Object.entries({
+    'a yes for another reason': yes('e2e', 'the service is stopped'),
+    'a yes that names no reason': [didNotRunQuestion('e2e', 'open-pr', { reason: undefined })],
+    'a later question not yet answered': [...yes('e2e'), didNotRunQuestion('e2e', null, { id: 'pause-2' })],
+    'a later question answered wait': [...yes('e2e'), didNotRunQuestion('e2e', { custom: 'wait' }, { id: 'pause-2' })],
+  })) {
+    const found = problemsOf(suites, questions, body, []);
+    assert.ok(names(found, 'e2e'), `${what}: ${JSON.stringify(found)}`);
+  }
+  const later = [didNotRunQuestion('e2e', null), ...yes('e2e'), ...yes('integration', 'something else')];
+  assert.deepStrictEqual(problemsOf(suites, later, body, []), [], 'the last question of this suite is the one');
+});
+
+test('TestProblems_SuiteKindsAndUnit (AC4)', () => {
+  const criterion = (proof) => [{ ref: '201.1', status: 'met', proof }];
+  const found = (suites, proof) => {
+    const missed = suites.filter((s) => s.result === 'did-not-run').map((s) => s.suite);
+    const body = `## Tests\n\n${missed.map((s) => notRunLine(s)).join('\n')}\n`;
+    const questions = missed.map((s) => didNotRunQuestion(s, 'open-pr', { id: `q-${s}` }));
+    return problemsOf(suites, questions, body, criterion(proof)).filter((p) => p.includes('201.1'));
+  };
+  for (const [what, suites, proof] of [
+    ['unit', [notRun('unit')], 'unit'],
+    ['a suite recorded in capitals', [notRun('E2E')], 'e2e'],
+    ['a second e2e suite is the only one', [notRun('e2e-mobile')], 'e2e'],
+    ['no suite of the kind ran', [notRun('e2e'), notRun('e2e-mobile')], 'ui-automation'],
+    ['the main suite did not run, a second one did', [notRun('e2e'), ran('E2E-Mobile')], 'e2e'],
+    ['the main suite did not run, a second one failed', [notRun('E2E'), ran('e2e-smoke', 'failed')], 'e2e'],
+  ]) assert.strictEqual(found(suites, proof).length, 1, what);
+  for (const [what, suites, proof] of [
+    ['no main suite on record, one of the kind ran', [notRun('e2e-mobile'), ran('E2E-Smoke')], 'e2e'],
+    ['the main suite of the kind ran', [ran('integration'), notRun('integration-db')], 'integration'],
+  ]) assert.deepStrictEqual(found(suites, proof), [], what);
+});
+
+test('TestProblems_MetCriterionProvenOnlyByIt (AC4)', () => {
+  const criterion = (proof, status = 'met') => [{ ref: '201.1', status, proof }];
+  const found = (suite, criteria) => problemsOf([ran('unit'), notRun(suite)], yes(suite), `## Tests\n\n${notRunLine(suite)}\n`, criteria);
+  for (const [proof, suite] of [['e2e', 'e2e'], ['ui-automation', 'e2e'], ['integration', 'integration']]) {
+    const problems = found(suite, criterion(proof));
+    assert.strictEqual(problems.length, 1, `${proof}: ${JSON.stringify(problems)}`);
+    assert.match(problems[0], /201\.1/, proof);
+    assert.deepStrictEqual(found(suite, criterion(proof, 'needs-person')), [], `${proof}: needs-person is right`);
+  }
+  assert.deepStrictEqual(found('e2e', criterion('unit')), [], 'a unit proof ran');
+  assert.match(problemsOf([notRun('unit')], yes('unit'), `## Tests\n\n${notRunLine('unit')}\n`, criterion('unit'))[0], /201\.1/, 'a unit proof that did not run');
+  assert.deepStrictEqual(found('e2e', criterion('integration')), [], 'the integration suite is not the one that did not run');
+});
+
+// The connection: the gate reads the recorded runs, the questions file, the PR body and each proof kind.
+test('Gate_DidNotRunWithoutAYes_Closed (AC3)', () => {
+  const s = setup({ gate: ALL_MET });
+  const fdir = path.join(s.root, 'tasks', 'features', '1');
+  const script = (name, ...args) => {
+    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', name), ...args, '--root', s.root, '--feature', '1'], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  };
+  script('suite-runs.js', 'record', '--suite', 'e2e', '--seconds', '1', '--did-not-run', REASON);
+  const entry = path.join(s.root, 'question.json');
+  fs.writeFileSync(entry, JSON.stringify(didNotRunQuestion('e2e', null)));
+  script('questions.js', 'add', entry);
+  script('questions.js', 'answer', '--question', 'pause-1', '--custom', 'wait, I will install it');
+  // The body holds what run-report.js prints.
+  const report = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'run-report.js'), '--feature', '1', '--root', s.root], { encoding: 'utf8' });
+  assert.strictEqual(report.status, 0, report.stderr);
+  fs.writeFileSync(path.join(fdir, 'pr-body.md'), report.stdout);
+
+  const closed = run(s);
+  assert.strictEqual(closed.code, 1, closed.out);
+  assert.match(closed.out, /^refused: .*\be2e\b/m);
+
+  script('questions.js', 'answer', '--question', 'pause-1', '--option', 'open-pr');
+  const open = run(s);
+  assert.strictEqual(open.code, 0, open.out);
+  assert.match(open.out, /^gate: open$/m);
+
+  // The same yes does not make a criterion proven only by that suite met.
+  const plan = path.join(fdir, 'plan.md');
+  fs.writeFileSync(plan, fs.readFileSync(plan, 'utf8').replace('Proof: unit', 'Proof: e2e'));
+  const met = run(s);
+  assert.strictEqual(met.code, 1, met.out);
+  assert.match(met.out, /^refused: .*201\.1/m);
+  fs.writeFileSync(path.join(fdir, 'prove-it.md'), `## Gate\n\n- 201.1: needs-person\n${ALL_MET.slice(1).join('\n')}\n`);
+  assert.strictEqual(run(s).code, 0, run(s).out);
 });

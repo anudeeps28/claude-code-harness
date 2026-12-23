@@ -49,8 +49,11 @@ function approvalRefusals(deps, root, scope, facts, takeRecommended) {
   if (list === null) return { refusals: ['questions.json: not valid JSON'], list };
   const problems = questions.checkFile(list);
   if (problems.length > 0) return { refusals: problems, list };
-  const open = takeRecommended ? [] : questions.unanswered(list).map((q) => unansweredLine(deps.clean, q));
-  return { refusals: open, list };
+  // Opening a PR with a suite that did not run is only ever the person's own answer, so a did-not-run
+  // question is never taken as recommended.
+  const open = questions.unanswered(list).filter((q) => !takeRecommended || q.kind === 'did-not-run');
+  const why = takeRecommended ? ' (never taken as recommended: the person answers it)' : '';
+  return { refusals: open.map((q) => `${unansweredLine(deps.clean, q)}${why}`), list };
 }
 
 function answerLabel(q) {

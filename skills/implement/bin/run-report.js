@@ -6,8 +6,11 @@
 // "Your answers at the plan gate" (the lines approve.js marked) and "Decisions made on your behalf" (every other line).
 //
 // Usage: node run-report.js --feature <fid> [--root <home folder>]
-//        node run-report.js --story <id> [--root <home folder>]   only a standalone run's red-test section
-// Both list the red tests this change did not cause (red-tests.json), when there are any.
+//        node run-report.js --story <id> [--root <home folder>]   only a standalone run's test and red-test sections
+// Both print "## Tests" when a suite run is recorded: the latest result of each suite (suite-runs.js), a suite
+// that did not run with its reason, then one line per test skipped because of this machine, and one per suite
+// with skips whose names were not reported. Both list the red tests this change did not cause
+// (red-tests.json), when there are any.
 //
 // Per story it shows time taken (started → finished), attempts, findings, and the measured agent
 // count, tokens and agents per model the orchestrator recorded from each agent's result (agents=,
@@ -20,6 +23,7 @@ const { readState } = require('./feature-state.js');
 const { PLAN_GATE_MARKER } = require('./approve.js');
 const { validId } = require('./questions.js');
 const { readRecords } = require('./red-tests.js');
+const { readSuiteRuns, latestPerSuite, readSkippedHere, skippedBySuite } = require('./suite-runs.js');
 
 function duration(start, end) {
   const ms = Date.parse(end) - Date.parse(start);
@@ -49,13 +53,46 @@ function logLines(file) {
   return out;
 }
 
-// The two sections pr-gate.js reads back from the PR body. Each line's start and the part the gate looks
-// for are built here, once, for both.
+// The sections pr-gate.js reads back from the PR body. Each line, or its start and the part the gate looks
+// for, is built here, once, for both.
+const TESTS_HEADING = '## Tests';
 const RED_HEADING = '## Red tests this change did not cause';
 const ADDED_HEADING = '## Stories added to this Feature';
 const redStart = (r) => `- ${r.test}: `;
 const addedStart = (s) => `- #${s.id} `;
 const repairsPart = (s) => `: repairs ${s.added};`;
+
+// One suite's result. A suite that did not run has its reason and no other word.
+function suiteReportLine(run) {
+  if (run.result === 'did-not-run') return `- ${run.suite}: did not run: ${run.reason}`;
+  return `- ${run.suite}: ${outcomeText(run)} (${run.seconds}s)`;
+}
+
+// What a suite that ran came to. A run of no tests is never shown as three zeros.
+function outcomeText(run) {
+  if (run.result === 'no-tests') return run.skipped ? `no tests, ${run.skipped} skipped` : 'no tests';
+  if (run.passed === undefined) return run.result.replace(/-/g, ' ');
+  return `${run.passed} passed, ${run.failed} failed, ${run.skipped} skipped`;
+}
+
+// One line per suite with more skips than names on file. `bySuite` is suite → its named lines.
+function unnamedSkipLines(runs, bySuite) {
+  const named = new Map([...bySuite].map(([suite, list]) => [suite.toLowerCase(), list.length]));
+  return runs.map((r) => ({ suite: r.suite, count: (r.skipped || 0) - (named.get(r.suite.toLowerCase()) || 0) }))
+    .filter(({ count }) => count > 0)
+    .map(({ suite, count }) => `- ${count} ${count === 1 ? 'test' : 'tests'} skipped in ${suite}, names not reported`);
+}
+
+// The latest result of each suite and the tests skipped because of this machine; [] when there are none.
+function testLines(root, scope) {
+  const runs = latestPerSuite(readSuiteRuns(root, scope));
+  const rows = [
+    ...runs.map(suiteReportLine),
+    ...readSkippedHere(root, scope).map((l) => `- did not run: ${l}`),
+    ...unnamedSkipLines(runs, skippedBySuite(root, scope)),
+  ];
+  return rows.length ? [TESTS_HEADING, '', ...rows] : [];
+}
 
 // The tests judged as broken on main, not by this change: verdict, evidence, and how each was settled.
 // [] when there are none.
@@ -88,6 +125,11 @@ function hasLine(body, heading, start, holds) {
   return false;
 }
 
+// The line a suite that did not run has, exactly as printed.
+const listsSuiteLine = (body, run) => {
+  const line = suiteReportLine(run);
+  return hasLine(body, TESTS_HEADING, line, (l) => l.trimEnd() === line);
+};
 // The added story's own line, with the test it repairs.
 const listsAddedStory = (body, s) => hasLine(body, ADDED_HEADING, addedStart(s), (l) => l.includes(repairsPart(s)));
 // The red test's own line, with the item it was settled as; `linksItem` says whether a text links it.
@@ -102,8 +144,8 @@ function report() {
   const id = fid ?? sid;
   if (!validId(id) || (fid !== undefined && sid !== undefined)) { process.stderr.write('usage: run-report.js (--feature <fid> | --story <id>) [--root <dir>]\n'); process.exit(2); }
   if (sid !== undefined) {
-    const section = redTestLines(readRecords(root, { story: sid }));
-    if (section.length) process.stdout.write(section.join('\n') + '\n');
+    const sections = [testLines(root, { story: sid }), redTestLines(readRecords(root, { story: sid }))].filter((s) => s.length);
+    if (sections.length) process.stdout.write(sections.map((s) => s.join('\n')).join('\n\n') + '\n');
     return;
   }
   const state = readState(root, fid);
@@ -130,6 +172,9 @@ function report() {
   const totalByModel = totalModels.size ? [...totalModels].map(([name, n]) => `${name} ${n}`).join(', ') : 'not measured';
   const missing = (n) => (n ? ` (${n} ${n === 1 ? 'story' : 'stories'} not measured)` : '');
   lines.push(`| **Total** | | ${fmtDuration(total.time)} | ${total.attempts} | ${total.findings} | ${fmtNum(total.agents)}${missing(total.noAgents)} | ${fmtNum(total.tokens)}${missing(total.noTokens)} | ${totalByModel} |`);
+
+  const tests = testLines(root, { feature: fid });
+  if (tests.length) lines.push('', ...tests);
 
   const added = addedStoryLines(state.stories);
   if (added.length) lines.push('', ...added);
@@ -167,4 +212,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { listsAddedStory, listsRedItem };
+module.exports = { listsAddedStory, listsRedItem, listsSuiteLine };

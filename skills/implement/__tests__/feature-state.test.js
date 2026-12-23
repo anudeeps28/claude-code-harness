@@ -1106,6 +1106,25 @@ test('Approve_OneUnanswered_Exit1NamesQuestionNothingChanges', () => {
   assert.equal(fs.existsSync(stub.record), false, 'the tracker was never called');
 });
 
+// Story #6j2VR4rpGGvvPPgR: opening a PR with a suite that did not run is only ever the person's own answer.
+test('Approve_TakeRecommended_NeverAnswersDidNotRun (AC3)', () => {
+  const didNotRun = { ...question('pause-1', 'The e2e suite cannot run. What now?', ['open-pr', 'install'], null), kind: 'did-not-run', suite: 'e2e' };
+  const dir = gateFeature({ questions: [Q2(null), didNotRun] });
+  const stub = stubAdapter();
+  const before = snapshot(dir);
+  const refused = approve(dir, '--take-recommended', '--tracker-dir', stub.folder);
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, /\bpause-1\b/, 'the refusal names the question');
+  assert.doesNotMatch(refused.out, /\bq2\b/, 'the other question is still taken as recommended');
+  assert.deepEqual(snapshot(dir), before, 'nothing is written');
+
+  answerQuestion(dir, 'pause-1', 'install');
+  const ok = approve(dir, '--take-recommended', '--tracker-dir', stub.folder);
+  assert.equal(ok.code, 0, ok.out);
+  const saved = JSON.parse(readText(featureFolder(dir), 'questions.json'));
+  assert.deepEqual(saved.map((q) => q.answer), ['nearest', 'install']);
+});
+
 test('Approve_AllAnswered_ApprovedTrackerMovedRunStarted', () => {
   // AC1
   const dir = gateFeature({ q1: 'orders', q2: 'nearest' });

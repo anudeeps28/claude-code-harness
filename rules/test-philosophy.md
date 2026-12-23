@@ -94,7 +94,7 @@ Acceptance is not a fourth level. Each criterion, derived from the test strategy
 
 **Observability is part of the strategy.** For every acceptance criterion, planning records how the actual state will be observed (API response, log line, trace, screenshot, structured query). **If the actual state can't be seen, build a way to see it (a probe) in the story** — respecting the project's data-access rules (e.g. observe via API/logs, not raw production DB reads).
 
-**Gate:** Acceptance criteria must be verified (PASS/FAIL per criterion) before PR — by the feature's chosen modality, machine-green or human-accepted, never skipped. The chosen modality, its concrete gate, and the observability plan are a **planning artifact** (see *Test Strategy Is a Planning Artifact*).
+**Gate:** Acceptance criteria must be verified (PASS/FAIL per criterion) before PR — by the feature's chosen modality, machine-green or human-accepted, never skipped. The chosen modality, its concrete gate, and the observability plan are a **planning artifact** (see *Test Strategy Is a Planning Artifact*). Opening a PR with a suite that did not run is never self-answered: it takes a person's explicit yes, the suite is reported as `did not run: <reason>`, and a criterion only it proves waits for a person.
 
 ---
 

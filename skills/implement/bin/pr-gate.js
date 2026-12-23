@@ -19,6 +19,15 @@
 //                                              for every story added to the Feature (a row with added=<test>)
 //   tasks/features/<fid>/red-tests.json        no test broken on main left unsettled; an item it was settled
 //                                              as is linked on the test's own line, as run-report.js prints it
+//   tasks/features/<fid>/progress.log          the latest Feature-level run of each suite (suite-runs.js): one must
+//                                              be recorded. A suite that did not run needs its last `did-not-run`
+//                                              question in questions.json answered open-pr, with `reason` as
+//                                              recorded, its line in pr-body.md as run-report.js prints it, and no
+//                                              line about it saying pass, passes or passed. A criterion is not met
+//                                              when the suite named for its proof's kind (unit; integration; e2e,
+//                                              also for ui-automation) did not run, or, with no such suite on
+//                                              record, when one of that kind (`<kind>-<name>`) did not run and
+//                                              none ran. Suite names match in any case
 // A deferral's item is looked up with <tracker-dir>/get-issue.sh (default .claude/trackers/active,
 // then trackers/active): it must exist and not be closed.
 //
@@ -30,9 +39,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { readState } = require('./feature-state.js');
-const { parseCriteria, storySections } = require('./proof-check.js');
+const { parseCriteria, proofKind, storySections } = require('./proof-check.js');
 const { readRecords, openTests } = require('./red-tests.js');
-const { listsAddedStory, listsRedItem } = require('./run-report.js');
+const { listsAddedStory, listsRedItem, listsSuiteLine } = require('./run-report.js');
+const { readSuiteRuns, latestPerSuite, PASS_WORD } = require('./suite-runs.js');
+const { readQuestions } = require('./questions.js');
+
+// The kind of suite each kind of proof runs in, for the proofs a machine prerequisite can stop.
+const PROOF_SUITES = new Map([['unit', 'unit'], ['integration', 'integration'], ['e2e', 'e2e'], ['ui-automation', 'e2e']]);
+// The list, quote, table and emphasis marks a line may open with.
+const LINE_MARKS = /^(?:[\s>|*_`#+-]|\d+\.\s)*/;
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const GATE_LINE = /^-\s+([A-Za-z0-9]+\.\d+):\s+(met|partly|not-met|needs-person|deferred)(?:\s+#([A-Za-z0-9._-]+))?\s*(?:;\s*broke:\s*(red|green|n\/a))?\s*(?:[—–-]\s+(.*))?$/i;
@@ -70,10 +86,11 @@ function readGate(file) {
   return gate;
 }
 
+const criterion = (prefix) => (c) => ({ ref: `${prefix}.${c.n}`, text: c.text, proof: proofKind(c.fields.Proof) });
+
 function criteriaOf(file, prefix) {
   if (!fs.existsSync(file)) return [];
-  const list = parseCriteria(fs.readFileSync(file, 'utf8')) || [];
-  return list.map((c) => ({ ref: `${prefix}.${c.n}`, text: c.text }));
+  return (parseCriteria(fs.readFileSync(file, 'utf8')) || []).map(criterion(prefix));
 }
 
 function itemOpen(trackerDir, id) {
@@ -111,7 +128,7 @@ function gate(root, fid, trackerDir) {
   const storyCriteria = (s) => {
     const sec = sections.find((x) => x.sid === s.id);
     if (!sec) { refuse(`story ${s.id} is committed but the Feature plan has no "## Story #${s.id}" section`); return []; }
-    const list = (parseCriteria(sec.text) || []).map((c) => ({ ref: `${s.id}.${c.n}`, text: c.text }));
+    const list = (parseCriteria(sec.text) || []).map(criterion(s.id));
     if (!list.length) refuse(`no criteria for story ${s.id}`);
     return list;
   };
@@ -145,6 +162,10 @@ function gate(root, fid, trackerDir) {
     }
   }
 
+  const questions = readQuestions(root, { feature: fid });
+  if (!Array.isArray(questions)) refuse('questions.json: not a JSON array');
+  const proofs = criteria.map((c) => ({ ref: c.ref, proof: c.proof, status: proved?.get(c.ref)?.status }));
+  for (const problem of testProblems(readSuiteRuns(root, { feature: fid }), Array.isArray(questions) ? questions : [], body, proofs)) refuse(problem);
   for (const problem of redTestProblems(root, fid, body)) refuse(problem);
   for (const s of state.stories.filter((x) => x.added !== undefined && !listsAddedStory(body, x))) {
     refuse(`story ${s.id} was added to repair ${s.added}, but pr-body.md does not list #${s.id} with that test, as run-report.js prints it`);
@@ -158,6 +179,63 @@ function gate(root, fid, trackerDir) {
   for (const f of ['prove-it.md', 'pr-body.md']) for (const l of shape(path.join(dir, f))) { lines.push(l); bad++; }
   lines.push(bad ? `gate: closed, ${bad} to fix` : 'gate: open');
   return { lines, bad };
+}
+
+// Whether the line is about that suite: it starts with the name, and not as part of a longer one.
+const startsWithName = (line, name) => line.startsWith(name) && !/[\w-]/.test(line.charAt(name.length));
+
+// Whether a line of the body about that suite says pass, passes or passed. `others` are the other suites'
+// names, so a line about "unit (api)" is not read as one about "unit".
+function claimsPass(body, suite, others) {
+  const name = suite.toLowerCase();
+  const longer = others.map((o) => o.toLowerCase()).filter((o) => o.length > name.length);
+  return String(body ?? '').split('\n').some((line) => {
+    const text = line.replace(LINE_MARKS, '').toLowerCase();
+    return startsWithName(text, name) && !longer.some((o) => startsWithName(text, o)) && PASS_WORD.test(line);
+  });
+}
+
+const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+
+// Only the last question about the suite counts, and only for the reason now recorded. Only the open-pr
+// option is a yes: a custom answer is not.
+function saidYes(run, questions) {
+  const last = questions.filter((q) => q && q.kind === 'did-not-run' && sameName(q.suite, run.suite)).pop();
+  return Boolean(last) && last.answer === 'open-pr' && last.reason === run.reason;
+}
+
+// What one suite that did not run leaves wrong.
+function didNotRunProblems(run, questions, body, others) {
+  const { suite } = run;
+  return [
+    !saidYes(run, questions) && `suite ${suite} did not run and its last did-not-run question is not answered open-pr for the recorded reason; get it running, or ask the person`,
+    !listsSuiteLine(body, run) && `suite ${suite} did not run, but pr-body.md has no "- ${suite}: did not run: <reason>" line under "## Tests", as run-report.js prints it`,
+    claimsPass(body, suite, others) && `pr-body.md says pass on a line about suite ${suite}, which did not run`,
+  ].filter(Boolean);
+}
+
+// The suites of a kind that did not run, when that leaves the kind unproven: the main one (named as the kind)
+// did not run, or none of the kind ran. Else [].
+function unrunOfKind(latest, kind) {
+  const ofKind = latest.filter((r) => sameName(r.suite, kind) || r.suite.toLowerCase().startsWith(`${kind}-`));
+  const mainUnrun = ofKind.some((r) => sameName(r.suite, kind) && r.result === 'did-not-run');
+  if (!mainUnrun && ofKind.some((r) => ['passed', 'failed'].includes(r.result))) return [];
+  return ofKind.filter((r) => r.result === 'did-not-run').map((r) => r.suite);
+}
+
+// What suites that did not run leave wrong. `suites` are the recorded runs, `criteria` are {ref, status, proof}.
+function testProblems(suites, questions, body, criteria) {
+  const latest = latestPerSuite(suites);
+  if (!latest.length) return ['no suite run is recorded for this Feature (suite-runs.js record)'];
+  const missed = latest.filter((r) => r.result === 'did-not-run');
+  const names = latest.map((r) => r.suite);
+  const unproven = criteria.filter((c) => c.status === 'met' && PROOF_SUITES.has(c.proof))
+    .map((c) => ({ ref: c.ref, unrun: unrunOfKind(latest, PROOF_SUITES.get(c.proof)) }))
+    .filter((c) => c.unrun.length);
+  return [
+    ...missed.flatMap((r) => didNotRunProblems(r, questions, body, names)),
+    ...unproven.map((c) => `${c.ref} is marked met, but suite ${c.unrun.join(', ')} that proves it did not run: it is needs-person`),
+  ];
 }
 
 // Why the gate is closed, given the result {status, stdout} of `worktree.js behind` (null when it could
@@ -194,4 +272,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { gate, shape, readGate, behindProblem, GATE_LINE };
+module.exports = { gate, shape, readGate, behindProblem, testProblems, GATE_LINE };
