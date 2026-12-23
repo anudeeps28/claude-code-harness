@@ -254,3 +254,48 @@ test('Rules_ABrokenTestNotOfThisFeatureIsSortedNotSkipped (AC5)', () => {
   assert.ok(!sorted("If a test breaks and it's not related to the current feature — that's a regression. Fix it before proceeding."));
   assert.ok(sorted(read(path.join(RULES, 'test-philosophy.md'))), 'rules/test-philosophy.md');
 });
+
+// The session's own gate questions: what is already red or cannot run is a fact there, never a question.
+const KNOWN = 'Already red, or cannot run';
+const KNOWN_CHECKS = {
+  'the three and the unrunnable suite': has(/already red, flaky or slow on the base branch and a suite that cannot run on this computer/i),
+  'from the plan heading': has(/## Known on the base branch/),
+  'shown as facts, never asked': has(/shown at the gate as facts, never asked there/i),
+  'no new story, stand-in or deferral': has(/never answered with a new story, a stand-in or a deferral/i),
+  'the build rules handle them': has(/build handles them by Red tests this run did not cause and A suite that cannot run\b/i),
+  'an autonomous gate still approves itself': has(/do not stop an `--autonomous` gate from approving itself/i),
+};
+
+test('Skill_PlanGate_ShowsKnownRedsAsFactsAndNeverAsks', () => {
+  rejectsPlants(KNOWN_CHECKS, 'A test already red, flaky or slow on the base branch and a suite that cannot run on this computer (the plan\'s `## Known on the base branch` lines) are shown at the gate as facts, never asked there and never answered with a new story, a stand-in or a deferral, and they do not stop an `--autonomous` gate from approving itself. The build handles them by **Red tests this run did not cause** and **A suite that cannot run**.', {
+    'the three and the unrunnable suite': ['cannot run on this computer', 'was not run'],
+    'from the plan heading': ['## Known on the base branch', '## Probes'],
+    'shown as facts, never asked': ['as facts, never asked there', 'as questions, asked there'],
+    'no new story, stand-in or deferral': ['never answered with', 'answered with'],
+    'the build rules handle them': ['The build handles them', 'The gate handles them'],
+    'an autonomous gate still approves itself': ['they do not stop', 'they stop'],
+  });
+  const home = BODY.split('\n\n').filter((p) => p.startsWith(`**${KNOWN}.**`));
+  assert.strictEqual(home.length, 1, 'the rule has one home');
+  assert.ok(BODY.indexOf(home[0]) > BODY.indexOf('\n### The plan gate\n'), 'its home is The plan gate');
+  assert.deepStrictEqual(missing(KNOWN_CHECKS, home[0]), []);
+});
+
+test('Skill_EveryPlaceThatCollectsGateQuestions_PointsAtTheKnownFactsRule', () => {
+  const places = {
+    'gate-<n> ids': 'The other items the plan gate puts to the person',
+    'Feature plan gate': '6. **The one stop — the plan gate**',
+    'Goal definition': 'Define it yourself from the brief',
+    'single story plan gate': 'The run\'s one stop (with `--step`, its third)',
+  };
+  // The place itself: from its opening words to the next blank line.
+  const at = (start) => {
+    const from = BODY.indexOf(start);
+    assert.ok(from !== -1, `${start} must be found`);
+    return flat(BODY.slice(from, BODY.indexOf('\n\n', from)));
+  };
+  const points = (t) => t.includes(`"${KNOWN}"`);
+  assert.ok(points(`ask them (not what is under "${KNOWN}")`));
+  assert.ok(!points('ask every one of them'), 'planted text with no pointer must be rejected');
+  assert.deepStrictEqual(Object.keys(places).filter((k) => !points(at(places[k]))), []);
+});

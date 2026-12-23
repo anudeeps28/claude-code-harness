@@ -597,7 +597,7 @@ to a temp file under the system temp directory and add it:
 "label", "recommended", "means", "pros": [...], "cons": [...], "pickIf", "skipIf"}]}`: two or more options,
 exactly one `recommended`, each with all its detail; the script refuses anything less and writes nothing,
 so fix the entry and add it again. A pause question has the id `pause-<n>`, the next free number (`questions.js list`
-shows the ones taken). The stop message names that id. A person's reply is recorded with `questions.js answer`; a `did-not-run` question takes only that, never a recommended answer (**A suite that cannot run**). The other items the plan gate puts to the person (missing material, contradictions, each `ask:` and `split:` line) have the id `gate-<n>`, the next free number, and the chat gate lists every question by its id. A question asked before any state folder exists (the startup checks, the Feature-parent question, the claim question) is printed in chat; written to the file only if the run goes on and the folder is created. A `--discuss` question (Phase 1a) has the id `discuss-<n>` and a `--step` STOP (1, 1.5, 2 and 3) the id `step-<n>`, each the next free number and each added the same way; the STOP asks the question in its text and names that id. A STOP that falls before the story folder exists is printed in chat, as above. A `--rework` run has no questions file, so every question it asks is printed in chat only. The built-in ask tool is never used (Hard rules).
+shows the ones taken). The stop message names that id. A person's reply is recorded with `questions.js answer`; a `did-not-run` question takes only that, never a recommended answer (**A suite that cannot run**). The other items the plan gate puts to the person (missing material, contradictions, each `ask:` and `split:` line) have the id `gate-<n>`, the next free number, and the chat gate lists every question by its id. What is under "Already red, or cannot run" (**The plan gate**) is never one of them. A question asked before any state folder exists (the startup checks, the Feature-parent question, the claim question) is printed in chat; written to the file only if the run goes on and the folder is created. A `--discuss` question (Phase 1a) has the id `discuss-<n>` and a `--step` STOP (1, 1.5, 2 and 3) the id `step-<n>`, each the next free number and each added the same way; the STOP asks the question in its text and names that id. A STOP that falls before the story folder exists is printed in chat, as above. A `--rework` run has no questions file, so every question it asks is printed in chat only. The built-in ask tool is never used (Hard rules).
 
 ---
 
@@ -1644,7 +1644,7 @@ guess means two sessions writing one Feature. A session id that is empty or not 
    `node "<skill-dir>/bin/questions.js" from-plan tasks/features/<fid>/plan.md --root "<home>" --feature <fid>`, which saves every
    story's open questions, with their options and detail, as `<sid>.<n>`. Then add every other gate item listed below
    (missing material, contradictions, each `ask:` and `split:` line) with `questions.js add` (id `gate-<n>`, 2+ options with detail,
-   one recommended). Then `node "<skill-dir>/bin/questions.js" validate --root "<home>" --feature <fid>`. A refusal of a
+   one recommended); none is for what **The plan gate**, "Already red, or cannot run", covers. Then `node "<skill-dir>/bin/questions.js" validate --root "<home>" --feature <fid>`. A refusal of a
    story's question goes back to the planner (fresh call, the printed lines); a refusal of one you wrote is
    rewritten by you. Only when `validate` prints nothing, go on. The chat gate lists the same questions, by id. Show the critical journeys the Feature's `## Goal` proposes, when it does. Show the plan, the **coverage** (the plan's `## Coverage` table: each source line of these stories → the story and criterion
    that carries it), and under the heading **"Before I finalize this plan I need"** every open question
@@ -2268,7 +2268,7 @@ Collect all answers verbatim. These are passed to the planner as a `User clarifi
 
 After Phase 1 (Understand) and Phase 1a (if run), define the **goal** before planning. This is what makes the implementation goal-driven: "done" is not "compiles + tasks ran" — it's this goal being met.
 
-Define it yourself from the brief — a short, mandatory step. Anything you cannot settle from the ticket, the brief or the code becomes an open question for the plan gate, with your recommended answer; never pick a narrower reading to avoid asking.
+Define it yourself from the brief — a short, mandatory step. Anything you cannot settle from the ticket, the brief or the code becomes an open question for the plan gate, with your recommended answer; never pick a narrower reading to avoid asking. A red test or an unrunnable suite is not such a question (**The plan gate**, "Already red, or cannot run").
 
 0. **The source lines are the finish line.** When the ticket or the brief has source requirement lines, **every one is an acceptance criterion, verbatim**: `[<id>] <the line exactly as written>`, with any paraphrase or detail on a line below it, never instead of it. Add criteria of your own freely; never drop, merge away or soften one of these.
 
@@ -2435,7 +2435,7 @@ instead of `done`, and the PR body says which criterion is waiting for whom.
 The run's one stop (with `--step`, its third). Before anything is shown, write the questions: run
 `node "<skill-dir>/bin/questions.js" from-plan tasks/stories/<id>/plan.md --root "<home>" --story <id>` (the planner's open
 questions, with their options and detail), add every other item below (missing material, contradictions, each `ask:` and
-`split:` line of `module-lines.js`) with `questions.js add` (id `gate-<n>`, 2+ options with detail, one recommended), then
+`split:` line of `module-lines.js`) with `questions.js add` (id `gate-<n>`, 2+ options with detail, one recommended; never for what "Already red, or cannot run" below covers), then
 `node "<skill-dir>/bin/questions.js" validate --root "<home>" --story <id>`. A refusal of a planner question goes back to the
 planner; one you wrote, you rewrite. Only when `validate` prints nothing, show the gate, which lists the same questions by id. Show, in this order:
 
@@ -2452,6 +2452,8 @@ planner; one you wrote, you rewrite. Only when `validate` prints nothing, show t
    **module lines**: each `ask:` line and each `split:` line from `module-lines.js` is its own item here,
    with a recommended answer. Each interface change is shown as "Interface change — <module>" with its Before and After lines in full. Approving the gate approves that interface text. "None" when empty.
 4. **Needs a person** — the sign-off criteria above.
+
+**Already red, or cannot run.** A test already red, flaky or slow on the base branch and a suite that cannot run on this computer (the plan's `## Known on the base branch` lines) are shown at the gate as facts, never asked there and never answered with a new story, a stand-in or a deferral, and they do not stop an `--autonomous` gate from approving itself. The build handles them by **Red tests this run did not cause** and **A suite that cannot run**, and asks then if those say so. This holds in Feature mode too.
 
 As the gate prints, write `gate-shown: yes` (and `plan-approved: no`) into the header of `executor-state.md`: the approval refuses a gate that was never shown. Then say **exactly:**
 
