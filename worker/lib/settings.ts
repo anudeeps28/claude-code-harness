@@ -16,11 +16,23 @@ export interface RunSettings {
   readonly apiKeyEnv?: string;
   readonly allowCommitPush: boolean;
   readonly acceptUnlistedCommands: boolean;
+  // How many builds the worker has going at once.
+  readonly slots: number;
 }
 
 export type HistoryDays = 30 | 90 | 365 | 'forever';
 
 const DEFAULT_PORT = 4000;
+export const DEFAULT_SLOTS = 5;
+const MAX_SLOTS = 5;
+
+function parseSlots(value: unknown): number {
+  if (value === undefined) return DEFAULT_SLOTS;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_SLOTS) {
+    throw new Error(`"slots" in settings.json must be a whole number from 1 to ${MAX_SLOTS}`);
+  }
+  return value;
+}
 
 export function harnessHome(env: NodeJS.ProcessEnv): string {
   const configured = env['HARNESS_HOME'];
@@ -71,6 +83,7 @@ function parseRunSettings(file: Readonly<Record<string, unknown>>): RunSettings 
     ...(named ? { apiKeyEnv } : {}),
     allowCommitPush: parseSwitch(file['allowCommitPush'], 'allowCommitPush'),
     acceptUnlistedCommands: parseSwitch(file['acceptUnlistedCommands'], 'acceptUnlistedCommands'),
+    slots: parseSlots(file['slots']),
   };
 }
 
@@ -88,6 +101,10 @@ function readSettingsFile(home: string): Readonly<Record<string, unknown>> {
     throw new Error(`${file} is not valid JSON`);
   }
 }
+
+// A message about settings.json as the board and a card may show it: without the path of the worker home.
+export const withoutHome = (home: string, message: string): string =>
+  message.split(path.join(home, 'settings.json')).join('settings.json in the worker home');
 
 export function readSettings(home: string, env: NodeJS.ProcessEnv): Settings {
   const file = readSettingsFile(home);

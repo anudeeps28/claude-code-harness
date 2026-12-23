@@ -657,10 +657,11 @@ To add a new tracker (Linear, Jira): implement these 8 scripts and drop them in 
 
 ### Code-platform adapters (PR review)
 
-PR review thread operations live in a **separate** `code-platform/` layer, independent of the task tracker. Skills like `/babysit-pr` call `code-platform/active/<script>`. Each backend implements the same 3-script interface:
+PR operations live in a **separate** `code-platform/` layer, independent of the task tracker. Skills like `/babysit-pr` call `code-platform/active/<script>`. Each backend implements the same 4-script interface:
 - `get-pr-review-threads.sh <PR_ID>` — Returns unresolved review threads
 - `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` — Posts a reply
 - `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` — Resolves a thread
+- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the worker starts a Feature only once what it waits for is merged)
 
 Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no platform is configured).
 
@@ -743,11 +744,11 @@ claude-code-harness/
 ├── hooks/            ← 12 hook scripts
 ├── rules/            ← 15 rule files (5 path-scoped)
 ├── trackers/         ← 4 tracker adapters: ado, github, todoist, local (8 scripts each; github is a 15-script superset)
-├── code-platform/    ← 3 PR-review backends: github, azure-repos, none (3 scripts each)
+├── code-platform/    ← 3 PR backends: github, azure-repos, none (4 scripts each)
 ├── templates/tasks/  ← blank task files for new projects
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
-├── worker/           ← local background worker (TypeScript): the board, live updates, Feature detail and builds on 127.0.0.1
+├── worker/           ← local background worker (TypeScript): the board, live updates, Feature detail, the Up next list and builds on 127.0.0.1
 ├── scripts/          ← maintainer tooling: dogfood links and the boundary checks `npm test` runs
 ├── CONTEXT.md        ← architecture map, domain glossary and codebase conventions
 ├── LICENSE           ← MIT
@@ -767,7 +768,7 @@ claude-code-harness/
 - **File-based state** — `tasks/` files are the source of truth. No database, no external service. Git-friendly, diff-friendly, human-readable.
 - **Adversarial evaluation** — The evaluator agent has a different prompt than the builder. It tries to break things, not defend them. Prevents self-evaluation bias.
 - **Model routing** — Opus for thinking, Sonnet for typing, Haiku for data gathering. Saves cost without sacrificing quality.
-- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles PR review threads with its own 3-script interface. Adding a new tracker = implementing 8 shell scripts.
+- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles PR review threads and the merged-PR lookup with its own 4-script interface. Adding a new tracker = implementing 8 shell scripts.
 
 ---
 

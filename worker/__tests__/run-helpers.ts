@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanup, makeFolder, repoRoot, request, spawnWorker, tempDir, tempHome } from './helpers.js';
+import { cleanup, git, makeFolder, repoRoot, request, spawnWorker, tempDir, tempHome } from './helpers.js';
 import type { Reply, Worker } from './helpers.js';
-import { featureState, openEvents, PENDING_S1, waitFor, writeProjectsFile } from './sse.js';
+import { featureState, issueText, openEvents, PENDING_S1, waitFor, writeProjectsFile } from './sse.js';
 import type { SseClient } from './sse.js';
 import { makeStub } from './stub.js';
 import type { Stub, StubConfig, StubRun } from './stub.js';
@@ -13,6 +13,16 @@ import type { Stub, StubConfig, StubRun } from './stub.js';
 export interface FeatureSetup {
   readonly approved?: boolean;
   readonly story?: string;
+  // false leaves the Feature without its tasks/issues/<fid>.md, so the worker must not start it.
+  readonly task?: boolean;
+}
+
+export const taskFile = (folder: string, id: string): string => path.join(folder, 'tasks', 'issues', `${id}.md`);
+
+// The Feature's local task file; one that is there already is left as it is.
+export function writeTask(folder: string, id: string, title = 'Live feature'): void {
+  fs.mkdirSync(path.dirname(taskFile(folder, id)), { recursive: true });
+  if (!fs.existsSync(taskFile(folder, id))) fs.writeFileSync(taskFile(folder, id), issueText(id, title));
 }
 
 // Writes an approved (or not) Feature whose last activity is long past: no claim, no log, no heartbeat.
@@ -21,13 +31,19 @@ export function writeFeature(folder: string, fid: string, setup: FeatureSetup = 
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const text = featureState([setup.story ?? PENDING_S1]).replace(/F1/g, fid);
   fs.writeFileSync(file, setup.approved === false ? text.replace('plan-approved: yes', 'plan-approved: no') : text);
+  if (setup.task !== false) writeTask(folder, fid);
 }
 
-// A project as the installer leaves it: the harness's own /implement scripts under .claude/skills/.
+// A project as the installer leaves it: a clean checkout of main, with the harness's own /implement scripts under
+// .claude/skills/ and, like tasks/, ignored by git. It has no origin.
 export function runProject(name: string, features: Readonly<Record<string, FeatureSetup>> = { F1: {} }): string {
   const folder = makeFolder(tempDir('worker-run-'), name);
   fs.cpSync(path.join(repoRoot, 'skills', 'implement', 'bin'), path.join(folder, '.claude', 'skills', 'implement', 'bin'), { recursive: true });
   for (const [fid, setup] of Object.entries(features)) writeFeature(folder, fid, setup);
+  git(folder, ['init', '-q', '-b', 'main']);
+  fs.writeFileSync(path.join(folder, '.gitignore'), 'tasks/\n.claude/\n');
+  git(folder, ['add', '.gitignore']);
+  git(folder, ['commit', '-q', '-m', 'init']);
   return folder;
 }
 
@@ -39,7 +55,7 @@ export interface Rig {
   readonly userHome: string;
   readonly projects: readonly string[];
   start(project: string, fid: string): Promise<Reply>;
-  // Starts a build that must be accepted, and returns its run id and the program's record.
+  // Puts a Feature that may start into Up next, waits for its build, and returns its run id and the program's record.
   started(project: string, fid: string): Promise<{ readonly run: string; readonly record: StubRun }>;
   stream(project: string, fid: string): Promise<SseClient>;
   // Another worker on the same home; the caller stops it.
@@ -74,13 +90,17 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     projects: Object.values(projects),
     start,
     started: async (project, fid) => {
-      const before = stub.runs().length;
+      const before = new Set(stub.runs().map((r) => r.pid));
       const reply = await start(project, fid);
       assert.equal(reply.status, 202, `start is accepted: ${reply.text}`);
-      const run = (reply.json as { run?: unknown }).run;
-      assert.ok(typeof run === 'string' && run !== '', `the answer names the run: ${reply.text}`);
-      const record = await waitFor(() => stub.runs().find((r) => r.argv.includes(run)), 10000, `no claude was started with the session id ${run}`);
-      assert.equal(stub.runs().length, before + 1, 'exactly one program per start');
+      const position = (reply.json as { position?: unknown }).position;
+      assert.ok(Number.isInteger(position) && (position as number) >= 1, `the answer gives the position in Up next: ${reply.text}`);
+      const mine = () => stub.runs().find((r) => !before.has(r.pid) && r.cwd === projects[project] && stub.stdin(r.pid).includes(`/implement --resume ${fid}"`));
+      const record = await waitFor(mine, 20000, `no claude was started for ${project}/${fid}`);
+      const flag = record.argv.includes('--resume') ? '--resume' : '--session-id';
+      const run = record.argv[record.argv.indexOf(flag) + 1];
+      assert.ok(typeof run === 'string' && run !== '', `the program is given a session id: ${record.argv.join(' ')}`);
+      assert.equal(stub.runs().length, before.size + 1, 'exactly one program per start');
       return { run, record };
     },
     stream: (project, fid) => openEvents(worker.port, `/api/features/${project}/${fid}/stream`),

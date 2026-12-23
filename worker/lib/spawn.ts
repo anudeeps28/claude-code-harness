@@ -31,16 +31,56 @@ export function startProcess(program: string, args: readonly string[], where: Wh
   return spawn(program, [...args], { ...where, env: where.env ?? childEnv(), stdio: ['pipe', 'pipe', 'pipe'], detached: !WINDOWS, windowsHide: true });
 }
 
-// Runs a program to its end with no input. A failure is a non-zero code, never an exception.
-export function runScript(program: string, args: readonly string[], options: Where & { readonly timeoutMs: number }): Promise<ScriptResult> {
-  const { timeoutMs, ...where } = options;
+// A program that runs others is started as the leader of a group, with its input closed at once.
+function startTree(program: string, args: readonly string[], where: Where): Child {
+  const child = startProcess(program, args, where);
+  child.stdin?.on('error', () => undefined).end();
+  return child;
+}
+
+// The programs started with `tree` that have not ended.
+let trees: ReadonlySet<number> = new Set();
+
+async function endAndSay(pid: number): Promise<void> {
+  try {
+    const why = await endTree(pid);
+    if (why !== null) console.warn(why);
+  } catch (error) {
+    console.warn(`process ${pid} could not be ended: ${(error as Error).message}`);
+  }
+}
+
+// Ends every program that runScript has on with `tree`: they lead groups of their own, which nothing else ends.
+export async function endTrees(): Promise<void> {
+  await Promise.all([...trees].map(endAndSay));
+}
+
+// Runs a program to its end with no input. A failure is a non-zero code, never an exception. With `tree`, a timeout
+// or endTrees ends everything the program started too.
+export function runScript(
+  program: string,
+  args: readonly string[],
+  options: Where & { readonly timeoutMs: number; readonly tree?: boolean },
+): Promise<ScriptResult> {
+  const { timeoutMs, tree = false, ...where } = options;
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
-    const child = spawn(program, [...args], { ...where, env: where.env ?? childEnv(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    let late = false;
+    const child = tree
+      ? startTree(program, args, where)
+      : spawn(program, [...args], { ...where, env: where.env ?? childEnv(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const own = tree ? child.pid : undefined;
+    if (own !== undefined) trees = new Set([...trees, own]);
+    const kill = (): void => {
+      late = true;
+      if (own === undefined) return void child.kill('SIGKILL');
+      void endAndSay(own);
+    };
+    const timer = setTimeout(kill, timeoutMs);
     const done = (code: number) => {
       clearTimeout(timer);
+      if (own !== undefined) trees = new Set([...trees].filter((pid) => pid !== own));
       resolve({ code, stdout, stderr });
     };
     child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (stdout = (stdout + chunk).slice(0, OUTPUT_CAP)));
@@ -49,7 +89,8 @@ export function runScript(program: string, args: readonly string[], options: Whe
       stderr = error.message;
       done(NOT_STARTED);
     });
-    child.on('close', (code) => done(code ?? NOT_STARTED));
+    // A script that was cut off is a failure even when its shell still ended with 0.
+    child.on('close', (code) => done(late ? code || NOT_STARTED : (code ?? NOT_STARTED)));
   });
 }
 
@@ -85,7 +126,8 @@ async function groupGone(pid: number, waitMs: number): Promise<boolean> {
   return true;
 }
 
-function exists(pid: number): boolean {
+// Whether there is a process with this id.
+export function exists(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

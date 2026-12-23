@@ -472,7 +472,13 @@ test('a card waiting on a Feature updates live when that Feature is merged (AC1,
     featureStatePath(folder),
     featureState([`story S1: status=committed title=First story blockers= commit=${repo.sha} attempts=1`]),
   );
-  fs.writeFileSync(logFile, '[harness] ts=2026-12-10T10:00:00Z feature=F1 event=pr-opened phase=shipping detail="PR #5"\n');
+  // No PR yet, so F2 waits without anything being looked up (a lookup's answer is kept for 5 minutes).
+  fs.writeFileSync(logFile, '[harness] ts=2026-12-10T10:00:00Z feature=F1 event=run-started phase=coding\n');
+  // The project's get-merged-pr.sh, standing in for the code platform: the branch is merged once main holds it.
+  const lookup = path.join(folder, '.claude', 'code-platform', 'active', 'get-merged-pr.sh');
+  fs.mkdirSync(path.dirname(lookup), { recursive: true });
+  const merged = `[{"number":5,"headSha":"${repo.sha}","mergedAt":"2026-12-10T10:01:00Z"}]`;
+  fs.writeFileSync(lookup, ['#!/bin/bash', `if git merge-base --is-ancestor ${repo.sha} main; then echo '${merged}'; else echo '[]'; fi`, ''].join('\n'), { mode: 0o755 });
   fs.mkdirSync(path.join(folder, 'tasks', 'issues'), { recursive: true });
   fs.writeFileSync(path.join(folder, 'tasks', 'issues', 'F2.md'), blockedIssue('F2', 'Dependent feature', 'F1'));
   const hub = createEventHub({ board: boardOf([{ id: 'proj', path: folder }]) });
@@ -481,10 +487,11 @@ test('a card waiting on a Feature updates live when that Feature is merged (AC1,
     await hub.addClient(c.stream);
     const greeting = c.parser.frames[0]?.data as { columns: { upNext: { fid: string; status: string }[]; inPr: { fid: string }[] } };
     assert.equal(greeting.columns.upNext.find((card) => card.fid === 'F2')?.status, 'Starts after Live feature is merged');
-    assert.ok(greeting.columns.inPr.some((card) => card.fid === 'F1'), 'F1 starts in the PR column');
+    assert.equal(greeting.columns.inPr.length, 0, 'F1 has no PR yet');
 
-    // F1's branch is merged into main, then F1's own files change (the run records the end).
+    // F1's branch is merged into main, then F1's own files change (the run records its PR and the end).
     git(folder, ['merge', '-q', '--no-ff', '-m', 'merge feature', 'feature/work']);
+    fs.appendFileSync(logFile, '[harness] ts=2026-12-10T10:01:00Z feature=F1 event=pr-opened phase=shipping detail="PR #5"\n');
     fs.appendFileSync(logFile, '[harness] ts=2026-12-10T10:01:00Z feature=F1 event=run-finished phase=shipping\n');
     hub.notify({ project: 'proj', relPath: 'tasks/features/F1/progress.log' });
     // Timing is the criterion: the dependent's event arrives within 1000 ms of the change.

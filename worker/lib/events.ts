@@ -4,6 +4,7 @@ import type { Board } from './board-types.js';
 import { createFanout } from './events-fanout.js';
 import { boardFrame, locate, owedAfter, snapshotOf } from './events-owed.js';
 import type { Owed, Target } from './events-owed.js';
+import { onMergedAnswer } from './merged-prs.js';
 import type { WatchChange } from './watch.js';
 
 export const DEFAULT_DEBOUNCE_MS = 150;
@@ -140,6 +141,8 @@ export function createEventHub(options: EventHubOptions): EventHub {
     flush(target).catch((error: unknown) => console.warn(`events: ${keyOf(target)}: ${(error as Error).message}`));
   });
   const ping = startPing(fanout, options.pingMs ?? DEFAULT_PING_MS);
+  // The board does not wait for a merge check, so its answer is a change of its own.
+  const stopAnswers = onMergedAnswer((project) => debouncer.notify({ kind: 'project', project }));
 
   const addClient = async (client: Writable): Promise<void> => {
     joining += 1;
@@ -163,6 +166,7 @@ export function createEventHub(options: EventHubOptions): EventHub {
     close() {
       closed = true;
       clearInterval(ping);
+      stopAnswers();
       debouncer.clear();
       fanout.close();
     },

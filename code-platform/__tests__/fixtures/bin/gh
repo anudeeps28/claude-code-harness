@@ -52,5 +52,58 @@ JSON
   exit 0
 fi
 
+# The PRs of one branch, filtered by --head and --state as `gh pr list` does (its default state is open).
+if [ "$1 $2" = "pr list" ]; then
+  if [ "$FIXTURE_MODE" = "lookup-fails" ]; then
+    echo "HTTP 502: Bad Gateway (https://api.github.com/graphql)" >&2
+    exit 1
+  fi
+  shift 2
+  head="" state="open" filter=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --head|-H) head="$2"; shift 2 ;;
+      --head=*) head="${1#*=}"; shift ;;
+      --state|-s) state="$2"; shift 2 ;;
+      --state=*) state="${1#*=}"; shift ;;
+      --jq|-q) filter="$2"; shift 2 ;;
+      --jq=*) filter="${1#*=}"; shift ;;
+      *) shift ;;
+    esac
+  done
+  if [ -z "$head" ]; then echo "gh stub: pr list without --head" >&2; exit 1; fi
+  number="" sha="" at=null is=""
+  case "$head" in
+    feature/open) number=101 sha=1111111111111111111111111111111111111111 is=OPEN ;;
+    feature/squashed) number=102 sha=2222222222222222222222222222222222222222 at='"2026-12-01T10:00:00Z"' is=MERGED ;;
+    feature/closed) number=103 sha=3333333333333333333333333333333333333333 is=CLOSED ;;
+    # Merged, but from a fork.
+    feature/forked) number=104 sha=8888888888888888888888888888888888888888 at='"2026-12-04T10:00:00Z"' is=MERGED ;;
+  esac
+  cross=false
+  if [ "$head" = "feature/forked" ]; then cross=true; fi
+  case "$state:$is" in
+    all:?*|open:OPEN|merged:MERGED|closed:CLOSED|closed:MERGED) ;;
+    *) number="" ;;
+  esac
+  raw="[]"
+  if [ -n "$number" ]; then
+    raw="[{\"number\":$number,\"headRefOid\":\"$sha\",\"mergedAt\":$at,\"state\":\"$is\",\"isCrossRepository\":$cross}]"
+  fi
+  if [ -z "$filter" ]; then
+    echo "$raw"
+  elif command -v jq >/dev/null 2>&1; then
+    echo "$raw" | jq -c "$filter"
+  elif [ "$cross" = "true" ] && echo "$filter" | grep -q isCrossRepository; then
+    echo "[]"
+  elif [ -n "$number" ]; then
+    # No jq on this machine: the answer already shaped, as for the query below.
+    echo "[{\"number\":$number,\"headSha\":\"$sha\",\"mergedAt\":$at}]"
+  else
+    echo "[]"
+  fi
+  exit 0
+fi
+
 echo "gh stub: unexpected call: $*" >&2
 exit 1

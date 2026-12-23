@@ -1,64 +1,79 @@
-// The local tracker's part of the board: open Feature items with no Feature folder become Up next cards (once each, by id),
-// and a card in Up next, from a folder or the tracker, waits while an item it is blocked_by is not merged.
+// What Up next adds to the cards: a waiting Feature's number and what holds it, a started one's note, and the local
+// tracker's open Feature items with no Feature folder (once each, by id).
+import { NOT_QUEUED } from './board-classify.js';
 import type { Placed } from './board-classify.js';
-import type { Read } from './board-files.js';
+import { waitingNow } from './blockers.js';
 import type { BoardCard } from './board-types.js';
 import type { Project } from './projects.js';
-import { readTrackerItemsChecked } from './readers/tracker-local.js';
 import type { TrackerItem } from './readers/tracker-local.js';
+import { runKey } from './runs-file.js';
+import { queuedStatus, READY } from './up-next-view.js';
+import type { UpNextView } from './up-next-view.js';
 
-const READY = 'Ready · starts at the next free slot';
+const NEEDS_PLAN = 'Needs a plan';
+const STARTING = 'Starting';
 
-// The title of the first blocker that is not merged, or null. A blocker with a Feature folder is merged when its card is;
-// one without a folder is merged when its tracker item is closed; one that is nowhere does not block.
-function waitingOn(item: TrackerItem, items: readonly TrackerItem[], placed: readonly Placed[]): string | null {
-  for (const id of item.blockedBy) {
-    const folder = placed.find((p) => p.card.fid === id);
-    if (folder !== undefined) {
-      if (folder.column !== 'merged' && folder.column !== 'completed') return folder.card.title;
-      continue;
-    }
-    const blocker = items.find((i) => i.id === id);
-    if (blocker !== undefined && blocker.state !== 'closed') return blocker.title;
+const withCard = (placed: Placed, changes: Partial<BoardCard>): Placed => ({ ...placed, card: { ...placed.card, ...changes } });
+
+// What asks for the person on a waiting Feature that has been worked on since it was queued, as by a build in a
+// terminal. What its files said already then is not shown.
+function withOpen({ open }: Placed, waiting: string, queuedAt: number | undefined): string {
+  if (open === undefined || queuedAt === undefined || open.since < queuedAt) return waiting;
+  return waiting === READY ? open.status : `${open.status} · ${waiting}`;
+}
+
+// A Feature in Up next is in that column, whatever its own files say, so that no number is missing there.
+function queuedCard(project: Project, placed: Placed, items: readonly TrackerItem[], view: UpNextView, position: number | null): Placed {
+  const { fid } = placed.card;
+  const key = runKey(project.id, fid);
+  const waiting = queuedStatus(project, fid, items, view.reasons.get(key), position === null);
+  const status = withOpen(placed, waiting, view.queuedAt.get(key));
+  return { ...withCard(placed, { position, status, dot: 'hollow', stale: false }), column: 'upNext' };
+}
+
+function waitingCard(project: Project, placed: Placed, items: readonly TrackerItem[], view: UpNextView): Placed {
+  const { fid, status } = placed.card;
+  const key = runKey(project.id, fid);
+  if (view.starting.has(key)) {
+    const note = view.notes.get(key);
+    return withCard(placed, { status: note === undefined ? STARTING : `${STARTING} · ${note}` });
   }
-  return null;
+  // An approved Feature that nobody put in Up next will not start, whatever it waits for.
+  const held = status === NOT_QUEUED ? null : waitingNow(project, fid, items);
+  return held === null ? placed : withCard(placed, { status: held });
 }
 
-function startsAfter(waits: string): string {
-  return `Starts after ${waits} is merged`;
+function reworded(project: Project, placed: Placed, items: readonly TrackerItem[], view: UpNextView): Placed {
+  const key = runKey(project.id, placed.card.fid);
+  const position = view.queued.get(key);
+  if (position !== undefined) return queuedCard(project, placed, items, view, position);
+  if (placed.column === 'upNext') return waitingCard(project, placed, items, view);
+  const note = placed.column === 'running' && view.starting.has(key) ? view.notes.get(key) : undefined;
+  return note === undefined ? placed : withCard(placed, { status: `${placed.card.status} · ${note}` });
 }
 
-function fromItem(project: Project, item: TrackerItem, status: string): Placed {
+function fromItem(project: Project, item: TrackerItem, items: readonly TrackerItem[]): Placed {
   const card: BoardCard = {
     project: project.id,
     fid: item.id,
     title: item.title,
-    status,
+    status: waitingNow(project, item.id, items) ?? NEEDS_PLAN,
     dot: 'hollow',
     stories: [],
     // A tracker item has no run yet, so nothing was started in a terminal.
     readOnly: false,
     readOnlyReason: null,
     stale: false,
+    position: null,
   };
   return { column: 'upNext', card };
 }
 
-// `placed` are the cards of the project's Feature folders; the result is those cards (waiting ones re-worded) plus the tracker's.
-export function withTracker(project: Project, placed: readonly Placed[]): Read<readonly Placed[]> {
-  const read = readTrackerItemsChecked(project.path);
-  const items = read.value;
-  const reworded = placed.map((p): Placed => {
-    const item = items.find((i) => i.id === p.card.fid);
-    const waits = p.column === 'upNext' && item !== undefined ? waitingOn(item, items, placed) : null;
-    return waits === null ? p : { column: p.column, card: { ...p.card, status: startsAfter(waits) } };
-  });
+// `placed` are the cards of the project's Feature folders; the result is those cards plus the tracker's.
+export function withTracker(project: Project, placed: readonly Placed[], items: readonly TrackerItem[], view: UpNextView): readonly Placed[] {
   const folderFids = new Set(placed.map((p) => p.card.fid));
   const fromTracker = items
     .filter((i) => i.type === 'Feature' && i.state !== 'closed' && !folderFids.has(i.id))
-    .map((item) => {
-      const waits = waitingOn(item, items, placed);
-      return fromItem(project, item, waits === null ? READY : startsAfter(waits));
-    });
-  return { value: [...reworded, ...fromTracker], warnings: read.warnings.map((w) => `${project.id}: ${w}`) };
+    .map((item) => fromItem(project, item, items));
+  return [...placed.map((p) => reworded(project, p, items, view)), ...fromTracker];
 }

@@ -23,15 +23,20 @@ function timeless(record: Line): Line {
 
 test('AC1 one record per step, every field: a shell command, an edit, a failed read, a sub-agent, thinking and a call with no answer', async () => {
   const project = stepProject(RUNNING_AT_CODE);
-  // Dirty before the run: one is changed again by the command, the other is left alone.
-  fs.writeFileSync(path.join(project, 'dirty.txt'), 'changed before the run\n');
-  fs.writeFileSync(path.join(project, 'left.txt'), 'changed before the run\n');
-  const edited = path.join(project, 'src', 'a.txt');
+  // The run works in the Feature worktree: a build starts only while the project folder itself is clean.
+  const worktree = path.join(tempDir('worker-wt-'), 'proj-f1');
+  git(project, ['worktree', 'add', '-q', worktree, '-b', 'feature/F1-live']);
+  const inTree = (name: string): string => path.join(worktree, name);
   const state = path.join(project, 'tasks', 'features', 'F1', 'feature-state.md');
+  fs.writeFileSync(state, fs.readFileSync(state, 'utf8').replace('gate-shown: yes', `gate-shown: yes\nfeature-worktree: ${worktree}`));
+  // Dirty before the run: one is changed again by the command, the other is left alone.
+  fs.writeFileSync(inTree('dirty.txt'), 'changed before the run\n');
+  fs.writeFileSync(inTree('left.txt'), 'changed before the run\n');
+  const edited = inTree('src/a.txt');
   const atReview = fs.readFileSync(state, 'utf8').replace('step=code', 'step=review');
   const gen = { command: 'node gen.js' };
   const edit = { file_path: edited, old_string: 'src/a.txt', new_string: 'edited' };
-  const read = { file_path: path.join(project, 'src', 'none.txt') };
+  const read = { file_path: inTree('src/none.txt') };
   const agent = { subagent_type: 'story-builder', prompt: 'Review the change.' };
   const status = { command: 'git status' };
   const server = { command: 'node server.js' };
@@ -43,15 +48,15 @@ test('AC1 one record per step, every field: a shell command, an edit, a failed r
     savedUpTo(1),
     // Written with no pause after the call: a quick command is over before the worker has read its line.
     calls('toolu_gen', 'Bash', gen),
-    { write: 'src/new.txt', text: 'new\n' },
-    { write: 'src/gen.txt', text: 'generated again\n' },
-    { remove: 'src/old.txt' },
-    { write: 'dirty.txt', text: 'changed by the command as well\n' },
+    { write: inTree('src/new.txt'), text: 'new\n' },
+    { write: inTree('src/gen.txt'), text: 'generated again\n' },
+    { remove: inTree('src/old.txt') },
+    { write: inTree('dirty.txt'), text: 'changed by the command as well\n' },
     COMMAND,
     answers('toolu_gen', 'generated 3 files'),
     savedUpTo(2),
     calls('toolu_edit', 'Edit', edit),
-    { write: 'src/a.txt', text: 'edited\n' },
+    { write: inTree('src/a.txt'), text: 'edited\n' },
     answers('toolu_edit', 'The file was updated.'),
     calls('toolu_read', 'Read', read),
     answers('toolu_read', 'File does not exist.', true),

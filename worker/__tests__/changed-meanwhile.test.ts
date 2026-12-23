@@ -1,0 +1,210 @@
+// What changes while the base branch is being fetched, which can take a minute: the start is given up, and the person's
+// folder is left as it is (story 6j2VRh5Jr3ChMJM2: AC1, AC2, AC6).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cleanup, git, request } from './helpers.js';
+import type { Worker } from './helpers.js';
+import { claimFeature, runProject, startRig, taskFile, writeTask } from './run-helpers.js';
+import type { Rig } from './run-helpers.js';
+import { addOrigin, built, cardSaying, eventually, queue, queueFile, runOf } from './queue-helpers.js';
+
+const slashed = (file: string): string => file.split(path.sep).join('/');
+
+// Makes every fetch of `project` wait inside git until `release`. The script ends by itself once `folder` is gone.
+function holdFetch(project: string, folder: string) {
+  const at = (name: string): string => path.join(folder, name);
+  const quoted = (name: string): string => `'${slashed(at(name))}'`;
+  const lines = [
+    '#!/bin/sh',
+    `: > ${quoted('fetching')}`,
+    `while [ -d '${slashed(folder)}' ] && [ ! -f ${quoted('go-on')} ]; do sleep 1; done`,
+    'exec git upload-pack "$@"',
+    '',
+  ];
+  fs.writeFileSync(at('upload-pack.sh'), lines.join('\n'));
+  git(project, ['config', 'remote.origin.uploadpack', `sh ${quoted('upload-pack.sh')}`]);
+  return {
+    begun: () => eventually(() => (fs.existsSync(at('fetching')) ? true : undefined), 'the fetch has begun'),
+    release: () => fs.writeFileSync(at('go-on'), ''),
+  };
+}
+
+interface Held {
+  readonly shop: string;
+  readonly rig: Rig;
+  // The commit that origin's main has and the project's main has not.
+  readonly pushed: string;
+}
+
+// F1 of `shop` is in Up next and its fetch is held: `meanwhile` runs, the fetch goes on, and `then` looks.
+async function whileFetching(meanwhile: (held: Held) => void | Promise<void>, then: (held: Held) => Promise<void>): Promise<void> {
+  const shop = runProject('shop');
+  const other = runProject('other', { F2: {} });
+  const origin = addOrigin(shop);
+  const pushed = origin.push('new.txt');
+  const fetch = holdFetch(shop, origin.folder);
+  const rig = await startRig({ stub: { hold: true }, projects: { shop, other } });
+  try {
+    await queue(rig, 'shop', 'F1');
+    await fetch.begun();
+    await meanwhile({ shop, rig, pushed });
+    fetch.release();
+    await then({ shop, rig, pushed });
+  } finally {
+    fetch.release();
+    await rig.dispose();
+    cleanup(origin.folder);
+  }
+}
+
+// The Features a run was saved for.
+function savedFids(rig: Rig): readonly string[] {
+  const file = path.join(rig.home, 'runs.json');
+  if (!fs.existsSync(file)) return [];
+  return (JSON.parse(fs.readFileSync(file, 'utf8')) as { runs: ReadonlyArray<{ fid: string }> }).runs.map((r) => r.fid);
+}
+
+test('AC2 a branch the person switches to during the fetch is not moved, and nothing starts', async () => {
+  let before = '';
+  await whileFetching(
+    ({ shop }) => {
+      before = git(shop, ['rev-parse', 'HEAD']);
+      git(shop, ['switch', '-q', '-c', 'mine']);
+    },
+    async ({ shop, rig, pushed }) => {
+      await cardSaying(rig.worker.port, 'shop', 'F1', /is on branch mine, switch it to main/);
+      assert.equal(git(shop, ['rev-parse', 'refs/remotes/origin/main']), pushed, 'the fetch did bring something new');
+      assert.equal(git(shop, ['symbolic-ref', '--short', 'HEAD']), 'mine');
+      assert.equal(git(shop, ['rev-parse', 'mine']), before);
+      assert.equal(git(shop, ['rev-parse', 'main']), before);
+      assert.equal(fs.existsSync(path.join(shop, 'new.txt')), false);
+      assert.deepEqual(savedFids(rig), []);
+    },
+  );
+});
+
+test('AC2 a file the person changes during the fetch keeps main where it is, and nothing starts', async () => {
+  let before = '';
+  await whileFetching(
+    ({ shop }) => {
+      before = git(shop, ['rev-parse', 'HEAD']);
+      fs.writeFileSync(path.join(shop, 'draft.txt'), 'mine\n');
+    },
+    async ({ shop, rig, pushed }) => {
+      await cardSaying(rig.worker.port, 'shop', 'F1', /has uncommitted changes/);
+      assert.equal(git(shop, ['rev-parse', 'refs/remotes/origin/main']), pushed, 'the fetch did bring something new');
+      assert.equal(git(shop, ['rev-parse', 'HEAD']), before);
+      assert.equal(fs.readFileSync(path.join(shop, 'draft.txt'), 'utf8'), 'mine\n');
+      assert.deepEqual(savedFids(rig), []);
+    },
+  );
+});
+
+test('AC2 a branch switched to while main is being fast-forwarded is not built from', async () => {
+  const shop = runProject('shop');
+  const origin = addOrigin(shop);
+  const pushed = origin.push('new.txt');
+  // Runs inside git's merge, after main was moved.
+  fs.writeFileSync(path.join(shop, '.git', 'hooks', 'post-merge'), '#!/bin/sh\ngit switch -q -c mine\n', { mode: 0o755 });
+  const rig = await startRig({ stub: { hold: true }, projects: { shop } });
+  try {
+    await queue(rig, 'shop', 'F1');
+    await cardSaying(rig.worker.port, 'shop', 'F1', /is on branch mine, switch it to main/);
+    assert.equal(git(shop, ['rev-parse', 'main']), pushed, 'main was fast-forwarded');
+    assert.deepEqual(savedFids(rig), []);
+  } finally {
+    await rig.dispose();
+    cleanup(origin.folder);
+  }
+});
+
+for (const by of ['this worker', 'another worker on the same home']) {
+  test(`AC1 a project removed by ${by} during the fetch is not updated and not built`, async () => {
+    let before = '';
+    let second: Worker | undefined;
+    try {
+      await whileFetching(
+        async ({ shop, rig }) => {
+          before = git(shop, ['rev-parse', 'main']);
+          if (by !== 'this worker') second = await rig.again();
+          const reply = await request((second ?? rig.worker).port, 'DELETE', '/api/projects/shop');
+          assert.equal(reply.status, 204, reply.text);
+          assert.equal(queueFile(rig.home).includes('"F1"'), false, 'its entry has left the list');
+          await queue(rig, 'other', 'F2');
+        },
+        async ({ shop, rig, pushed }) => {
+          await eventually(() => (git(shop, ['rev-parse', 'refs/remotes/origin/main']) === pushed ? true : undefined), 'the fetch is over');
+          // Starts are made one after another, so F1 has been decided on once F2 is built.
+          await built(rig, 'F2');
+          assert.deepEqual(savedFids(rig), ['F2']);
+          assert.equal(runOf(rig, 'F1'), undefined);
+          assert.equal(git(shop, ['rev-parse', 'main']), before);
+        },
+      );
+    } finally {
+      await second?.stop();
+    }
+  });
+}
+
+const settings = (rig: Rig, extra: Readonly<Record<string, unknown>>): void =>
+  fs.writeFileSync(path.join(rig.home, 'settings.json'), JSON.stringify({ claudePath: rig.stub.path, ...extra }));
+
+function edit(file: string, from: string, to: string): void {
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.includes(from), `${file} holds "${from}"`);
+  fs.writeFileSync(file, text.replace(from, to));
+}
+
+const WITHDRAWN: ReadonlyArray<readonly [string, (held: Held) => void, RegExp]> = [
+  [
+    'the approval of the plan is withdrawn',
+    ({ shop }) => edit(path.join(shop, 'tasks', 'features', 'F1', 'feature-state.md'), 'plan-approved: yes', 'plan-approved: no'),
+    /the plan of F1 is not approved yet/,
+  ],
+  ['a terminal session claims the Feature', ({ shop }) => claimFeature(shop, 'terminal-session'), /holds the claim on F1|has just claimed F1/],
+  [
+    'a blocker is added to its task file',
+    ({ shop }) => {
+      writeTask(shop, 'B1', 'The first part');
+      edit(taskFile(shop, 'F1'), 'blocked_by: []', 'blocked_by: [B1]');
+    },
+    /^Starts after The first part is merged/,
+  ],
+];
+
+for (const [what, change, says] of WITHDRAWN) {
+  test(`AC2 nothing starts when ${what} during the fetch`, async () => {
+    await whileFetching(
+      async (held) => {
+        change(held);
+        await queue(held.rig, 'other', 'F2');
+      },
+      async ({ rig }) => {
+        // Starts are made one after another, so F1 has been decided on once F2 is built.
+        await built(rig, 'F2');
+        assert.deepEqual(savedFids(rig), ['F2']);
+        await cardSaying(rig.worker.port, 'shop', 'F1', says);
+      },
+    );
+  });
+}
+
+test('AC2 nothing starts when "allowCommitPush" is turned off during the fetch', async () => {
+  await whileFetching(
+    ({ rig }) => settings(rig, { allowCommitPush: false }),
+    async ({ rig }) => {
+      await cardSaying(rig.worker.port, 'shop', 'F1', /"allowCommitPush" is off/);
+      assert.deepEqual(savedFids(rig), []);
+    },
+  );
+});
+
+test('AC2 a setting changed during the fetch counts for the build', async () => {
+  await whileFetching(
+    ({ rig }) => settings(rig, { acceptUnlistedCommands: false }),
+    async ({ rig }) => assert.equal((await built(rig, 'F1')).env.unlistedAccepted, null),
+  );
+});

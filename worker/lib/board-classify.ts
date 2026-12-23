@@ -3,6 +3,8 @@ import type { FeatureFacts } from './board-files.js';
 import type { Bar, BoardCard, BoardStory, Dot } from './board-types.js';
 import { isBranchName } from './git.js';
 import { mergedAt } from './readers/git.js';
+import { lastRunEvent } from './readers/progress-log.js';
+import type { TrackerItem } from './readers/tracker-local.js';
 
 export type Column = 'needsYou' | 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
 export interface Placed {
@@ -10,6 +12,8 @@ export interface Placed {
   readonly card: BoardCard;
   // Board warnings about this card (a base git refuses is one).
   readonly warnings?: readonly string[];
+  // What asks for the person, and the Feature's newest sign of life (ms).
+  readonly open?: { readonly status: string; readonly since: number };
 }
 
 const MINUTE = 60 * 1000;
@@ -17,6 +21,10 @@ export const STALE_AFTER = 30 * MINUTE;
 const DAY = 24 * 60 * MINUTE;
 const RUN_STATUSES: ReadonlySet<string> = new Set(['committed', 'running', 'stuck', 'skipped']);
 const READ_ONLY_REASON = 'started in a terminal';
+export const NOT_QUEUED = 'Approved · not in Up next';
+const NO_PR = 'Finished, no PR';
+const HOLDS = 'holds a slot';
+const STOPPED = `Stopped before it finished · ${HOLDS} · start it again`;
 
 function ago(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / MINUTE));
@@ -70,6 +78,10 @@ interface Context {
   readonly dir: string;
   readonly now: number;
   readonly runs: ReadonlySet<string>;
+  // `<project>/<fid>` of each Feature that holds a slot although its run has ended.
+  readonly stopped: ReadonlySet<string>;
+  // The Feature's local task file, when it has one.
+  readonly task: TrackerItem | undefined;
 }
 
 function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCard {
@@ -84,7 +96,16 @@ function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCar
     readOnly,
     readOnlyReason: readOnly ? READ_ONLY_REASON : null,
     stale: options.stale ?? false,
+    position: null,
   };
+}
+
+// The work is finished and no PR was opened: it is never Merged, and closing its task is what completes it.
+function finishedWithoutPr(facts: FeatureFacts, ctx: Context): Placed | null {
+  if (facts.log.some((l) => l.event === 'pr-opened') || lastRunEvent(facts.log) !== 'run-finished') return null;
+  if (ctx.task?.state === 'closed') return { column: 'completed', card: card(facts, ctx, { status: NO_PR, dot: 'done' }) };
+  const next = ctx.task === undefined ? `it has no task file tasks/issues/${facts.fid}.md to close` : 'close its task to complete it';
+  return { column: 'needsYou', card: card(facts, ctx, { status: `${NO_PR} · ${next}`, dot: 'ask' }) };
 }
 
 async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null> {
@@ -108,11 +129,19 @@ async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null
 
 function needsYou(facts: FeatureFacts, ctx: Context): Placed | null {
   const { header, stories } = facts.state;
-  const ask = (status: string, dot: Dot, asked = false): Placed => ({ column: 'needsYou', card: card(facts, ctx, { status, dot, asked }) });
+  const ask = (status: string, dot: Dot, asked = false): Placed => {
+    const open = { status, since: lastActivity(facts) ?? 0 };
+    return { column: 'needsYou', card: card(facts, ctx, { status, dot, asked }), open };
+  };
   if (header['gate-shown'] === 'yes' && header['plan-approved'] !== 'yes') return ask('Plan gate', 'ask');
   if (stories.some((s) => s.status === 'stuck')) return ask('Stuck', 'stuck');
   return facts.openQuestions.length > 0 ? ask('Question', 'ask', true) : null;
 }
+
+// A run that ended and left nothing else to act on keeps its slot until the person does something about it.
+const stopped = (facts: FeatureFacts, ctx: Context): Placed => ({ column: 'needsYou', card: card(facts, ctx, { status: STOPPED, dot: 'stuck' }) });
+
+const holding = (placed: Placed): Placed => ({ ...placed, card: { ...placed.card, status: `${placed.card.status} · ${HOLDS}` } });
 
 // Running needs an approved plan and a story that has left pending; planning activity alone never makes a Feature Running.
 function started(facts: FeatureFacts, ctx: Context): Placed | null {
@@ -128,11 +157,14 @@ function started(facts: FeatureFacts, ctx: Context): Placed | null {
 
 function waiting(facts: FeatureFacts, ctx: Context): Placed {
   const approved = facts.state.header['plan-approved'] === 'yes';
-  return { column: 'upNext', card: card(facts, ctx, { status: approved ? 'Ready · starts at the next free slot' : 'Planning', dot: 'hollow' }) };
+  return { column: 'upNext', card: card(facts, ctx, { status: approved ? NOT_QUEUED : 'Planning', dot: 'hollow' }) };
 }
 
-export async function place(facts: FeatureFacts, project: string, dir: string, now: number, runs: ReadonlySet<string>): Promise<Placed> {
-  const ctx: Context = { project, dir, now, runs };
+export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> {
   if (!facts.hasState) return waiting(facts, ctx);
-  return (await shipped(facts, ctx)) ?? needsYou(facts, ctx) ?? started(facts, ctx) ?? waiting(facts, ctx);
+  // What the files say comes first; an ended run that still holds a slot is added to it, or is the card by itself.
+  const holds = ctx.stopped.has(`${ctx.project}/${facts.fid}`);
+  const said = (await shipped(facts, ctx)) ?? finishedWithoutPr(facts, ctx) ?? needsYou(facts, ctx);
+  if (said !== null) return holds ? holding(said) : said;
+  return holds ? stopped(facts, ctx) : (started(facts, ctx) ?? waiting(facts, ctx));
 }

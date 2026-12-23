@@ -237,7 +237,7 @@ const DEFAULT_WAITS: Waits = { shellMs: 30 * 60 * 1000, quietMs: 60 * 1000 };
 
 interface Input {
   read(line: Json): void;
-  finish(): void;
+  finish(over?: boolean): void;
 }
 
 // Decides when stdin is closed. Once it is, the program waits for background work for a limited time only and then
@@ -246,6 +246,7 @@ function createInput(stdin: Child['stdin'], waits: Waits): Input {
   let tasks: readonly string[] = [];
   let turnOver = false;
   let finishing = false;
+  let shellMs = waits.shellMs;
   let timer: NodeJS.Timeout | undefined;
   const close = (): void => void stdin?.end();
   const closeAfter = (ms: number): void => {
@@ -256,7 +257,7 @@ function createInput(stdin: Child['stdin'], waits: Waits): Input {
   const decide = (changed: boolean): void => {
     clearTimeout(timer);
     if (!finishing || !turnOver || tasks.some((type) => AGENT_TASKS.includes(type))) return;
-    if (tasks.length > 0) closeAfter(waits.shellMs);
+    if (tasks.length > 0) closeAfter(shellMs);
     else if (changed) closeAfter(waits.quietMs);
     else close();
   };
@@ -278,7 +279,8 @@ function createInput(stdin: Child['stdin'], waits: Waits): Input {
         decide(true);
       }
     },
-    finish: () => {
+    finish: (over) => {
+      shellMs = over === true ? waits.quietMs : waits.shellMs;
       finishing = true;
       decide(false);
     },

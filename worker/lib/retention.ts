@@ -56,7 +56,9 @@ function remove(file: string): void {
 async function isFinished(project: Project, fid: string, active: Cleanup['active']): Promise<boolean> {
   const loaded = loadFeature(project.path, project.id, fid);
   if (loaded.value === null || loaded.warnings.length > 0) return false;
-  const { column } = await place(loaded.value, project.id, project.path, Date.now(), new Set());
+  // No task file is given: a Feature without a PR is then never taken for finished.
+  const context = { project: project.id, dir: project.path, now: Date.now(), runs: new Set<string>(), stopped: new Set<string>() };
+  const { column } = await place(loaded.value, { ...context, task: undefined });
   if (column !== 'merged' && column !== 'completed') return false;
   // Asked last: nothing is awaited between this answer and the deletion.
   const activity = lastActivity(loaded.value);

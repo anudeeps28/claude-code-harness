@@ -6,6 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bashProgram } from '../lib/harness-scripts.js';
 import { makeStub } from './stub.js';
 import type { Stub } from './stub.js';
 
@@ -275,6 +276,13 @@ export function copyFixture(name: string, asName: string = name): string {
 
 // The moment every git fixture's history is dated, so a test's `now` can be written relative to it.
 export const FIXTURE_TIME = '2026-12-10T10:00:00Z';
+
+// Runs a shell script with the bash the worker itself uses: on Windows that is Git's, not whatever `bash` PATH names.
+export function runBash(args: readonly string[], cwd?: string): void {
+  const bash = bashProgram();
+  assert.ok(bash, 'bash was not found');
+  execFileSync(bash, [...args], { ...(cwd === undefined ? {} : { cwd }), stdio: 'pipe' });
+}
 
 // A fixture repo never starts `git maintenance` or `gc` on its own: on Windows that detached child keeps the repo folder
 // locked after the test, and cleanup fails with EBUSY.

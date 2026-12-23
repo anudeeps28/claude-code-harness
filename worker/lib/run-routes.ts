@@ -6,7 +6,7 @@ import { HttpError, sendError, sendJson } from './http-json.js';
 import { readProjects } from './projects.js';
 import type { Project } from './projects.js';
 import type { RunStreams } from './run-stream.js';
-import type { Runs } from './runs.js';
+import type { Scheduler } from './scheduler.js';
 import { sendSteps } from './step-routes.js';
 
 export interface RunRouteRequest {
@@ -35,7 +35,7 @@ function openStream(res: ServerResponse, streams: RunStreams, project: string, f
 }
 
 // False when the path is not one of the three run routes; nothing has been answered then.
-export async function runRoute(request: RunRouteRequest, runs: Runs, streams: RunStreams): Promise<boolean> {
+export async function runRoute(request: RunRouteRequest, scheduler: Scheduler, streams: RunStreams): Promise<boolean> {
   const parts = request.rest.split('/').map((p) => decodeURIComponent(p));
   const [projectId = '', fid = '', action = ''] = parts;
   const method = parts.length === 3 && Object.hasOwn(METHODS, action) ? METHODS[action] : undefined;
@@ -49,6 +49,6 @@ export async function runRoute(request: RunRouteRequest, runs: Runs, streams: Ru
   const project = featureOf(request.home, projectId, fid);
   if (action === 'stream') openStream(res, streams, projectId, fid);
   else if (action === 'steps') sendSteps(res, project.path, fid, request.query);
-  else sendJson(res, 202, { run: await runs.start(project, fid) });
+  else sendJson(res, 202, { position: await scheduler.add(project, fid) });
   return true;
 }

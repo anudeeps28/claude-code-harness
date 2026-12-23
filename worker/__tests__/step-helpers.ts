@@ -50,7 +50,8 @@ export function stepProject(state: string | null, ignored = true): string {
     fs.mkdirSync(path.dirname(path.join(folder, name)), { recursive: true });
     fs.writeFileSync(path.join(folder, name), `${name}\n`);
   }
-  git(folder, ['add', '.gitignore', 'src', 'dirty.txt', 'left.txt']);
+  // Where tasks/ is not ignored it is committed: a build starts only in a clean folder.
+  git(folder, ['add', '.gitignore', 'src', 'dirty.txt', 'left.txt', ...(ignored ? [] : ['tasks'])]);
   git(folder, ['commit', '-q', '-m', 'base']);
   return folder;
 }

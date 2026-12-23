@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Stub `az` for the code-platform conformance tests. Answers only the auth check and `az repos pr list` for one branch,
+# filtered by --status as the real one does (its default is active).
+
+set -e
+
+if [ "$1 $2" = "account show" ]; then
+  echo '{"user":{"name":"testuser@example.invalid"}}'
+  exit 0
+fi
+
+if [ "$1 $2" = "account get-access-token" ]; then
+  echo '{"expiresOn":"2099-01-01 00:00:00"}'
+  exit 0
+fi
+
+if [ "$1 $2 $3" = "repos pr list" ]; then
+  if [ "$FIXTURE_MODE" = "lookup-fails" ]; then
+    echo "ERROR: TF400898: An Internal Error Occurred." >&2
+    exit 1
+  fi
+  shift 3
+  branch="" status="active" repository="" query=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --source-branch|-s) branch="${2#refs/heads/}"; shift 2 ;;
+      --status) status="$2"; shift 2 ;;
+      --repository|-r) repository="$2"; shift 2 ;;
+      --query) query="$2"; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [ -z "$branch" ] || [ "$repository" != "test-repo" ]; then
+    echo "az stub: repos pr list needs --source-branch and --repository test-repo" >&2
+    exit 1
+  fi
+  number="" sha="" at=null is=""
+  case "$branch" in
+    feature/open) number=201 sha=4444444444444444444444444444444444444444 is=active ;;
+    feature/squashed) number=202 sha=5555555555555555555555555555555555555555 at='"2026-12-02T10:00:00Z"' is=completed ;;
+    feature/closed) number=203 sha=6666666666666666666666666666666666666666 at='"2026-12-03T10:00:00Z"' is=abandoned ;;
+    # Merged, but from a fork: its forkSource is set, so only a query that asks for a null one leaves it out.
+    feature/forked) number=204 sha=7777777777777777777777777777777777777777 at='"2026-12-04T10:00:00Z"' is=completed ;;
+  esac
+  if [ "$branch" = "feature/forked" ] && echo "$query" | grep -Eq 'forkSource *== *(null|`null`)'; then number=""; fi
+  case "$status:$is" in
+    all:?*|active:active|completed:completed|abandoned:abandoned) ;;
+    *) number="" ;;
+  esac
+  if [ -z "$query" ]; then
+    if [ -z "$number" ]; then echo "[]"; exit 0; fi
+    echo "[{\"pullRequestId\":$number,\"status\":\"$is\",\"lastMergeSourceCommit\":{\"commitId\":\"$sha\"},\"closedDate\":$at}]"
+    exit 0
+  fi
+  # The stub cannot run a JMESPath query, so it checks that the query maps each field and answers as it would.
+  for mapping in 'number: *pullRequestId' 'headSha: *lastMergeSourceCommit\.commitId' 'mergedAt: *closedDate'; do
+    if ! echo "$query" | grep -q "$mapping"; then
+      echo "az stub: the query does not map $mapping: $query" >&2
+      exit 1
+    fi
+  done
+  if echo "$query" | grep -q "completed" && [ "$is" != "completed" ]; then number=""; fi
+  if [ -z "$number" ]; then echo "[]"; exit 0; fi
+  echo "[{\"number\":$number,\"headSha\":\"$sha\",\"mergedAt\":$at}]"
+  exit 0
+fi
+
+echo "az stub: unexpected call: $*" >&2
+exit 1

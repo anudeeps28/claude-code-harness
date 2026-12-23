@@ -8,7 +8,7 @@ import { cleanHistory } from '../lib/retention.js';
 import { readHistoryDays } from '../lib/settings.js';
 import { cleanup, git, repoRoot, request, tempDir, tempHome, tempRepoWithBranch } from './helpers.js';
 import type { GitProject } from './helpers.js';
-import { claimFeature, startRig } from './run-helpers.js';
+import { claimFeature, startRig, writeTask } from './run-helpers.js';
 import { waitFor } from './sse.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -194,6 +194,8 @@ test('AC5 everything else is left alone: other files, a Feature with a run, an o
   fs.cpSync(path.join(repoRoot, 'skills', 'implement', 'bin'), path.join(folder, '.claude', 'skills', 'implement', 'bin'), { recursive: true });
   const outside = tempDir('worker-outside-');
   writeShipped(featureDir(folder, 'running'), 'running', sha);
+  // A build starts only with a task file.
+  writeTask(folder, 'running');
   const rig = await startRig({ stub: { hold: true }, projects: { proj: folder } });
   try {
     // Written after the first worker's start, so that only the second one's cleanup sees them.

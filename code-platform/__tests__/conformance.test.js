@@ -1,8 +1,8 @@
 // Code-platform adapter conformance suite.
 //
 // Validates that each code-platform adapter (github, azure-repos, none) honours
-// the 3-script interface defined in code-platform/README.md:
-//   get-pr-review-threads.sh, reply-pr-thread.sh, resolve-pr-thread.sh
+// the 4-script interface defined in code-platform/README.md:
+//   get-pr-review-threads.sh, reply-pr-thread.sh, resolve-pr-thread.sh, get-merged-pr.sh
 //
 // The `none` backend must exit non-zero with a helpful message (D16: loud failure).
 //
@@ -88,6 +88,7 @@ describe('code-platform-contract-presence', () => {
     'get-pr-review-threads.sh',
     'reply-pr-thread.sh',
     'resolve-pr-thread.sh',
+    'get-merged-pr.sh',
   ];
 
   for (const adapter of ['github', 'azure-repos', 'none']) {
@@ -141,6 +142,7 @@ describe('code-platform-none-loud-failure', () => {
     'get-pr-review-threads.sh',
     'reply-pr-thread.sh',
     'resolve-pr-thread.sh',
+    'get-merged-pr.sh',
   ];
 
   for (const script of CONTRACT_SCRIPTS) {
@@ -153,6 +155,57 @@ describe('code-platform-none-loud-failure', () => {
         `${script} must suggest re-running the installer`);
     });
   }
+});
+
+// ── get-merged-pr: the merged PRs of one branch ─────────────────────
+
+// Written here by hand from the stand-ins' data: feature/squashed is the only branch with a merged PR.
+const MERGED = {
+  github: { number: 102, headSha: '2222222222222222222222222222222222222222', mergedAt: '2026-12-01T10:00:00Z' },
+  'azure-repos': { number: 202, headSha: '5555555555555555555555555555555555555555', mergedAt: '2026-12-02T10:00:00Z' },
+};
+
+describe('code-platform-get-merged-pr', () => {
+  for (const [adapter, merged] of Object.entries(MERGED)) {
+    const lookup = (args, options) => runScript(adapter, 'get-merged-pr.sh', args, options);
+    const listed = (branch) => {
+      const r = lookup([branch]);
+      assert.equal(r.exitCode, 0, `${branch}: non-zero exit: ${r.stderr}`);
+      return JSON.parse(r.stdout);
+    };
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} lists a squash-merged PR in the shared shape`, () => {
+      assert.deepEqual(listed('feature/squashed'), [merged]);
+    });
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} prints [] for an open, a closed and an unknown branch`, () => {
+      for (const branch of ['feature/open', 'feature/closed', 'feature/none']) assert.deepEqual(listed(branch), [], branch);
+    });
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} leaves out a merged PR from a fork`, () => {
+      assert.deepEqual(listed('feature/forked'), []);
+    });
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} fails, never with a list, when the lookup fails`, () => {
+      const r = lookup(['feature/squashed'], { fixtureMode: 'lookup-fails' });
+      assert.notEqual(r.exitCode, 0, `it must fail: ${r.stdout}`);
+      assert.match(r.stderr, /\{"error":/);
+      assert.doesNotMatch(r.stdout, /\[/, 'a failed lookup is never printed as a list');
+    });
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} with no branch exits 1 with a JSON error`, () => {
+      const r = lookup([]);
+      assert.equal(r.exitCode, 1, r.stderr);
+      assert.match(r.stderr, /\{"error":/);
+    });
+  }
+
+  test('AC5 get-merged-pr on every platform: none always fails and says no platform is configured', () => {
+    const r = runScript('none', 'get-merged-pr.sh', ['feature/squashed']);
+    assert.notEqual(r.exitCode, 0);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /\{"error": *"No code platform configured/);
+  });
 });
 
 // ── GitHub happy-path ────────────────────────────────────────────────

@@ -11,10 +11,14 @@ import {
   fixturesDir,
   gitFixtureProject,
   postJson,
+  repoRoot,
   request,
+  runBash,
   spawnWorker,
   tempHome,
+  tempRepoWithBranch,
 } from './helpers.js';
+import { featureState, issueText } from './sse.js';
 
 type Column = 'needsYou' | 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
 
@@ -47,7 +51,7 @@ const THREE = ['First story', 'Second story', 'Third story'];
 
 // Every expectation is written here from DESIGN.md section 2 (status words, dots, story bar) and the fixture's files.
 const CASES: ReadonlyArray<{ fixture: string; git?: 'open' | 'merged'; nowAfter: number } & Expected> = [
-  { fixture: 'up-next', nowAfter: 5 * MINUTE, fid: 'fup', title: 'Up next feature', column: 'upNext', status: 'Ready · starts at the next free slot', dot: 'hollow', bars: TWO_EMPTY, storyTitles: WAITING },
+  { fixture: 'up-next', nowAfter: 5 * MINUTE, fid: 'fup', title: 'Up next feature', column: 'upNext', status: 'Approved · not in Up next', dot: 'hollow', bars: TWO_EMPTY, storyTitles: WAITING },
   { fixture: 'plan-gate', nowAfter: 5 * MINUTE, fid: 'fgate', title: 'Gate feature', column: 'needsYou', status: 'Plan gate', dot: 'ask', bars: TWO_EMPTY, storyTitles: WAITING },
   { fixture: 'running-terminal', nowAfter: 5 * MINUTE, fid: 'frun', title: 'Running feature', column: 'running', status: /^Building/, dot: 'live', bars: ['done', 'inProgress', 'empty'], storyTitles: THREE },
   { fixture: 'stuck', nowAfter: 5 * MINUTE, fid: 'fstuck', title: 'Stuck feature', column: 'needsYou', status: 'Stuck', dot: 'stuck', bars: ['done', 'stuck', 'empty'], storyTitles: THREE },
@@ -187,7 +191,7 @@ test('Up next takes tracker Features without a folder and says what they wait fo
   assert.deepEqual([...byFid.keys()].sort(), ['12', '13', '7']);
   assert.equal(only.columns.upNext.length, 3, 'each Feature appears once');
   assert.equal(byFid.get('7')?.title, 'Tracker feature');
-  assert.equal(byFid.get('7')?.status, 'Ready · starts at the next free slot');
+  assert.equal(byFid.get('7')?.status, 'Needs a plan');
   assert.equal(byFid.get('7')?.dot, 'hollow');
   assert.deepEqual(byFid.get('7')?.stories, []);
   assert.equal(byFid.get('12')?.title, 'Folder title', 'the folder card, not a second card from the issue');
@@ -199,7 +203,7 @@ test('Up next takes tracker Features without a folder and says what they wait fo
   const waits = blocked.columns.upNext.find((c) => c.fid === '21');
   assert.equal(waits?.status, 'Starts after Base feature is merged');
   assert.equal(waits?.dot, 'hollow');
-  assert.equal(blocked.columns.upNext.find((c) => c.fid === '20')?.status, 'Ready · starts at the next free slot');
+  assert.equal(blocked.columns.upNext.find((c) => c.fid === '20')?.status, 'Needs a plan');
   assert.equal(blocked.columns.upNext.length, 2);
 });
 
@@ -238,5 +242,54 @@ test('a bad or unknown project id is refused (AC8)', async () => {
   } finally {
     await worker.stop();
     cleanup(path.dirname(home), path.dirname(alpha), path.dirname(beta));
+  }
+});
+
+// A Feature with its one story committed as `sha`, whose progress.log holds these run lines.
+function writeRun(folder: string, fid: string, sha: string, events: readonly string[]): void {
+  const dir = path.join(folder, 'tasks', 'features', fid);
+  fs.mkdirSync(dir, { recursive: true });
+  const story = `story s1: status=committed title=First story blockers= commit=${sha} attempts=1`;
+  fs.writeFileSync(path.join(dir, 'feature-state.md'), featureState([story]).replace(/F1/g, fid));
+  fs.writeFileSync(path.join(dir, 'progress.log'), events.map((e) => `[harness] ts=${FIXTURE_TIME} feature=${fid} event=${e} phase=shipping\n`).join(''));
+}
+
+test('AC9 finished without a PR stays until its task is closed', async () => {
+  // The commits are on main, so nothing but the missing PR keeps these out of Merged.
+  const { folder, sha } = tempRepoWithBranch({ '.gitignore': 'tasks/\n.claude/\n' }, true);
+  const trackers = path.join(folder, '.claude', 'trackers');
+  fs.cpSync(path.join(repoRoot, 'trackers', 'local'), path.join(trackers, 'active'), { recursive: true });
+  fs.cpSync(path.join(repoRoot, 'trackers', 'lib'), path.join(trackers, 'lib'), { recursive: true });
+  writeRun(folder, 'fdone', sha, ['run-started', 'run-finished']);
+  writeRun(folder, 'fbare', sha, ['run-started', 'run-finished']);
+  writeRun(folder, 'fagain', sha, ['run-started', 'run-finished', 'run-resumed']);
+  const task = path.join(folder, 'tasks', 'issues', 'fdone.md');
+  fs.mkdirSync(path.dirname(task), { recursive: true });
+  fs.writeFileSync(task, issueText('fdone', 'Live feature'));
+  const read = async () => {
+    const board = await buildBoard([{ id: 'proj', path: folder }], { now: new Date(T0 + 5 * MINUTE), workerRuns: none });
+    assert.deepEqual(board.columns.merged, [], 'nothing without a PR is merged');
+    const where = (fid: string) =>
+      Object.entries({ ...board.columns, completed: board.completed }).flatMap(([column, cards]) => cards.filter((c) => c.fid === fid).map((c) => [column, c.status]));
+    return { where };
+  };
+  try {
+    const waiting = [['needsYou', 'Finished, no PR · close its task to complete it']];
+    const open = await read();
+    assert.deepEqual(open.where('fdone'), waiting);
+    const bare = open.where('fbare');
+    assert.equal(bare[0]?.[0], 'needsYou', 'with no task file there is nothing to close: it stays');
+    assert.match(String(bare[0]?.[1]), /no PR/i);
+    assert.equal(open.where('fagain')[0]?.[0], 'running', 'a run resumed after it finished is not finished');
+
+    fs.writeFileSync(task, fs.readFileSync(task, 'utf8').replace('state: open', 'state: open\nstatus: done'));
+    assert.deepEqual((await read()).where('fdone'), waiting, 'status done is not closed');
+
+    runBash(['.claude/trackers/active/close-issue.sh', 'fdone'], folder);
+    const closed = await read();
+    assert.equal(closed.where('fdone')[0]?.[0], 'completed');
+    assert.equal(closed.where('fbare')[0]?.[0], 'needsYou');
+  } finally {
+    cleanup(path.dirname(folder));
   }
 });

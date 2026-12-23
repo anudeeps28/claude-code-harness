@@ -15,7 +15,8 @@ export interface AgentRun {
   // One message from the user.
   send(text: string): void;
   // No more messages: the program ends once its work, background work included, is over. Called at each turn's end.
-  finish(): void;
+  // `over`: nothing is left to build, so a shell that is still running is not waited for long.
+  finish(over?: boolean): void;
   // Ends the program and its child processes.
   end(): Promise<void>;
 }

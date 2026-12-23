@@ -9,12 +9,15 @@ export interface GitRun {
   readonly stdout: string;
   // The output passed the buffer and was cut off.
   readonly overflow?: boolean;
+  // What git said when it failed.
+  readonly stderr?: string;
 }
 
 interface GitBytes {
   readonly code: number;
   readonly stdout: Buffer;
   readonly overflow: boolean;
+  readonly stderr?: string;
 }
 
 export interface BranchFile {
@@ -26,6 +29,12 @@ export interface BranchFile {
 export interface BranchChanges {
   readonly changes: { readonly files: readonly BranchFile[]; readonly patch: string; readonly truncated: boolean } | null;
   readonly reason?: string;
+}
+
+export interface GitOptions {
+  readonly timeoutMs?: number;
+  // Added to the child environment.
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 const GIT_TIMEOUT_MS = 10000;
@@ -84,7 +93,7 @@ export function findOnPath(names: readonly string[], pathValue: string): string 
 }
 
 let gitPath: string | null | undefined;
-function gitExecutable(): string | null {
+export function gitExecutable(): string | null {
   if (gitPath === undefined) gitPath = resolveGit(process.env.PATH ?? process.env.Path ?? '');
   return gitPath;
 }
@@ -97,7 +106,7 @@ export function resetGitPathCache(): void {
 // The promise settles only when the child has exited ('close'), so a run cut off by the buffer or the timeout is
 // over, not still running, when runGit returns. The callback fires first; 'close' follows once the child's output
 // is closed. If 'close' has not come EXIT_WAIT_MS after the callback, the run is given up on so a caller never hangs.
-function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
+function runGitBytes(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<GitBytes> {
   return new Promise((resolve) => {
     const executable = gitExecutable();
     // No git on PATH is the same failure a missing git gives: a code, never an exception.
@@ -114,13 +123,13 @@ function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
       resolve(result);
     };
     // fsmonitor is a project-config hook that runs a command; it is switched off for every call.
-    const child = execFile(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], { cwd: path.dirname(executable), env: childEnv(), timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
+    const child = execFile(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], { cwd: path.dirname(executable), env: { ...childEnv(), ...options.env }, timeout: options.timeoutMs ?? GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout, stderr) => {
       if (error === null) result = { code: 0, stdout, overflow: false };
       else {
         const code = (error as { code?: unknown }).code;
         // Output past the buffer is cut off, not an error: the patch is capped anyway.
         if (code === MAX_BUFFER_CODE) result = { code: 0, stdout: stdout ?? Buffer.alloc(0), overflow: true };
-        else result = { code: typeof code === 'number' ? code : FAILED_CODE, stdout: Buffer.alloc(0), overflow: false };
+        else result = { code: typeof code === 'number' ? code : FAILED_CODE, stdout: Buffer.alloc(0), overflow: false, stderr: String(stderr) };
       }
       if (!closed) {
         fallback = setTimeout(() => {
@@ -139,9 +148,10 @@ function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
 }
 
 // Runs `git <args>` in `cwd` with no shell. A failure is a non-zero code, never an exception.
-export async function runGit(cwd: string, args: readonly string[]): Promise<GitRun> {
-  const run = await runGitBytes(cwd, args);
-  return { code: run.code, stdout: run.stdout.toString('utf8'), overflow: run.overflow };
+export async function runGit(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<GitRun> {
+  const run = await runGitBytes(cwd, args, options);
+  const said = run.stderr === undefined ? {} : { stderr: run.stderr };
+  return { code: run.code, stdout: run.stdout.toString('utf8'), overflow: run.overflow, ...said };
 }
 
 // A name is a branch when git says so. One that starts with `-` would be read as an option, and `@{` would

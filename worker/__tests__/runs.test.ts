@@ -98,8 +98,7 @@ test('AC13 tests never reach the real claude: the helper names the stand-in and 
   try {
     const reply = await request(worker.port, 'POST', '/api/features/proj/F1/start');
     assert.equal(reply.status, 202, reply.text);
-    const run = (reply.json as { run: string }).run;
-    const record = await waitFor(() => defaultStub().runs().find((r) => r.argv.includes(run)), 10000, 'the stand-in is what ran');
+    const record = await waitFor(() => defaultStub().runs().find((r) => r.cwd === project), 20000, 'the stand-in is what ran');
     assert.equal(record.script, defaultStub().path);
   } finally {
     await worker.stop();
@@ -139,6 +138,7 @@ test('AC11 a second worker on the same home leaves the first one\'s live run alo
     assert.match(reply.text, /already|another worker/i);
 
     assert.equal((await request(second.port, 'POST', '/api/features/proj/F2/start')).status, 202);
+    await waitFor(() => (savedRuns(rig).length === 2 ? true : undefined), 20000, 'F2 leaves Up next and its run is saved');
     assert.deepEqual(savedRuns(rig).map((r) => r.fid).sort(), ['F1', 'F2'], 'both workers\' runs are saved');
   } finally {
     await second?.stop();
@@ -188,10 +188,11 @@ test('a run that cannot be ended after a failed save does not take the worker do
   try {
     // A folder where the file goes: the run cannot be saved.
     fs.mkdirSync(runsFile(rig));
-    assert.equal((await rig.start('proj', 'F1')).status, 500);
+    // The request only queues it; the save and the kill fail when it is started from Up next.
+    assert.equal((await rig.start('proj', 'F1')).status, 202);
+    await waitFor(() => (/broken kill/.test(rig.worker.output().stderr) ? true : undefined), 20000, `stderr says so: ${rig.worker.output().stderr}`);
     await settle();
     assert.equal((await request(rig.worker.port, 'GET', '/api/health')).status, 200);
-    assert.match(rig.worker.output().stderr, /broken kill/);
   } finally {
     await rig.dispose();
   }
@@ -220,8 +221,7 @@ test('a live claim of the worker\'s own earlier session is carried on with --res
     next = await rig.again();
     const reply = await request(next.port, 'POST', '/api/features/proj/F1/start');
     assert.equal(reply.status, 202, reply.text);
-    assert.equal((reply.json as { run: string }).run, run);
-    const second = await waitFor(() => rig.stub.runs().find((r) => r.argv.includes('--resume')), 10000, 'it is resumed');
+    const second = await waitFor(() => rig.stub.runs().find((r) => r.argv.includes('--resume')), 20000, 'it is resumed');
     assert.equal(second.argv[second.argv.indexOf('--resume') + 1], run);
   } finally {
     await next?.stop();

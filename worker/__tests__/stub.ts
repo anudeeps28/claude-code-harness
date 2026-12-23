@@ -29,6 +29,9 @@ export interface StubRun {
   // `keyHash` is the sha256 of the ANTHROPIC_API_KEY the program received, or null when it received none.
   readonly env: { readonly safetyAllow: string | null; readonly unlistedAccepted: string | null; readonly keyHash: string | null };
   readonly grandchildPid: number | null;
+  // At the moment the program started: the commit checked out in its working folder, and the other runs still alive.
+  readonly head: string | null;
+  readonly alive: readonly number[];
 }
 
 export interface Stub {
@@ -41,6 +44,8 @@ export interface Stub {
   inputClosed(pid: number): boolean;
   go(): void;
   release(): void;
+  // Lets a script step {gate: name} go on.
+  signal(name: string): void;
   // Ends every process the stub recorded, and removes its folder.
   dispose(): void;
 }
@@ -94,6 +99,7 @@ export function makeStub(config: StubConfig = {}): Stub {
     inputClosed: (pid) => fs.existsSync(path.join(dir, `closed-${pid}`)),
     go: () => fs.writeFileSync(path.join(dir, 'go'), ''),
     release: () => fs.writeFileSync(path.join(dir, 'release'), ''),
+    signal: (name) => fs.writeFileSync(path.join(dir, name), ''),
     dispose: () => {
       for (const run of runs()) {
         killQuietly(run.pid);
