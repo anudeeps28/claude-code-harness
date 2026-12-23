@@ -61,7 +61,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 
 **How deep agents go:** main → builder, runner or reviewer is 1 layer below the main session, and none of them starts agents of its own.
 
-**One story at a time.** Only the orchestrator writes the Feature branch, so there are no merge races and no merge step per story. Each story ends in one commit with the trailer `Story: #<sid>`, made only when its scoped tests are green.
+**One story at a time.** Only the orchestrator writes the Feature branch, so there are no merge races and no merge step per story. Each story ends in one commit with the trailer `Story: #<sid>`, made only when its scoped tests and neighbour tests are green.
 
 **Main comes in once, before the PR.** `worktree.js catch-up` merges `origin/<base>` into the Feature branch (a merge commit only when something came in, never a rebase), and the checks run again. Every clash git reports is worked out by `story-understand-agent` (job `clash`) and asked; `story-builder` carries out the answer. The PR gate stays closed while the branch is behind.
 
@@ -104,6 +104,8 @@ The cost is **tokens and agent runs**, not money. The numbers are **measured fro
 | Docs freshness: one `story-pr-agent` call (`mode: freshness`), after a clean review, before the commit | 1 | Sonnet |
 | **About 7 agents per story** (8 with an Interface change), plus fix rounds | | |
 | Fix rounds: a `story-builder` fix, a re-review and a green run each | 3 per round | Sonnet in rounds 1 to 3; in rounds 4 and 5 only the fix builder and the re-review run on Opus, the green `suite-runner` stays Sonnet |
+
+**Self-check and neighbour tests.** Every builder checks its own diff against the project's `docs/self-check.md` (created by the installer, or by the run's first story when there is none) and reports one entry per line; the reviews still review everything. The green run and the last run before the commit hold the story's scoped tests plus every existing test of every module the story changed, listed by `module-lines.js tests` (the whole unit and integration suites when that cannot be told). Neither adds an agent, except that the last run is made again when files changed after the green run.
 
 ### Per Feature
 

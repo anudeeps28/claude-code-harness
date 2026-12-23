@@ -89,7 +89,8 @@ with dozens of pre-existing modified files. Comparing the raw `git status` again
 then flags every one of them, so a rule meant to catch a rare scope violation instead orders a
 **stop after every step of every run in a dirty tree**.
 
-Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, or one the
+Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, a
+`docs/self-check.md` this run created (its `self-check-created:` line, `skills/implement/SKILL.md`, "Interface"), or one the
 docs freshness job (step 6b) edited: `CONTEXT.md`, the Interface blocks of the story's touched modules and the
 `## Interface` block of a module listed in the story's `## Interface gaps` are allowed paths for that 6b job, and for a Feature's docs check over the whole branch, only (a builder never edits a gap module). A path
 that appears here but is named by **neither** means an agent edited outside its scope. Surface it

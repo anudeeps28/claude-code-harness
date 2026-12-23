@@ -133,6 +133,7 @@ Examples:
 **Test filtering (for verify commands):**
 - Run a specific test class: `<!-- e.g., dotnet test --filter "FullyQualifiedName~ClassName", npm test -- --grep "ClassName", pytest tests/test_file.py -->`
 - Run a specific test: `<!-- e.g., dotnet test --filter "MethodName", npm test -- --testNamePattern "test name", pytest tests/test_file.py::test_name -->`
+- Module tests: `<!-- optional, one line per module whose tests are not found by name or folder: <module> → <path or command> -->`
 
 **Custom test script (optional):**
 - If your project has a custom test runner script, specify it here: `<!-- e.g., ./scripts/test.sh, make test, or leave blank if /local-test should orchestrate from the commands above -->`

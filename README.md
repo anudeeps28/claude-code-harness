@@ -270,6 +270,8 @@ The installer asks:
 6. **PRD output mode** — File only, tracker only, or both (with canonical source choice)
 7. **CONTEXT.md + ADR** (project only) — Copies a CONTEXT.md template (architecture map, domain glossary and codebase conventions) and the ADR convention to your project root.
 
+A project install also writes `docs/self-check.md`, five lines on what code in this project always does. Commit it and add your own lines: every builder checks its change against it. `--update` adds the file when it is missing and never changes it.
+
 Then:
 - **Solo:** `/implement #42` or `/plan`
 - **Enterprise:** `/implement 9950` or `/sprint-plan 8`
@@ -423,6 +425,8 @@ BEFORE THE FIRST STORY
 RUN THE STORIES
   → One story at a time, on the Feature branch, once its blockers are committed
   → Each built by story-builder and checked by story-reviewer, then one commit with a "Story: #<id>" line
+  → The builder checks its diff against docs/self-check.md; every existing test of each changed module
+    runs before the commit
   → A story that is BLOCKED twice is stuck: it and its dependents wait for a person, no PR
 
 THE FEATURE PANEL
@@ -465,6 +469,8 @@ Phase 2: BUILD THE STORY (the story loop, as in a Feature)
   → story-builder writes the tests, suite-runner shows them red (the red is recorded), story-builder
     writes the code, suite-runner shows them green, two story-reviewers, then the story's commit
   → In your working folder, no isolation; a branch check before the loop and a restore before each retry
+  → The builder checks its diff against docs/self-check.md; every existing test of each changed module
+    runs before the commit
   → 3 failures → auto-invokes /debug; a failure it cannot fix stops the run
 
 Phase 2.5: LOCAL VERIFICATION

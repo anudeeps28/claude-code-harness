@@ -7,9 +7,9 @@ model: sonnet
 
 ## Interface
 
-**Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, the `gitleaks` program when this computer has it (never installed by a run), and the saved state of a run being resumed.
-**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, its `gate-shown:` and `plan-approved:` lines (the single story's plan gate was shown; its plan was approved, written by `bin/feature-state.js approve --story`) and its `tests:` line (a standalone run's test counts, written at its commit), and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json`, `progress.log`, `questions.json` (every question the run asks a person, written only through `bin/questions.js`) and `review/status.log` (one status line per panel check, written through `bin/panel-status.js`), and `tasks/stories/<id>/questions.json` for a story run. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. The run's branch is pushed to `origin` once, after the full review and right before its PR (logged as `event=branch-pushed`; never forced, no story branch, nothing pushed under `--no-ship`); until then its commits are only on this computer, and when that push fails no PR opens and the person is asked. Where `gitleaks` is not installed, the summary and the PR say `not scanned for passwords: gitleaks is not installed`; a find the person calls no secret becomes one line in the project's `.gitleaksignore`. Just before its PR the base branch on `origin` is merged into the Feature branch (a merge commit only when something came in, never a rebase); every clash git reports is worked out first and asked as a question of kind `main-changed` naming the files, what each side's change was for, what happens to each side under each option, and a recommended answer with its reason, and the answer is then carried out. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
-**Callable parts:** `bin/worktree.js`, `bin/merged-worktrees.js`, `bin/feature-state.js`, `bin/questions.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/panel-status.js`, `bin/migration-check.js`, `bin/module-lines.js`, `bin/allowlist-check.js`, `bin/disk-check.js`, `bin/progress.js`, `bin/resume-point.js`, `bin/run-report.js`, `bin/startup-check.js`, `reference/test-rules.md`.
+**Inputs:** `/implement <feature-id | #42 | task title | description>` with the flags `--standalone`, `--discuss`, `--research`, `--quick`, `--step`, `--auto`, `--full`, `--autonomous`, `--tdd`, `--no-ship`, `--rework <PR#> '<note>'` and `--resume <id|fid>`. Reads `tasks/stories/<id>/ticket.md`, `tasks/lessons.md` (or `tasks/notes.md` in the solo pack), `.claude/.harness-manifest.json`, the `gitleaks` program when this computer has it (never installed by a run), `docs/self-check.md` (the project's own list, which every builder checks its change against), and the saved state of a run being resumed.
+**Outputs:** `tasks/stories/<id>/{brief,plan,executor-state,phase,decisions-log}.md` (`executor-state.md` holds the saved `step:` and `round:` a resume carries on from, its `gate-shown:` and `plan-approved:` lines (the single story's plan gate was shown; its plan was approved, written by `bin/feature-state.js approve --story`) and its `tests:` line (a standalone run's test counts, written at its commit, with the neighbour tests included: every existing test of every module the story changed), and under `## Interface files` the paths of the approved Interface edit and under `## Interface gaps` each builder report that it needed another module's insides) and `tasks/stories/<id>/.tree-baseline`; for a Feature `tasks/features/<fid>/{brief,plan,test-strategy,feature-state,phase,decisions-log,prove-it,pr-body}.md`, `claim`, `stories.json`, `progress.log`, `questions.json` (every question the run asks a person, written only through `bin/questions.js`) and `review/status.log` (one status line per panel check, written through `bin/panel-status.js`), and `tasks/stories/<id>/questions.json` for a story run. One commit per story, plus an optional `docs:` commit for a late documentation fix, then the PR. When the project has no `docs/self-check.md`, the run's first story creates it from `templates/self-check.md` and commits it with its own changes. The run's branch is pushed to `origin` once, after the full review and right before its PR (logged as `event=branch-pushed`; never forced, no story branch, nothing pushed under `--no-ship`); until then its commits are only on this computer, and when that push fails no PR opens and the person is asked. Where `gitleaks` is not installed, the summary and the PR say `not scanned for passwords: gitleaks is not installed`; a find the person calls no secret becomes one line in the project's `.gitleaksignore`. Just before its PR the base branch on `origin` is merged into the Feature branch (a merge commit only when something came in, never a rebase); every clash git reports is worked out first and asked as a question of kind `main-changed` naming the files, what each side's change was for, what happens to each side under each option, and a recommended answer with its reason, and the answer is then carried out. It starts each agent with a brief that asks for a `STATUS:` line (`rules/agent-handoff.md`).
+**Callable parts:** `bin/worktree.js`, `bin/merged-worktrees.js`, `bin/feature-state.js`, `bin/questions.js`, `bin/test-lock.js`, `bin/red-evidence.js`, `bin/source-lines.js`, `bin/demo.js`, `bin/observe-check.js`, `bin/proof-check.js`, `bin/claims-check.js`, `bin/pr-gate.js`, `bin/loosened-scan.js`, `bin/panel-status.js`, `bin/migration-check.js`, `bin/module-lines.js`, `bin/allowlist-check.js`, `bin/disk-check.js`, `bin/progress.js`, `bin/resume-point.js`, `bin/run-report.js`, `bin/self-check.js`, `bin/startup-check.js`, `reference/test-rules.md`, `templates/self-check.md`.
 **Never breaks:** it is the one build skill (ADR-0001). Code is built in the work folder and state is written to the home folder's `tasks/`, never inside a worktree (ADR-0004). Stories are built one after another, one commit per story (ADR-0005). One session works one Feature (ADR-0006). It never pushes to main and never force-pushes. When `gitleaks` is installed, it scans what it is about to commit, and every commit it is about to push, for passwords and keys; nothing with a find is committed or pushed until the value is gone or the person has ruled on it, a scan that failed never counts as clean and nothing is pushed on one, and the value is never printed or logged. It never rewrites a commit. No Feature PR opens while its branch is behind the base branch on `origin`, and every clash with the base branch is asked about, never resolved without the person's answer. It asks its questions once, at the one plan gate, and that gate never approves itself over an interface change, `--autonomous` included. Every question it asks a person, at the plan gate or at a pause, is written first through `bin/questions.js` with two or more options, one recommended, and each option's detail; it never uses the built-in ask-the-user tool. A plan, a Feature's or a single story's, is approved only through `bin/feature-state.js approve`, which refuses while any question is unanswered unless the person said to take every recommended answer; a terminal resume approves the same way the app does. It never reads a requirement more narrowly than written. An approved Interface edit is written first in its story, before its tests, and no later job changes it. Every story is built test first: its tests are written from the criteria and seen to fail before its code is written. A stuck story's own paths go back to `HEAD` in the index and the tree before the next story starts. A standalone run asks before it checks out a branch in a home folder where `bin/feature-state.js live` reports a live Feature session. A build that touches a module the plan's **Modules touched** line does not list stops the story as a scope change.
 
 ---
@@ -153,7 +153,7 @@ Parse `$ARGUMENTS`:
      **Where it stops, exactly** — four things a run needs told, because "stop before the git phase" left each ambiguous in practice:
      - **Skip the branch creation** in "Before you start". It runs earlier in this file than the flag's own prohibition.
      - **Do not spawn `story-pr-agent`.** It performs *tracker* mutations (closing the item, updating the status table) rather than git ones, so "the git phase" does not obviously exclude it — but closing a tracker item for work that was never shipped is exactly the false record this flag exists to avoid. Draft the PR body yourself in the report if it is useful; change nothing outside the story workspace.
-     - **The loop stages and commits nothing.** In step 6 the fix diff of a round is the change since the diff saved at the round's start (`git diff > tasks/stories/<id>/round-<n>.diff`), not since an index; step 7 and the review fixes' commit are skipped, and the story stays in the working tree.
+     - **The loop stages and commits nothing.** In step 6 the fix diff of a round is the change since the diff saved at the round's start (`git diff > tasks/stories/<id>/round-<n>.diff`), not since an index; step 7's commit and the review fixes' commit are skipped (the last run of step 7, neighbour tests included, still happens), and the story stays in the working tree.
      - **Write the terminal phase marker yourself:** the six keys per `rules/phase-markers.md` with `detail: run complete — terminal state under --no-ship, no git operation performed`. Without it the workspace still claims work is in progress, which is the very problem the flag was added to solve.
    - `--step` → the old step-by-step run: stop after the brief (STOP 1), the goal (STOP 1.5), the tests green (STOP 2), and before the push (STOP 3), as well as at the plan gate. Opt-in, for a person who wants to watch each phase. It never asks a question the plan gate should have asked.
    - `--auto` → kept for old commands. The build no longer pauses by default, so on its own it changes nothing; with `--step` it drops the green stop (STOP 2) only
@@ -437,7 +437,7 @@ interface change), `tests`, `red`, `code`,
 and, in a review, the saved `round:`. `/implement --resume` re-enters there.
 
 **1. Saved state — `tasks/stories/<id>/executor-state.md`.** Overwrite the header lines at every
-boundary, and keep the `gate-shown:` and `plan-approved:` lines as they are (only the plan gate and `feature-state.js approve` change them) and a standalone run's `tests:` line (only the commit step writes it); the `## Red evidence`, `## Red files`, `## Interface files` and `## Interface gaps` sections and any `sign-off:` lines below them stay:
+boundary, and keep the `gate-shown:` and `plan-approved:` lines as they are (only the plan gate and `feature-state.js approve` change them) a standalone run's `tests:` line (only the commit step writes it) and any `self-check-created:` line; the `## Red evidence`, `## Red files`, `## Interface files` and `## Interface gaps` sections and any `sign-off:` lines below them stay:
 
 ```
 # Executor state — story <id>
@@ -535,7 +535,7 @@ evidence; for `tests`, the story's test files. The loop stages the tests (and th
 step and saves its paths under `## Red files` (`resume-point.js` prints them as `red-file:` lines), so
 for `code` restore the files in `git diff --name-only` **that are not in that list and not listed under `## Interface files`** (`interface-file:` lines: the approved Interface edit is never restored to the old text, also under `--no-ship`, where it is not staged), with
 `restore --worktree -- <paths>` run through `worktree.js` (`node "<skill-dir>/bin/worktree.js" git -- [-C "<feature-worktree>"] restore --worktree -- <paths>`; in a Feature the `-C` names the Feature worktree), plus the untracked files in neither that list nor
-`tasks/stories/<id>/.tree-baseline`, which you delete. The red set stays as it is, so the stub the
+`tasks/stories/<id>/.tree-baseline`, which you delete (a `docs/self-check.md` this run created aside: it stays). The red set stays as it is, so the stub the
 tests builder wrote is not reverted (a `git add -N` file still shows in `git diff --name-only`, which is
 why the list decides). The restore never restores a path listed under `## Interface files` either. The same under `--no-ship`, where nothing is staged and the list is the only
 record. Never a blanket `git checkout .` or `git stash`. For `interface` nothing is restored: the job runs again from its verbatim After text and `module-lines.js interface` judges the result. Every other step changes no story file before it finishes.
@@ -836,6 +836,50 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
 `STATUS: DONE_WITH_CONCERNS` with an `Interface gap: <module> — <what its Interface lacked>` line. Append `- <module>: <what its Interface lacked>` to `tasks/stories/<sid>/executor-state.md` under
 `## Interface gaps` (create the section if absent). It is not a decision, so it stays out of the decisions log.
 
+**The self-check file.** `docs/self-check.md` is the project's list of what its code always does. In the
+first story the run builds, after its baseline and before its first builder, run `bin/self-check.js`:
+
+```bash
+node "<skill-dir>/bin/self-check.js" --work <work folder> --home <project root>
+```
+
+Run it again on a resume, and after a stuck story (which takes a new file back with it). It prints the file to
+use; every `story-builder` brief carries that self-check path, in the Feature panel and Prove it too. A
+`--rework` run creates none: its briefs carry the work folder's file, else "no self-check file".
+- `created:` there was none, so it was copied from `templates/self-check.md`. Save it as a `self-check-created: <path>`
+  line in the story's `executor-state.md`. While a story of this run holds that line, the self-check file this run
+  created belongs to the current story's paths until committed, so step 7 commits it.
+  When that story gets stuck, run the script again after the next story's baseline: the next story's commit takes it.
+- `(not committed)` with no such line: one that was there before (in the home folder only, or an installer's) is used as it stands:
+  the run says once that it is not committed and leaves it to the person.
+- `(ignored by git, not committed)`: it is used from the home folder, and the run says so once.
+- A builder report (job `interface` aside) whose `Self-check:` line has a missing entry for a line of the file
+  goes back to the builder.
+- A `missing test:` entry sends the story back through steps 2 and 3 (tests, seen red) before it goes on. When the
+  code already does it, the `tests` job's brief also asks for a throwaway copy of the work folder, under the system
+  temp directory, with the covered line broken; the builder reports the copy's path and the broken line, which
+  `suite-runner` needs. `suite-runner` (model: `sonnet`) runs the new test there, never in the work folder; its
+  failure line is recorded as usual and the copy is left in the system temp folder (the computer clears it). The new paths are added to `## Red files`, never
+  replacing the earlier ones, the saved `step:` stays, and the story goes on at step 5 (a test that shows the code
+  wrong goes to job `fix` first).
+- Outside the story loop (the panel, Prove it, Phase 3, `--rework`) a `missing test:` entry goes to `story-builder`
+  job `tests` (model: `sonnet`), is seen red the same way, and the run goes on.
+- Reviews are unchanged and still review everything.
+
+**Neighbour tests** are every existing test of every module the story changed. The script's list decides, and a
+test file only the builder's `Neighbour tests:` line names is added to it. Write the paths changed since the
+story's baseline (those of **The unlisted-module check**) to a temp file (once the story is committed, as in Phase 3,
+add `git -C <work folder> diff --name-only <story base>`, the saved `base:`), then:
+
+```bash
+node "<skill-dir>/bin/module-lines.js" tests --paths-file <file> --context <work folder>/CONTEXT.md --root <work folder> --notes <state>/lessons.md
+```
+
+(`--notes <state>/notes.md` when that is the file with the commands.) It prints `<module>: <test file or
+command>` lines. A test file runs with the project's "Run a specific test class" command (a folder that holds many
+of the files may be named instead); a command from a `Module tests:` line runs as it stands; a file listed twice
+runs once. An `all:` line, or a file with no such test class command, means the whole unit and integration suites. A builder's brief also carries the list, made before the code from the story's **Files**.
+
 **Build one story:**
 
 1. **Start it.** **The story's baseline.** First, in both modes, before any job changes a file and before the saved
@@ -916,7 +960,7 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
 4. **Code.** Write `phase: coding`, then spawn `story-builder` (job `code`, model: `sonnet`), given the map and the front doors (**The builder's front doors**), to turn the
    named tests green without editing them. Interface check: step 1b. Set `step=green`.
 5. **See them green.** Write `phase: testing`. The `suite-runner` (model: `sonnet`) is started on the
-   story's scoped set and must show it **green**. Red goes back to the builder (job `fix`, model:
+   story's scoped set plus the neighbour tests (above), and must show them **green**. Red goes back to the builder (job `fix`, model:
    `sonnet`) with the failing lines, the map and the front doors (**The builder's front doors**), under the 3-attempt rule (`/debug` after the third; restore the
    story's code paths before each retry, `rules/wave-execution.md`). Interface check: step 1b, after each fix.
    **Unit-test speed** (`rules/test-philosophy.md`, "Three Levels of Testing"). The `suite-runner` also gets
@@ -980,16 +1024,18 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    - A `STATUS: BLOCKED` from it is routed per `rules/agent-handoff.md`. Before relaunching, put back the job's `CONTEXT.md` and Interface
      edits (`rules/wave-execution.md`, "When a job fails: restore before retrying", through `bin/worktree.js`). A second BLOCKED, or a ship-test
      Yes (`rules/deferrals.md`) that cannot be fixed in-run, is the **contradiction** pause.
-7. **Commit.** When the freshness report (6b) is not yet recorded, step 7 runs 6b first. Stage the story's path set (the union of the paths the builders reported and the paths 6b added), by path, never `git add -A` (a
+7. **Commit.** When the freshness report (6b) is not yet recorded, step 7 runs 6b first. Stage the story's path set (the union of the paths the builders reported, the paths 6b added and a `docs/self-check.md` this run created, **The self-check file**), by path, never `git add -A` (a
    dirty tree holds work that is not this story's), with `worktree.js git -- -C "<feature-worktree>" add -- <paths>`
    (file paths; a reported folder is expanded to its files first with `git ls-files -o --exclude-standard -- <dir>`
    for new files and `git ls-files -m -- <dir>` for changed ones; a `refused:` from `worktree.js git` is a stop
    to report, never worked around).
    Run `node "<skill-dir>/bin/module-lines.js" interface <plan> --story <sid> --root <work folder>` (only when the story's Interface
    changes is not "none"): it must exit 0, so the committed state is the approved one.
+   The last run before the commit holds the scoped set and the neighbour tests, with the list made again: step 5's
+   run is that run when no file changed since, else `suite-runner` (model: `sonnet`) runs both now.
    Before the commit, `git -C "<feature-worktree>" diff --cached --name-only`
    must hold only that story's paths: anything else in the index (a stuck story's leftovers, someone
-   else's staging) is a stop, never committed. Commit only when the scoped set is green on the
+   else's staging) is a stop, never committed. Commit only when that run is green on the
    final state, **never on red**. That run is held to the unit-test limit too (step 5): a `slow:` line for a
    test this story added or changed is fixed before the commit. The message is `<type>: <title>`, then `Acceptance criteria covered:` with one
    line per criterion and its test, then the trailer `Story: #<sid>`. Write it to a file under the
@@ -997,8 +1043,8 @@ Every `story-reviewer` brief carries the map path (`CONTEXT.md`, or "no CONTEXT.
    `node "<skill-dir>/bin/worktree.js" git -- -C "<feature-worktree>" commit -F <file>`; a standalone run leaves the `-C` out:
    the same git, retried when another session holds a lock file in the shared `.git`; it never deletes one):
    never message text inside double quotes on the command line. The commit is scanned first, and nothing is
-   pushed here (exit 8, or a `not scanned` line: **A password in a commit**). The story's test counts come from its last scoped
-   test run before this commit (after any review fix), skipped tests left out, and are saved with the commit:
+   pushed here (exit 8, or a `not scanned` line: **A password in a commit**). The story's test counts come from that last
+   run before this commit (after any review fix), skipped tests left out, and are saved with the commit:
    in a Feature `node "<skill-dir>/bin/feature-state.js" set --feature <fid> --story <sid> tests=<passed>/<passed+failed>`
    (refused unless passed is at most the total and the total is 1 or more); in a standalone run, a `tests: <passed>/<passed+failed>` line in
    `executor-state.md`. Then, in a Feature:
@@ -1420,9 +1466,9 @@ A running story re-enters **The story loop** at the `step=` saved in `feature-st
 - `tests` → the tests are not finished: check what the builder left, then spawn the `tests` job (step 2).
 - `red` → the tests are written: run the `suite-runner` red run (model: `sonnet`) and save the `## Red evidence` (step 3).
 - `code` → the red evidence is checked: spawn the `code` job (step 4).
-- `green` → the code is written: run the `suite-runner` (model: `sonnet`) on the scoped set (step 5).
+- `green` → the code is written: run the `suite-runner` (model: `sonnet`) on step 5's set (step 5).
 - `review` → the set is green: start the review at the round `executor-state.md` records, round 1 if none (step 6).
-- `commit` → the review is clean: run the docs freshness job first when its report is not yet recorded (step 6b, safe to run twice), then stage the story's paths and commit if the scoped set is green (step 7); if
+- `commit` → the review is clean: run the docs freshness job first when its report is not yet recorded (step 6b, safe to run twice), then stage the story's paths and commit if step 7's last run is green (step 7); if
   `git log` already holds the story's commit, record it with `set` and move on.
  No saved state means a stop, never a fresh run. Print
 `event=run-resumed` and carry on with **Run the stories**. When every story is already committed, carry
@@ -2049,7 +2095,7 @@ git -C "<work folder>" status --porcelain | grep -Fxv -f "tasks/stories/<id>/.tr
 
 If the story's baseline file is missing, that is a stop, never an empty list.
 
-A newly changed path that no builder reported and the plan's `**Files:**` does not name means an agent
+A newly changed path that no builder reported and the plan's `**Files:**` does not name (a `docs/self-check.md` this run created aside) means an agent
 edited outside its scope: name the file and **stop**. Ignore gitignored paths and the story workspace
 (`tasks/stories/<id>/`). Hand the baseline path to every review agent — none of them can find it alone
 (the rules for a shared working directory, "The run's starting tree").
@@ -2119,7 +2165,7 @@ Wait for **all four** to return — never write the summary while one is still o
 ACCEPTED criterion, a BLOCK, or anything YOUR_NAME (or the self-answer rule) says to fix — the findings
 go, word for word, to `story-builder` (job `fix`, model: `sonnet`) with the map and the front doors (**The builder's front doors**), test first: the failing test that
 reproduces the finding comes first, as the loop does. Then `suite-runner` (model: `sonnet`) shows the
-story's scoped set and the project's build green. The fixes are committed on their own,
+story's scoped set, its neighbour tests (**The story loop**) and the project's build green. The fixes are committed on their own,
 `refactor: address review findings`, never folded into the story's commit (the same rules as step 7 of **The
 story loop**: stage by path, never on red, nothing pushed yet). **Re-review only what changed:** send again only the reviewers whose area the fix touched, each with
 the model its row gives above — an endpoint, auth or config → the security review; a boundary or a

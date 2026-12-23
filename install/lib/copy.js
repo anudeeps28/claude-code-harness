@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const { walk } = require('../../hooks/lib/walk.js');
 
 const IS_WINDOWS = process.platform === 'win32';
@@ -70,6 +71,38 @@ function copyTemplatesNoClobber(srcDir, destDir, label) {
   }
 }
 
+// docs/self-check.md belongs to the project once it is there: it is written from the harness's seed only when
+// nothing is at that path, and is never listed in the manifest, so no update or uninstall touches it. A source
+// without the seed (an older pinned version) adds nothing.
+function seedSelfCheck(projectDir, sourceDir) {
+  const seed = path.join(sourceDir, 'skills', 'implement', 'templates', 'self-check.md');
+  const dest = path.join(projectDir, 'docs', 'self-check.md');
+  if (!fs.existsSync(seed)) return;
+  if (hasSelfCheck(projectDir)) {
+    const isFolder = fs.existsSync(dest) && fs.statSync(dest).isDirectory();
+    console.log(isFolder
+      ? '    Warning: docs/self-check.md is a folder, not a file; no self-check list was written.'
+      : '    Skipped (exists): docs/self-check.md');
+    return;
+  }
+  try {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(seed, dest, fs.constants.COPYFILE_EXCL);
+  } catch (e) {
+    console.log(`    Warning: could not write docs/self-check.md: ${e.message}`);
+    return;
+  }
+  const ignored = spawnSync('git', ['-C', projectDir, 'check-ignore', '-q', 'docs/self-check.md']).status === 0;
+  console.log(ignored
+    ? '    Created: docs/self-check.md (ignored by git, not committed)'
+    : '    Created: docs/self-check.md (commit docs/self-check.md with your project)');
+}
+
+// Anything at that path counts, a dangling link included.
+function hasSelfCheck(projectDir) {
+  try { fs.lstatSync(path.join(projectDir, 'docs', 'self-check.md')); return true; } catch { return false; }
+}
+
 function chmodExecutables(dir) {
   if (IS_WINDOWS) return;
   for (const name of fs.readdirSync(dir)) {
@@ -99,4 +132,5 @@ function ensureCommonJs(target) {
 
 module.exports = {
   copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs,
+  seedSelfCheck, hasSelfCheck,
 };

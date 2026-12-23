@@ -75,6 +75,7 @@ Options:
 **Test filtering (for verify commands):**
 - Run a specific test class: `<!-- e.g., npm test -- --grep "ClassName", pytest tests/test_file.py -->`
 - Run a specific test: `<!-- e.g., npm test -- --testNamePattern "test name", pytest tests/test_file.py::test_name -->`
+- Module tests: `<!-- optional, one line per module whose tests are not found by name or folder: <module> → <path or command> -->`
 
 ---
 

@@ -10,7 +10,7 @@ const os = require('node:os');
 const readline = require('node:readline');
 const { spawnSync } = require('node:child_process');
 
-const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs } = require('./lib/copy.js');
+const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs, seedSelfCheck, hasSelfCheck } = require('./lib/copy.js');
 const {
   toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile,
   buildSettings, buildManifest, subsFromManifest,
@@ -339,7 +339,8 @@ async function main() {
   if (updateMode) {
     if (dryRun) {
       const refreshed = mode === 'project' ? 'the installed files and the managed .gitignore block' : 'the installed files';
-      console.log(`  Dry run: --update would refresh ${refreshed}. Nothing was written.`);
+      const added = mode === 'project' && !hasSelfCheck(projectDir) ? ' and add docs/self-check.md' : '';
+      console.log(`  Dry run: --update would refresh ${refreshed}${added}. Nothing was written.`);
     } else {
       runUpdate(target);
       // An update refreshes the managed block too, so an older install gains new entries (tasks/features/).
@@ -672,6 +673,9 @@ async function main() {
       }
     }
   }
+
+  // The project's self-check list: outside any question, so a default install gets it.
+  if (mode === 'project') seedSelfCheck(projectDir, REPO_DIR);
 
   // ── CONTEXT.md + ADR convention (project installs only) ───────────────────
   if (mode === 'project') {

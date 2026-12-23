@@ -6,7 +6,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { walk } = require('../../hooks/lib/walk.js');
-const { copyDirsWithLog, copyFilesWithLog, copyGlob, chmodExecutables, ensureCommonJs } = require('./copy.js');
+const { copyDirsWithLog, copyFilesWithLog, copyGlob, chmodExecutables, ensureCommonJs, seedSelfCheck } = require('./copy.js');
 const {
   toUnixPath, substituteInTree, substituteText, buildSettings,
   buildManifest, subsFromManifest,
@@ -568,6 +568,7 @@ function printDryRun(ctx, repoDir) {
   console.log(`    ${ruleCount} rules → ${ctx.target}/rules/`);
   console.log(`    ${trackerCount} tracker scripts (${ctx.tracker}) → ${ctx.target}/trackers/active/`);
   if (ctx.mode === 'project') console.log(`    task templates → ${ctx.projectDir}/tasks/`);
+  if (ctx.mode === 'project') console.log(`    self-check list → ${ctx.projectDir}/docs/self-check.md (only when absent)`);
   console.log('');
   console.log(`  Would generate: ${ctx.target}/settings.json`);
   console.log('  Would replace placeholders: YOUR_NAME, YOUR_PROJECT_NAME, YOUR_ADO_*\n');
@@ -893,6 +894,7 @@ function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = n
   installedFiles.push(...unlessLinked('rules', () => copyFilesWithLog(path.join(src.dir, 'rules'), path.join(target, 'rules'), /\.md$/, 'rules')));
 
   const mode = m.installMode || 'project';
+  if (mode === 'project') seedSelfCheck(path.dirname(target), src.dir);
   const substitutions = subsFromManifest(m, target);
   // Real copies only: substituting through a link would write the person's values into the source.
   const sedDirs = copiedRoots(target, linked).map((rel) => path.join(target, ...rel.split('/')));
