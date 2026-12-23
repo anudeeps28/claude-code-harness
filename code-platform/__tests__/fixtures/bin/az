@@ -71,7 +71,7 @@ print_build() {
     echo "{\"id\":$1,\"sourceVersion\":\"merge$1\",\"triggerInfo\":{\"pr.sourceSha\":\"$sha\"}}"
   fi
 }
-if [ "$1 $2 $3" = "pipelines build show" ] || [ "$1 $2 $3" = "pipelines runs show" ]; then
+if [ "$1 $2 $3" = "pipelines build show" ]; then
   if [ "$FIXTURE_MODE" = "fail" ]; then echo "ERROR: HTTP 502 Bad Gateway" >&2; exit 1; fi
   shift 3
   id=""
@@ -104,12 +104,9 @@ if [ "$1 $2" = "devops invoke" ]; then
     if [ "$previous" = "--resource" ]; then resource="$a"; fi
     previous="$a"
   done
-  if [ "$resource" = "builds" ]; then
-    case "$build" in 501|502) build_json "$build"; exit 0 ;; esac
-    echo "ERROR: no such build: $build" >&2
-    exit 1
-  fi
   if [ "$resource" = "logs" ]; then
+    # The download breaks off: part of the log has arrived, then the call fails.
+    if [ "$FIXTURE_MODE" = "log-breaks" ]; then echo "partial log line"; echo "ERROR: stream reset" >&2; exit 1; fi
     case "$build/$log" in
       501/11|501/12|502/21) echo "{\"count\":2,\"value\":[\"build $build log $log line 1\",\"build $build log $log line 2\"]}"; exit 0 ;;
     esac

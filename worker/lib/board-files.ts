@@ -25,7 +25,7 @@ export interface FeatureFacts {
   readonly state: FeatureState;
   readonly log: readonly ProgressLine[];
   readonly markers: readonly PhaseMarker[];
-  // Times (ms) of the other signs of life `feature-state.js live` counts: the test-lock heartbeat and the claim.
+  // Times (ms) of the other signs of life `feature-state.js live` counts: the session's heartbeat and the claim.
   readonly signals: readonly number[];
   readonly openQuestions: readonly Question[];
 }

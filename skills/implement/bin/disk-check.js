@@ -4,9 +4,10 @@
 //
 // Usage: node disk-check.js [--worktrees <n>] [--size-gb <gb>] [--path <dir>] [--feature <fid> [--root <home>]]
 //   --worktrees  default 2: the Feature worktree plus the Prove-it scratch copy
-//   --feature  this Feature's id: every OTHER Feature under <root>/tasks/features with plan-approved: yes and
-//     no run-finished in its progress.log adds its Prove-it copy, and its worktree when not made yet
-//     (F73 #82, several sessions at once). --root default the current directory.
+//   --feature  this Feature's id: every OTHER Feature under <root>/tasks/features with plan-approved: yes, no
+//     run-finished in its progress.log and either no pr-opened there or a story not yet committed (an added one)
+//     adds its Prove-it copy, and its worktree when not made yet (F73 #82, several sessions at once). --root
+//     default the current directory.
 //   --size-gb  per worktree; default the "worktree-size-gb" setting in lessons/notes, else 3
 //   --path     where the worktrees go; default the folder above this one (they are its siblings)
 //
@@ -28,8 +29,9 @@ function freeBytes(dir) {
   return Number(s.bavail) * Number(s.bsize);
 }
 
-// Every OTHER Feature of this home folder that has an approved plan and has not finished: it will still
-// create its Prove-it scratch copy (1), and its Feature worktree (1 more) when that folder is not there yet.
+// Every OTHER Feature of this home folder that has an approved plan and still has Prove it to run (no PR yet,
+// or a story added after it is not committed): it will still create its Prove-it scratch copy (1), and its
+// Feature worktree (1 more) when that folder is not there yet.
 function otherFeatures(root, fid) {
   const dir = path.join(root, 'tasks', 'features');
   if (!fs.existsSync(dir)) return [];
@@ -39,7 +41,10 @@ function otherFeatures(root, fid) {
     const state = readState(root, name);
     if (!state || state.header['plan-approved'] !== 'yes') continue;
     const log = path.join(dir, name, 'progress.log');
-    if (fs.existsSync(log) && / event=run-finished\b/.test(fs.readFileSync(log, 'utf8'))) continue;
+    const events = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
+    if (/ event=run-finished\b/.test(events)) continue;
+    const unfinished = state.stories.some((s) => !['committed', 'skipped'].includes(s.status));
+    if (/ event=pr-opened\b/.test(events) && !unfinished) continue;
     const wt = state.header['feature-worktree'];
     found.push({ fid: name, count: 1 + (wt && fs.existsSync(wt) ? 0 : 1) });
   }

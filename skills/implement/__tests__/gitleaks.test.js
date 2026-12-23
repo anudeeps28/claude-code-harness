@@ -3,6 +3,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -257,4 +258,219 @@ test('Push_ValueTypedBesideMainsLine_StoppedAndOnlyItIsNamed (AC6)', { skip: ski
   assert.equal(p.code, 8, p.out);
   assert.deepEqual([...p.out.matchAll(/file app\.txt line (\d+)/g)].map((x) => x[1]), ['5'], p.out);
   assert.doesNotMatch(originBranches(r), /feature/);
+});
+
+// ── git set to colour everything: gitleaks cannot read a coloured diff ──
+
+test('Scan_GitleaksSeesNoColour_WhateverTheSettingsSay (AC6)', () => {
+  const r = repo();
+  const seen = path.join(r.root, 'seen.jsonl');
+  git(r.home, 'config', 'color.ui', 'always');
+  git(r.home, 'config', 'color.diff', 'always');
+  // Settings handed down in the environment, which outrank the repository's own, are kept or beaten.
+  const env = { ...stubEnv(), STUB_GITLEAKS_SEEN: seen, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name',
+    GIT_CONFIG_VALUE_0: 'Handed Down', GIT_CONFIG_PARAMETERS: "'color.diff=always'" };
+  write(r.home, 'a.txt', 'clean\n');
+  const c = commitThroughWrapper(r, env);
+  assert.equal(c.code, 0, c.out);
+  const p = push(r, env);
+  assert.equal(p.code, 0, p.out);
+  const calls = fs.readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((x) => x.command === 'git');
+  assert.ok(calls.length >= 2, 'the commit scan and the push scan ran');
+  for (const call of calls) assert.deepEqual([call.ui, call.diff, call.name], ['false', 'false', 'Handed Down']);
+});
+
+// ── with the real gitleaks, which parses git's output itself ─────────
+
+const skipNoGitleaks = spawnSync('gitleaks', ['version']).status === 0 ? false : 'gitleaks is not installed on this computer';
+
+// A random token in GitHub's shape, made at run time so that none stands in this file.
+function token() {
+  const body = crypto.randomBytes(48).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 36);
+  return ['gh', 'p_', body].join('');
+}
+
+test('RealGitleaks_GitSetToAlwaysColour_CommitAndPushStillFindTheToken (AC6)', { skip: skipNoGitleaks }, () => {
+  const r = repo();
+  git(r.home, 'config', 'color.ui', 'always');
+  git(r.home, 'config', 'color.diff', 'always');
+  const value = token();
+  write(r.home, 'a.txt', `token = "${value}"\n`);
+  const c = commitThroughWrapper(r, process.env);
+  assert.equal(c.code, 8, c.out);
+  git(r.home, 'commit', '-q', '-m', 'past the wrapper');
+  const p = push(r, process.env);
+  assert.equal(p.code, 8, p.out);
+  assert.ok(!c.out.includes(value) && !p.out.includes(value), 'the value is never printed');
+  assert.doesNotMatch(originBranches(r), /feature\/1-x/, 'nothing was pushed');
+});
+
+// ── a merge an old git cannot show ───────────────────────────────────
+
+test('Push_OldGitAndAMerge_SaysWhatWasNotScanned (AC7)', { skip: WIN ? 'the old git here is a shell script' : false }, () => {
+  const r = repo();
+  commit(r.home, 'a.txt', 'ours\n');
+  git(r.home, 'checkout', '-q', 'main');
+  commit(r.home, 'm.txt', 'theirs\n');
+  git(r.home, 'push', '-q', 'origin', 'main');
+  git(r.home, 'checkout', '-q', 'feature/1-x');
+  git(r.home, 'merge', '-q', '--no-ff', '-m', 'merge main', 'main');
+  const env = stubEnv();
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), 'old-git-'));
+  const real = pathDirs().map((d) => path.join(d, 'git')).find((g) => fs.existsSync(g));
+  fs.writeFileSync(path.join(shim, 'git'), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "git version 2.33.1"; exit 0; fi\nexec "${real}" "$@"\n`);
+  fs.chmodSync(path.join(shim, 'git'), 0o755);
+  const p = push(r, { ...env, ...withPath([shim, ...env.PATH.split(path.delimiter)]) });
+  assert.equal(p.code, 0, p.out);
+  assert.match(p.out, /^not scanned for passwords: what resolving 1 merge\(s\) changed \(needs git 2\.36\)$/m);
+  assert.doesNotMatch(p.out, /commits scanned, 0 found/, 'no line says every commit was scanned');
+});
+
+// ── a branch that switches its own scan off ──────────────────────────
+
+const HIDDEN = {
+  'an allow comment on the line': (r) => commit(r.home, 'a.txt', 'PLANTED-FIND # gitleaks:allow\n'),
+  'an added ignore line': (r) => {
+    const sha = commit(r.home, 'a.txt', 'PLANTED-FIND\n');
+    commit(r.home, '.gitleaksignore', `${sha}:a.txt:generic-api-key:1\n`);
+  },
+  'a changed config': (r) => {
+    commit(r.home, '.gitleaks.toml', '# stub-allow-file: a.txt\n');
+    commit(r.home, 'a.txt', 'PLANTED-FIND\n');
+  },
+};
+
+test('Push_BranchSwitchesTheScanOff_StoppedAndThePlaceNamed (AC6)', () => {
+  for (const [how, hide] of Object.entries(HIDDEN)) {
+    const r = repo();
+    hide(r);
+    const p = push(r, stubEnv());
+    assert.equal(p.code, 8, `${how}: ${p.out}`);
+    assert.match(p.out, /^\s*place: a\.txt:1$/m, how);
+    assert.doesNotMatch(p.out, /PLANTED-FIND/, `${how}: the value is never printed`);
+    assert.doesNotMatch(originBranches(r), /feature\/1-x/, `${how}: nothing was pushed`);
+  }
+});
+
+test('Push_OnlyTheExemptedPlacesPass_AndEachIsSaid (AC6)', () => {
+  const r = repo();
+  commit(r.home, 'a.txt', 'PLANTED-FIND # gitleaks:allow\n');
+  commit(r.home, 'b.txt', 'one\nPLANTED-FIND # gitleaks:allow\n');
+  const env = stubEnv();
+  const exempt = (...places) => wrapper(r, env, 'push', '-u', 'origin', 'feature/1-x', ...places.flatMap((x) => ['--scan-exempt', x]));
+  const one = exempt('a.txt:1');
+  assert.equal(one.code, 8, one.out);
+  assert.deepEqual([...one.out.matchAll(/^\s*place: (.+)$/gm)].map((m) => m[1]), ['b.txt:2']);
+  const wrong = exempt('a.txt:1', 'b.txt:1');
+  assert.equal(wrong.code, 8, `another line of the file is not the place: ${wrong.out}`);
+  assert.doesNotMatch(originBranches(r), /feature\/1-x/);
+  const both = exempt('a.txt:1', 'b.txt:2');
+  assert.equal(both.code, 0, both.out);
+  for (const place of ['a.txt:1', 'b.txt:2']) {
+    assert.ok(both.out.split('\n').includes(`not scanned for passwords: ${place} (kind generic-api-key), switched off on this branch and approved by the person`), both.out);
+  }
+  assert.match(originBranches(r), /feature\/1-x/);
+});
+
+test('Push_ExemptFlagWithoutAPlace_Refused (AC6)', () => {
+  const r = repo();
+  const env = stubEnv();
+  for (const extra of [['--scan-exempt'], ['--scan-exempt', 'a.txt'], ['--scan-exempt', '--force']]) {
+    const p = wrapper(r, env, 'push', '-u', 'origin', 'feature/1-x', ...extra);
+    assert.equal(p.code, 2, `${extra.join(' ')}: ${p.out}`);
+  }
+});
+
+test('Push_WhatTheBaseAlreadySwitchesOff_AndAMereMention_Pass (AC6)', () => {
+  const r = repo();
+  git(r.home, 'checkout', '-q', 'main');
+  commit(r.home, '.gitleaks.toml', '# stub-allow-file: fixtures.txt\n');
+  git(r.home, 'push', '-q', 'origin', 'main');
+  git(r.home, 'checkout', '-q', 'feature/1-x');
+  git(r.home, 'merge', '-q', '--ff-only', 'main');
+  commit(r.home, 'fixtures.txt', 'PLANTED-FIND\n');
+  commit(r.home, 'README.md', 'Never add a gitleaks:allow comment.\n');
+  const p = push(r, stubEnv());
+  assert.equal(p.code, 0, p.out);
+  assert.match(p.out, /scanned for passwords: 2 commits scanned, 0 found/);
+});
+
+// A run pushes from the Feature worktree with -C, and the real program reads its own three switches.
+test('RealGitleaks_EachSwitchInAWorktreeStopsThePush_TheBasesOwnDoesNot (AC6)', { skip: skipNoGitleaks }, () => {
+  const switches = {
+    'an allow comment': (wt, value) => commit(wt, 'a.txt', `token = "${value}" # ${'gitleaks'}:allow\n`),
+    'an added ignore line': (wt, value) => {
+      const sha = commit(wt, 'a.txt', `token = "${value}"\n`);
+      commit(wt, '.gitleaksignore', `${sha}:a.txt:github-pat:1\n`);
+    },
+    'a changed config': (wt, value) => {
+      commit(wt, '.gitleaks.toml', "[extend]\nuseDefault = true\n\n[allowlist]\npaths = ['''a\\.txt''']\n");
+      commit(wt, 'a.txt', `token = "${value}"\n`);
+    },
+  };
+  for (const [how, add] of Object.entries(switches)) {
+    const r = repo();
+    git(r.home, 'checkout', '-q', 'main');
+    const wt = path.join(r.root, 'shop-f1');
+    git(r.home, 'worktree', 'add', '-q', wt, 'feature/1-x');
+    const value = token();
+    add(wt, value);
+    const stopped = spawnSync(process.execPath, [WORKTREE, 'git', '--', '-C', wt, 'push', '-u', 'origin', 'feature/1-x'], { cwd: r.home, encoding: 'utf8' });
+    assert.equal(stopped.status, 8, `${how}: ${stopped.stdout}${stopped.stderr}`);
+    assert.match(stopped.stdout, /^\s*place: a\.txt:1$/m, how);
+    assert.ok(!stopped.stdout.includes(value), `${how}: the value is never printed`);
+  }
+  const r = repo();
+  git(r.home, 'checkout', '-q', 'main');
+  commit(r.home, '.gitleaks.toml', "[extend]\nuseDefault = true\n\n[allowlist]\npaths = ['''a\\.txt''']\n");
+  git(r.home, 'push', '-q', 'origin', 'main');
+  git(r.home, 'checkout', '-q', '-B', 'feature/1-x');
+  commit(r.home, 'a.txt', `token = "${token()}"\n`);
+  commit(r.home, 'README.md', `Never add a ${'gitleaks'}:allow comment.\n`);
+  const p = push(r, process.env);
+  assert.equal(p.code, 0, p.out);
+});
+
+// ── submodules and the commit message ────────────────────────────────
+
+test('Push_SubmoduleCommitsAreNotPushedWithIt (AC6)', () => {
+  const r = repo();
+  const bare = path.join(r.root, 'lib.git');
+  const seed = path.join(r.root, 'lib-seed');
+  git(r.root, 'init', '-q', '--bare', '-b', 'main', bare);
+  git(r.root, 'init', '-q', '-b', 'main', seed);
+  const identify = (dir) => {
+    git(dir, 'config', 'user.email', 'test@example.com');
+    git(dir, 'config', 'user.name', 'Test');
+  };
+  identify(seed);
+  commit(seed, 'lib.txt', 'one\n');
+  git(seed, 'push', '-q', bare, 'main');
+  git(r.home, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', bare, 'lib');
+  const lib = path.join(r.home, 'lib');
+  identify(lib);
+  // Git hands the pushed branch's name on to the submodule, so it has a branch of that name.
+  git(lib, 'checkout', '-q', '-b', 'feature/1-x');
+  commit(lib, 'lib.txt', 'PLANTED-FIND\n');
+  git(r.home, 'add', 'lib');
+  git(r.home, 'commit', '-q', '-m', 'take lib');
+  git(r.home, 'config', 'push.recurseSubmodules', 'on-demand');
+  git(r.home, 'config', 'submodule.recurse', 'true');
+  const p = push(r, { ...stubEnv(), GIT_ALLOW_PROTOCOL: 'file' });
+  assert.equal(p.code, 0, p.out);
+  assert.match(originBranches(r), /feature\/1-x/, 'the branch itself is pushed');
+  assert.equal(git(r.root, '--git-dir', bare, 'branch', '--list'), '* main', "the submodule's commit was not pushed");
+});
+
+test('Commit_FindInTheMessage_NothingCommitted (AC6)', () => {
+  const r = repo();
+  const before = git(r.home, 'rev-parse', 'HEAD');
+  write(r.home, 'a.txt', 'clean\n');
+  const msg = path.join(r.root, 'msg.txt');
+  fs.writeFileSync(msg, 'feat: a story\n\nPLANTED-FIND\n');
+  const c = wrapper(r, stubEnv(), 'commit', '-F', msg);
+  assert.equal(c.code, 8, c.out);
+  assert.match(c.out, /commit message line 3, kind generic-api-key/);
+  assert.doesNotMatch(c.out, /PLANTED-FIND|ignore line/, 'no value, and a message has no ignore line');
+  assert.equal(git(r.home, 'rev-parse', 'HEAD'), before, 'no new commit');
 });

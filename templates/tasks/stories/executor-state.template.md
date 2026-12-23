@@ -18,7 +18,8 @@ ci-owed: [suite] = [check name]   (only for a suite left to CI, one line each)
      is open and CI owes nothing (interface runs only with an approved Interface change). While `step` is review,
      a `round: <n>` line says which review round (1 to 5). There is no per-task table: the story is
      the unit. The orchestrator overwrites the header at every step boundary, keeping `gate-shown`,
-     `plan-approved` and `tests` as they are (only the plan gate, `feature-state.js approve` and the commit step write them). -->
+     `plan-approved` and `tests` as they are (only the plan gate, `feature-state.js approve` and the commit step write them),
+     and keeping every `ci-owed:` and `self-check-created:` line. -->
 
 ## Red evidence
 

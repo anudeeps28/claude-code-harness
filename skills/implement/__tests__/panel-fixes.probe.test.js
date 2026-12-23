@@ -109,6 +109,21 @@ test('Worktrees_CleanupSkipsAFeatureInProgressInAnotherSession', () => {
   assert.ok(section, 'git-worktrees.md has the Lifecycle section');
   assert.ok(skips(section), 'a Feature worktree is left alone while live says live; a not-live unfinished one is named as such and not offered');
   assert.match(flat(section), /never offered/i);
+
+  // A live Feature is settled before anything is asked, and it is `live`'s own word that settles it. The rule
+  // no longer names `--feature <fid>`, `tasks/features/<fid>/` or `event=pr-opened`: since #6j2VQwhfrHJfqMm2
+  // `merged-worktrees.js` runs that command and reads that log, and its own tests cover both.
+  const leftBeforeAsked = (text) => {
+    const f = flat(text);
+    const left = f.search(/when that says `live`[^.]*the line reads `Feature in progress`/);
+    const ask = f.search(/Remove it\?/);
+    return left !== -1 && ask !== -1 && left < ask;
+  };
+  const good = 'When that is run and when that says `live` the line reads `Feature in progress`. Ask: "Remove it? [y/n]"';
+  assert.ok(leftBeforeAsked(good), 'companion: the check can pass');
+  assert.ok(!leftBeforeAsked('Ask: "Remove it? [y/n]" Then, when that says `live` the line reads `Feature in progress`.'), 'planted: asked before the live Feature is left');
+  assert.ok(!leftBeforeAsked(good.replace('says `live`', 'says `idle`')), 'planted: left on another word');
+  assert.ok(leftBeforeAsked(section), 'a live Feature is left, on `live`, before the removal question');
 });
 
 test('Worktrees_Terminal_FeatureIsDrivenFromAHomeFolderSession_StandaloneGetsItsOwn', () => {

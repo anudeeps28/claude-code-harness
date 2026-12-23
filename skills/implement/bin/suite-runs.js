@@ -22,9 +22,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { validId, stateFolder, writeFileAtomic } = require('./questions.js');
-const { validCheck } = require('./ci-checks.js');
+const { cleanDetail, parseLine } = require('./progress.js');
 
 const MAX_SUITE = 60;
+const MAX_CHECK = 100;
 // Short enough that progress.js cuts nothing off, so a reason is stored the same whatever the run took.
 const MAX_REASON = 100;
 const PASS_WORD = /\bpass(es|ed)?\b/i;
@@ -34,16 +35,17 @@ const SWITCHES = { '--no-tests': 'noTests', '--build-failed': 'buildFailed' };
 
 class UsageError extends Error {}
 
-// The reason as progress.js will store it (rules/phase-markers.md, "Writing detail safely").
-const storedReason = (text) => String(text)
-  .replace(/\s+/g, ' ')
+// The reason as progress.js will store it. Tabs and line breaks become a space first, so none is lost.
+const storedReason = (text) => cleanDetail(String(text).replace(/\s+/g, ' ')).slice(0, MAX_REASON).trimEnd();
+
+// A check name is kept in one-line records, so it must survive them unchanged.
+const validCheck = (name) => typeof name === 'string' && name.length > 0 && name.length <= MAX_CHECK
+  // Control characters are what this refuses, so the pattern names them.
   // eslint-disable-next-line no-control-regex
-  .replace(/[\x00-\x1f\x7f]/g, '')
-  .replace(/"/g, "'")
-  .replace(/ {2,}/g, ' ')
-  .trim()
-  .slice(0, MAX_REASON)
-  .trimEnd();
+  && name === name.trim() && !/["\x00-\x1f\x7f]|\s{2}/.test(name);
+
+// Suite names match in any case.
+const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
 function resultText(run) {
   const given = COUNTS.filter((k) => run[k] !== undefined);
@@ -97,10 +99,10 @@ function readSuiteRuns(root, scope) {
   const file = logFile(root, scope);
   if (!fs.existsSync(file)) return [];
   return fs.readFileSync(file, 'utf8').replace(/\r/g, '').split('\n').flatMap((line) => {
-    const m = line.match(/^\[harness\] ts=\S+ (.*?) event=suite-run phase=\S+ detail="(.*)"$/);
-    const run = m && parseDetail(m[2]);
+    const parsed = parseLine(line);
+    const run = parsed?.event === 'suite-run' && parseDetail(parsed.detail);
     if (!run) return [];
-    const story = scope.feature !== undefined && (m[1].match(/(?:^| )story=(\S+)/) || [])[1];
+    const story = scope.feature !== undefined && (parsed.who.match(/(?:^| )story=(\S+)/) || [])[1];
     return [story ? { ...run, story } : run];
   });
 }
@@ -123,9 +125,6 @@ function skippedBySuite(root, scope) {
     return { map: new Map([...map, [suite, [...(map.get(suite) || []), line.slice(2)]]]), suite };
   }, { map: new Map(), suite: null }).map;
 }
-
-// The tests skipped because of this machine, as last named for each suite.
-const readSkippedHere = (root, scope) => [...skippedBySuite(root, scope).values()].flat();
 
 // The lines of a --skipped-here file, each "<test>: <reason>".
 function skippedInput(file) {
@@ -185,6 +184,6 @@ function main() {
   }
 }
 
-module.exports = { suiteLine, readSuiteRuns, latestPerSuite, readSkippedHere, skippedBySuite, PASS_WORD };
+module.exports = { suiteLine, parseDetail, readSuiteRuns, latestPerSuite, skippedBySuite, validCheck, sameName, PASS_WORD };
 
 if (require.main === module) main();

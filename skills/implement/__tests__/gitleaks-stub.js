@@ -11,7 +11,11 @@ const WIN = process.platform === 'win32';
 // ── the stub ─────────────────────────────────────────────────────────
 
 // Runs as the stub's own process. STUB_GITLEAKS_MODE: `errline` (git failed inside gitleaks, which
-// still says "no leaks found" and exits 0) or unset (a real scan for the marker).
+// still says "no leaks found" and exits 0) or unset (a real scan for the marker). As the real one does, it
+// drops a find on a line holding `gitleaks:allow` (unless --ignore-gitleaks-allow), one named in a
+// .gitleaksignore of the scanned folder or the ignore path, and one in a file its config names on a
+// `# stub-allow-file: <name>` line. STUB_GITLEAKS_SEEN: a file it adds one JSON line to per call, with the
+// two colour settings the git it starts would see.
 function stubMain(args) {
   const fsx = require('node:fs');
   const { spawnSync: sp } = require('node:child_process');
@@ -27,11 +31,17 @@ function stubMain(args) {
     else positional.push(args[i]);
   }
   const refuse = (why) => { process.stderr.write(`stub gitleaks: ${why}: ${args.join(' ')}\n`); process.exit(99); };
-  if (positional[0] !== 'git') refuse('expected the git command');
+  if (!['git', 'dir'].includes(positional[0])) refuse('expected the git or dir command');
   if (!('--redact' in opts)) refuse('no --redact');
   if (opts['--exit-code'] !== '42') refuse('no --exit-code 42');
   const dir = positional[1] || process.cwd();
   const git = (...a) => sp('git', ['-C', dir, ...a], { encoding: 'utf8' }).stdout;
+  if (process.env.STUB_GITLEAKS_SEEN) {
+    const seen = { command: positional[0], ui: git('config', '--get', 'color.ui').trim(), diff: git('config', '--get', 'color.diff').trim(),
+      name: git('config', '--get', 'user.name').trim() };
+    fsx.appendFileSync(process.env.STUB_GITLEAKS_SEEN, `${JSON.stringify(seen)}\n`);
+  }
+  const readOr = (file) => { try { return fsx.readFileSync(file, 'utf8'); } catch { return ''; } };
 
   if (process.env.STUB_GITLEAKS_MODE === 'errline') {
     const stamp = opts['--no-color'] ? '3:04PM ERR' : '\x1b[90m3:04PM\x1b[0m \x1b[31mERR\x1b[0m';
@@ -43,7 +53,8 @@ function stubMain(args) {
   }
 
   let text;
-  if (opts['--staged']) text = git('diff', '--cached', '-U0', '--no-color');
+  if (positional[0] === 'dir') text = `+++ ${dir}\n@@ +1 @@\n${readOr(dir).split('\n').map((l) => `+${l}`).join('\n')}`;
+  else if (opts['--staged']) text = git('diff', '--cached', '-U0', '--no-color');
   else {
     const range = String(opts['--log-opts'] || '').split(/\s+/);
     const branch = git('branch', '--show-current').trim();
@@ -60,16 +71,21 @@ function stubMain(args) {
     else if (l.startsWith('+++ ')) file = l.slice(6).trim();
     else if (l.startsWith('@@')) line = Number(l.match(/\+(\d+)/)[1]);
     else if (l.startsWith('+')) {
-      if (l.includes('PLANTED-FIND')) finds.push({ RuleID: 'generic-api-key', File: file, StartLine: line, Commit: commit, Match: 'REDACTED',
+      if (l.includes('PLANTED-FIND') && ('--ignore-gitleaks-allow' in opts || !l.includes('gitleaks:allow'))) finds.push({ RuleID: 'generic-api-key', File: file, StartLine: line, Commit: commit, Match: 'REDACTED',
         Fingerprint: `${commit ? `${commit}:` : ''}${file}:generic-api-key:${line}` });
       line++;
     }
   }
+  const ignored = [dir, opts['--gitleaks-ignore-path']].filter(Boolean)
+    .flatMap((folder) => readOr(`${folder}/.gitleaksignore`).split('\n'));
+  const config = readOr(opts['--config'] || `${dir}/.gitleaks.toml`);
+  const allowed = [...config.matchAll(/^# stub-allow-file: (.+)$/gm)].map((m) => m[1]);
+  const shown = finds.filter((f) => !ignored.includes(f.Fingerprint) && !allowed.includes(f.File.replace(/^b\//, '')));
   const report = opts['--report-path'] || opts['-r'];
-  if (report && report !== '-' && report !== '/dev/stdout') fsx.writeFileSync(report, JSON.stringify(finds));
-  else if (report) process.stdout.write(JSON.stringify(finds));
-  process.stderr.write(finds.length ? `3:04PM WRN leaks found: ${finds.length}\n` : '3:04PM INF no leaks found\n');
-  process.exit(finds.length ? 42 : 0);
+  if (report && report !== '-' && report !== '/dev/stdout') fsx.writeFileSync(report, JSON.stringify(shown));
+  else if (report) process.stdout.write(JSON.stringify(shown));
+  process.stderr.write(shown.length ? `3:04PM WRN leaks found: ${shown.length}\n` : '3:04PM INF no leaks found\n');
+  process.exit(shown.length ? 42 : 0);
 }
 
 // The folder holding the stub program. Windows only starts a real .exe without a shell, so there it is

@@ -158,6 +158,8 @@ if [ "$1 $2" = "run view" ]; then
     shift
   done
   if [ -z "$job" ] || [ -z "$log" ]; then echo "gh stub: run view needs --job and --log" >&2; exit 1; fi
+  # The download breaks off: part of the log has arrived, then the call fails.
+  if [ "$FIXTURE_MODE" = "log-breaks" ]; then echo "partial log line"; echo "error: stream reset" >&2; exit 1; fi
   echo "log of job $job"
   exit 0
 fi

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // pr-gate.js — the gate before a Feature's PR (F6 #60). No PR while any criterion is not met or
-// partly met, unless it is fixed and green, needs a person (its story stays needs-person), or the
-// user chose to defer it and a tracker item for it exists and is linked from the PR body. Evidence is
-// recorded by shape only (ARCHITECTURE.md §4): no raw rows, bodies or personal data.
+// partly met, unless it is fixed and green, needs a person (its story stays needs-person), waits for CI,
+// or the user chose to defer it and a tracker item for it exists and is linked from the PR body. Evidence
+// is recorded by shape only (ARCHITECTURE.md §4): no raw rows, bodies or personal data.
 //
 // Usage: node pr-gate.js --feature <fid> [--root <home>] [--tracker-dir <dir>]
 //
@@ -34,6 +34,9 @@
 //                                              Until CI passed it counts as not run, no line about it says pass,
 //                                              and `waits-for-ci` is accepted only for a criterion such a suite
 //                                              proves
+// pr-body.md is also scanned with gitleaks (gitleaks.js), since it holds tools' own error text: a find is
+// refused (line and kind, never the value); no gitleaks or a failed scan is said as a
+// `not scanned for passwords:` line and does not close the gate.
 // A deferral's item is looked up with <tracker-dir>/get-issue.sh (default .claude/trackers/active,
 // then trackers/active): it must exist and not be closed.
 //
@@ -47,10 +50,11 @@ const { spawnSync } = require('node:child_process');
 const { readState } = require('./feature-state.js');
 const { parseCriteria, proofKind, storySections } = require('./proof-check.js');
 const { readRecords, openTests } = require('./red-tests.js');
-const { listsAddedStory, listsRedItem, listsSuiteLine, suiteReportLine } = require('./run-report.js');
+const { links, listsAddedStory, listsRedItem, listsSuiteLine, suiteReportLine } = require('./run-report.js');
 const { covers, ciState } = require('./ci-checks.js');
-const { readSuiteRuns, latestPerSuite, PASS_WORD } = require('./suite-runs.js');
+const { readSuiteRuns, latestPerSuite, sameName, PASS_WORD } = require('./suite-runs.js');
 const { readQuestions } = require('./questions.js');
+const { scanText } = require('./gitleaks.js');
 
 // The kind of suite each kind of proof runs in, for the proofs a machine prerequisite can stop.
 const PROOF_SUITES = new Map([['unit', 'unit'], ['integration', 'integration'], ['e2e', 'e2e'], ['ui-automation', 'e2e']]);
@@ -77,6 +81,14 @@ function shape(file) {
     if (hit) found.push(`refused: ${path.basename(file)}:${i + 1} holds ${hit[0]}; record its shape only (counts, ids, field names, status codes, pass/fail)`);
   });
   return found;
+}
+
+// {refused: [...], note}: what gitleaks says about the PR body.
+function passwords(file) {
+  if (!fs.existsSync(file)) return { refused: [], note: '' };
+  const { finds, note } = scanText(file);
+  const refused = finds.map((f) => `${path.basename(file)}:${f.line} holds a password or key (gitleaks kind ${f.kind}); take it out`);
+  return { refused, note: note && `${note} (${path.basename(file)})` };
 }
 
 function readGate(file) {
@@ -108,17 +120,31 @@ function itemOpen(trackerDir, id) {
   return null;
 }
 
-const links = (body, item) => body !== null && new RegExp(`#${String(item).replace(/\./g, '\\.')}\\b`).test(body);
-
 // A red test this change did not cause stops the PR until it is repaired, or settled as an item the PR links.
 function redTestProblems(root, fid, body) {
   let records;
   try { records = readRecords(root, { feature: fid }); } catch (e) { return [e.message]; }
   return [
     ...openTests(records).map((r) => `red test ${r.test} is ${r.verdict} on main and neither repaired nor settled`),
-    ...records.filter((r) => r.item && !listsRedItem(body, r, links))
+    ...records.filter((r) => r.item && !listsRedItem(body, r))
       .map((r) => `red test ${r.test} is settled as #${r.item}, but pr-body.md does not link it on the test's own line, as run-report.js prints it`),
   ];
+}
+
+// What the Feature branch leaves wrong: a suite left to CI, a red test, an added story the body does not
+// list, commits of the base branch it does not hold, or checks still owed after a merge.
+function branchProblems(root, fid, state, runs, body) {
+  const base = state.header.base || 'main';
+  const worktree = state.header['feature-worktree'];
+  const branch = { work: worktree && path.resolve(root, worktree), base };
+  return [
+    ...ciProblems(latestPerSuite(runs), body, branch),
+    ...redTestProblems(root, fid, body),
+    ...state.stories.filter((s) => s.added !== undefined && !listsAddedStory(body, s))
+      .map((s) => `story ${s.id} was added to repair ${s.added}, but pr-body.md does not list #${s.id} with that test, as run-report.js prints it`),
+    behindProblem(behindOf(root, state.header, base), base),
+    state.header.recheck === 'due' && `the checks after merging ${base} have not passed (recheck: due)`,
+  ].filter(Boolean);
 }
 
 function gate(root, fid, trackerDir) {
@@ -174,20 +200,12 @@ function gate(root, fid, trackerDir) {
   const proofs = criteria.map((c) => ({ ref: c.ref, proof: c.proof, status: proved?.get(c.ref)?.status }));
   const runs = ciState(root, { feature: fid }, readSuiteRuns(root, { feature: fid }));
   for (const problem of testProblems(runs, Array.isArray(questions) ? questions : [], body, proofs)) refuse(problem);
-  const base = state.header.base || 'main';
-  const worktree = state.header['feature-worktree'];
-  const branch = { work: worktree && path.resolve(root, worktree), base };
-  for (const problem of ciProblems(latestPerSuite(runs), body, branch)) refuse(problem);
-  for (const problem of redTestProblems(root, fid, body)) refuse(problem);
-  for (const s of state.stories.filter((x) => x.added !== undefined && !listsAddedStory(body, x))) {
-    refuse(`story ${s.id} was added to repair ${s.added}, but pr-body.md does not list #${s.id} with that test, as run-report.js prints it`);
-  }
-
-  const behind = behindProblem(behindOf(root, state.header, base), base);
-  if (behind) refuse(behind);
-  if (state.header.recheck === 'due') refuse(`the checks after merging ${base} have not passed (recheck: due)`);
+  for (const problem of branchProblems(root, fid, state, runs, body)) refuse(problem);
 
   for (const f of ['prove-it.md', 'pr-body.md']) for (const l of shape(path.join(dir, f))) { lines.push(l); bad++; }
+  const secrets = passwords(path.join(dir, 'pr-body.md'));
+  secrets.refused.forEach(refuse);
+  if (secrets.note) lines.push(secrets.note);
   lines.push(bad ? `gate: closed, ${bad} to fix` : 'gate: open');
   return { lines, bad };
 }
@@ -205,8 +223,6 @@ function claimsPass(body, suite, others) {
     return startsWithName(text, name) && !longer.some((o) => startsWithName(text, o)) && PASS_WORD.test(line);
   });
 }
-
-const sameName = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
 // Only the last question about the suite counts, and only for the reason now recorded. Only the open-pr
 // option is a yes: a custom answer is not.

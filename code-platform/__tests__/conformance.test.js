@@ -308,6 +308,15 @@ describe('code-platform-get-pr-checks', () => {
     ]);
   });
 
+  // CI log text is data: a failed download prints no part of what had arrived, on either stream.
+  for (const adapter of ['github', 'azure-repos']) {
+    test(`${adapter}_GetPrChecks_LogDownloadBreaksOff_NoPartOfItIsPrinted (AC4)`, () => {
+      const r = checks(adapter, ['42', 'E2E (Node 20)'], { fixtureMode: 'log-breaks' });
+      assertError(r);
+      assert.doesNotMatch(r.stdout + r.stderr, /partial log line/);
+    });
+  }
+
   // Build 501 ran the commit before the last push: its jobs, passed or failed, say nothing yet.
   test('azure-repos_GetPrChecks_BuildOfAnOlderCommit_IsPending (AC4)', () => {
     assert.deepEqual(listed('azure-repos', { fixtureMode: 'old-commit' }), rows([

@@ -34,6 +34,14 @@ function cleanDetail(text) {
     .slice(0, MAX_DETAIL);
 }
 
+// One line of progress.log as {who, event, detail}, or null. `who` is its "story=..." or "feature=... " part.
+const LINE = /^\[harness\] ts=\S+ (.*?) event=(\S+) phase=\S+ detail="(.*)"$/;
+
+function parseLine(line) {
+  const m = line.match(LINE);
+  return m && { who: m[1], event: m[2], detail: m[3] };
+}
+
 function fail(message) {
   process.stderr.write(`progress.js: ${message}\n`);
   process.exit(1);
@@ -65,4 +73,6 @@ function main() {
   process.stdout.write(line + '\n');
 }
 
-main();
+module.exports = { cleanDetail, parseLine };
+
+if (require.main === module) main();

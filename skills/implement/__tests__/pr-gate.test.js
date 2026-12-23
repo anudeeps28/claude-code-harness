@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { BRANCH, git, commit, originRepo, advanceMain } = require('./origin-repo.js');
+const { stubEnv, pathDirs, withPath } = require('./gitleaks-stub.js');
 
 const SCRIPT = path.join(__dirname, '..', 'bin', 'pr-gate.js');
 const WORKTREE = path.join(__dirname, '..', 'bin', 'worktree.js');
@@ -66,8 +67,8 @@ function setup({ gate, body = '', stories = 'committed', feature, repo = upToDat
   return { root, tracker };
 }
 
-function run(s) {
-  const r = spawnSync(process.execPath, [SCRIPT, '--feature', '1', '--root', s.root, '--tracker-dir', s.tracker], { encoding: 'utf8' });
+function run(s, env = process.env) {
+  const r = spawnSync(process.execPath, [SCRIPT, '--feature', '1', '--root', s.root, '--tracker-dir', s.tracker], { encoding: 'utf8', env });
   return { code: r.status, out: r.stdout + r.stderr };
 }
 
@@ -645,4 +646,23 @@ test('Gate_PassedInCiIsOnlyTheReportsOwnLine (AC2)', () => {
     assert.equal(r.code, 1, `${line}: ${r.out}`);
     assert.match(r.out, /^refused: .*\be2e\b/m, line);
   }
+});
+
+// The PR body is published, so it is scanned too: it holds reasons taken from tools' own error text.
+test('Gate_PrBodyHoldsAKey_ClosedAndTheValueNeverShown', () => {
+  const r = run(setup({ gate: ALL_MET, body: 'Summary\n\ndid not run: PLANTED-FIND\n' }), stubEnv());
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^refused: pr-body\.md:3 holds a password or key \(gitleaks kind generic-api-key\); take it out$/m);
+  assert.doesNotMatch(r.out, /PLANTED-FIND/);
+});
+
+test('Gate_PrBodyNotScanned_Said', { skip: process.platform === 'win32' ? 'the PATH here is built with a symlink' : false }, () => {
+  const only = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-path-'));
+  for (const tool of ['git', 'bash']) fs.symlinkSync(pathDirs().map((d) => path.join(d, tool)).find((p) => fs.existsSync(p)), path.join(only, tool));
+  const missing = run(setup({ gate: ALL_MET }), withPath([only]));
+  assert.equal(missing.code, 0, missing.out);
+  assert.match(missing.out, /^not scanned for passwords: gitleaks is not installed \(pr-body\.md\)$/m);
+  const failed = run(setup({ gate: ALL_MET }), stubEnv('errline'));
+  assert.equal(failed.code, 0, failed.out);
+  assert.match(failed.out, /^not scanned for passwords: gitleaks failed: .*bad revision.* \(pr-body\.md\)$/m);
 });

@@ -46,7 +46,8 @@ flowchart TB
 The red box is the one place you decide: the plan gate shows the plan, how every requirement line of
 the source document is covered, and every question the run has, each with a recommended answer. After
 your answers to the questions (or your word to take every recommended answer) and your go, it runs straight to the PR, stopping only for something genuinely new (a contradiction, an
-irreversible action, a scope change, a failure it cannot fix). The amber PR gate is automatic — no PR
+irreversible action, a scope change, a clash with main, a failure it cannot fix; the full list is under
+**Autonomous mode**). The amber PR gate is automatic — no PR
 while a criterion is unmet. Every step is saved, so `/implement --resume <id>` carries on after a crash.
 
 ---
@@ -422,7 +423,7 @@ PLAN THE FEATURE
     access, contradictions, scope readings), each with a recommended answer
 
 BEFORE THE FIRST STORY
-  → Disk check for the Feature worktree; lists any command no allow rule covers
+  → Disk check for the Feature worktree; lists the run's known commands no allow rule covers
 
 RUN THE STORIES
   → One story at a time, on the Feature branch, once its blockers are committed
@@ -437,10 +438,11 @@ THE FEATURE PANEL
   → Fixes go to `story-builder` (job fix); only the reviewers whose areas changed run again
 
 PROVE IT, THE PR GATE, ONE PR
-  → The base branch is merged in first; each clash is a question for you, and the checks run again
   → Each criterion's proof on the real system; any tool the Feature makes run on a second case
   → In a scratch copy, the line that makes each criterion true is broken once: its test must go red
-  → No PR while a criterion is not met, unless a person needs to sign it off or chose to defer it
+  → Then the base branch is merged in; each clash is a question for you, and the checks run again
+  → No PR while a criterion is not met, unless a person needs to sign it off or chose to defer it, or it
+    waits for CI
   → One PR from the Feature branch, with the run report and the decisions made on your behalf
 ```
 
@@ -484,7 +486,7 @@ Phase 3: REVIEW + e2e GATE + PR
   → Closing check when this story completes a coverage table: every doc line vs the code
   → Review fixes go to story-builder test first and are committed on their own
   → Drafts the PR description (enterprise: updates the Master Status Table)
-  → Pushes and opens the PR — no stop (with --step: "Review the commits. Say 'push'")
+  → Pushes and opens the PR — no stop (with --step: you push, open the PR and say 'pushed')
 ```
 
 Every step leaves a saved state behind, so `/implement --resume <id>` carries on from the last
@@ -510,7 +512,8 @@ choosing between two readings is never a "reversible decision": it is asked at t
 run pauses if it only shows up mid-build. In every mode.
 
 **Pause-anyway triggers** — the run stops and asks: a contradiction it can't reconcile, an
-irreversible action, a scope change, scope narrowing, a missing dependency, a suite that cannot run, or the
+irreversible action, a scope change, scope narrowing, a missing dependency, a suite that cannot run, a clash
+with the base branch, a password find, a big repair of a test the run did not break, or the
 3-failed-attempts rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
 **The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own plan-gate answers (those appear under "Your answers at the plan gate") — so you see every reversible call made without
@@ -547,7 +550,7 @@ branch, and pushes so the PR updates in place.
 | `prover` | sonnet | `/implement` Prove it | Runs each criterion's proof on the real system in a scratch copy, a tool on a second case, breaks each main test once; one line per criterion; fixes nothing. Job `diagnose` (the cause of a failed criterion, also for a standalone story's e2e gate; it needs only the criterion, its three records and what was seen) is called on opus |
 | `story-builder` | sonnet | `/implement` | Writes the approved Interface lines (job `interface`), the tests first from the criteria, the code that turns them green, or a fix; never stages, commits or pushes |
 | `story-reviewer` | sonnet | `/implement` | Reviews in one named mode (Correctness, Rules and quality, Re-review, Cross-story); findings only, edits nothing |
-| `suite-runner` | sonnet | `/implement` | Runs the build and test commands and returns only exit codes, counts and each failing test's first error line |
+| `suite-runner` | sonnet | `/implement` | Runs the build and test commands and returns only exit codes, durations, counts, what did not run, each failing test's first error line and any slow unit test |
 | `tracker-helper` | haiku | `/implement` | Runs the given tracker adapter commands (card moves, deferral items), reads each write back and reports it; never improvises another command |
 | `babysit-pr-analyst` | sonnet | `/babysit-pr` | Categorizes threads as fix/reply |
 | `babysit-pr-fixer` | sonnet | `/babysit-pr` | Applies code fixes |
@@ -677,7 +680,7 @@ Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no p
 
 ### Passwords and keys in commits (optional: `gitleaks`)
 
-`/implement` pushes its branch once, right before the PR. When [`gitleaks`](https://github.com/gitleaks/gitleaks) 8.19 or newer is installed, it also scans everything it commits, and every commit it is about to push, and stops on a find. Installing it is worth it; a run never installs it for you, and without it the run says `not scanned for passwords`. A clean scan means "nothing found", not "nothing there": kinds `gitleaks` does not know, an ordinary-looking password, one inside a picture or an archive, a commit message and the PR text are not caught. The scan before a commit does not see into a file git treats as binary; the scan before the push does. With git older than 2.36, a value added only while resolving a merge made outside the run is not caught either.
+`/implement` pushes its branch once, right before the PR. When [`gitleaks`](https://github.com/gitleaks/gitleaks) 8.19 or newer is installed, it also scans everything it commits, and every commit it is about to push, and stops on a find. Installing it is worth it; a run never installs it for you, and without it the run says `not scanned for passwords`. A commit message and a Feature's PR text are scanned too. A push also stops when only the branch's own `gitleaks:allow` comment, `.gitleaksignore` line or `.gitleaks.toml` hides a find, unless you approved that place. A clean scan means "nothing found", not "nothing there": kinds `gitleaks` does not know, an ordinary-looking password, one inside a picture or an archive and one in a UTF-16 file are not caught. The scan before a commit does not see into a file git treats as binary; the scan before the push does. With git older than 2.36, a value added only while resolving a merge made outside the run is not caught either, and a push of merges says so.
 
 ---
 

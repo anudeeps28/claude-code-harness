@@ -43,7 +43,7 @@ const WAIT_CHECKS = {
   'logs that it is waiting': has(/after the PR opens[^.]*event=ci-waiting/i),
   'follows the check in the background': has(/follows? the check in the background/i),
   'waits itself, never hands over': has(/never ends its turn while[^.]*CI[^.]*and never hands the wait to the person/i),
-  'asks the script': has(/ci-checks\.js result --pr/i),
+  'asks the script': has(/ci-checks\.js wait --pr/i),
   'cards stay in review': has(/cards? stays? in (in-)?review/i),
   'no done and no run-finished': has(/no event=run-finished[^.]*no "done"[^.]*while CI is owed/i),
   'passed is logged and said': has(/passed:[^.]*event=ci-result[^.]*<suite>: passed in CI: <check( name)?>/i),
@@ -52,7 +52,7 @@ const WAIT_CHECKS = {
   'done only after it passed': has(/becomes done only after (it|CI) (has )?passed/i),
 };
 const WAIT = [
-  'For a Feature and a standalone run alike. After the PR opens the run logs `event=ci-waiting` and follows the check in the background with `ci-checks.js result --pr <id> --check <name>`.',
+  'For a Feature and a standalone run alike. After the PR opens the run logs `event=ci-waiting` and follows the check in the background with `ci-checks.js wait --pr <id> --check <name>`.',
   'The run never ends its turn while CI is running, and never hands the wait to the person. The cards stay in review.',
   'There is no `event=run-finished` line and no "done" in the summary while CI is owed.',
   '`passed`: print `event=ci-result`, the PR body\'s line becomes `<suite>: passed in CI: <check name>`, and only then the criterion is met and the run finishes.',
@@ -65,7 +65,7 @@ test('Skill_NotDoneWhileCiIsOwed (AC2)', () => {
     'logs that it is waiting': ['After the PR opens', 'Before the run starts'],
     'follows the check in the background': ['follows the check in the background', 'leaves the check to the reviewer'],
     'waits itself, never hands over': ['never hands the wait to the person', 'hands the wait to the person'],
-    'asks the script': ['ci-checks.js result --pr', 'a look at the page of'],
+    'asks the script': ['ci-checks.js wait --pr', 'a look at the page of'],
     'cards stay in review': ['stay in review', 'move to done'],
     'no done and no run-finished': ['There is no `event=run-finished`', 'Print `event=run-finished`'],
     'passed is logged and said': ['passed in CI:', 'passed:'],
@@ -255,19 +255,11 @@ test('Skill_ResumeParagraphsAgreeWithFollowingCi (AC3)', () => {
   assert.deepStrictEqual(missing(AGAIN, paragraph('Resume a Feature', '`resume` also prints')), [], 'SKILL.md, "Resume a Feature", the owed list');
 });
 
-// The block the run copies.
-test('Skill_TheCopiedWaitBlockWaitsForTheHeadAndForPendingChecks (AC2)', () => {
+// The command the run copies. What it does (the head, the 10 minutes, the limit) is ci-wait.test.js's.
+test('Skill_TheWaitIsOneScriptCommand (AC2)', () => {
   const block = (section(BODY, 'Following CI').match(/```bash\n([\s\S]*?)```/) || [])[1] || '';
   assert.ok(block, 'companion: the block was found');
-  const needs = {
-    'the GitHub head': /headRefOid/,
-    'the Azure head': /lastMergeSourceCommit\.commitId/,
-    'the pushed commit': /rev-parse HEAD/,
-    'the head is waited for before the first look': /until \[ "\$\(pr_head\)" = "\$pushed" \][\s\S]*ci-checks\.js" result/,
-    'the 10 minutes start when the check is first missing': /missing\)[^\n]*-lt 600/,
-    'waiting restarts them': /waiting\)[^\n]*missing_since=/,
-  };
-  assert.deepStrictEqual(Object.keys(needs).filter((k) => !needs[k].test(block)), []);
+  assert.strictEqual(block.trim(), 'node "<skill-dir>/bin/ci-checks.js" wait --root "<home>" --work "<work folder>" --feature <fid> --pr <PR#> --check "$(cat <check file>)" --limit <limit>');
 });
 
 test('Skill_PrCommandsTakeThePrNumber (AC2)', () => {
@@ -329,4 +321,47 @@ test('Rules_FollowingCiIsWaitedForAndOwedIsUnfinished (AC2)', () => {
 test('Templates_HaveTheCiWaitLimitLine (AC2)', () => {
   const files = ['tasks/lessons.md', 'tasks/notes.md', 'tasks-solo/notes.md'];
   assert.deepStrictEqual(files.filter((f) => !/^- CI wait limit:/m.test(read(path.join(ROOT, 'templates', f)))), []);
+});
+
+// Following CI is not all a run can still owe: a repair, or a story added to make one, would be walked past.
+const STILL_OWED = {
+  'Resume mode': {
+    checks: { 'owed repairs before the wait': has(/then owed repairs \(d3\), then go to Following CI/i) },
+    good: 'Read the questions, then owed repairs (**d3**), then go to **Following CI**.',
+    plants: { 'owed repairs before the wait': ['then owed repairs (**d3**), then', 'then'] },
+  },
+  'Resume a Feature': {
+    checks: {
+      'on a resume before the wait': has(/On a resume[^.]*then run resume again/i),
+      'a story next hands out is built first': has(/build any story next hands out[^.]*only when next prints done go to Following CI/i),
+    },
+    good: 'Run **Red tests**, "On a resume", then run `resume` again: build any story `next` hands out, and only when `next` prints `done` go to **Following CI**.',
+    plants: {
+      'on a resume before the wait': ['"On a resume", ', ''],
+      'a story next hands out is built first': ['only when `next` prints `done` go to', 'then skip it and go to'],
+    },
+  },
+  'Following CI': {
+    checks: { 'finished only with nothing owed': has(/finishing also needs red-tests\.js open [^.]*to exit 0 and, in a Feature, feature-state\.js next [^.]*to print done/i) },
+    good: 'Finishing also needs `red-tests.js open` (same scope) to exit 0 and, in a Feature, `feature-state.js next` to print `done`.',
+    plants: { 'finished only with nothing owed': ['to print `done`', 'to print anything'] },
+  },
+  'The Feature\'s PR': {
+    checks: {
+      'an open PR is pushed to, not made again': has(/no gh pr create: push to the open PR and update its body/i),
+      'the panel and Prove it run first': has(/added story[^.]*the panel and Prove it run for it before that push/i),
+    },
+    good: 'After an added story (the panel and Prove it run for it before that push) there is no `gh pr create`: push to the open PR and update its body.',
+    plants: {
+      'an open PR is pushed to, not made again': ['push to the open PR and update its body', 'open a second PR'],
+      'the panel and Prove it run first': ['before that push', 'after that push'],
+    },
+  },
+};
+
+test('Skill_FollowingCiDoesNotWalkPastOwedWork (AC3)', () => {
+  for (const { checks, good, plants } of Object.values(STILL_OWED)) rejectsPlants(checks, good, plants);
+  const unsaid = Object.entries(STILL_OWED)
+    .flatMap(([title, { checks }]) => missing(checks, section(BODY, title)).map((k) => `${title}: ${k}`));
+  assert.deepStrictEqual(unsaid, [], 'SKILL.md');
 });

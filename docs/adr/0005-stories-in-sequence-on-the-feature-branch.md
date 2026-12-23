@@ -3,11 +3,13 @@
 - **Status:** accepted (2026-11-03): built in F72
 - **Amended by F73 #83 (2026-11-04):** there are no waves and no executor in a standalone run either: it builds its one story with the same story loop (`story-builder`, `suite-runner`, `story-reviewer`) as a Feature, so the wave rules' pre-wave checks do not apply to it.
 - **Amended by Feature #6j2VQGR4Wq42V4g2, story #6j2VQwhfrHJfqMm2 (2026-12-22):** nothing is pushed while the stories are built: the branch is pushed once, after the full review and right before the PR. The run never rewrites a commit, not even to take a password out of it.
-- **Amended by Feature #6j2VQGR4Wq42V4g2, story #6j2VQxWmqhjFC5CR (2026-12-22):** just before the PR, `origin`'s base branch is merged into the Feature branch, so the branch also carries a merge commit beside the one commit per story. It is a merge, never a rebase. Every clash is asked, and no PR opens while the branch is behind.
+- **Amended by Feature #6j2VQGR4Wq42V4g2, story #6j2VQxWmqhjFC5CR (2026-12-22):** just before the PR, `origin`'s base branch is merged into the Feature branch, so the branch also carries a merge commit beside the one commit per story. It is a merge, never a rebase. Every clash is asked, and no PR opens while the branch is behind. The script commits that merge itself, so the safety hook does not ask for it: the merge is local until the run's push, one that stops on a clash or is left open by a stopped run is undone, and the person approved the plan.
 - **Amended by Feature #6j2VQGR4Wq42V4g2, story #6j2VR38QPm6PH6GR (2026-12-22):** a story is committed when its scoped tests are green, except tests recorded in `red-tests.json`, with evidence from a run on the base branch, as not caused by this run. A small repair of one gets its own `fix:` commit beside the story's commit.
+- **Amended by Feature #6j2VQGR4Wq42V4g2, story #6jFMG2jhrRmmHXr2 (2026-12-22):** the one push before the PR is not the last: once the PR is open, a fix after a red CI run, or a story added then, is pushed to the same branch, never forced.
+- **Amended by Feature #6j2VQGR4Wq42V4g2, story #6jFMG2cWmqMpqv92 (2026-12-22):** one story may be added to an approved Feature plan, to repair a test the run did not break. It is built next, ahead of the stories not yet started, so the order is the approved plan's with that story put in.
 - **Date:** 2026-11-03
 - **Decided by:** Anudeep Sharma (F72 plan gate)
-- **Modules:** implement, story-builder, suite-runner, story-reviewer, story-pr-agent
+- **Modules:** implement, story-builder, suite-runner, story-reviewer, story-pr-agent, story-understand-agent, implement-planner-agent
 - **Supersedes:** [ADR-0002](0002-story-worktrees.md) (a worktree per story) and [ADR-0003](0003-orchestrator-only-merger.md) (merge each story, tested, before commit)
 
 ## Context

@@ -283,3 +283,23 @@ test('Ci_WindowsJobRunsEveryWindowsOnlyTest (AC6)', () => {
   assert.ok(found.filter((t) => t.name.startsWith('Lock_WindowsCmdShim_')).length >= 3, `companion: the scan finds the real ones (${found.length})`);
   assert.deepStrictEqual(notRunOnWindows(read('.github/workflows/ci.yml'), found), [], 'Windows-only tests that no step of a Windows job runs');
 });
+
+// ── no file sends every screen criterion to an end-to-end test (#6jFJx5Qx53RwWV82) ──
+// Asked here because a module's own test may read only its own module: every rule, agent and skill file
+// is read. A sentence demanding an end-to-end test of a screen passes only when the demand is negated, or
+// limited by "unless ..." or "only if/when ... critical journey".
+const sendsEveryScreenToE2e = (sentence) =>
+  /(\bscreens?\b|\bUI\b(?![- ]automation))[^.;,]*?(?<!\b(not|never) )\b(gets?|needs?|has|have|requires?|maps? to|(is|are) (proven|tested)( by| with)?) ((?!no\b)[\w-]+ ){0,2}?`?(end.to.end|e2e)/i.test(sentence)
+  && !/\bunless\b[^.]*critical journey|(?<!\bnot )\bonly (if|when)\b[^.]*critical journey/i.test(sentence);
+const sentencesOf = (text) => text.replace(/\*\*/g, '').replace(/\n\s*\n|\n(?=\s*[-|#*] )/g, '. ').replace(/\s+/g, ' ').split(/(?<=[.!?])\s+/);
+
+test('Docs_NoRuleAgentOrSkillSendsEveryScreenCriterionToEndToEnd', () => {
+  assert.ok(sendsEveryScreenToE2e('Every screen criterion gets an end-to-end test.'), 'the planted demand is rejected');
+  assert.ok(!sendsEveryScreenToE2e('A screen needs no end-to-end test unless it is a critical journey.'), 'the limited rule passes');
+  const files = instructionFiles().filter((f) => /^(agents|rules|skills)\//.test(f));
+  for (const reached of ['rules/test-philosophy.md', 'agents/story-reviewer.md', 'skills/local-test/SKILL.md', 'skills/implement/reference/test-rules.md']) {
+    assert.ok(files.includes(reached), `the scan reaches ${reached}`);
+  }
+  const found = files.flatMap((f) => sentencesOf(read(f)).filter(sendsEveryScreenToE2e).map((s) => `${f}: ${s}`));
+  assert.deepStrictEqual(found, [], 'no rule, agent or skill file may send every screen criterion to an end-to-end test');
+});

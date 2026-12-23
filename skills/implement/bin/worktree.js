@@ -11,7 +11,8 @@
 //       Already there on that branch (a resumed run): reused.
 //   check-branch --path <p> --expect <b>
 //   scratch --home <dir> --path <p> --from <ref>
-//       Prove it's scratch copy: a detached worktree at <ref> (no branch). Refuses an existing path.
+//       A scratch copy (Prove it's, or the base branch's for a red test): a detached worktree at <ref> (no
+//       branch). Refuses an existing path.
 //   remove-scratch --home <dir> --path <p>
 //       Removes it only when it is detached and clean: a broken line not put back is refused (exit 1).
 //   catch-up --path <p> --branch <b> --base <base> --feature <fid> --root <home> [--answered]
@@ -29,15 +30,19 @@
 //       Fetches and prints `behind: <n>`, counted on <b>; exit 0 only at 0, exit 1 when behind, when the fetch
 //       fails or when there is no <b>, exit 5 when <b> is not the branch checked out.
 //   git -- [-C <dir>] add [-N] -- <paths> | commit -F <file> | restore [--staged] [--worktree]
-//        [--source=HEAD] -- <paths> | push -u origin <branch>
+//        [--source=HEAD] -- <paths> | push -u origin <branch> [--scan-exempt <file:line>]...
 //       One of those git commands (the story commit and staging, the restore, the push), retried when
 //       another session holds a lock file. add and restore take named files only (no `.`, `..`, `:`
 //       pathspec, glob or folder, a tracked folder missing from disk included); push takes only the branch
 //       checked out in the folder git runs in, never main, master, HEAD or a ref (so a feature/, implement/,
 //       fix/ or chore/ branch of the run, or a --rework head). Any other command or flag: exit 2, "refused", git not run.
+//       A push never takes submodule commits with it: only this repository is scanned.
 //       A git failure exits 1 with git's message; a sign-in inside a remote's address is blanked in it.
 //       commit and push are scanned with gitleaks first, when this computer has it (gitleaks.js): commit the
-//       staged changes, push every commit origin does not have. A find prints commit, file, line and kind,
+//       staged changes and the message file, push every commit origin does not have. A push also stops
+//       (exit 8, each `place: <file>:<line>`) on what only the branch's own `gitleaks:allow` comment,
+//       .gitleaksignore line or .gitleaks.toml hides; each --scan-exempt names one such place the person
+//       approved, and is printed back as a `not scanned for passwords:` line. A find prints commit, file, line and kind,
 //       never the value, and nothing is committed or pushed (exit 8). A failed scan lets a commit through,
 //       saying why, but not a push (exit 9). Without gitleaks both go through and say "not scanned ...".
 //
@@ -133,8 +138,9 @@ function cmdFeature(o) {
   return 0;
 }
 
-// Prove it's scratch copy (F6 #60): a detached worktree at the Feature branch's commit, so a broken
-// line or a tool's output never touches the Feature worktree and no branch is created.
+// A scratch copy: a detached worktree at <from>, so no branch is created. Prove it's (F6 #60) is at the
+// Feature branch's commit, so a broken line or a tool's output never touches the Feature worktree; a red
+// test's is at the base branch's.
 function cmdScratch(o) {
   if (fs.existsSync(o.path)) die(1, `${o.path} already exists; remove it with remove-scratch first (nothing was changed)`);
   must(git(o.home, ['worktree', 'add', '--detach', o.path, o.from]), 'git worktree add --detach');
@@ -171,11 +177,14 @@ const NEEDS = {
 // `git -- <args...>` runs only the run's own fixed shapes, each optionally preceded by `-C <dir>`:
 //   add [-N] -- <paths>            commit -F <file>
 //   restore [--staged] [--worktree] [--source=HEAD] -- <paths>
-//   push -u origin <branch>        (the checked-out branch; see pushableBranch)
+//   push -u origin <branch> [--scan-exempt <file:line>]...   (the checked-out branch; see pushableBranch)
 // Everything else is refused (exit 2) before git runs, so this wrapper cannot carry a force push, a
 // config override or any other command past the safety hook, which judges it as the git command it runs.
 const REFUSED_FLAG = /^(--force(-with-lease|-if-includes)?(=.*)?|-f|\+.*|--mirror|--delete|-d|-c|--upload-pack(=.*)?|--receive-pack(=.*)?|--exec(=.*)?)$/;
 const RESTORE_OPTS = new Set(['--staged', '--worktree', '--source=HEAD']);
+// The script's own flag of a push, never handed to git.
+const EXEMPT = '--scan-exempt';
+const PLACE = /^[^-].*:[0-9]+$/;
 
 // A path for add/restore must name a file: not a pathspec that sweeps (`.`, `..`, `:/`, `:(magic)`, a glob)
 // and not a folder, which would stage or restore everything under it. `base` is where git runs.
@@ -218,7 +227,7 @@ function refusal(args) {
   const scanned = sub === 'add' || sub === 'restore' ? rest.slice(0, dd === -1 ? rest.length : dd) : rest;
   const flag = scanned.find((a) => REFUSED_FLAG.test(a));
   if (flag) return `${flag} is never run through this command`;
-  const shape = `git ${sub || '(nothing)'}${rest.slice(1, 2).length ? ' ' + rest[1] : ''} is not one of the run's own shapes (add [-N] -- <paths>, commit -F <file>, restore [--staged] [--worktree] [--source=HEAD] -- <paths>, push -u origin <branch>)`;
+  const shape = `git ${sub || '(nothing)'}${rest.slice(1, 2).length ? ' ' + rest[1] : ''} is not one of the run's own shapes (add [-N] -- <paths>, commit -F <file>, restore [--staged] [--worktree] [--source=HEAD] -- <paths>, push -u origin <branch> [--scan-exempt <file:line>])`;
   if (sub === 'add') {
     const opts = rest.slice(1, dd);
     if (!(dd !== -1 && rest.length > dd + 1 && opts.every((o) => o === '-N') && opts.length <= 1)) return shape;
@@ -231,7 +240,8 @@ function refusal(args) {
   }
   if (sub === 'commit') return rest.length === 3 && rest[1] === '-F' && !rest[2].startsWith('-') ? null : shape;
   if (sub === 'push') {
-    if (!(rest.length === 4 && rest[1] === '-u' && rest[2] === 'origin' && BRANCH_RE.test(rest[3]))) return shape;
+    const exempted = rest.slice(4).every((a, i, all) => (i % 2 ? PLACE.test(a) : a === EXEMPT && i + 1 < all.length));
+    if (!(rest[1] === '-u' && rest[2] === 'origin' && BRANCH_RE.test(rest[3] || '') && exempted)) return shape;
     return pushableBranch(rest[3], base);
   }
   return shape;
@@ -243,34 +253,64 @@ const folderOf = (args) => (args[0] === '-C' ? path.resolve(args[1]) : process.c
 // A sign-in inside a remote's address (scheme://user:token@host) is never printed.
 const hideSignIn = (text) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"]*@/gi, '$1***@');
 
+// Control characters in a file name or a kind could rewrite what the person reads, so they are taken out.
 const printable = (text) => String(text).replace(/[\x00-\x1f\x7f]+/g, ' '); // eslint-disable-line no-control-regex
+const placeOf = (f) => `${printable(f.file)}:${f.line}`;
+
+function printFind(f) {
+  out(`  find: commit ${f.commit || '(not committed yet)'}, file ${printable(f.file)} line ${f.line}, kind ${printable(f.kind)}`);
+  if (f.ignore) out(`    ignore line: ${printable(f.ignore)}`);
+}
 
 function stopOnFind(result, what) {
   out(`password-found: ${what}`);
-  for (const f of result.finds) {
-    out(`  find: commit ${f.commit || '(not committed yet)'}, file ${printable(f.file)} line ${f.line}, kind ${printable(f.kind)}`);
-    if (f.ignore) out(`    ignore line: ${printable(f.ignore)}`);
+  for (const f of result.finds) printFind(f);
+  process.exit(8);
+}
+
+function stopOnSwitchedOff(finds) {
+  out('password-found: nothing was pushed');
+  out('Only this branch\'s own gitleaks:allow comment, .gitleaksignore line or .gitleaks.toml keeps the scan from reporting these:');
+  for (const f of finds) {
+    printFind(f);
+    out(`    place: ${placeOf(f)}`);
   }
   process.exit(8);
 }
 
-// The scan before a commit or a push. Returns the line to print once git has done its part.
-function scanFirst(sub, args) {
-  const base = folderOf(args);
+// The message file's finds. A message has no ignore line: the text is changed instead.
+function messageScan(file) {
+  if (!fs.existsSync(file)) return '';
+  const result = gitleaks.scanText(file);
+  if (result.state === 'found') {
+    const finds = result.finds.map((f) => ({ line: f.line, kind: f.kind, file: 'commit message' }));
+    stopOnFind({ ...result, finds }, 'nothing was committed');
+  }
+  return result.note;
+}
+
+// The scan before a commit or a push. Returns the lines to print once git has done its part.
+function scanFirst(sub, rest, base) {
   const top = git(base, ['rev-parse', '--show-toplevel']);
   const dir = top.code === 0 ? path.resolve(top.out) : base;
   if (sub === 'commit') {
     const result = gitleaks.scanStaged(dir);
     if (result.state === 'found') stopOnFind(result, 'nothing was committed');
-    return result.note;
+    const notes = [result.note, messageScan(path.resolve(base, rest[2]))];
+    return [...new Set(notes.filter(Boolean))];
   }
-  const branch = args[args.length - 1];
+  const branch = rest[3];
+  const approved = new Set(rest.filter((_, i) => rest[i - 1] === EXEMPT));
   const count = git(dir, ['rev-list', '--count', branch, '--not', '--remotes=origin', '--']);
   const result = gitleaks.scanUnpushed(dir, branch);
   if (result.state === 'found') stopOnFind(result, 'nothing was pushed');
   if (result.state === 'failed') die(9, `${result.note}\nnothing was pushed`);
+  const switchedOff = result.switchedOff || [];
+  const unapproved = switchedOff.filter((f) => !approved.has(placeOf(f)));
+  if (unapproved.length) stopOnSwitchedOff(unapproved);
   const scanned = count.code === 0 ? `${count.out} commits scanned, ` : '';
-  return result.note || `scanned for passwords: ${scanned}0 found`;
+  const exempted = switchedOff.map((f) => `not scanned for passwords: ${placeOf(f)} (kind ${printable(f.kind)}), switched off on this branch and approved by the person`);
+  return [result.note || `scanned for passwords: ${scanned}0 found`, ...new Set(exempted)];
 }
 
 // Arguments go to git as an array, never as shell text.
@@ -278,14 +318,18 @@ function cmdGit(args) {
   if (args.length === 0) die(2, 'usage: worktree.js git -- <git arguments...>');
   const why = refusal(args);
   if (why) die(2, `refused: ${why}`);
-  const sub = args[0] === '-C' ? args[2] : args[0];
-  const note = sub === 'commit' || sub === 'push' ? scanFirst(sub, args) : '';
-  const r = git(process.cwd(), args);
+  const at = args[0] === '-C' ? 2 : 0;
+  const rest = args.slice(at);
+  const sub = rest[0];
+  const notes = sub === 'commit' || sub === 'push' ? scanFirst(sub, rest, folderOf(args)) : [];
+  // Submodule commits are in another repository, which no scan here reads, so a push never takes them along.
+  const gitArgs = sub === 'push' ? [...args.slice(0, at), '-c', 'push.recurseSubmodules=no', ...rest.slice(0, 4)] : args;
+  const r = git(process.cwd(), gitArgs);
   const shown = (text) => (sub === 'push' ? hideSignIn(text) : text);
   if (r.out) out(shown(r.out));
   if (r.code !== 0) die(1, shown(r.err) || `git ${sub} failed`);
   if (r.err) process.stderr.write(shown(r.err) + '\n');
-  if (note) out(note);
+  for (const note of notes) out(note);
   return 0;
 }
 

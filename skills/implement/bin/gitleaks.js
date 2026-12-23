@@ -1,15 +1,19 @@
-// gitleaks.js — private helper of worktree.js: the gitleaks scan before a commit and before a push.
+// gitleaks.js — private helper of worktree.js and pr-gate.js: the gitleaks scan before a commit, before a
+// push and of the PR body.
 // The program is used only when this computer already has it. Values are always hidden (--redact) and
 // only commit, file, line, gitleaks' name for the kind and its ignore line (Fingerprint) are passed on.
 //
 //   scanStaged(dir)              what is about to be committed
-//   scanUnpushed(dir, branch)    every commit of the branch that origin does not have
+//   scanText(file)               a text about to be published: a commit message, the PR body
+//   scanUnpushed(dir, branch)    every commit of the branch that origin does not have, scanned a second time
+//                                without the switches the branch itself could set (switchedOff)
 //   pushRanges(branch, version, hasMerges)   the `git log` options of each scan scanUnpushed runs
 //   read(result)                 {status, error, stderr, report} -> {state, finds, note}
 //   inVersion(find, now, then)   whether the lines a find names in one text stand in another
 //
 // state: clean | found | missing | failed. A scan is clean only on exit 0 AND with no error line: when git
-// gives gitleaks an error it still says "no leaks found" and exits 0.
+// gives gitleaks an error it still says "no leaks found" and exits 0. gitleaks reads git's diffs as plain
+// text, so a coloured one shows it nothing: every call turns colour off for the git it starts.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -18,6 +22,7 @@ const { spawnSync } = require('node:child_process');
 
 const FOUND_EXIT = 42; // its own code: gitleaks' default is 1 for a find and for a failure alike
 const NOT_SCANNED = 'not scanned for passwords:';
+// The escape character is what a terminal colour code starts with, so it is meant here.
 // eslint-disable-next-line no-control-regex
 const ANSI = /\x1b\[[0-9;]*m/g;
 const ERROR_LINE = /^\s*\d{1,2}:\d{2}\s?(?:AM|PM)\s+(?:ERR|FTL|PNC)\s+(.*)$/;
@@ -25,7 +30,21 @@ const REMERGE = '--diff-merges=remerge';
 const WHY_LIMIT = 200;
 const MAX_OUTPUT = 16 * 1024 * 1024;
 
+// Control characters are what is taken out of gitleaks' own words before they are shown.
 const CONTROL = /[\x00-\x1f\x7f]+/g; // eslint-disable-line no-control-regex
+const PLAIN = [['color.ui', 'false'], ['color.diff', 'false']];
+// The newest gitleaks ignore and config of the branch the PR goes into, when origin says which that is.
+const BASES = ['refs/remotes/origin/main', 'refs/remotes/origin/master'];
+const DEFAULT_CONFIG = '[extend]\nuseDefault = true\n';
+
+// GIT_CONFIG_COUNT (git 2.31) beats every config file; GIT_CONFIG_PARAMETERS, which `git -c` sets, beats
+// that and is read by older git too. What is already handed down is kept, and ours comes after it.
+function plainGitEnv(env = process.env) {
+  const n = Number(env.GIT_CONFIG_COUNT) || 0;
+  const pairs = PLAIN.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${n + i}`, key], [`GIT_CONFIG_VALUE_${n + i}`, value]]);
+  const parameters = [env.GIT_CONFIG_PARAMETERS, ...PLAIN.map(([key, value]) => `'${key}=${value}'`)].filter(Boolean).join(' ');
+  return { ...env, ...Object.fromEntries(pairs), GIT_CONFIG_COUNT: String(n + PLAIN.length), GIT_CONFIG_PARAMETERS: parameters };
+}
 
 const failed = (why) => ({
   state: 'failed',
@@ -68,13 +87,13 @@ function read({ status, error, stderr, report }) {
 
 // The report goes to a folder of its own, removed afterwards. gitleaks is started from that folder, so
 // that a program of the same name inside the scanned one is never the one run (Windows looks there first).
-function scan(dir, range) {
+function run(command, target, extra) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'leak-scan-'));
   const report = path.join(temp, 'report.json');
   try {
-    const args = ['git', dir, ...range, '--redact', '--exit-code', String(FOUND_EXIT), '--report-format', 'json',
-      '--report-path', report, '--gitleaks-ignore-path', dir, '--no-banner', '--no-color'];
-    const r = spawnSync('gitleaks', args, { cwd: temp, encoding: 'utf8', maxBuffer: MAX_OUTPUT });
+    const args = [command, target, ...extra, '--redact', '--exit-code', String(FOUND_EXIT), '--report-format', 'json',
+      '--report-path', report, '--no-banner', '--no-color'];
+    const r = spawnSync('gitleaks', args, { cwd: temp, env: plainGitEnv(), encoding: 'utf8', maxBuffer: MAX_OUTPUT });
     let text = '';
     try { text = fs.readFileSync(report, 'utf8'); } catch { /* none written: read() judges that */ }
     return read({ status: r.status, error: r.error, stderr: r.stderr, report: text });
@@ -83,7 +102,11 @@ function scan(dir, range) {
   }
 }
 
+const scan = (dir, range) => run('git', dir, [...range, '--gitleaks-ignore-path', dir]);
+
 const scanStaged = (dir) => scan(dir, ['--staged']);
+// A published text has no allow comment of its own, so one in it hides nothing.
+const scanText = (file) => run('dir', file, ['--ignore-gitleaks-allow']);
 // --text and --no-textconv: a file marked `-diff` or `binary`, or with a textconv driver, would otherwise
 // show gitleaks nothing. `--` ends the revisions, so a branch name that is also a path is no error.
 // git log prints no diff for a merge, so a value added while resolving one gets a scan of its own, of what
@@ -125,16 +148,12 @@ function notOnOrigin(finds, git) {
   });
 }
 
-// The first scan that is not clean answers for the push.
-function scanUnpushed(dir, branch) {
-  const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: MAX_OUTPUT });
-  const merges = git('rev-list', '--merges', '--max-count=1', branch, '--not', '--remotes=origin', '--');
-  // A question git did not answer counts as "there are merges": the scan then says what is wrong.
-  const hasMerges = merges.status !== 0 || merges.stdout.trim() !== '';
+// The first scan that is not clean answers. `dir` is where the scan looks; git is asked about the real one.
+function scanRanges(dir, ranges, extra, git) {
   const isFile = (commit, file) => git('cat-file', '-t', `${commit}:${file}`).stdout.trim() === 'blob';
   let result;
-  for (const range of pushRanges(branch, git('--version').stdout, hasMerges)) {
-    result = scan(dir, ['--log-opts', range]);
+  for (const range of ranges) {
+    result = scan(dir, [...extra, '--log-opts', range]);
     if (result.state === 'clean') continue;
     if (!range.includes(REMERGE) || result.state !== 'found') return result;
     const finds = notOnOrigin(realPaths(result.finds, isFile), git);
@@ -143,4 +162,49 @@ function scanUnpushed(dir, branch) {
   return result;
 }
 
-module.exports = { scanStaged, scanUnpushed, pushRanges, read, realPaths, inVersion };
+// The same commits scanned as the base branch alone would have them: no `gitleaks:allow` comment counts,
+// and only the base's .gitleaksignore and .gitleaks.toml. gitleaks always reads the ignore file and the
+// config of the folder it scans, so it is given a folder holding only git's address and the base's ignore
+// lines. A config the person set for this computer in the environment stays.
+function scanWithoutSwitches(ranges, git) {
+  const head = git('symbolic-ref', '-q', 'refs/remotes/origin/HEAD').stdout.trim();
+  const base = [head, ...BASES].find((ref) => ref && git('rev-parse', '-q', '--verify', `${ref}^{commit}`).status === 0);
+  const ofBase = (file) => {
+    const r = base ? git('cat-file', 'blob', `${base}:${file}`) : { status: 1 };
+    return r.status === 0 ? r.stdout : null;
+  };
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'leak-base-'));
+  try {
+    const view = path.join(temp, 'view');
+    fs.mkdirSync(view);
+    fs.writeFileSync(path.join(view, '.git'), `gitdir: ${git('rev-parse', '--absolute-git-dir').stdout.trim()}\n`);
+    fs.writeFileSync(path.join(view, '.gitleaksignore'), ofBase('.gitleaksignore') || '');
+    const extra = ['--ignore-gitleaks-allow'];
+    if (!process.env.GITLEAKS_CONFIG && !process.env.GITLEAKS_CONFIG_TOML) {
+      const config = path.join(temp, 'base.toml');
+      fs.writeFileSync(config, ofBase('.gitleaks.toml') ?? DEFAULT_CONFIG);
+      extra.push('--config', config);
+    }
+    return scanRanges(view, ranges, extra, git);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+// `switchedOff`: what only the branch's own comment, ignore line or config keeps the scan from finding.
+function scanUnpushed(dir, branch) {
+  const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: MAX_OUTPUT });
+  const merges = git('rev-list', '--count', '--merges', branch, '--not', '--remotes=origin', '--');
+  // A question git did not answer counts as "there are merges": the scan then says what is wrong.
+  const hasMerges = merges.status !== 0 || merges.stdout.trim() !== '0';
+  const ranges = pushRanges(branch, git('--version').stdout, hasMerges);
+  const result = scanRanges(dir, ranges, [], git);
+  if (result.state !== 'clean') return result;
+  const strict = scanWithoutSwitches(ranges, git);
+  if (strict.state === 'failed' || strict.state === 'missing') return strict;
+  const unseen = hasMerges && !ranges.some((range) => range.includes(REMERGE));
+  const note = unseen ? `${NOT_SCANNED} what resolving ${merges.stdout.trim()} merge(s) changed (needs git 2.36)` : '';
+  return { ...result, note, switchedOff: strict.finds };
+}
+
+module.exports = { scanStaged, scanText, scanUnpushed, pushRanges, read, realPaths, inVersion };

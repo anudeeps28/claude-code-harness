@@ -330,26 +330,28 @@ function commands(tools) {
     const drop = () => fs.rmSync(temp, { recursive: true, force: true });
     process.once('exit', drop);
     fs.copyFileSync(index, saved);
-    const putBack = () => fs.copyFileSync(saved, index);
+    const restoreIndex = () => fs.copyFileSync(saved, index);
     if (clashing.length) {
       const add = raw(dir, ['update-index', '--add', '--remove', '-z', '--stdin'], { input: clashing.map((f) => `${f}\0`).join('') });
-      if (add.status !== 0) { putBack(); return die(1, `staging the clashing files failed: ${add.stderr.trim()}`); }
+      if (add.status !== 0) { restoreIndex(); return die(1, `staging the clashing files failed: ${add.stderr.trim()}`); }
     }
     const result = gitleaks.scanStaged(dir);
     const names = result.finds.length ? renamedFromMain(dir) : new Map();
     const finds = result.finds.filter((f) => !gitleaks.inVersion(f, blob(dir, `:${f.file}`), blob(dir, `MERGE_HEAD:${names.get(f.file) || f.file}`)));
-    if (finds.length) { putBack(); stopOnFind({ ...result, finds }, 'nothing was committed'); }
-    if (result.state === 'failed') { putBack(); return die(9, `${result.note}\nnothing was committed`); }
+    if (finds.length) { restoreIndex(); stopOnFind({ ...result, finds }, 'nothing was committed'); }
+    if (result.state === 'failed') { restoreIndex(); return die(9, `${result.note}\nnothing was committed`); }
     const commit = git(dir, ['commit', '-q', '-m', message]);
-    if (commit.code !== 0) { putBack(); return die(1, `git commit failed: ${commit.err || commit.out}`); }
+    if (commit.code !== 0) { restoreIndex(); return die(1, `git commit failed: ${commit.err || commit.out}`); }
     drop();
     return result.state === 'missing' ? result.note : '';
   }
 
   // A submodule's clash is settled in the index only: git cannot stage it from a folder not checked out.
+  // The commands are run in a shell, and the path is text someone committed: it is single-quoted.
   function refuseOpenLink(dir, file, stages) {
-    const choose = [2, 3].filter((n) => stages[n]).map((n) => `  ${n === 2 ? "this branch's" : "the base branch's"}: git -C "${dir}" update-index --cacheinfo ${stages[n].mode},${stages[n].id},${printable(file)}`);
-    die(1, `the submodule clash in ${printable(file)} is not resolved; run the command for the chosen side:\n${choose.join('\n')}\n  to remove it: git -C "${dir}" update-index --force-remove ${printable(file)}`);
+    const quoted = `'${printable(file).replace(/'/g, "'\\''")}'`;
+    const choose = [2, 3].filter((n) => stages[n]).map((n) => `  ${n === 2 ? "this branch's" : "the base branch's"}: git -C "${dir}" update-index --cacheinfo ${stages[n].mode},${stages[n].id},${quoted}`);
+    die(1, `the submodule clash in ${printable(file)} is not resolved; run the command for the chosen side:\n${choose.join('\n')}\n  to remove it: git -C "${dir}" update-index --force-remove ${quoted}`);
   }
 
   function finish(o) {

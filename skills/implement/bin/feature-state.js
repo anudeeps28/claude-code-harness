@@ -72,7 +72,7 @@
 //          Feature's last activity is 30+ minutes old (the newest of the last progress.log line, the
 //          Feature's phase.md, the running story's phase.md and the mtime of tasks/features/<fid>/heartbeat,
 //          which test-lock.js --heartbeat keeps fresh while a session waits for the test lock or runs a
-//          long command); otherwise "busy <fid>: session <s>, last activity <n>m ago (<event>)", exit 1,
+//          long command, and ci-checks.js wait while it follows CI); otherwise "busy <fid>: session <s>, last activity <n>m ago (<event>)", exit 1,
 //          nothing written. A claim taken from another session that was idle prints first
 //          "took over <fid> from session <s>, idle <n>m". --take-over writes the claim regardless.
 //          A new claim is created exclusively (flag wx); a changed one is written to a temp file and
@@ -94,7 +94,8 @@ const questions = require('./questions');
 const approve = require('./approve');
 const addedStory = require('./added-story');
 const { readRecords } = require('./red-tests');
-const { validCheck, stillOwed } = require('./ci-checks');
+const { parseOwed, stillOwed } = require('./ci-checks');
+const { validCheck } = require('./suite-runs');
 
 const HANG_MINUTES = 30;      // rules/phase-markers.md freshness
 
@@ -268,9 +269,9 @@ function cmdSet(root, opts, pairs) {
     const tv = m[1] === 'tests' && m[2].match(/^(\d+)\/(\d+)$/);
     if (m[1] === 'tests' && (!tv || +tv[1] > +tv[2] || +tv[2] < 1)) return fail(1, `bad tests value "${m[2]}": write <passed>/<total>`);
     if (m[1] === 'ci-owed') {
-      const owed = m[2].match(/^([^=;]+?) = (.*)$/);
-      if (opts.story || !owed || !validCheck(owed[2])) return fail(1, `bad ci-owed value "${clean(m[2])}": write "<suite> = <check name>" on the Feature`);
-      const others = (target[m[1]] || []).filter((line) => !line.toLowerCase().startsWith(`${owed[1].toLowerCase()} = `));
+      const owed = parseOwed(m[2]);
+      if (opts.story || !owed || !validCheck(owed.check)) return fail(1, `bad ci-owed value "${clean(m[2])}": write "<suite> = <check name>" on the Feature`);
+      const others = (target[m[1]] || []).filter((line) => !line.toLowerCase().startsWith(`${owed.suite.toLowerCase()} = `));
       target[m[1]] = [...others, m[2]];
       continue;
     }
@@ -450,8 +451,8 @@ function cmdSequence(root, opts) {
 }
 
 // The newest sign of life of a Feature: its last progress.log line, its phase.md, the phase.md of the
-// story running now, the heartbeat test-lock.js keeps while this Feature's session waits for the test
-// lock or runs a long command, and the claim itself. Returns {at (ms), what} or null.
+// story running now, the heartbeat this Feature's session keeps while it waits for the test lock, runs a
+// long command or follows CI, and the claim itself. Returns {at (ms), what} or null.
 function lastActivity(root, fid, claimedAt) {
   const dir = path.join(root, 'tasks', 'features', fid);
   const found = [];
@@ -479,8 +480,8 @@ function lastActivity(root, fid, claimedAt) {
     phaseOf(path.join(root, 'tasks', 'stories', s.id, 'phase.md'), `story ${s.id} phase.md`);
   }
   try {
-    found.push({ at: fs.statSync(path.join(dir, 'heartbeat')).mtimeMs, what: 'test lock' });
-  } catch { /* no heartbeat: this session never waited on the test lock */ }
+    found.push({ at: fs.statSync(path.join(dir, 'heartbeat')).mtimeMs, what: 'test lock or CI wait' });
+  } catch { /* no heartbeat: this session never waited on the test lock or on CI */ }
   const c = Date.parse(claimedAt);
   if (Number.isFinite(c)) found.push({ at: c, what: 'claimed' });
   return found.sort((a, b) => b.at - a.at)[0] || null;

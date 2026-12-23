@@ -56,8 +56,8 @@ of execution). Seeding it after work has begun defeats the purpose.
 - **Exactly one item `in_progress` at a time** for sequential steps. Mark the next item `in_progress`
   when you start it.
 - **A story is `completed` only when it is done, not when its tests go green.** Done means the story's
-  review **and the e2e gate** have passed. Until then its item stays `in_progress`; a review finding
-  keeps it there. `/implement` names the saved `step` and `round` (in `executor-state.md`) in its Interface
+  review **and the e2e gate** have passed. A standalone run with a suite left to CI is done only when CI owes
+  nothing. Until then its item stays `in_progress`; a review finding keeps it there. `/implement` names the saved `step` and `round` (in `executor-state.md`) in its Interface
   section. In a Feature, the orchestrator marks a story's item `completed` when its commit is made and
   the Feature panel and Prove it are separate items after the stories.
 - A fixed-step skill (`/deploy`, `/tdd`) has no review step: mark a step `completed` when it genuinely
@@ -77,6 +77,6 @@ of execution). Seeding it after work has begun defeats the purpose.
 ## One-line pattern for skills
 
 > Seed a `TodoWrite` list mirroring the plan before the first change; keep one item `in_progress`;
-> mark a story `completed` only once it is done (review and e2e gate passed), alongside its saved
+> mark a story `completed` only once it is done (review and e2e gate passed, and CI owes nothing), alongside its saved
 > state (`tasks/stories/<id>/executor-state.md`). The story plan stays the source of truth; never
 > hand-write the generated `todo.md`.

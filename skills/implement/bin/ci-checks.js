@@ -12,6 +12,14 @@
 //          needs a test summary in the log with a test passed and none skipped, one per check of that name.
 //          A check not listed while another is pending is "waiting". Stderr says what was read in the log.
 //          A failed lookup is an error (exit 1), never an answer.
+//        node ci-checks.js wait --pr <PR#> --check <name> --work <dir> [--limit <seconds>] [--root <home>]
+//                                [--feature <fid>] [--platform-dir <dir>]
+//          the whole wait for one check: waits until the PR's head is the HEAD of <dir> (20 looks, 15 seconds
+//          apart), then looks as `result` does once a minute, and prints the one answer it ends with: a final
+//          one, "missing" after 10 minutes of it, or the last one at the limit (default 3600 seconds). A look
+//          that fails is tried once more, then exit 1 says why; so does a PR head that is not the pushed
+//          commit. --root (default .) holds the manifest naming the platform (gh or az) and, with --feature,
+//          gets tasks/features/<fid>/heartbeat rewritten at every look, so the Feature stays claimed.
 //
 // Exit 2: usage error.
 //
@@ -21,24 +29,31 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { stateFolder } = require('./questions.js');
+const { stateFolder, validId } = require('./questions.js');
 const { covers } = require('./ci-jobs.js');
+const { parseLine } = require('./progress.js');
+const { parseDetail, sameName } = require('./suite-runs.js');
 
 const STATES = ['pass', 'fail', 'pending', 'skipped'];
-const MAX_CHECK = 100;
 const MAX_LOG = 256 * 1024 * 1024;
+// How the PR's source commit is asked for, by the manifest's codePlatform. "$1" is the PR number.
+const HEAD_COMMANDS = {
+  github: 'gh pr view "$1" --json headRefOid --jq .headRefOid',
+  'azure-repos': 'az repos pr show --id "$1" --query lastMergeSourceCommit.commitId -o tsv',
+};
+const HEAD_LOOKS = 20;
+const HEAD_GAP_MS = 15 * 1000;
+const LOOK_GAP_MS = 60 * 1000;
+const MISSING_MS = 10 * 60 * 1000;
+const DEFAULT_LIMIT_S = 3600;
 
 class UsageError extends Error {}
-
-// A check name is kept in one-line records, so it must survive them unchanged.
-const validCheck = (name) => typeof name === 'string' && name.length > 0 && name.length <= MAX_CHECK
-  // eslint-disable-next-line no-control-regex
-  && name === name.trim() && !/["\x00-\x1f\x7f]|\s{2}/.test(name);
 
 // ── what CI's log says ───────────────────────────────────────────────
 
 // A log line without its job and step columns, its timestamp and its colours.
 const bareLine = (line) => line
+  // The escape character is what a terminal colour code starts with, so it is meant here.
   // eslint-disable-next-line no-control-regex
   .replace(/\x1b\[[0-9;]*m/g, '')
   .replace(/^(?:[^\t]*\t[^\t]*\t)?\uFEFF?(?:\d{4}-\d\d-\d\dT[\d:.]+Z ?)?/, '')
@@ -129,7 +144,11 @@ function readText(log) {
 
 // ── what CI still owes ───────────────────────────────────────────────
 
-const sameSuite = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+// "<suite> = <check name>", the value of a ci-owed line, as {suite, check}, or null.
+function parseOwed(value) {
+  const m = value.match(/^([^=;]+?) = (.*)$/);
+  return m && { suite: m[1], check: m[2] };
+}
 
 const readLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r/g, '').split('\n') : []);
 
@@ -137,21 +156,24 @@ const readLines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8')
 function readOwed(root, scope) {
   const file = scope.feature !== undefined ? 'feature-state.md' : 'executor-state.md';
   return readLines(path.join(stateFolder(root, scope), file)).flatMap((line) => {
-    const m = line.match(/^ci-owed:[ \t]*([^=]+?) = (.*?)[ \t]*$/);
-    return m ? [{ suite: m[1], check: m[2] }] : [];
+    const m = line.match(/^ci-owed:[ \t]*(.*?)[ \t]*$/);
+    const owed = m && parseOwed(m[1]);
+    return owed ? [owed] : [];
   });
 }
 
-const EVENT_LINE = /^\[harness\] ts=\S+ .*? event=(ci-waiting|ci-result|suite-run) phase=\S+ detail="(.*)"$/;
+const OWED_EVENTS = new Set(['ci-waiting', 'ci-result', 'suite-run']);
 
-// What one event of a suite makes of it: "owed", "passed" or "nowhere" (recorded as did not run).
-function afterEvent(state, { event, said }, check) {
+// What one event of a suite makes of it: "owed", "passed" or "nowhere" (recorded as did not run). `detail`
+// is the line's, which starts "<suite>;".
+function afterEvent(state, { event, detail }, check) {
   if (event === 'ci-waiting') return 'owed';
   if (event === 'suite-run') {
-    if (/^[\d.]+s; did not run(:|$)/.test(said)) return 'nowhere';
-    return /^[\d.]+s; ci: /.test(said) && state === 'nowhere' ? 'owed' : state;
+    const result = parseDetail(detail)?.result;
+    if (result === 'did-not-run') return 'nowhere';
+    return result === 'ci' && state === 'nowhere' ? 'owed' : state;
   }
-  if (said === `passed; ${check}`) return 'passed';
+  if (detail.slice(detail.indexOf(';') + 1).trim() === `passed; ${check}`) return 'passed';
   return state === 'passed' ? 'owed' : state;
 }
 
@@ -159,10 +181,10 @@ function afterEvent(state, { event, said }, check) {
 // last; --ci or a new ci-waiting after that owes it again.
 function suiteState(root, scope, { suite, check }) {
   return readLines(path.join(stateFolder(root, scope), 'progress.log')).reduce((state, line) => {
-    const m = line.match(EVENT_LINE);
-    const at = m ? m[2].indexOf(';') : -1;
-    if (at < 0 || !sameSuite(m[2].slice(0, at), suite)) return state;
-    return afterEvent(state, { event: m[1], said: m[2].slice(at + 1).trim() }, check);
+    const parsed = parseLine(line);
+    const at = parsed && OWED_EVENTS.has(parsed.event) ? parsed.detail.indexOf(';') : -1;
+    if (at < 0 || !sameName(parsed.detail.slice(0, at), suite)) return state;
+    return afterEvent(state, parsed, check);
   }, 'owed');
 }
 
@@ -173,7 +195,7 @@ function ciState(root, scope, runs) {
   const owed = readOwed(root, scope);
   return runs.map((run) => {
     if (run.result !== 'ci') return run;
-    const line = owed.find((o) => sameSuite(o.suite, run.suite));
+    const line = owed.find((o) => sameName(o.suite, run.suite));
     if (line?.check !== run.check) return { ...run, ciState: 'unowed', owedCheck: line?.check };
     return { ...run, ciState: suiteState(root, scope, line) === 'passed' ? 'passed' : 'owed', owedCheck: line.check };
   });
@@ -208,22 +230,121 @@ function listChecks(dir, pr) {
   return list;
 }
 
-function result({ pr, check, 'platform-dir': given }) {
-  if (!/^\d+$/.test(pr ?? '') || !check) throw new UsageError('result needs --pr <number> and --check <name>');
-  const dir = platformDir(given);
+// One look at a check: {answer, note}, the note being what the look has to say on stderr.
+function look(dir, pr, check) {
   const all = listChecks(dir, pr);
   const named = all.filter((c) => c.name === check);
   // A job that needs another is listed late: while CI is busy, an unlisted check is waited for.
   if (!named.length && all.some((c) => c.state === 'pending')) {
-    process.stderr.write('not listed yet; other checks of the PR are pending\n');
-    process.stdout.write('waiting\n');
-    return;
+    return { answer: 'waiting', note: 'not listed yet; other checks of the PR are pending' };
   }
   // The log is read only for checks that are all green: it decides between passed and the rest.
   const green = named.length > 0 && named.every((c) => c.state === 'pass');
   const log = green ? getChecks(dir, [pr, check]) : '';
-  if (green) process.stderr.write(`${readText(log)}\n`);
-  process.stdout.write(`${decide(named, log)}\n`);
+  return { answer: decide(named, log), note: green ? readText(log) : '' };
+}
+
+function print({ answer, note }) {
+  if (note) process.stderr.write(`${note}\n`);
+  process.stdout.write(`${answer}\n`);
+}
+
+function result({ pr, check, 'platform-dir': given }) {
+  if (!/^\d+$/.test(pr ?? '') || !check) throw new UsageError('result needs --pr <number> and --check <name>');
+  print(look(platformDir(given), pr, check));
+}
+
+// ── the wait for one check ───────────────────────────────────────────
+
+function headCommand(root) {
+  const file = path.join(root, '.claude', '.harness-manifest.json');
+  let platform;
+  try { platform = JSON.parse(fs.readFileSync(file, 'utf8')).codePlatform; } catch { platform = undefined; }
+  if (!Object.hasOwn(HEAD_COMMANDS, platform ?? '')) throw new Error(`no codePlatform of ${Object.keys(HEAD_COMMANDS).join(' or ')} in ${file}`);
+  return HEAD_COMMANDS[platform];
+}
+
+function headOf(command, pr) {
+  const r = spawnSync('bash', ['-c', command, 'bash', pr], { encoding: 'utf8' });
+  const head = String(r.stdout ?? '').trim();
+  if (!r.error && r.status === 0 && /^[0-9a-f]{40,64}$/i.test(head)) return head;
+  const why = String(r.error?.message || r.stderr || head).replace(/\s+/g, ' ').trim().slice(0, 300);
+  throw new Error(`the PR's head could not be read: ${why || `exit ${r.status}`}`);
+}
+
+function pushedCommit(work) {
+  const r = spawnSync('git', ['-C', work, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`cannot read the HEAD of ${work}: ${String(r.stderr || r.error).trim()}`);
+  return r.stdout.trim();
+}
+
+// Rewrites the file `feature-state.js claim` and `live` read as a sign of life; a standalone run has none.
+function heartbeatOf(root, fid) {
+  if (fid === undefined) return () => {};
+  const dir = validId(fid) && stateFolder(root, { feature: fid });
+  if (!dir || !fs.existsSync(dir)) throw new Error(`no Feature folder for "${fid}" under ${root}`);
+  return () => {
+    try {
+      fs.writeFileSync(path.join(dir, 'heartbeat'), `${new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')}\n`);
+    } catch (e) {
+      // The wait goes on; the person is told why the Feature may read as idle.
+      process.stderr.write(`heartbeat not written: ${e.message}\n`);
+    }
+  };
+}
+
+const pause = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+
+// A look that fails is tried once more; the second failure is the error.
+function twice(run, sleep) {
+  try { return run(); } catch {
+    sleep(HEAD_GAP_MS);
+    return run();
+  }
+}
+
+function awaitHead(head, pushed, { beat, sleep }) {
+  for (let i = 1; ; i++) {
+    beat();
+    if (twice(head, sleep) === pushed) return;
+    if (i >= HEAD_LOOKS) throw new Error(`the PR does not show ${pushed} as its head`);
+    sleep(HEAD_GAP_MS);
+  }
+}
+
+// Looks once a minute until the answer is final, missing for 10 minutes, or the limit is reached.
+function followCheck(seeCheck, limitMs, { beat, now, sleep }) {
+  const start = now();
+  let missingSince = null;
+  for (;;) {
+    beat();
+    const seen = twice(seeCheck, sleep);
+    if (seen.answer === 'missing') missingSince ??= now();
+    else if (seen.answer === 'waiting') missingSince = null;
+    else return seen;
+    const gone = missingSince !== null && now() - missingSince >= MISSING_MS;
+    if (gone || now() - start >= limitMs) return seen;
+    sleep(LOOK_GAP_MS);
+  }
+}
+
+// The answer for the pushed commit's check. `clock` is {now, sleep}; tests give their own.
+function wait(options, clock = { now: Date.now, sleep: pause }) {
+  const { pr, check, work, feature, limit = String(DEFAULT_LIMIT_S), 'platform-dir': given } = options;
+  if (!/^\d+$/.test(pr ?? '') || !check || !work || !/^\d+$/.test(limit)) {
+    throw new UsageError('wait needs --pr <number>, --check <name> and --work <dir>; --limit is in seconds');
+  }
+  const root = path.resolve(options.root || '.');
+  const dir = platformDir(given);
+  const command = headCommand(root);
+  const head = () => headOf(command, pr);
+  const pushed = pushedCommit(work);
+  const run = { ...clock, beat: heartbeatOf(root, feature) };
+  awaitHead(head, pushed, run);
+  const seen = followCheck(() => look(dir, pr, check), Number(limit) * 1000, run);
+  const last = twice(head, run.sleep);
+  if (last !== pushed) throw new Error(`the PR's head is now ${last}, not the pushed commit ${pushed}: this answer is another commit's`);
+  return seen;
 }
 
 function parseArgs(args) {
@@ -240,7 +361,8 @@ function main() {
   try {
     const flags = parseArgs(args);
     if (command === 'result') return result(flags);
-    if (command !== 'covers') throw new UsageError('commands: covers, result');
+    if (command === 'wait') return print(wait(flags));
+    if (command !== 'covers') throw new UsageError('commands: covers, result, wait');
     if (!flags.work || !flags.suite || !flags.check) throw new UsageError('covers needs --work <dir>, --suite <name> and --check <name>');
     const found = covers(flags);
     process.stdout.write(found ? 'covered\n' : 'not covered\n');
@@ -251,6 +373,6 @@ function main() {
   }
 }
 
-module.exports = { covers, decide, validCheck, stillOwed, ciState };
+module.exports = { covers, decide, parseOwed, stillOwed, ciState, wait };
 
 if (require.main === module) main();

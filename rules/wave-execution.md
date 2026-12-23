@@ -90,10 +90,12 @@ then flags every one of them, so a rule meant to catch a rare scope violation in
 **stop after every step of every run in a dirty tree**.
 
 Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, a
-`docs/self-check.md` this run created (its `self-check-created:` line, `skills/implement/SKILL.md`, "Interface"), or one the
+`docs/self-check.md` this run created (its `self-check-created:` line, `skills/implement/SKILL.md`, "Interface"), a
+`.gitleaksignore` line added on the person's answer to a password find, a file of a small repair of a red test
+(made after the story's commit), or one the
 docs freshness job (step 6b) edited: `CONTEXT.md`, the Interface blocks of the story's touched modules and the
 `## Interface` block of a module listed in the story's `## Interface gaps` are allowed paths for that 6b job, and for a Feature's docs check over the whole branch, only (a builder never edits a gap module). A path
-that appears here but is named by **neither** means an agent edited outside its scope. Surface it
+that appears here but is named by **none** of these means an agent edited outside its scope. Surface it
 loudly, name the file, and **stop**: it will otherwise ship inside the story's diff unnoticed. Ignore
 paths that are gitignored and the story workspace (`tasks/stories/<id>/`); a leftover lock directory
 under `verify-lock: global` is not a stray edit: do not report it, and **never remove the global lock by

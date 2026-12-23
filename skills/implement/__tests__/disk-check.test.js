@@ -112,3 +112,34 @@ test('Disk_FinishedFeature_NotCounted', () => {
   // This Feature's own state is never counted as "another".
   assert.equal(run(forFeature, { free: 8 * GB, setup: (d) => otherFeature(d, '123') }).code, 0, 'only other Features count');
 });
+
+test('Disk_FeatureWithItsPrOpen_NotCounted', () => {
+  // It is past Prove it, though not finished while CI is owed: it makes no more copies.
+  const opened = (d) => {
+    otherFeature(d, '124');
+    fs.appendFileSync(path.join(d, 'tasks', 'features', '124', 'progress.log'),
+      '[harness] ts=2026-11-04T09:50:00Z feature=124 story=- event=pr-opened phase=shipping detail="PR #9"\n');
+  };
+  const r = run(forFeature, { free: 8 * GB, setup: opened });
+  assert.equal(r.code, 0, r.out);
+  // Companion: without that line the same Feature is counted.
+  assert.equal(run(forFeature, { free: 8 * GB, setup: (d) => otherFeature(d, '124') }).code, 1);
+});
+
+test('Disk_PrOpenWithAnAddedStoryUnfinished_IsCounted', () => {
+  // An added story is followed by Prove it again, so another scratch copy is still to come.
+  const opened = (status) => (d) => {
+    otherFeature(d, '124');
+    fs.appendFileSync(path.join(d, 'tasks', 'features', '124', 'feature-state.md'),
+      `story 901: status=committed\nstory 902: status=${status} added=unit-orders\n`);
+    fs.appendFileSync(path.join(d, 'tasks', 'features', '124', 'progress.log'),
+      '[harness] ts=2026-11-04T09:50:00Z feature=124 story=- event=pr-opened phase=shipping detail="PR #9"\n');
+  };
+  for (const status of ['pending', 'running']) {
+    const r = run(forFeature, { free: 8 * GB, setup: opened(status) });
+    assert.equal(r.code, 1, `${status}: ${r.out}`);
+    assert.match(r.out, /plus 1 for #124/);
+  }
+  // Companion: with every story committed it is past Prove it.
+  assert.equal(run(forFeature, { free: 8 * GB, setup: opened('committed') }).code, 0);
+});

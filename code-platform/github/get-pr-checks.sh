@@ -57,8 +57,15 @@ jobs=$(with_retry list_checks "$JOBS") || fail "Could not list the checks of the
 ids=$(grep -oE '[0-9]+' <<<"$jobs")
 [ -n "$ids" ] || fail "The PR has no check of that name."
 
+# The download goes to a file of its own: with_retry prints back whatever a failed call wrote to stdout,
+# and CI log text is data that must reach neither stream.
+part=$(mktemp) || fail "Could not make a temporary file."
+trap 'rm -f "$err" "$log" "$part"' EXIT
+fetch_log() { gh run view --job "$1" --log >"$part"; }
+
 # Collected first, so a failed lookup prints no part of a log.
 for id in $ids; do
-  with_retry gh run view --job "$id" --log >>"$log" || fail "Could not read the log of the check."
+  with_retry fetch_log "$id" >/dev/null || fail "Could not read the log of the check."
+  cat "$part" >>"$log"
 done
 cat "$log"

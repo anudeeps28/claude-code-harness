@@ -26,7 +26,7 @@ const { PLAN_GATE_MARKER } = require('./approve.js');
 const { validId } = require('./questions.js');
 const { readRecords } = require('./red-tests.js');
 const { ciState } = require('./ci-checks.js');
-const { readSuiteRuns, latestPerSuite, readSkippedHere, skippedBySuite } = require('./suite-runs.js');
+const { readSuiteRuns, latestPerSuite, skippedBySuite } = require('./suite-runs.js');
 
 function duration(start, end) {
   const ms = Date.parse(end) - Date.parse(start);
@@ -97,10 +97,11 @@ function unnamedSkipLines(runs, bySuite) {
 // The latest result of each suite and the tests skipped because of this machine; [] when there are none.
 function testLines(root, scope) {
   const runs = ciState(root, scope, latestPerSuite(readSuiteRuns(root, scope)));
+  const skippedHere = skippedBySuite(root, scope);
   const rows = [
     ...runs.map(suiteReportLine),
-    ...readSkippedHere(root, scope).map((l) => `- did not run: ${l}`),
-    ...unnamedSkipLines(runs, skippedBySuite(root, scope)),
+    ...[...skippedHere.values()].flat().map((l) => `- did not run: ${l}`),
+    ...unnamedSkipLines(runs, skippedHere),
   ];
   return rows.length ? [TESTS_HEADING, '', ...rows] : [];
 }
@@ -143,8 +144,10 @@ const listsSuiteLine = (body, run) => {
 };
 // The added story's own line, with the test it repairs.
 const listsAddedStory = (body, s) => hasLine(body, ADDED_HEADING, addedStart(s), (l) => l.includes(repairsPart(s)));
-// The red test's own line, with the item it was settled as; `linksItem` says whether a text links it.
-const listsRedItem = (body, r, linksItem) => hasLine(body, RED_HEADING, redStart(r), (l) => linksItem(l, r.item));
+// Whether a text links the tracker item, as "#<id>".
+const links = (text, item) => text !== null && new RegExp(`#${String(item).replace(/\./g, '\\.')}\\b`).test(text);
+// The red test's own line, with the item it was settled as.
+const listsRedItem = (body, r) => hasLine(body, RED_HEADING, redStart(r), (l) => links(l, r.item));
 
 function report() {
   const argv = process.argv.slice(2);
@@ -223,4 +226,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { listsAddedStory, listsRedItem, listsSuiteLine, suiteReportLine };
+module.exports = { links, listsAddedStory, listsRedItem, listsSuiteLine, suiteReportLine };

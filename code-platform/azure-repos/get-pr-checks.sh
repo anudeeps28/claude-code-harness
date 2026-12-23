@@ -112,11 +112,21 @@ fi
 found=$(jqr -r --arg name "$CHECK" 'select(.name == $name) | "\(.build // "-") \(.log // "-")"' "$checks") \
   || fail "Could not look up the check."
 [ -n "$found" ] || fail "The PR has no check of that name."
+# The download goes to a file of its own: with_retry prints back whatever a failed call wrote to stdout,
+# and CI log text is data that must reach neither stream.
+part=$(mktemp) || fail "Could not make a temporary file."
+trap 'rm -f "$checks" "$logs" "$part"' EXIT
+fetch_log() {
+  az devops invoke --area build --resource logs \
+    --route-parameters project="$ADO_PROJECT" buildId="$1" logId="$2" --api-version 7.1 \
+    --output json --only-show-errors >"$part"
+}
+
 # Collected first, so a failed lookup prints no part of a log.
 while read -r build log <&3; do
   [[ "$build" != "-" && "$log" != "-" ]] || fail "A check of that name has no log."
-  reply=$(az_build logs buildId="$build" logId="$log") || fail "Could not read the log of the check."
-  jqr -r 'if (.value | type) == "array" then .value[] else error("no lines") end' <<<"$reply" >>"$logs" \
+  with_retry fetch_log "$build" "$log" >/dev/null || fail "Could not read the log of the check."
+  jqr -r 'if (.value | type) == "array" then .value[] else error("no lines") end' <"$part" >>"$logs" \
     || fail "The log of the check does not have the expected shape."
 done 3<<<"$found"
 cat "$logs"

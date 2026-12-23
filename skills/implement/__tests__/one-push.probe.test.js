@@ -230,3 +230,16 @@ test('Skill_FindIsTakenOutOrAsked_NeverRuledOnByTheRun (AC8)', () => {
   assert.deepEqual(findProblems(SKILL), []);
   assert.ok(neverSelfAnswered(AUTONOMOUS), 'autonomous-mode.md says a find is never self-answered');
 });
+
+// ── AC6: a branch that switches its own scan off ─────────────────────
+
+test('Skill_SwitchedOffPlace_ExemptedOnlyOnThePersonsAnswer (AC6)', () => {
+  const holds = (t) => {
+    const f = flat(t);
+    return /`--scan-exempt <file>:<line>`[^.]*only for a place the person answered `changed` or `not-secret` to/i.test(f)
+      && /UTF-16/.test(f) && /commit message[^.]*`pr-body\.md`[^.]*scanned/i.test(f);
+  };
+  assert.ok(!holds('`--scan-exempt <file>:<line>` is passed for any place the run judges harmless. UTF-16. The commit message and `pr-body.md` are scanned.'), 'planted opposite is rejected');
+  assert.ok(holds('`--scan-exempt <file>:<line>` is passed only for a place the person answered `changed` or `not-secret` to. It reads no UTF-16. The commit message and `pr-body.md` are scanned.'), 'companion: the check can pass');
+  assert.ok(holds(SKILL), 'SKILL.md says when the flag is passed and names the limits of the scan');
+});

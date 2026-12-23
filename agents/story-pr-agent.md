@@ -110,7 +110,7 @@ Glob `YOUR_PROJECT_ROOT\tasks\sprint*.md` — pick the latest. Read it. If there
 has no row, say so in one line and go on.
 
 Find story #<STORY_ID> in the Master Status Table. Update:
-- Branch column → "Committed" (will become "Pushed" after YOUR_NAME runs the git commands)
+- Branch column → "Committed" (will become "Pushed" after the push)
 - ADO column → leave as-is (YOUR_NAME updates ADO manually)
 - PR column → "No PR yet" (will be updated after PR is raised)
 

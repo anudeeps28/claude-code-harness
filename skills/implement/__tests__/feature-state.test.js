@@ -960,7 +960,8 @@ test('Claim_TestLockHeartbeat_KeepsTheFeatureActive', () => {
   fs.utimesSync(beat, at, at);
   const r = claim(dir, 's2');
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /^busy 123: session s1, last activity 10m ago \(test lock\)/m);
+  // The same heartbeat is written while a session waits for CI, so the message names both.
+  assert.match(r.out, /^busy 123: session s1, last activity 10m ago \(test lock or CI wait\)/m);
   // Companion: an old heartbeat does not hold the claim.
   const old = new Date('2026-11-04T09:00:00Z');
   fs.utimesSync(beat, old, old);

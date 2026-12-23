@@ -123,7 +123,7 @@ If you're getting a false positive, check the actual file content matches one of
 
 ### PR review commands say "no code platform configured"
 
-This means the `code-platform/active/` adapter is set to `none`. Skills like `/babysit-pr` need a code platform (GitHub or Azure Repos) to fetch and resolve review threads.
+This means the `code-platform/active/` adapter is set to `none`. Skills like `/babysit-pr` need a code platform (GitHub or Azure Repos) to fetch and resolve review threads. With `none`, the session-start worktree cleanup also leaves every worktree (it cannot look up whether the PR was merged), and `/implement` cannot follow a CI check.
 
 **Fix:** Re-run the installer and pick a code platform when asked "Where do your pull requests live?", or:
 

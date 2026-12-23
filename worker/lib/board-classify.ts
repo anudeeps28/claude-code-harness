@@ -31,7 +31,7 @@ function stamp(text: string): number | null {
 }
 
 // The newest sign of life, by the sources of `feature-state.js live`: the progress log's last line, every phase marker,
-// the test-lock heartbeat and the claim.
+// the session's heartbeat and the claim.
 function lastActivity(facts: FeatureFacts): number | null {
   const times = [...facts.log.map((l) => l.ts), ...facts.markers.map((m) => m.updated)]
     .map(stamp)
@@ -96,8 +96,11 @@ async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null
   const usable = await isBranchName(ctx.dir, base);
   const merge = head === '' || !usable ? null : await mergedAt(ctx.dir, head, base);
   if (merge === null) {
-    const inPr = card(facts, ctx, { status: opened.detail.startsWith('PR') ? opened.detail : 'PR open', dot: 'pr' });
     const warnings = usable ? [] : [`${ctx.project}: tasks/features/${facts.fid}: base "${base}" is not a valid branch name, so the merge was not checked`];
+    // A run asks after its PR opens too (CI that ran nothing, or never appeared): the card then needs the person.
+    const asked = facts.openQuestions.length > 0 ? needsYou(facts, ctx) : null;
+    if (asked !== null) return { ...asked, warnings };
+    const inPr = card(facts, ctx, { status: opened.detail.startsWith('PR') ? opened.detail : 'PR open', dot: 'pr' });
     return { column: 'inPr', card: inPr, warnings };
   }
   // The time comes from git; the log's last line is only the fallback for a date git did not give.

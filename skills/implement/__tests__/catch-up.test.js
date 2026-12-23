@@ -328,12 +328,41 @@ test('CatchUpFinish_SubmoduleNotCheckedOut_NamesTheCommandThenFinishes (C6)', ()
 
   const open = run(r, 'catch-up-finish');
   refused(open, tip, r, /lib/);
-  assert.ok(open.out.includes(`update-index --cacheinfo 160000,${'2'.repeat(40)},lib`), open.out);
+  assert.ok(open.out.includes(`update-index --cacheinfo 160000,${'2'.repeat(40)},'lib'`), open.out);
 
   git(r.wt, 'update-index', '--cacheinfo', `160000,${'2'.repeat(40)},lib`);
   const done = run(r, 'catch-up-finish');
   assert.equal(done.code, 0, done.out);
   assert.match(git(r.wt, 'ls-tree', 'HEAD', 'lib'), new RegExp('2'.repeat(40)));
+});
+
+// The printed command is run in a shell, and a path is text someone else committed.
+test('CatchUpFinish_SubmodulePathInThePrintedCommand_IsNeverRunByTheShell (C6)', { skip: process.platform === 'win32' ? 'runs the command with sh' : false }, () => {
+  const r = originRepo();
+  const name = "lib $(touch pwned) it's";
+  const link = (dir, sha, message) => {
+    fs.mkdirSync(path.join(dir, name), { recursive: true });
+    git(dir, 'update-index', '--add', '--cacheinfo', `160000,${sha},${name}`);
+    git(dir, 'commit', '-q', '-m', message);
+  };
+  link(r.wt, '1'.repeat(40), 'ours');
+  link(r.other, '2'.repeat(40), 'theirs');
+  git(r.other, 'push', '-q', 'origin', 'main');
+  openClash(r);
+
+  const open = run(r, 'catch-up-finish');
+  const commands = [...open.out.matchAll(/(git -C .*)$/gm)].map((m) => m[1]);
+  assert.equal(commands.length, 3, open.out);
+  const shell = (command) => {
+    const done = spawnSync('sh', ['-c', command], { cwd: r.wt, encoding: 'utf8' });
+    assert.equal(done.status, 0, `${command}: ${done.stderr}`);
+    assert.ok(!fs.existsSync(path.join(r.wt, 'pwned')), `${command} ran part of the path`);
+    return git(r.wt, 'ls-files', '-s', '--', name);
+  };
+  const [ours, theirs, remove] = commands;
+  assert.ok(shell(theirs).includes('2'.repeat(40)), "the base branch's side");
+  assert.ok(shell(ours).includes('1'.repeat(40)), "this branch's side");
+  assert.equal(shell(remove), '', 'removed');
 });
 
 test('CatchUp_Restart_KeepsTheNewIgnoreLine (C7)', () => {
