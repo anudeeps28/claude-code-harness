@@ -295,7 +295,7 @@ Written at the end and included in the PR:
 - per story: time taken, attempts, findings;
 - each suite's latest result (`## Tests`), a suite that did not run with its reason, and each test skipped because of the machine;
 - **measured agent count and tokens**. Every agent result already returns its tokens, tool calls and duration, so the orchestrator adds up the totals of every builder, runner, reviewer and panel agent it started. This fills in §3;
-- your own answers at the plan gate ("Your answers at the plan gate"), the decisions made on your behalf, and anything that needs a person.
+- your own answers at the plan gate ("Your answers at the plan gate") and during the run ("Your answers during the run"), the decisions made on your behalf (neither kind of your answers is among them), and anything that needs a person.
 
 ### A suite that cannot run
 

@@ -824,7 +824,7 @@ same, and every story in it is test first. Only what the table says differs.
 | Work folder | the Feature worktree | the project root, on `implement/<id>` |
 | The story's plan | its `## Story #<sid>` section of `tasks/features/<fid>/plan.md` | the one `## Story #<id>` section of `tasks/stories/<id>/plan.md` |
 | Step state | `feature-state.js set --feature <fid> --story <sid> step=<step>`, with the `round:` and the `## Red evidence` in `tasks/stories/<sid>/executor-state.md` | `step:` and `round:` in `tasks/stories/<id>/executor-state.md`, set at the same points |
-| Progress and decisions | `progress.js --feature <fid>`; `tasks/features/<fid>/decisions-log.md`, each line prefixed `#<sid>:` | `progress.js <id>`; `tasks/stories/<id>/decisions-log.md` |
+| Progress and decisions | `progress.js --feature <fid>`; `tasks/features/<fid>/decisions-log.md`, each story line prefixed `#<sid>:` (`[plan-gate]` and `[pause-<n>]` lines take none) | `progress.js <id>`; `tasks/stories/<id>/decisions-log.md` |
 | Card moves | step 1 and step 7: one `tracker-helper` call each | `in-progress` as the run starts, `in-review` and `done` in Phase 3 (**Moving the card**) |
 | After the commit | the next story, then **The Feature panel** | Phase 2.5, then Phase 3 |
 | A story that cannot finish | stuck (**Stuck stories**); the rest carry on | the run stops with a report, and the card goes to `needs-person` |
@@ -1742,7 +1742,8 @@ You build the stories yourself, **one after another, in plan order, in this work
 branch**: no story worktree, no per-story runner and no per-story merge. Every agent below is given the
 Feature worktree as its **work folder** and `<state>` as its **state folder**, and every brief ends with
 "This is an autonomous run — self-answer your checkpoints per `rules/autonomous-mode.md` and append
-decisions to `tasks/features/<fid>/decisions-log.md`, each line starting `#<sid>:`." Before each
+decisions to `tasks/features/<fid>/decisions-log.md`, each line starting `#<sid>:`." (The person's
+`[plan-gate]` and `[pause-<n>]` lines, which no agent writes, take no such prefix.) Before each
 story run `worktree.js check-branch --path "<feature-worktree>" --expect "<feature-branch>"`
 (a moved branch is a contradiction pause-anyway trigger: **stop**, never self-answered).
 
@@ -2091,7 +2092,7 @@ With other mapped items still open, skip this: `/sync-tracker` runs the audit wh
    agents and tokens per story, and in total), **"Tests"** (each suite's latest result; keep its lines
    exactly as printed, the gate reads them), **"Stories added to this Feature"** when there are any (the gate
    stays closed while an added story's line, as printed here under that heading, is not in the body), **"Red tests this change did not cause"** when there are any (add each item's `#<id>` and any module a repair touched that the plan does not list), and **"Decisions made on your behalf"**, from the Feature's
-   one `tasks/features/<fid>/decisions-log.md`, each line prefixed `#<sid>:`; the lines `approve` wrote at the gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers, so render them under their own heading **"Your answers at the plan gate"**, not under "Decisions made on your behalf"; the lines starting `- [pause-<n>] ` are their answers during the run, rendered the same way under **"Your answers during the run"**, after the plan gate's, left out when there are none. Then a **Review**
+   one `tasks/features/<fid>/decisions-log.md`, each story line prefixed `#<sid>:` (the `[plan-gate]` and `[pause-<n>]` lines take none); the lines `approve` wrote at the gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers, so render them under their own heading **"Your answers at the plan gate"**, not under "Decisions made on your behalf"; the lines starting `- [pause-<n>] ` are their answers during the run, rendered the same way under **"Your answers during the run"**, after the plan gate's, left out when there are none. Then a **Review**
    section: one line per panel reviewer with its finding count, the findings fixed, any not fixed with
    the reason, follow-up Features by id, and every person's choice; a **Prove it** section: per
    criterion its status and break result, shape only; **"Costs money or changes operations"** from the

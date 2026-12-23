@@ -517,7 +517,7 @@ with the base branch, a password find, a push that fails or a password scan that
 not answered at the time limit, a PR closed without merging or merged with work still ahead, a big repair of a
 test the run did not break, or the 3-failed-attempts rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
-**The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own plan-gate answers (those appear under "Your answers at the plan gate") — so you see every reversible call made without
+**The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own answers (those given at the plan gate appear under "Your answers at the plan gate", those given during the run under "Your answers during the run") — so you see every reversible call made without
 you. There is no auto-merge: the PR always waits for your verdict — approve to merge, or request
 changes and then re-enter the PR yourself with `/implement --rework <PR#>` (see the reject loop below).
 

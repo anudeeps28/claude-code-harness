@@ -248,6 +248,18 @@ test('Skill_LogLinesAboutAFind_ByEditNeverEcho_AndPauseAnswersLogged', () => {
   assert.ok(answer(SKILL), 'SKILL.md, Decisions log: pause answers');
 });
 
+test('Skill_PauseAnswers_HaveTheirOwnHeadingInEveryPrStep', () => {
+  const says = (t) => /`(- )?\[pause-<n>\] `[^.]*(?<!\bnever |\bnot )\brender(s|ed)?\b( them)?( the same way)? under "Your answers during the run"/.test(flat(t));
+  const good = 'The lines starting `- [pause-<n>] ` are their answers during the run: render them under **"Your answers during the run"**.';
+  assert.ok(says(good), 'companion: the check can pass');
+  assert.ok(!says('The lines `approve` wrote are rendered under **"Your answers at the plan gate"**.'), 'planted text without the pause lines is rejected');
+  assert.ok(!says(good.replace('"Your answers during the run"', '"Decisions made on your behalf"')), 'planted wrong heading is rejected');
+  assert.ok(!says(good.replace('render them under', 'never render them under')), 'planted opposite is rejected');
+  assert.ok(says(parts(SKILL).body('the Feature PR')), 'SKILL.md, The Feature\'s PR');
+  assert.ok(says(SKILL.split('\n').find((l) => l.startsWith('- Decisions log (')) || ''), 'SKILL.md, the standalone PR brief');
+  assert.ok(says(AUTONOMOUS), 'rules/autonomous-mode.md, the decisions log');
+});
+
 // ── AC6: a branch that switches its own scan off ─────────────────────
 
 test('Skill_SwitchedOffPlace_ExemptedOnlyOnThePersonsAnswer (AC6)', () => {

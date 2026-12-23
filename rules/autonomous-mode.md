@@ -125,7 +125,7 @@ keep the log inline in the conversation and hand it to the PR step directly.
 **In a Feature run (`/implement` Feature mode) there is one log:
 `tasks/features/<fid>/decisions-log.md`.** Stories are built one after another, so one file has one
 writer at a time (ARCHITECTURE.md §4). The orchestrator and every agent it starts append to it, and
-each line about a story starts with `#<sid>:`; the orchestrator's own decisions (the self-approved
+each line about a story starts with `#<sid>:` (except the person's `[plan-gate]` and `[pause-<n>]` lines, which keep their marker at the start); the orchestrator's own decisions (the self-approved
 plan, for example) carry no prefix. The PR step renders it as it stands.
 
 ---
