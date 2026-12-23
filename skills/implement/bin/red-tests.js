@@ -128,8 +128,12 @@ function notAllowed(records, names) {
   return names.filter((n) => !records.some((r) => r.test === n && r.origin === 'main' && !r.commit));
 }
 
-// {records} with the test settled, or {refused}. An item needs an answered question that names the test:
-// only a person chooses it.
+// Whether a question's text names this test itself: the whole name in backticks, so that a longer name
+// that holds it (spaces included) is another test.
+const namesTest = (text, test) => String(text).includes(`\`${test}\``);
+
+// {records} with the test settled, or {refused}. An item needs an answered question that names the test in
+// backticks: only a person chooses it.
 function settle(records, { test, commit, item, answered }, questions) {
   const found = records.find((r) => r.test === test);
   if (!found) return { refused: `${test} has not been judged; record it first` };
@@ -140,7 +144,7 @@ function settle(records, { test, commit, item, answered }, questions) {
     if (!validId(item)) return { refused: `not an item id: ${item}` };
     const q = questions.find((x) => x && x.id === answered);
     if (!q || q.answer === null || q.answer === undefined) return { refused: `an item needs an answered question; ${answered || '(none given)'} has no answer` };
-    if (!String(q.text).includes(test)) return { refused: `question ${answered} does not name ${test}` };
+    if (!namesTest(q.text, test)) return { refused: `question ${answered} does not name ${test} in backticks` };
   }
   const how = commit ? { commit } : { item, question: answered };
   return { records: records.map((r) => (r === found ? { ...r, ...how } : r)) };
@@ -270,6 +274,6 @@ function main() {
   }
 }
 
-module.exports = { judge, size, settle, notAllowed, openTests, readRecords };
+module.exports = { judge, size, settle, notAllowed, openTests, readRecords, namesTest };
 
 if (require.main === module) main();

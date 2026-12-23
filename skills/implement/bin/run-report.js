@@ -49,16 +49,49 @@ function logLines(file) {
   return out;
 }
 
+// The two sections pr-gate.js reads back from the PR body. Each line's start and the part the gate looks
+// for are built here, once, for both.
+const RED_HEADING = '## Red tests this change did not cause';
+const ADDED_HEADING = '## Stories added to this Feature';
+const redStart = (r) => `- ${r.test}: `;
+const addedStart = (s) => `- #${s.id} `;
+const repairsPart = (s) => `: repairs ${s.added};`;
+
 // The tests judged as broken on main, not by this change: verdict, evidence, and how each was settled.
 // [] when there are none.
 function redTestLines(records) {
   const rows = records.filter((r) => r.origin === 'main').map((r) => {
     const evidence = [`alone ${r.alone}`, r.longer && `longer limit ${r.longer}`, `main ${r.main}`].filter(Boolean).join(', ');
-    const done = r.commit ? `commit ${r.commit}` : r.item ? `#${r.item}` : 'not settled';
-    return `- ${r.test}: ${r.verdict}; ${evidence}; ${done}`;
+    const done = [r.commit && `commit ${r.commit}`, r.item && `#${r.item}`].filter(Boolean).join(', ') || 'not settled';
+    return `${redStart(r)}${r.verdict}; ${evidence}; ${done}`;
   });
-  return rows.length ? ['## Red tests this change did not cause', '', ...rows] : [];
+  return rows.length ? [RED_HEADING, '', ...rows] : [];
 }
+
+// The stories added to the Feature to repair a test it did not break (`feature-state.js add-story`).
+// [] when there are none.
+function addedStoryLines(stories) {
+  const rows = stories.filter((s) => s.added !== undefined)
+    .map((s) => `${addedStart(s)}${s.title || ''}${repairsPart(s)} points ${s.points || 'not recorded'}; commit ${s.commit || 'none'}`);
+  return rows.length ? [ADDED_HEADING, '', ...rows] : [];
+}
+
+// Whether a line under that heading of the body, before the next heading, starts so and passes `holds`.
+function hasLine(body, heading, start, holds) {
+  const lines = String(body ?? '').replace(/\r/g, '').split('\n');
+  const at = lines.findIndex((l) => l.trimEnd() === heading);
+  if (at === -1) return false;
+  for (const line of lines.slice(at + 1)) {
+    if (/^#{1,2}\s/.test(line)) return false;
+    if (line.startsWith(start) && holds(line)) return true;
+  }
+  return false;
+}
+
+// The added story's own line, with the test it repairs.
+const listsAddedStory = (body, s) => hasLine(body, ADDED_HEADING, addedStart(s), (l) => l.includes(repairsPart(s)));
+// The red test's own line, with the item it was settled as; `linksItem` says whether a text links it.
+const listsRedItem = (body, r, linksItem) => hasLine(body, RED_HEADING, redStart(r), (l) => linksItem(l, r.item));
 
 function report() {
   const argv = process.argv.slice(2);
@@ -98,6 +131,9 @@ function report() {
   const missing = (n) => (n ? ` (${n} ${n === 1 ? 'story' : 'stories'} not measured)` : '');
   lines.push(`| **Total** | | ${fmtDuration(total.time)} | ${total.attempts} | ${total.findings} | ${fmtNum(total.agents)}${missing(total.noAgents)} | ${fmtNum(total.tokens)}${missing(total.noTokens)} | ${totalByModel} |`);
 
+  const added = addedStoryLines(state.stories);
+  if (added.length) lines.push('', ...added);
+
   const decisions = [];
   const answers = [];
   // The Feature's own log first (since F72 the main session builds every story and writes here, each
@@ -129,4 +165,6 @@ function main() {
   }
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { listsAddedStory, listsRedItem };

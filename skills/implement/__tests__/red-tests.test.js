@@ -136,8 +136,8 @@ test('Size_TwentyLinesTwentyOneAndTwoFiles (AC2)', () => {
 
 const record = (name, origin, extra = {}) => ({ test: name, verdict: origin === 'main' ? 'already-broken' : 'broken', origin, ...extra });
 const QUESTIONS = [
-  { id: 'pause-1', text: 'Old_Test is broken on main. What now?', answer: 'item' },
-  { id: 'pause-2', text: 'Old_Test is broken on main. What now?', answer: null },
+  { id: 'pause-1', text: '`Old_Test` is broken on main. What now?', answer: 'item' },
+  { id: 'pause-2', text: '`Old_Test` is broken on main. What now?', answer: null },
   { id: 'pause-3', text: 'The push failed. What now?', answer: 'retry' },
 ];
 
@@ -236,11 +236,28 @@ test('RedTests_RecordAgain_DropsACommitAndKeepsAnItem (AC5)', (t) => {
   ok(cli('settle', ...at, '--test', 'Old_Test', '--commit', 'abc1234'));
   again();
   assert.strictEqual(saved().commit, undefined, 'red again, so the repair commit settles nothing');
-  const question = [{ id: 'pause-1', text: 'Old_Test is broken on main', answer: 'item' }];
+  const question = [{ id: 'pause-1', text: '`Old_Test` is broken on main', answer: 'item' }];
   fs.writeFileSync(path.join(root, 'tasks', 'features', '1', 'questions.json'), JSON.stringify(question));
   ok(cli('settle', ...at, '--test', 'Old_Test', '--item', '90', '--answered', 'pause-1'));
   again();
   assert.deepStrictEqual([saved().origin, saved().item, saved().question], ['main', '90', 'pause-1']);
+});
+
+test('RedTests_ItemQuestionNamesTheTestWhole (AC5)', (t) => {
+  const root = tmp(t, 'red-whole-');
+  const at = ['--feature', '1', '--root', root];
+  assert.strictEqual(cli(...recordArgs(root, 'Old_Test', 'fail')).status, 0);
+  const settleOn = (text) => {
+    fs.writeFileSync(path.join(root, 'tasks', 'features', '1', 'questions.json'), JSON.stringify([{ id: 'pause-1', text, answer: 'item' }]));
+    return cli('settle', ...at, '--test', 'Old_Test', '--item', '90', '--answered', 'pause-1');
+  };
+  for (const text of ['`Old_Test_other` is broken on main', '`Old_Test to cents` is broken', 'Is Old_Test broken on main?']) {
+    const no = settleOn(text);
+    assert.strictEqual(no.status, 1, `${text}: ${no.stdout}${no.stderr}`);
+    assert.match(no.stdout, /does not name Old_Test/);
+  }
+  const yes = settleOn('Is `Old_Test` broken on main?');
+  assert.strictEqual(yes.status, 0, yes.stdout + yes.stderr);
 });
 
 test('RedTests_TestNameWithAControlCharacter_Refused (AC1)', (t) => {

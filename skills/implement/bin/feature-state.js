@@ -51,6 +51,17 @@
 //          marks the story stuck and every story that depends on it, directly or not, held; prints
 //          "needs-person: <sid>" (the card to move) and, on its own line, "held: <ids>" when any
 //
+//   add-story --feature <fid> --story <sid> --plan-file <added-n.md> --repairs <test> [--answered <question id>]
+//          adds one story to a running Feature, to repair a test this run did not break: appends the section
+//          of --plan-file to plan.md (no other byte changes), adds it to stories.json and puts its row
+//          (added=<test> points=<n>) before the first story not yet started. Refused (exit 1, nothing
+//          written) when the plan is not approved, the id is already there, the section has another id or is
+//          not one story section, red-tests.json has no broken-on-main record of the test, or it would be a
+//          second added story or one over 3 points and --answered names no question that names the test in
+//          backticks and was answered one-story or stories-here.
+//          When panel-head is saved, phase=reviewing is written with the row. A half-done add is finished by
+//          running it again.
+//
 //   claim  --feature <fid> --session <id> [--take-over] [--now <iso>]   one session builds a Feature at a
 //          time (ADR-0006). Reads and writes tasks/features/<fid>/claim.md ("session:", "claimed:").
 //          Prints "free" (and writes the claim) when there is no claim, it is this session's, or the
@@ -77,6 +88,8 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const questions = require('./questions');
 const approve = require('./approve');
+const addedStory = require('./added-story');
+const { readRecords } = require('./red-tests');
 
 const HANG_MINUTES = 30;      // rules/phase-markers.md freshness
 
@@ -103,10 +116,13 @@ function stateFile(root, fid) { return path.join(root, 'tasks', 'features', fid,
 /** @returns {{header: Record<string,string>, stories: Record<string,string>[]} | null} */
 function readState(root, fid) {
   const file = stateFile(root, fid);
-  if (!fs.existsSync(file)) return null;
+  return fs.existsSync(file) ? parseState(fs.readFileSync(file, 'utf8')) : null;
+}
+
+function parseState(text) {
   const header = {};
   const stories = [];
-  for (const line of fs.readFileSync(file, 'utf8').replace(/\r/g, '').split('\n')) {
+  for (const line of text.replace(/\r/g, '').split('\n')) {
     const s = line.match(/^story ([^:\s]+): (.*)$/);
     if (s) {
       if (!questions.validId(s[1])) {   // a story id reaches paths and git: drop a bad row, and say so
@@ -619,6 +635,39 @@ function markStuck(root, fid, state, sid, reason) {
   if (dependents.length) out(`held: ${dependents.join(' ')}`);
 }
 
+const addStory = (state, plan, stories, added) => addedStory.addStory({ parseState, clean }, state, plan, stories, added);
+
+function cmdAddStory(root, opts) {
+  const missing = ['story', 'plan-file', 'repairs'].filter((k) => !opts[k]);
+  if (missing.length) return fail(2, `add-story needs --${missing.join(', --')}`);
+  load(root, opts.feature);
+  const dir = path.join(root, 'tasks', 'features', opts.feature);
+  const read = (file) => fs.readFileSync(file, 'utf8');
+  const refused = (why) => { out(`refused: ${why}`); return 1; };
+  let got;
+  try {
+    const asked = questions.readQuestions(root, { feature: opts.feature });
+    if (!Array.isArray(asked)) return refused('questions.json cannot be read');
+    got = addStory(read(stateFile(root, opts.feature)), read(path.join(dir, 'plan.md')), read(path.join(dir, 'stories.json')), {
+      id: opts.story, section: read(opts['plan-file']), repairs: opts.repairs.trim(), answered: opts.answered,
+      records: readRecords(root, { feature: opts.feature }), questions: asked,
+    });
+  } catch (e) {
+    return refused(e.message);
+  }
+  if (got.refused) return refused(got.refused);
+  // The row is written last: it is what makes the story part of the run, so a run again finishes a half-done add.
+  try {
+    questions.writeFileAtomic(path.join(dir, 'plan.md'), got.plan);
+    questions.writeFileAtomic(path.join(dir, 'stories.json'), got.stories);
+    questions.writeFileAtomic(stateFile(root, opts.feature), got.state);
+  } catch (e) {
+    return fail(1, `add-story could not write: ${e.message}; run it again to finish`);
+  }
+  out(`added ${opts.story}: repairs ${clean(opts.repairs)}`);
+  return 0;
+}
+
 // The approval step of a plan gate lives in approve.js (private to the implement skill's bin/; this file owns the approve command); it is given this file's state
 // reader and writer and its output helpers.
 const cmdApprove = (root, opts) => approve.cmdApprove({ readState, writeState, clean, out, fail }, root, opts);
@@ -656,12 +705,12 @@ function main() {
   const commands = {
     init: () => cmdInit(root, opts), set: () => cmdSet(root, opts, pairs), next: () => cmdNext(root, opts),
     resume: () => cmdResume(root, opts), stuck: () => cmdStuck(root, opts), hung: () => cmdHung(root, opts),
-    sequence: () => cmdSequence(root, opts), approve: () => cmdApprove(root, opts), claim: () => cmdClaim(root, opts), live: () => cmdLive(root, opts), together: () => cmdTogether(root, opts),
+    sequence: () => cmdSequence(root, opts), 'add-story': () => cmdAddStory(root, opts), approve: () => cmdApprove(root, opts), claim: () => cmdClaim(root, opts), live: () => cmdLive(root, opts), together: () => cmdTogether(root, opts),
   };
-  if (!commands[command]) fail(2, 'usage: feature-state.js init|set|next|resume|stuck|hung|sequence|claim|live|together|approve --feature <fid> [...] (see the header of this file)');
+  if (!commands[command]) fail(2, 'usage: feature-state.js init|set|next|resume|stuck|hung|add-story|sequence|claim|live|together|approve --feature <fid> [...] (see the header of this file)');
   process.exit(commands[command]());
 }
 
 if (require.main === module) main();
 
-module.exports = { readState, cmdClaim };
+module.exports = { readState, cmdClaim, addStory };

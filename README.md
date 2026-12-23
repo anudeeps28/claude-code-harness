@@ -79,7 +79,8 @@ between them. `/implement 40` shows you one plan — the stories in dependency o
 Demo, and anything it needs from you — and that is the only stop. Then it builds the stories one
 after another, committing each to the Feature branch only after its tests pass, runs the seven-check
 panel and **Prove it** on the whole branch, and opens one PR — only when every acceptance criterion
-is met.
+is met. A red test the Feature did not break is repaired too: a small one in its own commit, one of 3
+points or less as one more story of the Feature (listed in the PR), and anything bigger after asking you.
 
 **Building a standalone item.** `/implement 42 --standalone` builds one story or bug on its own
 branch: understand → goal → plan → **plan gate** → build the story (the same loop a Feature's story

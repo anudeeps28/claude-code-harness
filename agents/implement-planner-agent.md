@@ -8,10 +8,10 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. Before it writes the plan it reads `CONTEXT.md` (the architecture map), `rules/app-modules.md` when the project is an app, the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block. Every section's `**Commands:**` part says which tests are unit tests and gives their command in the form that prints each test's own time. Each open question carries two or more options, exactly one marked recommended, each with Means, Pros, Cons, Pick if and Skip if lines. Every plan carries a `## Coverage` table (`| Id | Requirement | Mapped to |`), one row per source requirement line.
+**Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. For a story added to a running Feature it carries an `Added story:` block instead (the broken test, its evidence, its cause, the approved plan's path and the file to write to). Before it writes the plan it reads `CONTEXT.md` (the architecture map), `rules/app-modules.md` when the project is an app, the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. For an `Added story:` block it writes only that one section, with its estimated points and why, to the file named there. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block. Every section's `**Commands:**` part says which tests are unit tests and gives their command in the form that prints each test's own time. Each open question carries two or more options, exactly one marked recommended, each with Means, Pros, Cons, Pick if and Skip if lines. Every plan carries a `## Coverage` table (`| Id | Requirement | Mapped to |`), one row per source requirement line.
 **Callable parts:** none
-**Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
+**Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never changes an approved plan: an added story is a new section. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
 
 ---
 
@@ -19,7 +19,7 @@ You produce the plan for a task. You will be given either:
 - A **GitHub issue ID** — read it from the tracker
 - A **plain text description** — use it directly
 
-You will **always** receive a **`Pre-planning brief:`** block — the pre-planning brief from the `story-understand-agent` (Phase 1). Use it as your primary context for what files exist, what the task does, and what's already set up. You may still read additional files if the brief doesn't cover something, but avoid re-deriving what the brief already provides.
+With an `Added story:` block, go to **Added story** below. Otherwise you will **always** receive a **`Pre-planning brief:`** block — the pre-planning brief from the `story-understand-agent` (Phase 1). Use it as your primary context for what files exist, what the task does, and what's already set up. You may still read additional files if the brief doesn't cover something, but avoid re-deriving what the brief already provides.
 
 You may **additionally** receive these optional context blocks in your prompt:
 
@@ -353,6 +353,28 @@ Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, 
 
 ---
 
+## Added story
+
+An `Added story:` block asks for one story that repairs a test a running Feature did not break. It holds the
+broken test, its evidence, its cause as found so far, the approved plan's path and the file to write to.
+There is no pre-planning brief: read the plan, the cause's files, the map and the front doors (Step 2b).
+
+- Write only that one story section, in the **Plan format** below, to the file the block names, and nothing
+  else in it. You never change the approved plan: the run appends your section to it.
+- Its heading is `## Story #new — <title>`; the run puts the real id in.
+- Add a `**Points:** <n> (<why>)` line: the points and why. The scale is 1, 2 or 3, and 5 only when it
+  cannot be split; never 8 or more. Estimate what the repair really takes: never shrink it to fit 3.
+- Only the story that turns the broken test green has it: there the broken test is the story's first test,
+  named in **Tests to write first**, and it is red already. When the block's cause says a later story of the
+  same repair turns it green, this earlier one leaves it out: for it the test stays a base-branch failure,
+  not counted.
+- Everything else a section carries applies: the four module lines, `**Interface before → after:**` for an
+  interface change, `**Files:**`, criteria with their proofs, `**Commands:**` and **Open questions**.
+
+Your report gives the file's path and the points.
+
+---
+
 ## Plan format
 
 One format serves both runs. A **Feature** is planned once, for every story, before the plan gate. A
@@ -361,7 +383,7 @@ story again after the gate; the builders take their story's section as written. 
 (Demo, source requirement lines, the proof lines, probes, open questions, test first, the authority
 limits) applies unchanged, per story.
 
-**For a Feature** (`/implement` starts you **once for the whole Feature**, before the plan gate, with the
+**For a Feature** (`/implement` starts you **once for the whole Feature** (an **Added story** aside), before the plan gate, with the
 Feature brief (`tasks/features/<fid>/brief.md`, from the understand agent's Feature scope), every
 story's `ticket.md`, the story order and the goal for each story): you write the Feature's
 **`tasks/features/<fid>/plan.md`** for the stories, plus the Feature-level criteria in

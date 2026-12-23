@@ -15,9 +15,10 @@
 //   tasks/features/<fid>/test-strategy.md      Feature-level and carried-over criteria, as F.<n> (optional)
 //   tasks/features/<fid>/prove-it.md           the "## Gate" list Prove it wrote, one line per criterion:
 //       - <ref>: met | partly | not-met | needs-person | deferred #<id>  [; broke: red|green|n/a]  [— <note>]
-//   tasks/features/<fid>/pr-body.md            must link every deferral's #<id>
+//   tasks/features/<fid>/pr-body.md            must link every deferral's #<id>, and hold the line run-report.js prints
+//                                              for every story added to the Feature (a row with added=<test>)
 //   tasks/features/<fid>/red-tests.json        no test broken on main left unsettled; an item it was settled
-//                                              as is linked in pr-body.md
+//                                              as is linked on the test's own line, as run-report.js prints it
 // A deferral's item is looked up with <tracker-dir>/get-issue.sh (default .claude/trackers/active,
 // then trackers/active): it must exist and not be closed.
 //
@@ -31,6 +32,7 @@ const { spawnSync } = require('node:child_process');
 const { readState } = require('./feature-state.js');
 const { parseCriteria, storySections } = require('./proof-check.js');
 const { readRecords, openTests } = require('./red-tests.js');
+const { listsAddedStory, listsRedItem } = require('./run-report.js');
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const GATE_LINE = /^-\s+([A-Za-z0-9]+\.\d+):\s+(met|partly|not-met|needs-person|deferred)(?:\s+#([A-Za-z0-9._-]+))?\s*(?:;\s*broke:\s*(red|green|n\/a))?\s*(?:[—–-]\s+(.*))?$/i;
@@ -90,7 +92,8 @@ function redTestProblems(root, fid, body) {
   try { records = readRecords(root, { feature: fid }); } catch (e) { return [e.message]; }
   return [
     ...openTests(records).map((r) => `red test ${r.test} is ${r.verdict} on main and neither repaired nor settled`),
-    ...records.filter((r) => r.item && !links(body, r.item)).map((r) => `red test ${r.test} is settled as #${r.item}, but pr-body.md does not link it`),
+    ...records.filter((r) => r.item && !listsRedItem(body, r, links))
+      .map((r) => `red test ${r.test} is settled as #${r.item}, but pr-body.md does not link it on the test's own line, as run-report.js prints it`),
   ];
 }
 
@@ -143,6 +146,9 @@ function gate(root, fid, trackerDir) {
   }
 
   for (const problem of redTestProblems(root, fid, body)) refuse(problem);
+  for (const s of state.stories.filter((x) => x.added !== undefined && !listsAddedStory(body, x))) {
+    refuse(`story ${s.id} was added to repair ${s.added}, but pr-body.md does not list #${s.id} with that test, as run-report.js prints it`);
+  }
 
   const base = state.header.base || 'main';
   const behind = behindProblem(behindOf(root, state.header, base), base);

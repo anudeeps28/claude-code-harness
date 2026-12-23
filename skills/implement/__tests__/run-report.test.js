@@ -210,3 +210,24 @@ test('RunReport_CorruptRedTests_SaysWhichFile_NoStackTrace (AC2)', () => {
     assert.doesNotMatch(r.stderr, /^\s+at /m, 'no stack trace');
   }
 });
+
+// Story #6jFMG2cWmqMpqv92: the stories added to the Feature to repair a test it did not break.
+test('RunReport_ListsAddedStories (AC4)', () => {
+  const dir = setup();
+  const f = path.join(dir, 'tasks', 'features', '123');
+  fs.appendFileSync(path.join(f, 'feature-state.md'), 'story 204: status=committed title=Round to cents added=Old_Rounding points=3 commit=abc1234\n');
+  fs.writeFileSync(path.join(f, 'plan.md'), '## Story #204 — Round to cents\n\n**Points:** 3 (two files)\n');
+  const r = run(dir);
+  assert.strictEqual(r.code, 0, r.out);
+  const at = r.out.search(/^## Stories added to this Feature$/m);
+  assert.notStrictEqual(at, -1, r.out);
+  const section = r.out.slice(at).split(/\n(?=## (?!Stories added))/)[0];
+  const row = section.split('\n').find((l) => l.includes('#204')) || '';
+  assert.match(row, /Round to cents/);
+  assert.match(row, /Old_Rounding/);
+  assert.match(row.replace(/#204|abc1234/g, ''), /\b3\b/, `the points: ${row}`);
+  assert.match(row, /abc1234/);
+  assert.doesNotMatch(section, /#201\b/, 'a planned story is not listed as added');
+
+  assert.doesNotMatch(run(setup()).out, /^## Stories added to this Feature$/m, 'no section when none was added');
+});

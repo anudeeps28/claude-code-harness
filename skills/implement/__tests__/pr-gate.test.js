@@ -288,7 +288,7 @@ test('Gate_OpenRedTestOrUnlinkedItem_Closed (AC5)', () => {
 
   const option = (id, recommended) => ({ id, label: id, means: 'm', pros: ['p'], cons: ['c'], pickIf: 'p', skipIf: 's', recommended });
   const entry = path.join(s.root, 'question.json');
-  const question = { id: 'pause-1', text: 'Old_Rounding is broken on main. What now?', options: [option('item', true), option('fix', false)] };
+  const question = { id: 'pause-1', text: '`Old_Rounding` is broken on main. What now?', options: [option('item', true), option('fix', false)] };
   fs.writeFileSync(entry, JSON.stringify(question));
   const added = script('questions.js', 'add', '--root', s.root, '--feature', '1', entry);
   assert.strictEqual(added.status, 0, added.stderr);
@@ -299,13 +299,72 @@ test('Gate_OpenRedTestOrUnlinkedItem_Closed (AC5)', () => {
   assert.strictEqual(unlinked.code, 1, unlinked.out);
   assert.match(unlinked.out, /^refused: .*Old_Rounding.*#90|^refused: .*#90.*Old_Rounding/m);
 
-  fs.writeFileSync(path.join(s.root, 'tasks', 'features', '1', 'pr-body.md'), 'Old_Rounding is not from this change: #90\n');
+  // A mention of the item is not the test's own line in the report's section.
+  const body = (text) => fs.writeFileSync(path.join(s.root, 'tasks', 'features', '1', 'pr-body.md'), text);
+  const HEADING = '## Red tests this change did not cause';
+  for (const text of [
+    'Old_Rounding is not from this change: #90\n',
+    `${HEADING}\n\nNone.\n\n## Decisions made on your behalf\n\n- Old_Rounding: already-broken; #90\n`,
+    `${HEADING}\n\n- Other_Test: already-broken; alone fail, main fail; #90\n`,
+    `${HEADING}\n\n- Old_Rounding: already-broken; alone fail, main fail; #900\n`,
+  ]) {
+    body(text);
+    const mention = run(s);
+    assert.strictEqual(mention.code, 1, `${text}\n${mention.out}`);
+  }
+
+  const report = () => {
+    const r = script('run-report.js', '--feature', '1', '--root', s.root);
+    ok(r);
+    return r.stdout;
+  };
+  body(report());
   const linked = run(s);
   assert.strictEqual(linked.code, 0, linked.out);
   assert.match(linked.out, /^gate: open$/m);
+
+  // A later repair commit keeps the person's item, and the report's line still holds both.
+  ok(red('settle', '--test', 'Old_Rounding', '--commit', 'abc1234'));
+  body(report());
+  assert.strictEqual(run(s).code, 0, run(s).out);
 
   fs.writeFileSync(path.join(s.root, 'tasks', 'features', '1', 'red-tests.json'), '{ half');
   const corrupt = run(s);
   assert.strictEqual(corrupt.code, 1, corrupt.out);
   assert.match(corrupt.out, /^refused: .*red-tests\.json/m);
+});
+
+// Story #6jFMG2cWmqMpqv92.
+test('Gate_AddedStoryNotInThePr_Closed (AC4)', () => {
+  const s = setup({ gate: [...ALL_MET, '- 204.1: met; broke: red'] });
+  const fdir = path.join(s.root, 'tasks', 'features', '1');
+  fs.appendFileSync(path.join(fdir, 'feature-state.md'), 'story 204: status=committed title=Round to cents added=Old_Rounding\n');
+  fs.appendFileSync(path.join(fdir, 'plan.md'), `\n## Story #204 — Round to cents\n\n${STRATEGY(1)}`);
+  const body = (text) => fs.writeFileSync(path.join(fdir, 'pr-body.md'), text);
+
+  // Only the story's own line, under the heading, with the test it repairs, lists it. The run table's row
+  // and a decisions line carry the id too.
+  const HEADING = '## Stories added to this Feature';
+  const line = '- #204 Round to cents: repairs Old_Rounding; points 3; commit abc1234';
+  for (const text of [
+    '| #204 Round to cents | committed |\n\n## Decisions made on your behalf\n\n- #204: took the recommended option\n',
+    `${HEADING}\n\n- #2045 Round to cents: repairs Old_Rounding; points 3; commit abc1234\n`,
+    `${HEADING}\n\n- #204 Round to cents: repairs Old_Rounding_More; points 3; commit abc1234\n`,
+    `${HEADING}\n\nNone.\n\n## Decisions made on your behalf\n\n${line}\n`,
+    `${line}\n`,
+  ]) {
+    body(text);
+    const closed = run(s);
+    assert.strictEqual(closed.code, 1, `${text}\n${closed.out}`);
+    assert.match(closed.out, /^refused: .*\b204\b.*pr-body\.md/m);
+    assert.match(closed.out, /^gate: closed, 1 to fix$/m);
+  }
+
+  // What run-report.js prints lists it, with CRLF line ends too.
+  const report = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'run-report.js'), '--feature', '1', '--root', s.root], { encoding: 'utf8' });
+  assert.strictEqual(report.status, 0, report.stderr);
+  body(report.stdout.replace(/\n/g, '\r\n'));
+  const open = run(s);
+  assert.strictEqual(open.code, 0, open.out);
+  assert.match(open.out, /^gate: open$/m);
 });

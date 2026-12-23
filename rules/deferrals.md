@@ -43,7 +43,8 @@ that: ask at the plan gate, or pause mid-build (`rules/autonomous-mode.md`, "Nev
 ship test applies to everything else a review raises.
 
 **A red test is never deferred by the run, whoever broke it; only a person can choose that.** One this run
-did not break is still repaired: a small repair at once, a bigger one after asking
+did not break is still repaired: a small repair at once, one added story in a Feature for a repair of 3
+points or less, anything bigger after asking. A new Feature or section is registered only by a person's answer
 (`skills/implement/SKILL.md`).
 
 **When the change introduces a NEW input, ask the question of its intended use, not of today's
