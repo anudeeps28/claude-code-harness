@@ -354,7 +354,7 @@ merge left is the base branch's, above.
 | Story worktrees, and merge-tested by the orchestrator (superseded) | parallel stories without shared files; kept for the record | [ADR-0002](docs/adr/0002-story-worktrees.md), [ADR-0003](docs/adr/0003-orchestrator-only-merger.md) |
 | Work folder and state folder split for every agent | the only way agents can work in a worktree; changes the prompts every build uses | [ADR-0004](docs/adr/0004-work-folder-state-folder.md) |
 | The worker: a local TypeScript process on 127.0.0.1 that writes only `plan.v<n>.md` in a project | a live board across projects | [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md) |
-| One writer per state file; one decisions log per Feature, lines prefixed `#<sid>:` | one story at a time, so no locking and no lost lines | in this document |
+| One writer per state file; one decisions log per Feature, story lines prefixed `#<sid>:` (the `[plan-gate]` and `[pause-<n>]` lines take none) | one story at a time, so no locking and no lost lines | in this document |
 | Verify lock per working folder, with a global setting | builds that share a port or cache queue | in this document |
 | Soft limit of 8 stories per Feature | reviewer depth is the real limit | in this document |
 | Prove it records the shape of evidence only; Observe test environment only | PHI/PII on KBA projects | in this document |

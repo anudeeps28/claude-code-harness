@@ -21,6 +21,17 @@ const LOOSEN = [
   ['baseline changed', /(coverage|threshold|fail_under|fail-under|baseline)[^\n]*[:=]\s*["']?\d/i],
 ];
 
+// The ways a password find is switched off: [file, added line]. The comment counts only right after a comment
+// marker and before a space, the comment's end or the line's end, so prose or a string that names it is not listed.
+const FIND_IGNORED = [
+  [/./, /(#|\/\/|\/\*|<!--|--|;)\s*gitleaks:allow(\s|$|\*\/|-->)/],
+  [/(^|\/)\.gitleaksignore$/, /^\s*[^#\s]/],
+  [/(^|\/)\.gitleaks\.toml$/, /^\s*(\[\[?(rules\.)?allowlists?\]|(paths|regexes|commits|stopwords|disabledRules)\s*=|["'])/],
+];
+const kindOf = (rec) => (FIND_IGNORED.some(([file, line]) => file.test(rec.file) && line.test(rec.text))
+  ? 'password find ignored'
+  : (LOOSEN.find(([, re]) => re.test(rec.text)) || [])[0]);
+
 const OPS = [
   ['new schedule', /^\s*(-\s*)?cron:|^\s*schedule:|\bkind:\s*CronJob\b|TimerTrigger|@Scheduled\b|\b(rate|cron)\(/],
   ['new cloud resource', /^\s*resource\s+["'\w]|^\s*Type:\s*['"]?AWS::|"type":\s*"Microsoft\.|^\s*kind:\s*(Deployment|StatefulSet|DaemonSet|Service|Ingress)\b/],
@@ -44,11 +55,11 @@ function scan(cwd, base) {
   const lines = [];
   let unexplained = 0;
   for (const rec of added(cwd, base)) {
-    const loose = LOOSEN.find(([, re]) => re.test(rec.text));
-    if (loose) {
+    const kind = kindOf(rec);
+    if (kind) {
       const reason = reasonFor(rec);
       if (!reason) unexplained++;
-      lines.push(`loosened: ${rec.file}:${rec.line}  ${loose[0]}  reason: ${reason ? JSON.stringify(reason) : 'none'}`);
+      lines.push(`loosened: ${rec.file}:${rec.line}  ${kind}  reason: ${reason ? JSON.stringify(reason) : 'none'}`);
     }
     const ops = OPS.find(([, re]) => re.test(rec.text));
     if (ops) lines.push(`ops: ${rec.file}:${rec.line}  ${ops[0]}  ${rec.text.trim().slice(0, 120)}`);

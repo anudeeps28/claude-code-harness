@@ -46,7 +46,7 @@ node "<scripts folder>/loosened-scan.js" --base <base> --path "<work folder>"
 ```
 
 It prints one `loosened:` line per relaxed check it can see (a test skipped, a lint or type check
-switched off, a gate bypassed, a baseline changed), with the reason written beside it or `reason:
+switched off, a gate bypassed, a baseline changed, a password find ignored), with the reason written beside it or `reason:
 none`, and one `ops:` line per new schedule, cloud resource, pipeline, container or infrastructure file.
 
 A pattern cannot see everything. Then read `git diff <base>...HEAD` for what it misses:

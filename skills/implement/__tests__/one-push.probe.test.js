@@ -6,6 +6,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const os = require('node:os');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
 const strip = (t) => t.replace(/\r\n/g, '\n');
@@ -233,58 +235,68 @@ test('Skill_FindIsTakenOutOrAsked_NeverRuledOnByTheRun (AC8)', () => {
 
 // ── once a find is known, nobody prints it again ─────────────────────
 
+const TWO_FORMS = "`git show --stat <commit>` or `git show <commit> -- . ':(exclude)<file>'`";
+
 function openedFindProblems(text) {
   const { lines } = parts(text);
   const r = range(lines, /^#{2,4} A pass\w+ in a commit/i, /^##/);
   if (!r) return ['no section "A pass... in a commit"'];
   const f = flat(lines.slice(...r).join('\n').replace(/^> ?/gm, ''));
+  const has = (claim) => f.toLowerCase().includes(claim.toLowerCase());
   const claims = {
-    'nobody prints it': /once a find is known, answered or not, nobody in the run prints its line/i,
-    'the line is hidden, never a file': /hide that line, never a file: every file is still reviewed/i,
-    'every later brief carries one line': /every brief written from then on \([^)]*review panel[^)]*re-review[^)]*Prove it[^)]*fix[^)]*docs check[^)]*PR prep[^)]*resume[^)]*\) carries one line/i,
-    'the line names commit, file and line': /Find: commit `<commit>`, file `<file>`, line `<line>`\. Do not print that line\./,
-    'the two forms are for that commit': /Look at that commit with `git show --stat <commit>` or `git show <commit> -- \. ':\(exclude\)<file>'` \(`git log -p` takes the same ending\)/,
-    'the file is read in full through the filter': /Read everything else, that file and its diff included, in full through the filter/,
-    'the filter drops the line of that commit': /`<filter>` is `sed [^`]*\| grep -vF -- "\$\(git show <commit>:<file> \| sed -n '<line>s[^`]*p'\)"`/,
-    'the line is handed on': /Hand this line to anything you start/,
-    'the value is never repeated': /never repeat the value in a report/i,
-    'the top folder': /from the repository's top folder/i,
-    'a renamed file': /names the path as it was in that commit[^.]*`--stat` is the safe choice when unsure/i,
-    'the builder that takes it out': /builder that takes an uncommitted value out has to open the file[^.]*edits the line without repeating the value in its report/i,
+    'only the two forms': `nobody, you included, opens that commit except with ${TWO_FORMS}`,
+    'where they are run, log -p and a rename': "(from the repository's top folder; `git log -p` takes the same ending; after a rename `--stat` is the safe one)",
+    'the plain form is named as printing it': 'a plain `git show <commit>` prints the value',
+    'the diff and files are read in full': "The branch's diff against the base and the files as they are now are read in full as always, that file included",
+    'the brief line': `Find: commit \`<commit>\`, file \`<file>\`, line \`<line>\`. Open that commit only with ${TWO_FORMS}. Read the branch's diff and files as normal. Hand this line to anything you start, and never repeat the value in a report.`,
+    'none for a value never committed': 'A value taken out before any commit needs no find line afterwards',
+    'the builder that takes it out': 'the builder that takes it out edits the line without repeating the value in its report',
   };
-  const problems = Object.entries(claims).filter(([, re]) => !re.test(f)).map(([what]) => `missing: ${what}`);
-  if (/\bfile (is )?(left|leave[sd]?) out of (the|its) (review|diff)\b|\bleaves? the file out of (the|its) (review|diff)\b/i.test(f)) problems.push('a file is kept from review');
+  const problems = Object.entries(claims).filter(([, claim]) => !has(claim)).map(([what]) => `missing: ${what}`);
+  if (!/every later brief \([^)]*review panel[^)]*re-review[^)]*Prove it[^)]*fix[^)]*docs check[^)]*PR prep[^)]*resume[^)]*\) carries one line per find in a commit/i.test(f)) problems.push('missing: every later brief carries one line');
+  if (/\b(leaves?|left) (the|that) file out of (the|its) (review|diff)\b|\bfile is left out of the (review|diff)\b/i.test(f)) problems.push('a file is kept from review');
   return problems;
 }
 
-const FIND_FILTER = `sed 's/x/y/' | grep -vF -- "$(git show <commit>:<file> | sed -n '<line>s/^ *//p')"`;
-const BRIEF_LINE = '> Find: commit `<commit>`, file `<file>`, line `<line>`. Do not print that line. '
-  + "Look at that commit with `git show --stat <commit>` or `git show <commit> -- . ':(exclude)<file>'` (`git log -p` takes the same ending). "
-  + `Read everything else, that file and its diff included, in full through the filter. \`<filter>\` is \`${FIND_FILTER}\`. `
-  + 'Hand this line to anything you start, and never repeat the value in a report.';
+const BRIEF_LINE = `> Find: commit \`<commit>\`, file \`<file>\`, line \`<line>\`. Open that commit only with ${TWO_FORMS}. Read the branch's diff and files as normal. Hand this line to anything you start, and never repeat the value in a report.`;
 const GOOD_UNOPENED = [
   '## A passphrase in a commit',
-  'Once a find is known, answered or not, nobody in the run prints its line. Hide that line, never a file: every file is still reviewed.',
-  'Every brief written from then on (the review panel, a re-review, Prove it, a fix, the docs check, PR prep, a resume) carries one line:',
+  `So nobody, you included, opens that commit except with ${TWO_FORMS} (from the repository's top folder; \`git log -p\` takes the same ending; after a rename \`--stat\` is the safe one): a plain \`git show <commit>\` prints the value.`,
+  "The branch's diff against the base and the files as they are now are read in full as always, that file included.",
+  'Every later brief (the review panel, a re-review, Prove it, a fix, the docs check, PR prep, a resume) carries one line per find in a commit:',
   BRIEF_LINE,
-  "Run these from the repository's top folder. The exclude form names the path as it was in that commit, so `--stat` is the safe choice when unsure.",
-  'A builder that takes an uncommitted value out has to open the file: it edits the line without repeating the value in its report.',
+  'A value taken out before any commit needs no find line afterwards; the builder that takes it out edits the line without repeating the value in its report.',
   '## Feature mode',
 ].join('\n');
 
-test('Skill_KnownFind_IsNeverPrintedAgain_AndNoFileIsKeptFromReview', () => {
+test('Skill_KnownFind_ItsCommitIsNeverOpenedPlain_AndNoFileIsKeptFromReview', () => {
   assert.deepEqual(openedFindProblems(GOOD_UNOPENED), [], 'companion: the check can pass');
   const rejected = {
     'no brief line': GOOD_UNOPENED.replace(BRIEF_LINE, ''),
-    'no brief carries it': GOOD_UNOPENED.replace('carries one line', 'need not carry a line'),
-    'the file left out of the review': `${GOOD_UNOPENED.replace('## Feature mode', 'The file is left out of the review.\n## Feature mode')}`,
-    'the diff read without the file': GOOD_UNOPENED.replace('that file and its diff included', 'that file and its diff left out'),
-    'the plain diff': GOOD_UNOPENED.replace(FIND_FILTER, 'cat'),
-    'open once answered': GOOD_UNOPENED.replace('answered or not, nobody', 'until it is answered, nobody'),
-    'the line not handed on': GOOD_UNOPENED.replace('Hand this line to anything you start, and never', 'Never'),
+    'the plain form allowed': GOOD_UNOPENED.replace('a plain `git show <commit>` prints the value', 'a plain `git show <commit>` is fine too'),
+    'the file left out of the review': GOOD_UNOPENED.replace('## Feature mode', 'Leave the file out of the review.\n## Feature mode'),
   };
   for (const [what, text] of Object.entries(rejected)) assert.notDeepEqual(openedFindProblems(text), [], `planted text (${what}) is rejected`);
   assert.deepEqual(openedFindProblems(SKILL), []);
+});
+
+test('Skill_TheExcludeForm_HidesAFileWithASpaceInItsName_AndShowsTheRest', () => {
+  assert.ok(SKILL.includes("`git show <commit> -- . ':(exclude)<file>'`"), 'the form run below is the one SKILL.md gives');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'find-form-'));
+  const git = (...args) => execFileSync('git', ['-C', home, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });
+  const file = 'my notes.txt';
+  git('init', '-q');
+  fs.writeFileSync(path.join(home, file), 'HARMLESS-MARKER\n');
+  fs.writeFileSync(path.join(home, 'other.txt'), 'another change\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'two files');
+  const commit = git('rev-parse', 'HEAD').trim();
+  assert.match(git('show', commit), /HARMLESS-MARKER/, 'companion: a plain show prints it');
+  const shown = git('show', commit, '--', '.', `:(exclude)${file}`);
+  assert.match(shown, /^\+another change$/m, 'the other file of the commit is shown');
+  assert.doesNotMatch(shown, /HARMLESS-MARKER/);
+  assert.doesNotMatch(git('show', '--stat', commit), /HARMLESS-MARKER/);
+  fs.rmSync(home, { recursive: true, force: true });
 });
 
 // ── the decisions log: how a line about a find is written ────────────

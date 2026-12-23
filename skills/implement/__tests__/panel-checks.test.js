@@ -131,6 +131,38 @@ test('Loosened_NewScheduleAndCloudResource_ListedAsOps', () => {
   assert.equal(r.code, 0, 'ops lines are information for the PR, not findings');
 });
 
+// The comment is put together so that this file does not itself carry one.
+const ALLOW = `${'gitleaks'}:allow`;
+
+test('Loosened_PasswordFindSwitchedOff_AllThreeWaysListed', () => {
+  const dir = repo({ 'a.txt': 'x\n' }, {
+    '.gitleaksignore': '# a made-up value in the sample file\nabc123:sample.txt:generic-api-key:1\n',
+    'src/a.js': `const k = 'sample'; // ${ALLOW}\n`,
+    'src/b.css': `a { b: c } /* ${ALLOW}*/\n`,
+    '.gitleaks.toml': '[extend]\nuseDefault = true\n\n[allowlist]\npaths = [\n  "sample.txt",\n]\n',
+  });
+  const r = run('loosened-scan.js', dir);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^loosened: \.gitleaksignore:2 {2}password find ignored {2}reason: "a made-up value in the sample file"$/m);
+  assert.match(r.out, /^loosened: src\/a\.js:1 {2}password find ignored {2}reason: none$/m);
+  assert.match(r.out, /^loosened: src\/b\.css:1 {2}password find ignored /m, 'a comment closed with no space');
+  for (const line of [4, 5, 6]) assert.match(r.out, new RegExp(`^loosened: \\.gitleaks\\.toml:${line} {2}password find ignored `, 'm'));
+  assert.doesNotMatch(r.out, /\.gitleaksignore:1 /, 'a comment line in the ignore file is not listed');
+  assert.doesNotMatch(r.out, /\.gitleaks\.toml:[12] /, 'taking the default rules is not an exemption');
+});
+
+test('Loosened_TextThatOnlyNamesTheAllowComment_NotListed', () => {
+  const dir = repo({ 'a.txt': 'x\n' }, {
+    'docs/a.md': `Never add a \`${ALLOW}\` comment.\n`,
+    'test/a.test.js': `commit('a.txt', 'PLANTED # ${ALLOW}\\n');\nif (line.includes('${ALLOW}')) return;\n`,
+    '.gitleaksignore': '# only a comment\n\n',
+    'src/b.js': `// ${'eslint'}-disable-next-line\n`,
+  });
+  const r = run('loosened-scan.js', dir);
+  assert.match(r.out, /^loosened: src\/b\.js:1 /m, 'companion: the scan did read the branch');
+  assert.doesNotMatch(r.out, /password find ignored/);
+});
+
 // ── claims-check.js (#56) ────────────────────────────────────────────
 
 test('Claims_CommentNamesATestThatDoesNotExist_Reported', () => {
