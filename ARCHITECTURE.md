@@ -65,6 +65,8 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 
 **Main comes in once, before the PR.** `worktree.js catch-up` merges `origin/<base>` into the Feature branch (a merge commit only when something came in, never a rebase), and the checks run again. Every clash git reports is worked out by `story-understand-agent` (job `clash`) and asked; `story-builder` carries out the answer. The PR gate stays closed while the branch is behind.
 
+**A suite only CI can run is finished when CI passes.** The PR may open saying `not run here, CI runs it`, when `ci-checks.js covers` finds the job. The run then follows that check (`code-platform/active/get-pr-checks.sh`): the cards stay in review until it passed and its log shows the tests ran. A red one goes to the fix loop and is pushed to the same branch.
+
 **Overlapping stories.** Stories are built in plan order, so an overlap link (same file or module) needs no special handling: the second story starts from a branch that already has the first one's commit. A story that cannot be finished is stuck (§8).
 
 ---
@@ -85,6 +87,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 | 9 | Built-in `/security-review` | **Run from the security reviewer agent, working inside the Feature worktree** | It reviews "the current branch", and the main session's folder is home, on main. **Proven (F6 spike, 2026-10-06, Claude Code 2.1.289):** a subagent cannot type a slash command, so it runs `claude -p "/security-review"` as its own headless session with the Feature worktree as the current folder; that reviewed the worktree's branch against `origin/HEAD` and reported the vulnerability planted there. It needs `claude` on the PATH and an `origin/HEAD`. When either is missing, the agent runs the same checklist on `git diff main...feature/<fid>` and reports the built-in as unavailable, never quietly skipped |
 | 10 | One story loop | **A standalone story is built by the same story loop as a Feature's** (`story-builder`, `suite-runner`, `story-reviewer`); the executor, the waves, the plan-lint hook and `/troubleshoot` are retired (F73 #83) | One way to build a story means one set of rules to keep true; the wave machinery only ever served the standalone path and cost more agents for the same result. A failed e2e gate goes to `/debug` and the prover's `diagnose` job. Rejected: *keeping the executor for standalone runs*, which keeps two builders and two sets of lock and restore rules |
 | 11 | Base branch → Feature branch | **One merge of `origin/<base>` just before the PR, every clash asked** | The PR is built and tested against what it will land on. Rejected: *a rebase*, because it rewrites the story commits a resume reads; *resolving clashes unasked*, because that guesses what the other change was for |
+| 12 | A suite only another system can run | **The project's CI, when a job on pull requests runs it**: `ci-checks.js covers` checks the CI file, `get-pr-checks.sh` reads the check, and passed needs a test summary in its log | Done means the tests ran. Rejected: *trusting a green check*, because a job can be green having run nothing; *ending at the PR*, which leaves the result for the reviewer to find |
 
 **Cloud platform:** none (local only).
 
@@ -227,7 +230,7 @@ Claude Code behaviour this section relies on (Claude Code docs, sub-agents and h
 
 | Layer | Mechanism | Details |
 |---|---|---|
-| Allowed commands | **A narrow allowlist, set up before the run** | `git worktree add/remove` (the Feature worktree), `git commit` by path (the merge from `origin/<base>` through `worktree.js catch-up` and `catch-up-finish`, and the run's other git writes, through `worktree.js git --`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>`, takes only named files and the branch checked out in the folder git runs in (never main, master or a ref), and which the safety hook judges as the git command it runs, so a commit or push still asks; when `gitleaks` is installed it first scans what is being committed, or every commit `origin` does not have, and a find stops it; a failed scan stops a push; branch creation and the rework checkout stay plain git), the build and test commands from lessons/notes, `trackers/active/*.sh`, `gh pr create`, the Observe commands. **Never a blanket "allow all Bash"** |
+| Allowed commands | **A narrow allowlist, set up before the run** | `git worktree add/remove` (the Feature worktree), `git commit` by path (the merge from `origin/<base>` through `worktree.js catch-up` and `catch-up-finish`, and the run's other git writes, through `worktree.js git --`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>`, takes only named files and the branch checked out in the folder git runs in (never main, master or a ref), and which the safety hook judges as the git command it runs, so a commit or push still asks; when `gitleaks` is installed it first scans what is being committed, or every commit `origin` does not have, and a find stops it; a failed scan stops a push; branch creation and the rework checkout stay plain git), the build and test commands from lessons/notes, `trackers/active/*.sh`, `gh pr create`, `code-platform/active/get-pr-checks.sh`, `gh pr view` and `gh pr edit` (on Azure Repos `az repos pr show` and `az repos pr update`) while following CI (whose log is other people's text: it goes to a file, never into a command or the PR), the Observe commands. **Never a blanket "allow all Bash"** |
 | Startup check | Plan commands compared with the allowlist | anything missing is listed **before** the run starts, so you approve once at the start |
 | Always blocked (`safety-check.js`) | Hook on every agent's tool call | force-deleting a branch, hard resets, `git checkout --` and `git clean -f`, recursive deletes, destructive cloud and SQL commands, package publishing. Every `git push` and `git commit` asks; the hook does not ask for the merge commit that `catch-up` makes. A push through `worktree.js git --` refuses force flags and pushes only the branch checked out in its folder, never main, master or a ref (the hook itself does not block a force-push or a push to main; it asks) |
 
@@ -273,8 +276,9 @@ A fixed single line, printed in the terminal and appended to `tasks/features/<fi
 | `review-done` | each panel reviewer, with its finding count |
 | `suite-run` | each whole-suite run, with its duration and result (written only by `bin/suite-runs.js`) |
 | `proof` | each criterion: met / not met / needs-person |
-| `branch-pushed` | the run's one push, right before the PR, with what the password scan said |
+| `branch-pushed` | the run's one push before the PR, with what the password scan said (a fix after a red CI run pushes to the open PR again) |
 | `pr-opened` | with the PR number |
+| `ci-waiting` / `ci-result` | a suite left to CI: waiting for its check, and each answer (`passed`, `failed`, `ran nothing`, `tests skipped`, `missing`); `run-finished` comes only after CI passed, or the person's `open-pr` |
 
 The same safety rules as `phase.md` `detail` ([phase-markers.md](rules/phase-markers.md)): one line, no control characters, a 200-character limit, no PHI or secrets.
 
@@ -293,7 +297,9 @@ Written at the end and included in the PR:
 
 ### A suite that cannot run
 
-The run first tries to get it running, then asks. A PR opens with a suite that did not run only on the person's explicit `open-pr` answer: `bin/pr-gate.js` stays closed without it, without the `<suite>: did not run: <reason>` line in the PR body, when a line about that suite says pass, when a criterion is marked met while the suite named for its kind did not run (with no such suite on record: one of that kind did not run and none ran), and when no suite run is recorded at all. A standalone run has no PR gate and follows the same steps in the skill.
+The run first tries to get it running, then asks. A PR opens with a suite that did not run only on the person's explicit `open-pr` answer: `bin/pr-gate.js` stays closed without it, without the `<suite>: did not run: <reason>` line in the PR body, when a line about that suite says pass, when a criterion is marked met although its proof did not run (when the suite named for its kind did not run, or when one of that kind did not run and neither it nor another of the kind passed or failed), and when no suite run is recorded at all. A standalone run has no PR gate and follows the same steps in the skill.
+
+When only another system can run it and the project's CI does, the PR opens saying `<suite>: not run here, CI runs it: <check name>` and the work is not finished until that CI run passes (or, when it ran nothing there, the person answers `open-pr`). The gate wants the matching `ci-owed:` line in the state file and a job on pull requests into the base branch that runs the suite; a criterion only it proves is `waits-for-ci`.
 
 ### Alerts
 

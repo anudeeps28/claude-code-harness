@@ -14,7 +14,7 @@
 //                                              (a committed story with no section is refused by name)
 //   tasks/features/<fid>/test-strategy.md      Feature-level and carried-over criteria, as F.<n> (optional)
 //   tasks/features/<fid>/prove-it.md           the "## Gate" list Prove it wrote, one line per criterion:
-//       - <ref>: met | partly | not-met | needs-person | deferred #<id>  [; broke: red|green|n/a]  [— <note>]
+//       - <ref>: met | partly | not-met | needs-person | waits-for-ci | deferred #<id>  [; broke: red|green|n/a]  [— <note>]
 //   tasks/features/<fid>/pr-body.md            must link every deferral's #<id>, and hold the line run-report.js prints
 //                                              for every story added to the Feature (a row with added=<test>)
 //   tasks/features/<fid>/red-tests.json        no test broken on main left unsettled; an item it was settled
@@ -25,13 +25,19 @@
 //                                              recorded, its line in pr-body.md as run-report.js prints it, and no
 //                                              line about it saying pass, passes or passed. A criterion is not met
 //                                              when the suite named for its proof's kind (unit; integration; e2e,
-//                                              also for ui-automation) did not run, or, with no such suite on
-//                                              record, when one of that kind (`<kind>-<name>`) did not run and
-//                                              none ran. Suite names match in any case
+//                                              also for ui-automation) did not run, or when one of that kind
+//                                              (`<kind>-<name>`) did not run and neither it nor another of the
+//                                              kind passed or failed. Suite names match in any case. A suite left
+//                                              to CI (`--ci`) needs its "ci-owed:" line in feature-state.md, a job
+//                                              on pull requests that runs it (ci-checks.js covers, in the Feature
+//                                              worktree) and its line in pr-body.md as run-report.js prints it.
+//                                              Until CI passed it counts as not run, no line about it says pass,
+//                                              and `waits-for-ci` is accepted only for a criterion such a suite
+//                                              proves
 // A deferral's item is looked up with <tracker-dir>/get-issue.sh (default .claude/trackers/active,
 // then trackers/active): it must exist and not be closed.
 //
-// Output: one line per problem ("refused: ..."), "needs-person: <ref>" and "deferred: <ref> → #<id>"
+// Output: one line per problem ("refused: ..."), "needs-person: <ref>", "waits-for-ci: <ref>" and "deferred: <ref> → #<id>"
 // lines, then "gate: open" (exit 0) or "gate: closed, <n> to fix" (exit 1). Exit 2: usage error.
 // Never prints an evidence value it flags, only where it is and what kind.
 
@@ -41,7 +47,8 @@ const { spawnSync } = require('node:child_process');
 const { readState } = require('./feature-state.js');
 const { parseCriteria, proofKind, storySections } = require('./proof-check.js');
 const { readRecords, openTests } = require('./red-tests.js');
-const { listsAddedStory, listsRedItem, listsSuiteLine } = require('./run-report.js');
+const { listsAddedStory, listsRedItem, listsSuiteLine, suiteReportLine } = require('./run-report.js');
+const { covers, ciState } = require('./ci-checks.js');
 const { readSuiteRuns, latestPerSuite, PASS_WORD } = require('./suite-runs.js');
 const { readQuestions } = require('./questions.js');
 
@@ -51,7 +58,7 @@ const PROOF_SUITES = new Map([['unit', 'unit'], ['integration', 'integration'], 
 const LINE_MARKS = /^(?:[\s>|*_`#+-]|\d+\.\s)*/;
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const GATE_LINE = /^-\s+([A-Za-z0-9]+\.\d+):\s+(met|partly|not-met|needs-person|deferred)(?:\s+#([A-Za-z0-9._-]+))?\s*(?:;\s*broke:\s*(red|green|n\/a))?\s*(?:[—–-]\s+(.*))?$/i;
+const GATE_LINE = /^-\s+([A-Za-z0-9]+\.\d+):\s+(met|partly|not-met|needs-person|waits-for-ci|deferred)(?:\s+#([A-Za-z0-9._-]+))?\s*(?:;\s*broke:\s*(red|green|n\/a))?\s*(?:[—–-]\s+(.*))?$/i;
 
 // Raw evidence: personal data, or a field written with its value rather than its shape.
 const RAW = [
@@ -152,7 +159,7 @@ function gate(root, fid, trackerDir) {
     if (g.broke === 'green') { refuse(`${name}: its test stayed green when the line that makes it true was changed; the proof lies`); continue; }
     if (g.status === 'not-met') refuse(`${name} is not met${why}`);
     else if (g.status === 'partly') refuse(`${name} is only partly met${why}`);
-    else if (g.status === 'needs-person') lines.push(`needs-person: ${c.ref}`);
+    else if (g.status === 'needs-person' || g.status === 'waits-for-ci') lines.push(`${g.status}: ${c.ref}`);
     else if (g.status === 'deferred') {
       if (!g.item || !ID_RE.test(g.item)) { refuse(`${name} is deferred with no tracker item; a deferral is an item, not a note`); continue; }
       const problem = itemOpen(trackerDir, g.item);
@@ -165,13 +172,17 @@ function gate(root, fid, trackerDir) {
   const questions = readQuestions(root, { feature: fid });
   if (!Array.isArray(questions)) refuse('questions.json: not a JSON array');
   const proofs = criteria.map((c) => ({ ref: c.ref, proof: c.proof, status: proved?.get(c.ref)?.status }));
-  for (const problem of testProblems(readSuiteRuns(root, { feature: fid }), Array.isArray(questions) ? questions : [], body, proofs)) refuse(problem);
+  const runs = ciState(root, { feature: fid }, readSuiteRuns(root, { feature: fid }));
+  for (const problem of testProblems(runs, Array.isArray(questions) ? questions : [], body, proofs)) refuse(problem);
+  const base = state.header.base || 'main';
+  const worktree = state.header['feature-worktree'];
+  const branch = { work: worktree && path.resolve(root, worktree), base };
+  for (const problem of ciProblems(latestPerSuite(runs), body, branch)) refuse(problem);
   for (const problem of redTestProblems(root, fid, body)) refuse(problem);
   for (const s of state.stories.filter((x) => x.added !== undefined && !listsAddedStory(body, x))) {
     refuse(`story ${s.id} was added to repair ${s.added}, but pr-body.md does not list #${s.id} with that test, as run-report.js prints it`);
   }
 
-  const base = state.header.base || 'main';
   const behind = behindProblem(behindOf(root, state.header, base), base);
   if (behind) refuse(behind);
   if (state.header.recheck === 'due') refuse(`the checks after merging ${base} have not passed (recheck: due)`);
@@ -214,13 +225,50 @@ function didNotRunProblems(run, questions, body, others) {
   ].filter(Boolean);
 }
 
+// A suite left to CI counts as not run until CI passed.
+const outcomeOf = (run) => {
+  if (run.result !== 'ci') return run.result;
+  return run.ciState === 'passed' ? 'passed' : 'did-not-run';
+};
+
+// What one suite left to CI leaves wrong. `branch` is the Feature worktree and the base its PR goes into.
+function ciRunProblems(run, body, branch, others) {
+  const { suite, check, owedCheck } = run;
+  const line = suiteReportLine(run);
+  const rest = String(body ?? '').replace(/\r/g, '').split('\n').filter((l) => l.trimEnd() !== line).join('\n');
+  return [
+    owedCheck !== check && `suite ${suite} was left to CI as "${check}", but feature-state.md has ${owedCheck ? `"ci-owed: ${suite} = ${owedCheck}"` : 'no ci-owed line for it'}`,
+    owedCheck && !covers({ ...branch, suite, check: owedCheck }) && `no job on pull requests in the branch's CI files runs suite ${suite} as "${owedCheck}"`,
+    !listsSuiteLine(body, run) && `suite ${suite} was left to CI, but pr-body.md has no "${line}" line under "## Tests", as run-report.js prints it`,
+    run.ciState !== 'passed' && claimsPass(rest, suite, others) && `pr-body.md says pass on a line about suite ${suite}, which CI has not passed`,
+  ].filter(Boolean);
+}
+
+function ciProblems(latest, body, branch) {
+  const names = latest.map((r) => r.suite);
+  return latest.filter((r) => r.result === 'ci').flatMap((r) => ciRunProblems(r, body, branch, names));
+}
+
 // The suites of a kind that did not run, when that leaves the kind unproven: the main one (named as the kind)
 // did not run, or none of the kind ran. Else [].
 function unrunOfKind(latest, kind) {
   const ofKind = latest.filter((r) => sameName(r.suite, kind) || r.suite.toLowerCase().startsWith(`${kind}-`));
-  const mainUnrun = ofKind.some((r) => sameName(r.suite, kind) && r.result === 'did-not-run');
-  if (!mainUnrun && ofKind.some((r) => ['passed', 'failed'].includes(r.result))) return [];
-  return ofKind.filter((r) => r.result === 'did-not-run').map((r) => r.suite);
+  const mainUnrun = ofKind.some((r) => sameName(r.suite, kind) && outcomeOf(r) === 'did-not-run');
+  if (!mainUnrun && ofKind.some((r) => ['passed', 'failed'].includes(outcomeOf(r)))) return [];
+  return ofKind.filter((r) => outcomeOf(r) === 'did-not-run');
+}
+
+// What one criterion's gate word gets wrong about the suites that prove it.
+function proofProblem(latest, { ref, proof, status }) {
+  if (status !== 'met' && status !== 'waits-for-ci') return null;
+  const unrun = PROOF_SUITES.has(proof) ? unrunOfKind(latest, PROOF_SUITES.get(proof)) : [];
+  const owedToCi = unrun.length > 0 && unrun.every((r) => r.ciState === 'owed');
+  if (status === 'waits-for-ci') {
+    return owedToCi ? null : `${ref} is marked waits-for-ci, but the suite that proves it is not one CI still owes (ci-owed)`;
+  }
+  if (!unrun.length) return null;
+  const word = owedToCi ? 'waits-for-ci' : 'needs-person';
+  return `${ref} is marked met, but suite ${unrun.map((r) => r.suite).join(', ')} that proves it did not run: it is ${word}`;
 }
 
 // What suites that did not run leave wrong. `suites` are the recorded runs, `criteria` are {ref, status, proof}.
@@ -229,12 +277,9 @@ function testProblems(suites, questions, body, criteria) {
   if (!latest.length) return ['no suite run is recorded for this Feature (suite-runs.js record)'];
   const missed = latest.filter((r) => r.result === 'did-not-run');
   const names = latest.map((r) => r.suite);
-  const unproven = criteria.filter((c) => c.status === 'met' && PROOF_SUITES.has(c.proof))
-    .map((c) => ({ ref: c.ref, unrun: unrunOfKind(latest, PROOF_SUITES.get(c.proof)) }))
-    .filter((c) => c.unrun.length);
   return [
     ...missed.flatMap((r) => didNotRunProblems(r, questions, body, names)),
-    ...unproven.map((c) => `${c.ref} is marked met, but suite ${c.unrun.join(', ')} that proves it did not run: it is needs-person`),
+    ...criteria.map((c) => proofProblem(latest, c)).filter(Boolean),
   ];
 }
 

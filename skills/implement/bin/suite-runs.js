@@ -5,9 +5,11 @@
 //
 // Usage: node suite-runs.js record (--feature <fid> [--story <sid>] | --story <id>) [--root <home>]
 //          --suite <name> --seconds <n>
-//          (--passed <p> --failed <f> --skipped <s> | --no-tests | --build-failed | --did-not-run <reason>)
+//          (--passed <p> --failed <f> --skipped <s> | --no-tests | --build-failed | --did-not-run <reason>
+//           | --ci <check name>)
 //          [--skipped-here <file>]
 //
+// --ci says the suite was not run here and the project's CI runs it, under that check name (ci-checks.js).
 // A did-not-run reason is stored on one line, `"` as `'`, cut at 100 characters, and the stored text cannot
 // hold the word pass, passes or passed (pr-gate.js refuses such a line). Suite names match in any case.
 // --skipped-here names the tests of the run skipped because of this machine, one "<test>: <reason>" per line.
@@ -20,13 +22,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { validId, stateFolder, writeFileAtomic } = require('./questions.js');
+const { validCheck } = require('./ci-checks.js');
 
 const MAX_SUITE = 60;
 // Short enough that progress.js cuts nothing off, so a reason is stored the same whatever the run took.
 const MAX_REASON = 100;
 const PASS_WORD = /\bpass(es|ed)?\b/i;
 const COUNTS = ['passed', 'failed', 'skipped'];
-const VALUES = ['feature', 'story', 'root', 'suite', 'seconds', 'did-not-run', 'skipped-here', ...COUNTS];
+const VALUES = ['feature', 'story', 'root', 'suite', 'seconds', 'ci', 'did-not-run', 'skipped-here', ...COUNTS];
 const SWITCHES = { '--no-tests': 'noTests', '--build-failed': 'buildFailed' };
 
 class UsageError extends Error {}
@@ -44,10 +47,14 @@ const storedReason = (text) => String(text)
 
 function resultText(run) {
   const given = COUNTS.filter((k) => run[k] !== undefined);
-  const kinds = [given.length > 0, Boolean(run.noTests), Boolean(run.buildFailed), run.didNotRun !== undefined];
-  if (kinds.filter(Boolean).length !== 1) throw new UsageError('give one result: the three counts, no tests, a failed build or did not run');
+  const kinds = [given.length > 0, Boolean(run.noTests), Boolean(run.buildFailed), run.didNotRun !== undefined, run.ci !== undefined];
+  if (kinds.filter(Boolean).length !== 1) throw new UsageError('give one result: the three counts, no tests, a failed build, did not run or left to CI');
   if (run.noTests) return 'no tests';
   if (run.buildFailed) return 'build failed';
+  if (run.ci !== undefined) {
+    if (!validCheck(run.ci)) throw new UsageError('--ci is a check name of at most 100 characters, with no double quote or double space');
+    return `ci: ${run.ci}`;
+  }
   if (run.didNotRun !== undefined) {
     const reason = storedReason(run.didNotRun);
     if (!reason) throw new UsageError('did not run needs a reason');
@@ -68,14 +75,15 @@ function suiteLine(run) {
   return `${suite}; ${Number(run.seconds)}s; ${resultText(run)}`;
 }
 
-const LINE = /^([^;]+); (\d+(?:\.\d+)?)s; (?:(passed|failed|no tests)(?:; (\d+) passed, (\d+) failed, (\d+) skipped)?|(build failed)|did not run(?:: (.*))?)$/;
+const LINE = /^([^;]+); (\d+(?:\.\d+)?)s; (?:(passed|failed|no tests)(?:; (\d+) passed, (\d+) failed, (\d+) skipped)?|(build failed)|did not run(?:: (.*))?|ci: (.*))$/;
 
 function parseDetail(detail) {
   const m = detail.match(LINE);
   if (!m) return null;
-  const [, suite, seconds, counted, passed, failed, skipped, broken, reason] = m;
+  const [, suite, seconds, counted, passed, failed, skipped, broken, reason, check] = m;
   const run = { suite, seconds: Number(seconds) };
   if (broken) return { ...run, result: 'build-failed' };
+  if (check !== undefined) return { ...run, result: 'ci', check };
   if (!counted) return { ...run, result: 'did-not-run', reason: reason || '' };
   const result = counted === 'no tests' ? 'no-tests' : counted;
   if (passed === undefined) return { ...run, result };

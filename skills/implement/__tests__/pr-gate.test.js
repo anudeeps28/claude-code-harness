@@ -540,3 +540,109 @@ test('Gate_DidNotRunWithoutAYes_Closed (AC3)', () => {
   fs.writeFileSync(path.join(fdir, 'prove-it.md'), `## Gate\n\n- 201.1: needs-person\n${ALL_MET.slice(1).join('\n')}\n`);
   assert.strictEqual(run(s).code, 0, run(s).out);
 });
+
+// Story #6jFMG2jhrRmmHXr2: a suite left to CI. Criterion 201.1 is proven by e2e, which only CI can run.
+const CHECK = 'E2E';
+const ciFile = (on) => `name: CI\non: ${on}\njobs:\n  e2e:\n    name: ${CHECK}\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm run test:e2e\n`;
+const CI_LINE = `- e2e: not run here, CI runs it: ${CHECK}`;
+const WAITS = ['- 201.1: waits-for-ci', ALL_MET[1], ALL_MET[2]];
+const testsBody = (...lines) => ['## Tests', '', '- unit: 1 passed, 0 failed, 0 skipped (1s)', ...lines, ''].join('\n');
+
+// A Feature whose e2e suite is left to CI. `on` is the CI file's trigger in the Feature branch; null is no file.
+function leftToCi({ on = 'pull_request', gate = WAITS, body = testsBody(CI_LINE), owed = `e2e = ${CHECK}` } = {}) {
+  const repo = originRepo();
+  if (on !== null) {
+    fs.mkdirSync(path.join(repo.wt, '.github', 'workflows'), { recursive: true });
+    commit(repo.wt, { '.github/workflows/ci.yml': ciFile(on) }, 'ci');
+  }
+  const s = setup({ gate, body, repo });
+  const fdir = path.join(s.root, 'tasks', 'features', '1');
+  const edit = (name, from, to) => fs.writeFileSync(path.join(fdir, name), fs.readFileSync(path.join(fdir, name), 'utf8').replace(from, to));
+  edit('plan.md', 'Proof: unit', 'Proof: e2e');
+  if (owed) edit('feature-state.md', 'base: main', `base: main\nci-owed: ${owed}`);
+  const record = (...args) => {
+    const r = spawnSync(process.execPath, [SUITE_RUNS, 'record', '--root', s.root, '--feature', '1', ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  record('--suite', 'e2e', '--seconds', '1', '--ci', CHECK);
+  return { ...s, record };
+}
+
+test('Gate_LeftToCiWithoutAJob_Closed (AC1)', () => {
+  for (const [what, on] of [['no CI file', null], ['a job that runs only on push', 'push']]) {
+    const closed = run(leftToCi({ on }));
+    assert.equal(closed.code, 1, `${what}: ${closed.out}`);
+    assert.match(closed.out, /^refused: .*\be2e\b/m, what);
+  }
+  // The branch filter is read against the Feature's base, main.
+  const onBranches = (name) => run(leftToCi({ on: `\n  pull_request:\n    branches: [${name}]` }));
+  assert.equal(onBranches('release').code, 1, 'a job for PRs into another branch');
+  assert.equal(onBranches('main').code, 0, onBranches('main').out);
+  const open = run(leftToCi());
+  assert.equal(open.code, 0, open.out);
+  assert.match(open.out, /^waits-for-ci: 201\.1$/m);
+  assert.match(open.out, /^gate: open$/m);
+});
+
+test('Gate_WaitsForCiOnlyForASuiteCiOwes (AC1, AC2)', () => {
+  const unit = run(leftToCi({ gate: [WAITS[0], '- 201.2: waits-for-ci', ALL_MET[2]] }));
+  assert.equal(unit.code, 1, unit.out);
+  assert.match(unit.out, /^refused: .*201\.2.*(ci-owed|CI)/m, 'a unit proof does not wait for the e2e suite');
+  assert.doesNotMatch(unit.out, /refused: .*201\.1/, 'companion: the e2e proof may wait');
+
+  const met = run(leftToCi({ gate: ALL_MET }));
+  assert.equal(met.code, 1, met.out);
+  assert.match(met.out, /^refused: .*201\.1/m, 'proven only by a suite that has not run: not met');
+
+  const unowed = run(leftToCi({ owed: null }));
+  assert.equal(unowed.code, 1, unowed.out);
+  assert.match(unowed.out, /^refused: .*201\.1.*(ci-owed|CI)/m, 'no ci-owed line, so nothing to wait for');
+});
+
+test('Gate_LeftToCiIsNeverCalledPassedAndOtherSuitesKeepTheirRules (AC1)', () => {
+  assert.equal(run(leftToCi()).code, 0, 'companion: the right body is open');
+  for (const [what, body] of Object.entries({
+    'the suite is called passed': testsBody('- e2e: 3 passed, 0 failed, 0 skipped (3s)'),
+    'passed on its line': testsBody(`${CI_LINE} (passed here before)`),
+    'a second line says passed': testsBody(CI_LINE, '- e2e: passed'),
+    'the line is left out': testsBody(),
+    'another check is named': testsBody('- e2e: not run here, CI runs it: Build'),
+  })) {
+    const r = run(leftToCi({ body }));
+    assert.equal(r.code, 1, `${what}: ${r.out}`);
+    assert.match(r.out, /^refused: .*\be2e\b/m, what);
+  }
+  const uncovered = run(leftToCi({ owed: 'e2e = Nightly', body: testsBody('- e2e: not run here, CI runs it: Nightly') }));
+  assert.equal(uncovered.code, 1, uncovered.out);
+  assert.match(uncovered.out, /^refused: .*Nightly/m, 'a check that nothing covers');
+
+  const other = leftToCi({ body: testsBody(CI_LINE, '- integration: did not run: made-up-tool is not installed') });
+  other.record('--suite', 'integration', '--seconds', '1', '--did-not-run', 'made-up-tool is not installed');
+  const r = run(other);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^refused: suite integration did not run/m);
+  assert.doesNotMatch(r.out, /suite e2e did not run/, 'the suite left to CI needs no did-not-run question');
+});
+
+test('Gate_PassedInCiIsOnlyTheReportsOwnLine (AC2)', () => {
+  const passed = `- e2e: passed in CI: ${CHECK}`;
+  const early = run(leftToCi({ body: testsBody(passed) }));
+  assert.equal(early.code, 1, early.out);
+  assert.match(early.out, /^refused: .*\be2e\b/m, 'called passed before CI passed');
+
+  const s = leftToCi({ gate: ALL_MET, body: testsBody(passed) });
+  const progress = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'progress.js'), '--root', s.root, '--feature', '1', '-',
+    'ci-result', 'testing', `e2e; passed; ${CHECK}`], { encoding: 'utf8' });
+  assert.equal(progress.status, 0, progress.stderr);
+  const open = run(s);
+  assert.equal(open.code, 0, open.out);
+  assert.match(open.out, /^gate: open$/m, 'CI passed: the criterion is met and the report line is accepted');
+
+  const body = (line) => fs.writeFileSync(path.join(s.root, 'tasks', 'features', '1', 'pr-body.md'), testsBody(line));
+  for (const line of ['- e2e: passed in CI: Build', `${passed} and here`, '- e2e: passed', CI_LINE]) {
+    body(line);
+    const r = run(s);
+    assert.equal(r.code, 1, `${line}: ${r.out}`);
+    assert.match(r.out, /^refused: .*\be2e\b/m, line);
+  }
+});

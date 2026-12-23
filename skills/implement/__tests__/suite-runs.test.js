@@ -173,3 +173,22 @@ test('SuiteRuns_SkippedHereHoldsTheLatestRunOfEachSuite (AC1, AC5)', (t) => {
   assert.deepStrictEqual(record('unit'), ['Integration_One'], 'a run with no skip clears its own suite only');
   assert.deepStrictEqual(record('integration', null, ['--did-not-run', 'the service is stopped']), [], 'so does a suite that did not run');
 });
+
+// Story #6jFMG2jhrRmmHXr2.
+test('SuiteRuns_LeftToCiRecordsTheCheck (AC1)', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-ci-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const record = (...args) => spawnSync(process.execPath, [SCRIPT, 'record', '--root', root, '--feature', '1', '--suite', 'e2e',
+    '--seconds', '1', ...args], { encoding: 'utf8' });
+  const r = record('--ci', 'Test & Lint (Node 20)');
+  assert.strictEqual(r.status, 0, r.stderr);
+  const expected = [{ suite: 'e2e', seconds: 1, result: 'ci', check: 'Test & Lint (Node 20)' }];
+  assert.deepStrictEqual(readSuiteRuns(root, { feature: '1' }), expected);
+
+  for (const [what, args] of Object.entries({
+    'with counts': ['--ci', 'E2E', '--passed', '1', '--failed', '0', '--skipped', '0'],
+    'with did not run': ['--ci', 'E2E', '--did-not-run', 'no service'],
+    'an empty check name': ['--ci', ''],
+  })) assert.strictEqual(record(...args).status, 2, what);
+  assert.deepStrictEqual(readSuiteRuns(root, { feature: '1' }), expected, 'a refused record writes nothing');
+});

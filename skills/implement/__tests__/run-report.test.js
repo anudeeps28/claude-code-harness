@@ -316,3 +316,59 @@ test('RunReport_TestsSkippedHereAreNamed (AC1)', () => {
     assert.ok(fs.existsSync(path.join(dir, 'tasks', ...folder, 'skipped-here.md')), 'kept in skipped-here.md');
   }
 });
+
+// Story #6jFMG2jhrRmmHXr2.
+test('RunReport_SuiteLeftToCi_IsNotRunHereNeverPassed (AC1)', () => {
+  const line = '- e2e: not run here, CI runs it: E2E (Node 20)';
+  for (const { flags, folder } of SCOPES) {
+    const lineOf = (owed) => {
+      const dir = setup();
+      const state = path.join(dir, 'tasks', ...folder, folder[0] === 'features' ? 'feature-state.md' : 'executor-state.md');
+      fs.mkdirSync(path.dirname(state), { recursive: true });
+      const text = fs.existsSync(state) ? fs.readFileSync(state, 'utf8') : '# Executor state\n\nstep: pr\n';
+      if (owed) fs.writeFileSync(state, text.replace(/^(feature: 123|step: pr)$/m, `$1\nci-owed: ${owed}`));
+      record(dir, flags, '--suite', 'e2e', '--seconds', '1', '--ci', 'E2E (Node 20)');
+      return testsSection(dir, flags).filter((l) => l.startsWith('- e2e'));
+    };
+    assert.deepStrictEqual(lineOf('e2e = E2E (Node 20)'), [line], flags[0]);
+    for (const [what, owed] of [['no ci-owed line', null], ['another suite is owed', 'integration = E2E (Node 20)'], ['another check is owed', 'e2e = Build']]) {
+      const found = lineOf(owed);
+      assert.strictEqual(found.length, 1, `${flags[0]}, ${what}: the suite is still listed: ${found}`);
+      assert.doesNotMatch(found[0], /CI runs it|\bpass(ed|es)?\b/, `${flags[0]}, ${what}`);
+    }
+  }
+});
+
+test('RunReport_PassedInCiOnlyWhileTheLastResultSaysSo (AC2)', () => {
+  const PROGRESS = path.join(__dirname, '..', 'bin', 'progress.js');
+  const owed = 'ci-owed: e2e = E2E (Node 20)';
+  const notRun = '- e2e: not run here, CI runs it: E2E (Node 20)';
+  const passed = '- e2e: passed in CI: E2E (Node 20)';
+  for (const { flags, folder } of SCOPES) {
+    const dir = setup();
+    const feature = folder[0] === 'features';
+    const state = path.join(dir, 'tasks', ...folder, feature ? 'feature-state.md' : 'executor-state.md');
+    fs.mkdirSync(path.dirname(state), { recursive: true });
+    const text = feature ? fs.readFileSync(state, 'utf8') : '# Executor state\n\nstep: pr\n';
+    fs.writeFileSync(state, text.replace(/^(feature: 123|step: pr)$/m, `$1\n${owed}`));
+    record(dir, flags, '--suite', 'e2e', '--seconds', '1', '--ci', 'E2E (Node 20)');
+    const after = (event, detail) => {
+      if (event) {
+        const who = feature ? ['--feature', folder[1], '-'] : [folder[1]];
+        const r = spawnSync(process.execPath, [PROGRESS, '--root', dir, ...who, event, 'testing', detail], { encoding: 'utf8' });
+        assert.strictEqual(r.status, 0, r.stderr);
+      }
+      return testsSection(dir, flags).filter((l) => l.startsWith('- e2e'));
+    };
+    const seen = [
+      after(),
+      after('ci-waiting', 'e2e; E2E (Node 20)'),
+      after('ci-result', 'e2e-windows; passed; Windows'),
+      after('ci-result', 'e2e; passed; E2E (Node 20)'),
+      after('ci-result', 'e2e; failed; E2E (Node 20)'),
+      after('ci-result', 'e2e; passed; E2E (Node 20)'),
+      after('ci-waiting', 'e2e; E2E (Node 20)'),
+    ];
+    assert.deepStrictEqual(seen, [[notRun], [notRun], [notRun], [passed], [notRun], [passed], [notRun]], flags[0]);
+  }
+});

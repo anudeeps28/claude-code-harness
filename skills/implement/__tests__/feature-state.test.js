@@ -1555,3 +1555,106 @@ test('Set_TestsKey_OnStoryLineAndChecked (AC2)', () => {
     assert.equal(fs.readFileSync(file, 'utf8').replace(/^updated:.*$/m, ''), before.replace(/^updated:.*$/m, ''), `${bad} changed the file`);
   }
 });
+
+// Story #6jFMG2jhrRmmHXr2.
+const PROGRESS = path.join(__dirname, '..', 'bin', 'progress.js');
+const owedLines = (out) => out.split(/\r?\n/).filter((l) => l.startsWith('ci-owed:')).sort();
+const E2E_OWED = 'ci-owed: e2e = E2E (Node 20)';
+const WIN_OWED = 'ci-owed: e2e-windows = Windows';
+
+// Logs a CI event, to a Feature's log (`who` = ['--feature', '123', '-']) or a standalone run's (['42']).
+function ciEvent(dir, who, event, detail) {
+  const r = spawnSync(process.execPath, [PROGRESS, '--root', dir, ...who, event, 'testing', detail], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+// Records a suite run, as the run does it: `scope` is ['--feature', '123'] or ['--story', '42'].
+function suiteRecord(dir, scope, ...args) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'suite-runs.js'), 'record', '--root', dir, ...scope,
+    '--suite', 'e2e', '--seconds', '0', ...args], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+// Recorded as did not run, the suite is owed no longer; --ci or a new wait owes it again.
+function ranNowhere(dir, who, scope, owed) {
+  const ciRecord = ['--ci', 'E2E (Node 20)'];
+  const didNotRun = () => suiteRecord(dir, scope, '--did-not-run', 'the CI check ran nothing');
+  didNotRun();
+  assert.deepEqual(owed(), [], 'recorded as did not run');
+  ciEvent(dir, who, 'ci-result', 'e2e; ran nothing; E2E (Node 20)');
+  assert.deepEqual(owed(), [], 'a later result that did not pass changes nothing about that');
+  suiteRecord(dir, scope, ...ciRecord);
+  assert.deepEqual(owed(), [E2E_OWED], 'left to CI again');
+  didNotRun();
+  ciEvent(dir, who, 'ci-waiting', 'e2e; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'waiting again');
+  ciEvent(dir, who, 'ci-result', 'e2e; passed; E2E (Node 20)');
+  suiteRecord(dir, scope, ...ciRecord);
+  assert.deepEqual(owed(), [], 'recording --ci after the pass keeps it passed');
+}
+
+// Owed, then each result in turn; `owed()` reads what a resume prints.
+function followsCi(dir, who, owed) {
+  assert.deepEqual(owed(), [E2E_OWED, WIN_OWED], 'both suites are owed');
+  ciEvent(dir, who, 'ci-waiting', 'e2e; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED, WIN_OWED], 'still owed while waiting');
+  ciEvent(dir, who, 'ci-result', 'e2e-windows; passed; Windows');
+  assert.deepEqual(owed(), [E2E_OWED], 'the longer-named suite passing does not clear e2e');
+  ciEvent(dir, who, 'ci-result', 'e2e; failed; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'a failed result clears nothing');
+  ciEvent(dir, who, 'ci-result', 'e2e; ran nothing; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'nor does a run of nothing');
+  ciEvent(dir, who, 'ci-result', 'e2e; passed; E2E (Node 20)');
+  assert.deepEqual(owed(), [], 'gone once CI passed');
+  ciEvent(dir, who, 'ci-waiting', 'e2e; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'waiting again after a new push: the earlier pass no longer counts');
+  ciEvent(dir, who, 'ci-result', 'e2e; passed; E2E (Node 20)');
+  assert.deepEqual(owed(), [], 'the new run passed');
+  ciEvent(dir, who, 'ci-result', 'e2e; failed; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'a later failed result owes it again');
+}
+
+test('Resume_PrintsWhatCiOwes (AC3)', () => {
+  const dir = home(AB);
+  init(dir);
+  forceApproved(dir);
+  const owed = () => {
+    const r = run(dir, 'resume', '--feature', '123');
+    assert.equal(r.code, 0, r.out);
+    return owedLines(r.out);
+  };
+  assert.deepEqual(owed(), [], 'nothing is owed until it is written');
+  for (const line of [E2E_OWED, WIN_OWED]) {
+    const r = run(dir, 'set', '--feature', '123', line.replace('ci-owed: ', 'ci-owed='));
+    assert.equal(r.code, 0, r.out);
+  }
+  followsCi(dir, ['--feature', '123', '-'], owed);
+  ciEvent(dir, ['--feature', '123', '-'], 'ci-result', 'e2e; passed; E2E (Node 20)');
+  ciEvent(dir, ['--feature', '123', '-'], 'ci-waiting', 'e2e; E2E (Node 20)');
+  ranNowhere(dir, ['--feature', '123', '-'], ['--feature', '123'], owed);
+});
+
+test('Set_CiOwed_OneLinePerSuite (AC3)', () => {
+  const dir = home(AB);
+  init(dir);
+  const set = (pair) => run(dir, 'set', '--feature', '123', pair);
+  for (const pair of ['ci-owed=e2e = Old', 'ci-owed=e2e-windows = Windows', 'ci-owed=E2E = New']) assert.equal(set(pair).code, 0);
+  const lines = () => fs.readFileSync(path.join(dir, 'tasks', 'features', '123', 'feature-state.md'), 'utf8')
+    .split(/\r?\n/).filter((l) => l.startsWith('ci-owed:')).sort();
+  assert.deepEqual(lines(), ['ci-owed: E2E = New', 'ci-owed: e2e-windows = Windows'], 'the second line of a suite replaces the first');
+});
+
+test('Resume_PrintsWhatCiOwes_Standalone (AC3)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fstate-ci-'));
+  const folder = path.join(dir, 'tasks', 'stories', '42');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'executor-state.md'), `# Executor state — story 42\n\nstep: done\n${E2E_OWED}\n${WIN_OWED}\n`);
+  const owed = () => {
+    const r = run(dir, 'resume', '--story', '42');
+    assert.equal(r.code, 0, r.out);
+    return owedLines(r.out);
+  };
+  followsCi(dir, ['42'], owed);
+  ciEvent(dir, ['42'], 'ci-waiting', 'e2e; E2E (Node 20)');
+  ranNowhere(dir, ['42'], ['--story', '42'], owed);
+});

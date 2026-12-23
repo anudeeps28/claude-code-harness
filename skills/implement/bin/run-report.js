@@ -9,7 +9,9 @@
 //        node run-report.js --story <id> [--root <home folder>]   only a standalone run's test and red-test sections
 // Both print "## Tests" when a suite run is recorded: the latest result of each suite (suite-runs.js), a suite
 // that did not run with its reason, then one line per test skipped because of this machine, and one per suite
-// with skips whose names were not reported. Both list the red tests this change did not cause
+// with skips whose names were not reported. A suite left to CI reads "not run here, CI runs it: <check>" while
+// a ci-owed line names that check, and "passed in CI: <check>" once the last CI result says so (ci-checks.js).
+// Both list the red tests this change did not cause
 // (red-tests.json), when there are any.
 //
 // Per story it shows time taken (started → finished), attempts, findings, and the measured agent
@@ -23,6 +25,7 @@ const { readState } = require('./feature-state.js');
 const { PLAN_GATE_MARKER } = require('./approve.js');
 const { validId } = require('./questions.js');
 const { readRecords } = require('./red-tests.js');
+const { ciState } = require('./ci-checks.js');
 const { readSuiteRuns, latestPerSuite, readSkippedHere, skippedBySuite } = require('./suite-runs.js');
 
 function duration(start, end) {
@@ -62,8 +65,16 @@ const redStart = (r) => `- ${r.test}: `;
 const addedStart = (s) => `- #${s.id} `;
 const repairsPart = (s) => `: repairs ${s.added};`;
 
+// The line of a suite left to CI, by its ciState.
+const CI_LINES = {
+  passed: (run) => `- ${run.suite}: passed in CI: ${run.check}`,
+  owed: (run) => `- ${run.suite}: not run here, CI runs it: ${run.check}`,
+  unowed: (run) => `- ${run.suite}: not run here, and no ci-owed line names its check`,
+};
+
 // One suite's result. A suite that did not run has its reason and no other word.
 function suiteReportLine(run) {
+  if (run.result === 'ci') return CI_LINES[run.ciState](run);
   if (run.result === 'did-not-run') return `- ${run.suite}: did not run: ${run.reason}`;
   return `- ${run.suite}: ${outcomeText(run)} (${run.seconds}s)`;
 }
@@ -85,7 +96,7 @@ function unnamedSkipLines(runs, bySuite) {
 
 // The latest result of each suite and the tests skipped because of this machine; [] when there are none.
 function testLines(root, scope) {
-  const runs = latestPerSuite(readSuiteRuns(root, scope));
+  const runs = ciState(root, scope, latestPerSuite(readSuiteRuns(root, scope)));
   const rows = [
     ...runs.map(suiteReportLine),
     ...readSkippedHere(root, scope).map((l) => `- did not run: ${l}`),
@@ -212,4 +223,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { listsAddedStory, listsRedItem, listsSuiteLine };
+module.exports = { listsAddedStory, listsRedItem, listsSuiteLine, suiteReportLine };

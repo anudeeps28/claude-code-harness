@@ -1,0 +1,293 @@
+// Doc-consistency probe for story #6jFMG2jhrRmmHXr2, "a suite only CI can run is finished when CI passes".
+// Nothing parses this prose, so a lost sentence does not throw; this probe pins it. Each check is tried on
+// planted text saying the opposite (must be rejected) and on the real file (the enforcement).
+//
+// It reads /implement's own SKILL.md, rules/ and templates/.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const OWN = path.join(__dirname, '..');
+const ROOT = path.join(OWN, '..', '..');
+const read = (p) => fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
+const flat = (s) => String(s).replace(/[*`]/g, '').replace(/\s+/g, ' ').trim();
+
+const SKILL = read(path.join(OWN, 'SKILL.md'));
+const BODY = SKILL.slice(SKILL.indexOf('## Before you start'));
+
+const missing = (checks, text) => Object.keys(checks).filter((k) => !checks[k](flat(text)));
+function rejectsPlants(checks, good, plants) {
+  assert.deepStrictEqual(missing(checks, good), [], 'the planted correct text must pass, or the plants prove nothing');
+  assert.deepStrictEqual(Object.keys(plants).sort(), Object.keys(checks).sort(), 'every check needs a planted opposite');
+  for (const [name, [from, to]] of Object.entries(plants)) {
+    const bad = good.replace(from, to);
+    assert.notStrictEqual(bad, good, `the plant for "${name}" must change the text`);
+    assert.ok(missing(checks, bad).includes(name), `planted opposite of "${name}" must be rejected`);
+  }
+}
+const has = (re) => (t) => re.test(t);
+
+// From the heading that starts with `title` up to the next heading of the same or a higher level.
+function section(text, title) {
+  const head = text.match(new RegExp(`^(#{2,3}) ${title}.*$`, 'm'));
+  if (!head) return '';
+  const rest = text.slice(head.index + head[0].length);
+  const next = rest.search(new RegExp(`^#{1,${head[1].length}} `, 'm'));
+  return next === -1 ? rest : rest.slice(0, next);
+}
+
+const WAIT_CHECKS = {
+  'a Feature and a standalone run': has(/Feature and (a )?standalone/i),
+  'logs that it is waiting': has(/after the PR opens[^.]*event=ci-waiting/i),
+  'follows the check in the background': has(/follows? the check in the background/i),
+  'waits itself, never hands over': has(/never ends its turn while[^.]*CI[^.]*and never hands the wait to the person/i),
+  'asks the script': has(/ci-checks\.js result --pr/i),
+  'cards stay in review': has(/cards? stays? in (in-)?review/i),
+  'no done and no run-finished': has(/no event=run-finished[^.]*no "done"[^.]*while CI is owed/i),
+  'passed is logged and said': has(/passed:[^.]*event=ci-result[^.]*<suite>: passed in CI: <check( name)?>/i),
+  'only then finished': has(/only then[^.]*(criterion is met|run finishes)/i),
+  'the step stays pr while owed': has(/saved step stays pr while CI is owed/i),
+  'done only after it passed': has(/becomes done only after (it|CI) (has )?passed/i),
+};
+const WAIT = [
+  'For a Feature and a standalone run alike. After the PR opens the run logs `event=ci-waiting` and follows the check in the background with `ci-checks.js result --pr <id> --check <name>`.',
+  'The run never ends its turn while CI is running, and never hands the wait to the person. The cards stay in review.',
+  'There is no `event=run-finished` line and no "done" in the summary while CI is owed.',
+  '`passed`: print `event=ci-result`, the PR body\'s line becomes `<suite>: passed in CI: <check name>`, and only then the criterion is met and the run finishes.',
+  'The saved step stays `pr` while CI is owed and becomes `done` only after it passed, so `resume-point.js` never says finished early.',
+].join('\n');
+
+test('Skill_NotDoneWhileCiIsOwed (AC2)', () => {
+  rejectsPlants(WAIT_CHECKS, WAIT, {
+    'a Feature and a standalone run': ['Feature and a standalone run alike', 'Feature only'],
+    'logs that it is waiting': ['After the PR opens', 'Before the run starts'],
+    'follows the check in the background': ['follows the check in the background', 'leaves the check to the reviewer'],
+    'waits itself, never hands over': ['never hands the wait to the person', 'hands the wait to the person'],
+    'asks the script': ['ci-checks.js result --pr', 'a look at the page of'],
+    'cards stay in review': ['stay in review', 'move to done'],
+    'no done and no run-finished': ['There is no `event=run-finished`', 'Print `event=run-finished`'],
+    'passed is logged and said': ['passed in CI:', 'passed:'],
+    'only then finished': ['only then', 'at once'],
+    'the step stays pr while owed': ['stays `pr`', 'becomes `done`'],
+    'done only after it passed': ['only after it passed', 'as soon as the PR is open'],
+  });
+  assert.deepStrictEqual(missing(WAIT_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+test('Skill_DoneIsHeldBackWhereverAPrOpens (AC2)', () => {
+  const places = {
+    'the Feature\'s PR': section(BODY, 'The Feature\'s PR'),
+    'Phase 3': section(BODY, 'Phase 3'),
+    'Hard rules': section(BODY, 'Hard rules'),
+  };
+  for (const [name, text] of Object.entries(places)) assert.ok(text.trim(), `companion: ${name} was found`);
+  assert.deepStrictEqual(['the Feature\'s PR', 'Phase 3'].filter((k) => !/ci-owed[\s\S]*Following CI|Following CI[\s\S]*ci-owed/.test(places[k])), [], 'each place that opens a PR goes to Following CI when CI is owed');
+  const never = (t) => /never[^.]*"?done"?[^.]*while CI is owed|while CI is owed[^.]*never[^.]*done/i.test(flat(t));
+  assert.ok(never('A run is never "done" while CI is owed.'));
+  assert.ok(!never('A run is "done" while CI is owed.'), 'planted text must be rejected');
+  assert.ok(never(places['Hard rules']), 'SKILL.md, Hard rules');
+});
+
+const RED_CHECKS = {
+  'the log goes to the fix loop as a red test': has(/failed[^.]*log goes to the fix loop as a red test/i),
+  'a new commit': has(/a new commit/i),
+  'the password scan before that push': has(/scanned? for passwords[^.]*before (that|the) push/i),
+  'the same branch': has(/push(ed)? to the same branch/i),
+  'never forced': has(/never forced/i),
+  'the wait starts again': has(/wait starts again/i),
+  'three tries then debug': has(/three tries, then \/debug/i),
+  'a suite that ran nowhere is asked': has(/ran nothing[^.]*missing[^.]*ran nowhere[^.]*person is asked/i),
+  'a time limit': has(/after 60 minutes[^.]*pauses/i),
+  'the project\'s own limit': has(/CI wait limit:/),
+  'a failed lookup is not waiting': has(/failed lookup is (an error|not)[^.]*never[^.]*(waiting|passed)/i),
+  'missing is waited for first': has(/missing is waited for up to 10 minutes before it counts as never appeared/i),
+  'the run of the pushed commit': has(/waits? for the run of the pushed commit/i),
+  'an earlier result does not count': has(/result of (the|an) earlier commit (does not|never) counts?/i),
+  'the first look waits for the PR head': has(/first look is after the PR shows the pushed commit as its head/i),
+};
+const RED = [
+  '`failed`: the log goes to the fix loop as a red test, then a new commit. It is scanned for passwords before that push, then pushed to the same branch, never forced, and the wait starts again.',
+  'Three tries, then `/debug`.',
+  '`ran nothing` (the log shows no tests, or the check was skipped) or `missing`: the suite ran nowhere, so the person is asked.',
+  'Still waiting after 60 minutes: the run pauses and says so. A project may write its own `CI wait limit:`. A failed lookup is an error, never read as waiting.',
+  'Right after a push a check may not be there yet: `missing` is waited for up to 10 minutes before it counts as never appeared.',
+  'After a new push the run logs `event=ci-waiting` again and waits for the run of the pushed commit: a result of the earlier commit does not count.',
+  'The first look is after the PR shows the pushed commit as its head.',
+].join('\n');
+
+test('Skill_RedCiGoesToTheFixLoopAndIsPushedAgain (AC2)', () => {
+  rejectsPlants(RED_CHECKS, RED, {
+    'the log goes to the fix loop as a red test': ['goes to the fix loop as a red test', 'is shown to the person'],
+    'a new commit': ['a new commit', 'an amended commit'],
+    'the password scan before that push': ['scanned for passwords before that push', 'pushed without a scan'],
+    'the same branch': ['pushed to the same branch', 'pushed to a new branch'],
+    'never forced': ['never forced', 'forced'],
+    'the wait starts again': ['the wait starts again', 'the run finishes'],
+    'three tries then debug': ['Three tries, then `/debug`.', 'Try until it is green.'],
+    'a suite that ran nowhere is asked': ['so the person is asked', 'so it counts as passed'],
+    'a time limit': ['after 60 minutes', 'for ever'],
+    'the project\'s own limit': ['CI wait limit:', 'limit:'],
+    'a failed lookup is not waiting': ['never read as waiting', 'read as waiting'],
+    'missing is waited for first': ['up to 10 minutes', 'for no time'],
+    'the run of the pushed commit': ['the run of the pushed commit', 'whatever run is listed'],
+    'an earlier result does not count': ['does not count', 'counts'],
+    'the first look waits for the PR head': ['first look is after the PR shows', 'first look is before the PR shows'],
+  });
+  assert.deepStrictEqual(missing(RED_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+// What review round 1 found: each is a sentence whose loss leaves a run finished too early or never finished.
+const OWED_CHECKS = {
+  'what is owed': has(/owed from its ci-waiting until a ci-result that says passed, or until it is recorded as did not run/i),
+  'owed again': has(/--ci and logging ci-waiting again makes it owed again/i),
+  'finished only when every suite is settled': has(/finished only when every suite once left to CI has passed there or has the person's open-pr/i),
+  'an unanswered question pauses': has(/unanswered question keeps the run paused, never finished/i),
+  'a pass is recorded': has(/record the run again[^;]*suite-runs\.js record[^;]*--ci/i),
+  'every suite is owed after a push': has(/after every new push every suite left to CI is owed again/i),
+  'the body line goes back': has(/put its body line back to not run here, CI runs it/i),
+  'skipped tests are asked': has(/tests skipped[^.]*person is asked/i),
+  'the wait is logged safely': has(/details? through "\$\(cat <file>\)"/i),
+  'the limit of one log': has(/test command that prints no summary is not seen/i),
+};
+const OWED = [
+  'A suite is owed from its `ci-waiting` until a `ci-result` that says passed, or until it is recorded as did not run, whichever is last; recording `--ci` and logging `ci-waiting` again makes it owed again.',
+  'The run is finished only when every suite once left to CI has passed there or has the person\'s `open-pr`; an unanswered question keeps the run paused, never finished.',
+  'Log both with the detail through `"$(cat <file>)"`. A test command that prints no summary is not seen.',
+  '`passed`: record the run again (`suite-runs.js record --ci`).',
+  'After every new push every suite left to CI is owed again: put its body line back to `not run here, CI runs it`.',
+  '`tests skipped`: the person is asked.',
+].join('\n');
+
+test('Skill_OwedUntilEverySuiteIsSettled (AC2, AC3)', () => {
+  rejectsPlants(OWED_CHECKS, OWED, {
+    'what is owed': ['or until it is recorded as did not run', 'and for ever'],
+    'owed again': ['makes it owed again', 'changes nothing'],
+    'finished only when every suite is settled': ['every suite once left to CI', 'the first suite'],
+    'an unanswered question pauses': ['paused, never finished', 'finished'],
+    'a pass is recorded': ['record --ci', 'list'],
+    'every suite is owed after a push': ['every suite left to CI is owed again', 'the red suite is owed again'],
+    'the body line goes back': ['put its body line back', 'leave its body line'],
+    'skipped tests are asked': ['the person is asked', 'it counts as passed'],
+    'the wait is logged safely': ['through `"$(cat <file>)"`', 'inline'],
+    'the limit of one log': ['is not seen', 'is counted'],
+  });
+  assert.deepStrictEqual(missing(OWED_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+// What review round 2 found.
+const ROUND2_CHECKS = {
+  'asked before anything is recorded': has(/person is asked first[^.]*\. Record nothing yet/i),
+  'owed while asked and after a crash': has(/stays owed while the question is open and after a crash/i),
+  'only open-pr records': has(/only on the person's open-pr: record[^;]*--did-not-run/i),
+  'the body line is the report\'s': has(/body's line to the did not run: line run-report\.js prints/i),
+  'any other answer waits again': has(/any other answer[^.]*: do it, re-run the check or push, log ci-waiting again and wait/i),
+  'the same answer is asked again': has(/same answer from CI after that is a new question, also when the reason is the same/i),
+  'never listed is missing': has(/check stderr still calls not listed counts as missing/i),
+  'a head from elsewhere is fetched': has(/head is a commit the work folder does not have, fetch and fast-forward only[^.]*then wait/i),
+  'no fast-forward is asked': has(/when that is not possible, ask/i),
+  'the Azure body comes from the file': has(/az repos pr update --id <PR#> --description "\$\(cat <file>\)"/i),
+  'never an inline body': has(/body from a file, never inline/i),
+};
+const ROUND2 = [
+  '`tests skipped`: the person is asked first, with the counts. Record nothing yet: the suite stays owed while the question is open and after a crash.',
+  'Only on the person\'s `open-pr`: record it (`suite-runs.js record ... --did-not-run "<reason>"`); put the PR body\'s line to the `did not run:` line `run-report.js` prints.',
+  'On any other answer: do it, re-run the check or push, log `ci-waiting` again and wait. The same answer from CI after that is a new question, also when the reason is the same.',
+  'At the limit, a check stderr still calls not listed counts as `missing`.',
+  'When the PR\'s head is a commit the work folder does not have, fetch and fast-forward only, then wait; when that is not possible, ask.',
+  'Edit the body from a file, never inline (on Azure Repos `az repos pr update --id <PR#> --description "$(cat <file>)"`).',
+].join('\n');
+
+test('Skill_CiQuestionsKeepTheSuiteOwed (AC2, AC3)', () => {
+  rejectsPlants(ROUND2_CHECKS, ROUND2, {
+    'asked before anything is recorded': ['Record nothing yet', 'Record it at once'],
+    'owed while asked and after a crash': ['stays owed', 'is settled'],
+    'only open-pr records': ['Only on the person\'s `open-pr`', 'Before asking'],
+    'the body line is the report\'s': ['`run-report.js` prints', 'the run writes'],
+    'any other answer waits again': ['log `ci-waiting` again and wait', 'finish'],
+    'the same answer is asked again': ['is a new question', 'is not asked again'],
+    'never listed is missing': ['counts as `missing`', 'pauses the run'],
+    'a head from elsewhere is fetched': ['fast-forward only', 'merge'],
+    'no fast-forward is asked': ['not possible, ask', 'not possible, force it'],
+    'the Azure body comes from the file': ['--description "$(cat <file>)"', '--description'],
+    'never an inline body': ['never inline', 'or inline'],
+  });
+  assert.deepStrictEqual(missing(ROUND2_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+// The block the run copies.
+test('Skill_TheCopiedWaitBlockWaitsForTheHeadAndForPendingChecks (AC2)', () => {
+  const block = (section(BODY, 'Following CI').match(/```bash\n([\s\S]*?)```/) || [])[1] || '';
+  assert.ok(block, 'companion: the block was found');
+  const needs = {
+    'the GitHub head': /headRefOid/,
+    'the Azure head': /lastMergeSourceCommit\.commitId/,
+    'the pushed commit': /rev-parse HEAD/,
+    'the head is waited for before the first look': /until \[ "\$\(pr_head\)" = "\$pushed" \][\s\S]*ci-checks\.js" result/,
+    'the 10 minutes start when the check is first missing': /missing\)[^\n]*-lt 600/,
+    'waiting restarts them': /waiting\)[^\n]*missing_since=/,
+  };
+  assert.deepStrictEqual(Object.keys(needs).filter((k) => !needs[k].test(block)), []);
+});
+
+test('Skill_PrCommandsTakeThePrNumber (AC2)', () => {
+  const wrong = /(--pr|gh pr (view|edit)|--id|get-pr-checks\.sh"?) <id>/;
+  assert.ok(wrong.test('ci-checks.js result --pr <id>'), 'planted text must be caught');
+  assert.ok(!wrong.test('ci-checks.js result --pr <PR#>'));
+  assert.doesNotMatch(section(BODY, 'Following CI'), wrong);
+  assert.doesNotMatch(BODY, /Following CI\*\* with id `pr-/, 'the rework run does not pass its state id as the PR number');
+});
+
+test('Skill_ResumeReadsAnswersBeforeFollowingCi (AC3)', () => {
+  for (const title of ['Resume mode', 'Resume a Feature']) {
+    const para = section(BODY, title).split(/\n\s*\n/).find((p) => /Following CI/.test(p)) || '';
+    assert.ok(para, `companion: the paragraph of "${title}" was found`);
+    assert.match(flat(para), /first[^.]*questions[\s\S]*Following CI/i, title);
+    assert.match(flat(para), /no event=run-finished/, `${title}: a finished run is left alone`);
+  }
+});
+
+test('Skill_CoversIsAskedWithTheBase (AC1)', () => {
+  assert.match(section(BODY, 'A suite that cannot run'), /ci-checks\.js" covers [^\n]*--base /);
+});
+
+test('Skill_LeftToCiOnlyWithAJob (AC1)', () => {
+  const ok = (t) => {
+    const f = flat(t);
+    return /ci-checks\.js covers/.test(f) && /ci-owed: <suite> = <check( name)?>/.test(f)
+      && /<suite>: not run here, CI runs it: <check( name)?>/.test(f) && /waits-for-ci/.test(f) && /no such job[^.]*ask/i.test(f);
+  };
+  const good = 'Only when `ci-checks.js covers` finds the job: write `ci-owed: <suite> = <check name>`, say `<suite>: not run here, CI runs it: <check name>`, and a criterion only it proves is `waits-for-ci`. No such job: ask, as in step 2.';
+  assert.ok(ok(good));
+  assert.ok(!ok(good.replace('No such job: ask, as in step 2.', 'No such job: leave it to CI anyway.')), 'planted text must be rejected');
+  assert.ok(!ok(good.replace('`ci-checks.js covers` finds the job', 'the project has a CI file')), 'planted unchecked CI must be rejected');
+  assert.ok(ok(section(BODY, 'A suite that cannot run')), 'SKILL.md, "A suite that cannot run"');
+});
+
+test('Skill_ResumeLooksAtCiAgainAndTheEventsAreListed (AC3)', () => {
+  for (const title of ['Resume mode', 'Resume a Feature']) {
+    const text = section(BODY, title);
+    assert.ok(text.trim(), `companion: "${title}" was found`);
+    assert.ok(/ci-owed/.test(text) && /Following CI/.test(text), `SKILL.md, "${title}" sends a run that owes CI to Following CI`);
+  }
+  const events = BODY.split(/\n\s*\n/).find((p) => p.startsWith('Events:')) || '';
+  assert.ok(events, 'companion: the Events list was found');
+  assert.deepStrictEqual(['ci-waiting', 'ci-result'].filter((e) => !events.includes(`\`${e}\``)), []);
+});
+
+test('Rules_FollowingCiIsWaitedForAndOwedIsUnfinished (AC2)', () => {
+  const waited = (t) => /following CI[^.]*(is waited for|waited for)[^.]*not handed over/i.test(flat(t));
+  assert.ok(waited('Following CI is waited for, not handed over.'));
+  assert.ok(!waited('Following CI is handed over, not waited for.'), 'planted text must be rejected');
+  const unfinished = (t) => /suite (owed by CI|that CI still owes) is unfinished work, not a deferral/i.test(flat(t));
+  assert.ok(unfinished('A suite owed by CI is unfinished work, not a deferral.'));
+  assert.ok(!unfinished('A suite owed by CI is a deferral, not unfinished work.'), 'planted text must be rejected');
+  assert.ok(waited(read(path.join(ROOT, 'rules', 'background-work.md'))), 'rules/background-work.md');
+  assert.ok(unfinished(read(path.join(ROOT, 'rules', 'deferrals.md'))), 'rules/deferrals.md');
+});
+
+test('Templates_HaveTheCiWaitLimitLine (AC2)', () => {
+  const files = ['tasks/lessons.md', 'tasks/notes.md', 'tasks-solo/notes.md'];
+  assert.deepStrictEqual(files.filter((f) => !/^- CI wait limit:/m.test(read(path.join(ROOT, 'templates', f)))), []);
+});

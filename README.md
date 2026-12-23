@@ -79,7 +79,8 @@ between them. `/implement 40` shows you one plan — the stories in dependency o
 Demo, and anything it needs from you — and that is the only stop. Then it builds the stories one
 after another, committing each to the Feature branch only after its tests pass, runs the seven-check
 panel and **Prove it** on the whole branch, and opens one PR — only when every acceptance criterion
-is met. A red test the Feature did not break is repaired too: a small one in its own commit, one of 3
+is met (a test suite that only your CI can run is named in the PR, and the run is not done until that
+check passed and its log shows the tests ran). A red test the Feature did not break is repaired too: a small one in its own commit, one of 3
 points or less as one more story of the Feature (listed in the PR), and anything bigger after asking you.
 
 **Building a standalone item.** `/implement 42 --standalone` builds one story or bug on its own
@@ -665,11 +666,12 @@ To add a new tracker (Linear, Jira): implement these 8 scripts and drop them in 
 
 ### Code-platform adapters (pull requests)
 
-Pull request operations live in a **separate** `code-platform/` layer, independent of the task tracker. Skills like `/babysit-pr` call `code-platform/active/<script>`. Each backend implements the same 4-script interface:
+Pull request operations live in a **separate** `code-platform/` layer, independent of the task tracker. Skills like `/babysit-pr` call `code-platform/active/<script>`. Each backend implements the same 5-script interface:
 - `get-pr-review-threads.sh <PR_ID>` — Returns unresolved review threads
 - `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` — Posts a reply
 - `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` — Resolves a thread
 - `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the session-start worktree cleanup offers a worktree for removal only when its PR is merged)
+- `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]` — Lists a PR's CI checks, or prints one check's log (`/implement` waits on it for a suite only CI can run)
 
 Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no platform is configured).
 
@@ -756,7 +758,7 @@ claude-code-harness/
 ├── hooks/            ← 12 hook scripts
 ├── rules/            ← 15 rule files (5 path-scoped)
 ├── trackers/         ← 4 tracker adapters: ado, github, todoist, local (8 scripts each; github is a 15-script superset)
-├── code-platform/    ← 3 PR backends: github, azure-repos, none (4 scripts each)
+├── code-platform/    ← 3 PR backends: github, azure-repos, none (5 scripts each)
 ├── templates/tasks/  ← blank task files for new projects
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
@@ -780,7 +782,7 @@ claude-code-harness/
 - **File-based state** — `tasks/` files are the source of truth. No database, no external service. Git-friendly, diff-friendly, human-readable.
 - **Adversarial evaluation** — The evaluator agent has a different prompt than the builder. It tries to break things, not defend them. Prevents self-evaluation bias.
 - **Model routing** — Opus for thinking, Sonnet for typing, Haiku for data gathering. Saves cost without sacrificing quality.
-- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles pull requests with its own 4-script interface. Adding a new tracker = implementing 8 shell scripts.
+- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles pull requests with its own 5-script interface. Adding a new tracker = implementing 8 shell scripts.
 
 ---
 
