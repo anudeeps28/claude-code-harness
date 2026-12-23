@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { startRunIfUnchanged } from '../lib/runs-file.js';
+import type { RunEntry } from '../lib/runs-file.js';
 import { cleanup, git, makeFolder, repoRoot, request, spawnWorker, tempDir, tempHome } from './helpers.js';
 import type { Reply, Worker } from './helpers.js';
 import { featureState, issueText, openEvents, PENDING_S1, waitFor, writeProjectsFile } from './sse.js';
@@ -10,7 +12,7 @@ import type { SseClient } from './sse.js';
 import { makeStub } from './stub.js';
 import type { Stub, StubConfig, StubRun } from './stub.js';
 
-export interface FeatureSetup {
+interface FeatureSetup {
   readonly approved?: boolean;
   readonly story?: string;
   // false leaves the Feature without its tasks/issues/<fid>.md, so the worker must not start it.
@@ -32,6 +34,14 @@ export function writeFeature(folder: string, fid: string, setup: FeatureSetup = 
   const text = featureState([setup.story ?? PENDING_S1]).replace(/F1/g, fid);
   fs.writeFileSync(file, setup.approved === false ? text.replace('plan-approved: yes', 'plan-approved: no') : text);
   if (setup.task !== false) writeTask(folder, fid);
+}
+
+// The setup of `runProject` for approved Features with these ids.
+export const features = (...fids: string[]): Record<string, FeatureSetup> => Object.fromEntries(fids.map((fid) => [fid, {}]));
+
+// Saves the first run of a Feature in runs.json, the way a start saves it.
+export function saveFirstRun(home: string, entry: RunEntry): void {
+  assert.ok(startRunIfUnchanged(home, entry, undefined, undefined, () => entry), 'no run of the Feature was saved yet');
 }
 
 // A project as the installer leaves it: a clean checkout of main, with the harness's own /implement scripts under
@@ -63,7 +73,7 @@ export interface Rig {
   dispose(): Promise<void>;
 }
 
-export interface RigOptions {
+interface RigOptions {
   readonly stub?: StubConfig;
   // Extra keys of settings.json; `claudePath` is the stub unless it is given here.
   readonly settings?: Readonly<Record<string, unknown>>;

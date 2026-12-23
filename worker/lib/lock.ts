@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { OWNER_FOLDER } from './common.js';
 
 // A lock this old was left by a worker that died holding it: a write takes milliseconds.
 const LOCK_STALE_MS = 5000;
@@ -75,7 +76,7 @@ function acquire(lock: string): string {
 // Runs `work` while holding `<file>.lock`.
 export function withLock<T>(file: string, work: () => T): T {
   const lock = `${file}.lock`;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: OWNER_FOLDER });
   const holder = acquire(lock);
   try {
     return work();

@@ -6,6 +6,7 @@ import { controlOf } from './controls.js';
 import { watchGate } from './gate.js';
 import type { GateWatch } from './gate.js';
 import { HttpError } from './http-json.js';
+import { maskText } from './mask.js';
 import type { Project } from './projects.js';
 import type { Prepared } from './run-checks.js';
 import { reachedOf, savedRun, settleEnded } from './run-end.js';
@@ -13,8 +14,8 @@ import { watchQuestions } from './run-questions.js';
 import { createRunWatch } from './run-watch.js';
 import { gateReached } from './slots.js';
 import type { RunWatch } from './run-watch.js';
-import { startRunIfUnchanged, updateRun } from './runs-file.js';
-import type { RunEntry } from './runs-file.js';
+import { readSavedRuns, startRunIfUnchanged, updateRun } from './runs-file.js';
+import type { RunEntry, SavedRuns } from './runs-file.js';
 import type { Steps } from './steps.js';
 import { watchStep } from './step-watch.js';
 import type { WatchListener } from './watch.js';
@@ -52,7 +53,7 @@ export interface Launch {
   // The id of the Up next entry this start is from.
   readonly queued: string | undefined;
   // Whether the saved runs still leave a slot, asked as the run is saved.
-  readonly room: ((runs: readonly RunEntry[]) => boolean) | undefined;
+  readonly room: ((saved: SavedRuns) => boolean) | undefined;
   // Set for a planning run, with the typed answers there are as it starts.
   readonly planning?: { readonly asked: Readonly<Record<string, string>> } | undefined;
   // Takes the run out of the worker's list.
@@ -110,9 +111,9 @@ function pending(home: string, entry: RunEntry): boolean {
 }
 
 // An end that nobody asked for.
-function endedByItself(options: LiveOptions, launch: Launch, entry: RunEntry): void {
+function endedByItself(options: LiveOptions, launch: Launch, entry: RunEntry, reached: Partial<RunEntry>): void {
   try {
-    updateRun(options.home, entry, { ...reachedOf(launch.project, entry), state: 'ended', left: undefined });
+    updateRun(options.home, entry, { ...reached, state: 'ended', left: undefined });
   } catch (error) {
     // The next start checks the saved entry against the process, so a stale 'running' ends nothing of another's.
     console.error(`runs: the end of the run of ${launch.fid} was not saved: ${(error as Error).message}`);
@@ -152,7 +153,11 @@ function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: 
     const why = await agent.end().catch((error: unknown) => (error as Error).message);
     if (why !== null) return stays(why);
     // A control may have been pressed meanwhile.
-    if (byItself && !pending(options.home, entry)) return endedByItself(options, launch, entry);
+    if (byItself && !pending(options.home, entry)) {
+      const reached = await reachedOf(options.home, project, entry);
+      // Also one pressed while the approval was looked at.
+      if (!pending(options.home, entry)) return endedByItself(options, launch, entry, reached);
+    }
     await settleEnded(options.home, project, entry);
     forget();
     options.ended();
@@ -178,7 +183,8 @@ function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: 
       halting = true;
       clearTimeout(timer);
       await current;
-      if (savedRun(options.home, entry)?.state === 'running') await end();
+      // While runs.json cannot be used, nothing can be saved, and the program is ended all the same.
+      if (readSavedRuns(options.home).problem !== undefined || savedRun(options.home, entry)?.state === 'running') await end();
     },
   };
 }
@@ -194,7 +200,7 @@ function started(options: LiveOptions, launch: Launch, start: () => AgentRun, re
       return entryOf(launch, agent.pid);
     });
     if (entry === null) {
-      throw new HttpError(409, `a run is already on: another worker on this home has just started ${launch.fid} or taken the last slot`);
+      throw new HttpError(409, `a run is already on: another worker on this home has just started ${launch.fid} or taken the last slot, or its project has been removed`);
     }
     return { agent: agent as unknown as AgentRun, entry };
   } catch (error) {
@@ -275,6 +281,12 @@ function watchRun(options: LiveOptions, { project, fid, prepared, planning }: La
 type Started = { readonly entry: RunEntry; readonly handle: LiveRun; readonly gate?: GateWatch | undefined };
 type Listeners = ReturnType<typeof listenersOf>;
 
+// The run's last message and why it ended are the program's own words: masked before they are kept or sent.
+function masked(event: AgentEvent): AgentEvent {
+  if (event.kind === 'turn-ended') return { ...event, text: maskText(event.text) };
+  return event.kind === 'ended' ? { ...event, reason: maskText(event.reason) } : event;
+}
+
 // What is done with each event and each status of one run. `run` is asked only once the program is on.
 function listenersOf(options: LiveOptions, { project, fid, planning }: Launch, stamp: (event: AgentEvent) => void, watch: ReturnType<typeof watchRun>, run: () => Started) {
   // Set for a start that is refused. A program of it that could not be saved is no run, so nothing of it is reported or saved.
@@ -288,8 +300,9 @@ function listenersOf(options: LiveOptions, { project, fid, planning }: Launch, s
   const endIfPausing = (): void => {
     if (pending(options.home, run().entry) && waiting()) void run().handle.end();
   };
-  const onEvent = (event: AgentEvent): void => {
+  const onEvent = (raw: AgentEvent): void => {
     if (refused) return;
+    const event = masked(raw);
     if (event.kind === 'ended') {
       watch.ended();
       run().gate?.stop();

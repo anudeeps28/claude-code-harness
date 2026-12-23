@@ -7,6 +7,7 @@ import { featureOver } from './slots.js';
 import { saidByFiles } from './waiting.js';
 import { filesChangedAt, slept, viewOf } from './watchdog.js';
 import type { Activity, LiveView } from './watchdog.js';
+import { touchesFeature } from './watch.js';
 import type { WatchListener } from './watch.js';
 
 const BUSY = JSON.stringify({ kind: 'busy' } satisfies LiveView);
@@ -82,13 +83,9 @@ function createFinisher({ project, fid, agent, planning }: RunWatchOptions) {
   };
 }
 
-export function createRunWatch(options: RunWatchOptions): RunWatch {
-  const { project, fid, limitMs } = options;
+// What the run has been seen to do, and the clock of its silence, which leaves out the time the machine slept.
+function createSilenceClock({ project, fid, limitMs, agent }: RunWatchOptions) {
   let activity: Activity = { lastStepAt: Date.now(), running: new Map(), lastMessage: '' };
-  let status = NO_STATUS;
-  let shown = BUSY;
-  let stopped = false;
-  const finisher = createFinisher(options);
   let lookedAt = Date.now();
   // Before anything reads or moves the last step.
   const awake = (): void => {
@@ -96,12 +93,27 @@ export function createRunWatch(options: RunWatchOptions): RunWatch {
     activity = slept(activity, lookedAt, now);
     lookedAt = now;
   };
-  const view = (): LiveView | null => {
-    if (stopped) return null;
-    awake();
-    activity = answerable(activity, options.agent);
-    return viewOf({ status, activity, filesAt: filesChangedAt(project, fid), limitMs, now: Date.now() });
+  return {
+    move: (change: (seen: Activity) => Activity): void => {
+      awake();
+      activity = change(activity);
+    },
+    view: (status: AgentStatus): LiveView => {
+      awake();
+      activity = answerable(activity, agent);
+      return viewOf({ status, activity, filesAt: filesChangedAt(project, fid), limitMs, now: Date.now() });
+    },
   };
+}
+
+export function createRunWatch(options: RunWatchOptions): RunWatch {
+  const { project, fid } = options;
+  let status = NO_STATUS;
+  let shown = BUSY;
+  let stopped = false;
+  const finisher = createFinisher(options);
+  const clock = createSilenceClock(options);
+  const view = (): LiveView | null => (stopped ? null : clock.view(status));
   const tell = (): void => {
     const now = JSON.stringify(view());
     if (now === shown) return;
@@ -115,21 +127,19 @@ export function createRunWatch(options: RunWatchOptions): RunWatch {
     tell();
   };
   const unsubscribe = options.subscribe(({ project: id, relPath }) => {
-    if (id === project.id && (relPath === 'tasks/' || relPath.startsWith(`tasks/features/${fid}/`))) look();
+    if (id === project.id && touchesFeature(relPath, fid)) look();
   });
   const timer = setInterval(look, LOOK_MS).unref();
   return {
     event: (event) => {
-      awake();
-      activity = after(activity, event, options.effectOf);
+      clock.move((seen) => after(seen, event, options.effectOf));
       if (event.kind === 'turn-ended') finisher.decide(status, true);
       // Only a card that says something of the run is changed by a step.
       if (event.kind === 'turn-ended' || shown !== BUSY) tell();
     },
     status: (next) => {
       if (status.turnOver && !next.turnOver) finisher.newTurn();
-      awake();
-      if (beginsTurn(status, next)) activity = { ...activity, lastStepAt: Date.now() };
+      clock.move((seen) => (beginsTurn(status, next) ? { ...seen, lastStepAt: Date.now() } : seen));
       status = next;
       look();
     },

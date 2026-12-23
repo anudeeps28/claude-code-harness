@@ -186,6 +186,8 @@ async function play(steps) {
     // {state: [args]} runs the project's feature-state.js as a child, as /implement does.
     if (step.state !== undefined) execFileSync(process.execPath, [featureState(), ...step.state.map(named), '--root', '.'], { stdio: 'ignore' });
     if (step.emit !== undefined) emit([step.emit]);
+    // {fail: text} writes it to stderr and exits 1, as a program that cannot go on.
+    if (step.fail !== undefined) await new Promise(() => process.stderr.write(named(step.fail), () => process.exit(1)));
     if (step.pause !== undefined) await new Promise((resolve) => setTimeout(resolve, step.pause));
     if (step.write !== undefined) {
       fs.mkdirSync(path.dirname(path.resolve(named(step.write))), { recursive: true });

@@ -34,7 +34,8 @@ export const Q2 = question('q2', 'Which page name?');
 const STORIES = JSON.stringify([{ id: 'S1', title: 'First story', state: 'OPEN', blockers: [] }]);
 
 const SHOW_GATE = [{ gate: 'show-$FID' }, { state: ['set', '--feature', '$FID', 'gate-shown=yes'] }];
-const BUSY = [{ claim: true }, { emit: sessionState('running') }, { emit: INIT }];
+// A program that has claimed the Feature and is in its turn.
+export const BUSY = [{ claim: true }, { emit: sessionState('running') }, { emit: INIT }];
 
 // How the program goes on once it has shown the gate: its turn ends, or it stays in that turn.
 export type After = 'turn' | 'open';
@@ -86,7 +87,7 @@ export function answersOf(project: string, fid: string): Readonly<Record<string,
   return Object.fromEntries(list.map((q) => [q.id, q.answer]));
 }
 
-export type GateAction = 'plan' | 'revise' | 'approve';
+type GateAction = 'plan' | 'revise' | 'approve';
 
 export const route = (fid: string, action: string, project = 'proj'): string => `/api/features/${project}/${fid}/${action}`;
 
@@ -129,7 +130,7 @@ export async function answered(port: number, fid: string, body: { readonly quest
   return reply.json as Gate;
 }
 
-export interface Listed {
+interface Listed {
   readonly id: string;
   readonly kind: unknown;
   readonly text: string;

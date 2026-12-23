@@ -17,6 +17,8 @@ network. Those promises have to be restated.
 The worker starts and owns each Claude Code run.
 
 - **A token on every route but `/api/health`:** 32 random bytes in `<home>/token`, mode 0600, created once.
+  The token guards against other users of the machine and against web pages. It does not guard against programs the
+  person runs as themselves, a run included: such a program can read the file.
 - **The person's own `claude`, unmodified,** through one adapter per tool (`lib/agents/`), which alone knows that
   tool's format. Never `--bare`, never with permissions bypassed: `--permission-mode auto --permission-prompts none`.
 - **The network and the files.** The worker opens no outbound connection and its own code still writes only
@@ -31,7 +33,8 @@ The worker starts and owns each Claude Code run.
 - **One owner per run (ADR-0006).** A start is refused while the worker runs the Feature or a live terminal session
   holds its claim. When the live claim is the worker's own earlier session, that session is resumed.
 - **No run without an owner.** A normal stop ends the runs. After a crash the next start ends only a leftover
-  process whose command line carries a saved session id, and starts nothing.
+  process whose command line carries a saved session id, and does not carry the interrupted run on; what waits in
+  Up next starts as usual.
 - **One more file may start programs:** `lib/spawn.ts` (`spawn` only, argument arrays), beside `lib/git.ts`.
 
 **Amendment (2026-12-23, story 6j2VRfxPc5RRR6W2):** the worker's own code also appends

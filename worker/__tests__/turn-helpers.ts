@@ -81,7 +81,7 @@ export const rateLimit = (status: 'allowed' | 'allowed_warning' | 'rejected', re
 // How a turn that the usage limit stopped ends.
 export const limitResult = (text: string) => ({ ...result(text), is_error: true, api_error_status: 429 });
 
-export const LIMIT_WAIT = 'Waiting for the usage limit to reset';
+const LIMIT_WAIT = 'Waiting for the usage limit to reset';
 // A card in Running may add a note about its start.
 export const LIMIT_STATUS = new RegExp(`^${LIMIT_WAIT}( · no origin: .*)?$`);
 

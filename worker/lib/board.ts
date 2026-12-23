@@ -31,8 +31,8 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
     loaded.flatMap((r) => {
       if (r.value === null) return [];
       const fid = r.value.fid;
-      const { stopped, controls, planning } = upNext;
-      const context = { project: project.id, dir: project.path, now, runs: options.workerRuns, stopped, controls, planning, live: options.live };
+      const { stopped, controls, planning, unapproved } = upNext;
+      const context = { project: project.id, dir: project.path, now, runs: options.workerRuns, stopped, controls, planning, unapproved, live: options.live };
       return [place(r.value, { ...context, task: items.find((i) => i.id === fid) })];
     }),
   );

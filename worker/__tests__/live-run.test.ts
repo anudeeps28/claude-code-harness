@@ -8,11 +8,11 @@ import type { AgentEvent } from '../lib/agents/events.js';
 import { controlsOf } from '../lib/control-view.js';
 import { launchRun } from '../lib/live-run.js';
 import type { Launch, LiveOptions } from '../lib/live-run.js';
-import { readRuns, saveRun, updateRun } from '../lib/runs-file.js';
+import { readRuns, updateRun } from '../lib/runs-file.js';
 import type { RunEntry } from '../lib/runs-file.js';
 import { cleanup, tempHome } from './helpers.js';
 import { eventually } from './queue-helpers.js';
-import { runProject } from './run-helpers.js';
+import { runProject, saveFirstRun } from './run-helpers.js';
 
 const RUN = '11111111-2222-4333-8444-555555555555';
 const PID = 4242;
@@ -109,7 +109,7 @@ test('AC2 a start that finds no room starts no program', () => {
 test('AC2 a start whose Feature was saved by another meanwhile starts no program', () => {
   const made = fake();
   try {
-    saveRun(made.home, { project: 'proj', fid: 'F1', run: RUN, pid: 999, state: 'running' });
+    saveFirstRun(made.home, { project: 'proj', fid: 'F1', run: RUN, pid: 999, state: 'running' });
     assert.throws(() => launchRun(made.options, made.launch), /another worker/);
     assert.equal(made.starts, 0, 'no program was started');
     assert.equal(made.saved()?.pid, 999);
@@ -147,8 +147,8 @@ test('AC2 a start that throws saves nothing and frees the lock', () => {
 test('AC2 a run that cannot be saved has its program ended and is refused', () => {
   const made = fake();
   try {
-    // A folder where the file is written makes the write fail.
-    fs.mkdirSync(path.join(made.home, 'runs.json'), { recursive: true });
+    // A folder where the temp file is written makes the write fail; the file itself reads as missing.
+    fs.mkdirSync(path.join(made.home, `runs.json.${process.pid}.tmp`), { recursive: true });
     assert.throws(() => launchRun(made.options, made.launch));
     assert.deepEqual([made.starts, made.ends], [1, 1]);
     made.exit();

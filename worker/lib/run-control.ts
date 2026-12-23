@@ -8,7 +8,7 @@ import { HttpError } from './http-json.js';
 import type { LiveOptions, LiveRun } from './live-run.js';
 import type { Project } from './projects.js';
 import { parkInQueue, readQueue, unparkInQueue } from './queue.js';
-import { isLive } from './run-checks.js';
+import { isLive } from './implement-scripts.js';
 import { runKey, updateRun } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
 import { featureOver, slotHolders } from './slots.js';

@@ -11,7 +11,7 @@ import type { Project } from './projects.js';
 import { addToQueue, checkAddable, dropFromQueue, readQueue, removeFromQueue, reorderQueue } from './queue.js';
 import type { QueueEntry, QueueKey } from './queue.js';
 import { readTrackerItems } from './readers/tracker-local.js';
-import { readRuns, runKey } from './runs-file.js';
+import { readSavedRuns, runKey } from './runs-file.js';
 import type { Runs } from './runs.js';
 import { readRunSettings } from './settings.js';
 import { featureOver, gateReached, hasRoom } from './slots.js';
@@ -158,9 +158,9 @@ function leftToAdder({ by, at = 0 }: QueueEntry): number {
 async function consider(options: SchedulerOptions, state: State, project: Project, entry: QueueEntry, order: number): Promise<void> {
   const { home } = options;
   const key = runKey(project.id, entry.fid);
-  const saved = readRuns(home);
+  const saved = readSavedRuns(home);
   // Started already: a worker stopped between saving the run and taking the entry out.
-  const startedAlready = entry.id !== undefined && saved.some((r) => r.queued === entry.id && runKey(r.project, r.fid) === key);
+  const startedAlready = entry.id !== undefined && saved.runs.some((r) => r.queued === entry.id && runKey(r.project, r.fid) === key);
   // Or finished since it was added, or with its PR open since: built in a terminal.
   // For a planning request: its gate was shown, or its plan approved, since.
   const builtSince = entry.over !== true && (featureOver(project, entry.fid) || (entry.kind === 'plan' && gateReached(project, entry.fid)));

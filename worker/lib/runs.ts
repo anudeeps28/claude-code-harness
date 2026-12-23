@@ -9,14 +9,16 @@ import { endLeftover, ownStart } from './leftovers.js';
 import { endQuietly, launchRun } from './live-run.js';
 import type { LiveOptions, LiveRun } from './live-run.js';
 import type { Project } from './projects.js';
+import { readProjects } from './projects.js';
 import { readQueue } from './queue.js';
 import { loadFeature } from './board-files.js';
-import { clearHangs, hideGate, prepareRun, recheck, takeClaim } from './run-checks.js';
+import { clearHangs, hideGate, takeClaim } from './implement-scripts.js';
+import { prepareRun, recheck } from './run-checks.js';
 import type { Prepared } from './run-checks.js';
 import { buildState, controlRun } from './run-control.js';
 import type { ControlContext } from './run-control.js';
-import { readRuns, runKey, updateRun } from './runs-file.js';
-import type { RunEntry } from './runs-file.js';
+import { entryOf, readRuns, readSavedRuns, refuseUnknownRun,runKey, underRunsLock, updateRun, usableRuns } from './runs-file.js';
+import type { RunEntry, SavedRuns } from './runs-file.js';
 import type { LiveView } from './watchdog.js';
 
 export interface RunsOptions extends LiveOptions {
@@ -31,7 +33,7 @@ export interface StartFrom {
   // A planning run; absent for a build.
   readonly kind?: 'plan' | undefined;
   // Whether the saved runs still leave a slot, asked as the run is saved.
-  readonly room: (runs: readonly RunEntry[]) => boolean;
+  readonly room: (saved: SavedRuns) => boolean;
   // The checks that cost little, so that a refusal by them starts no other program.
   readonly precheck?: () => Promise<void>;
   // Runs once everything else allows the start; the program starts right after it.
@@ -56,6 +58,8 @@ export interface Runs {
   contextUsed(project: string, fid: string): AgentStatus['context'];
   // Whether a run of the Feature is starting or saved as running, by this worker or another on the same home.
   active(project: string, fid: string): boolean;
+  // Calls `remove` only while no run of the project is starting or running; an HttpError naming them otherwise.
+  removeIfIdle(project: string, remove: () => void): void;
   // Ends the processes a crashed worker left behind. Starts nothing.
   cleanUp(): Promise<void>;
   // Ends every run; no run starts afterwards.
@@ -87,10 +91,11 @@ interface Begin {
 }
 
 const readSaved = (home: string, project: Project, fid: string): RunEntry | undefined =>
-  readRuns(home).find((r) => r.project === project.id && r.fid === fid);
+  entryOf(readRuns(home), { project: project.id, fid });
 
 // The Feature's saved entry, once no run of it is left: a leftover is ended first, or the start is refused.
 async function savedEntry(home: string, project: Project, fid: string): Promise<RunEntry | undefined> {
+  refuseUnknownRun(home, project.id, fid);
   const saved = readSaved(home, project, fid);
   if (saved?.state !== 'running') return saved;
   const why = await endLeftover(home, saved);
@@ -131,6 +136,10 @@ async function handOver(options: RunsOptions, { project, fid }: Begin, prepared:
   }
 }
 
+// Asked as the run is saved: a project that another worker on this home has removed meanwhile gets no run.
+const roomFor = (home: string, project: Project, from: StartFrom | undefined) => (saved: SavedRuns): boolean =>
+  readProjects(home).some((p) => p.id === project.id && p.path === project.path) && (from?.room(saved) ?? true);
+
 async function begin(options: RunsOptions, registry: Registry, wanted: Begin): Promise<string> {
   const { project, fid, from } = wanted;
   await registry.cleaned;
@@ -150,7 +159,8 @@ async function begin(options: RunsOptions, registry: Registry, wanted: Begin): P
     // Its question was answered while it was still ending.
     if (answered) void carryOnOrSay(contextOf(options, registry), project, fid);
   };
-  const live = launchRun(options, { project, fid, prepared, seen: saved, ownerStart, queued: from?.queued, room: from?.room, planning, forget });
+  const room = roomFor(options.home, project, from);
+  const live = launchRun(options, { project, fid, prepared, seen: saved, ownerStart, queued: from?.queued, room, planning, forget });
   registry.live = new Map([...registry.live, [key, live]]);
   options.changed(project.id, fid);
   if (prepared.takeOver === true) await handOver(options, wanted, prepared, live);
@@ -215,10 +225,26 @@ function ownedKeys(home: string, registry: Registry, projects: readonly Project[
   return new Set([...registry.live.keys(), ...owned.map((entry) => runKey(entry.project, entry.fid))]);
 }
 
+// The Features of the project whose run is starting or may be on, by this worker or another on the same home.
+function activeIn(registry: Registry, saved: SavedRuns, project: string): readonly string[] {
+  const own = [...registry.live.keys(), ...registry.starting].filter((key) => key.startsWith(`${project}/`)).map((key) => key.slice(project.length + 1));
+  const listed = [...saved.runs.filter((r) => r.state === 'running'), ...saved.unknown.filter((u) => !u.ended)];
+  return [...new Set([...own, ...listed.filter((r) => r.project === project).map((r) => r.fid)])];
+}
+
+// While runs.json cannot be used, a run may be on for all anyone knows.
 function active(home: string, registry: Registry, project: string, fid: string): boolean {
-  const key = runKey(project, fid);
-  if (registry.live.has(key) || registry.starting.has(key)) return true;
-  return readRuns(home).some((r) => r.state === 'running' && runKey(r.project, r.fid) === key);
+  const saved = readSavedRuns(home);
+  return saved.problem !== undefined || activeIn(registry, saved, project).includes(fid);
+}
+
+// Decided and removed in one hold of runs.json, so that no run can start in between.
+function removeIfIdle(home: string, registry: Registry, project: string, remove: () => void): void {
+  underRunsLock(home, () => {
+    const fids = activeIn(registry, usableRuns(home), project);
+    if (fids.length > 0) throw new HttpError(409, `a run of this project is on: stop ${fids.join(', ')} first`);
+    remove();
+  });
 }
 
 // A crash between writing a parked entry and saving its run as parked leaves the run holding a slot.
@@ -282,12 +308,15 @@ export function createRuns(options: RunsOptions): Runs {
     },
     control: async (project, fid, action) => {
       if (registry.closing) throw new HttpError(409, 'the worker is stopping');
+      // A control that cannot be saved is not carried out.
+      usableRuns(options.home);
       await controlRun(context, project, fid, action);
     },
     ownedKeys: (projects) => ownedKeys(options.home, registry, projects),
     views: () => views(registry),
     contextUsed: (project, fid) => contextUsed(registry, runKey(project, fid)),
     active: (project, fid) => active(options.home, registry, project, fid),
+    removeIfIdle: (project, remove) => removeIfIdle(options.home, registry, project, remove),
     cleanUp: () => cleanUp(options.home, registry),
     stopAll: async () => {
       registry.closing = true;

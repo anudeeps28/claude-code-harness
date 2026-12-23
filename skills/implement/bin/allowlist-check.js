@@ -15,8 +15,8 @@
 // It only reports. It never writes a settings file: agents cannot raise their own permissions, and a
 // person adds the rules.
 //
-// With HARNESS_UNLISTED_COMMANDS_ACCEPTED=1 (set by the worker for the runs it starts) the missing commands are
-// listed as accepted and the exit code is 0. A destructive command still exits 1.
+// With HARNESS_UNLISTED_COMMANDS_ACCEPTED=1 (set by the worker for the runs it starts, unless `acceptUnlistedCommands`
+// is off) the missing commands are listed as accepted and the exit code is 0. A destructive command still exits 1.
 
 const fs = require('node:fs');
 const os = require('node:os');

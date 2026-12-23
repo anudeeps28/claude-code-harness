@@ -5,18 +5,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Waits } from './agents/claude.js';
-import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
+import { allows, HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
 import { buildBoard } from './board.js';
 import type { BoardCard } from './board-types.js';
 import { controlRoute } from './control-routes.js';
 import { createGateRoutes } from './gate-routes.js';
-import { readRuns } from './runs-file.js';
+import { entryOf, readRuns } from './runs-file.js';
 import { ID_PATTERN } from './common.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.js';
 import { keepMergedAnswersFor } from './merged-prs.js';
 import { queueRoute } from './queue-routes.js';
-import { runRoute } from './run-routes.js';
+import { featureOf, runRoute } from './run-routes.js';
 import { createScheduler } from './scheduler.js';
 import { endTrees } from './spawn.js';
 import type { Scheduler } from './scheduler.js';
@@ -98,10 +98,10 @@ async function sendFeature(res: ServerResponse, home: string, rawPath: string, r
   if (parts.length !== 2 || !ID_PATTERN.test(projectId ?? '') || !ID_PATTERN.test(fid ?? '')) {
     throw new HttpError(400, 'the path must be /api/features/<project id>/<feature id>');
   }
-  const project = readProjects(home).find((p) => p.id === projectId);
-  if (project === undefined) throw new HttpError(404, `unknown project: ${projectId}`);
+  // A Feature with no folder is let through: featureDetail answers its 404.
+  const project = featureOf(home, projectId as string, fid as string, () => true);
   const context = runs.contextUsed(project.id, fid as string);
-  const saved = readRuns(home).find((r) => r.project === project.id && r.fid === fid);
+  const saved = entryOf(readRuns(home), { project: project.id, fid: fid as string });
   sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context, saved));
 }
 
@@ -126,14 +126,6 @@ interface Request {
   readonly rawPath: string;
 }
 
-// True when the method is allowed; otherwise the 405 is already sent.
-function allows(request: Request, ...methods: string[]): boolean {
-  if (methods.includes(request.method)) return true;
-  request.res.setHeader('allow', methods.join(', '));
-  sendError(request.res, 405, `method ${request.method} is not allowed here`);
-  return false;
-}
-
 function parseRequest(req: IncomingMessage, res: ServerResponse, home: string): Request {
   const method = req.method ?? 'GET';
   const target = req.url ?? '/';
@@ -148,7 +140,7 @@ function parseRequest(req: IncomingMessage, res: ServerResponse, home: string): 
 }
 
 async function projectsRoute(request: Request, live: Live): Promise<void> {
-  if (!allows(request, 'GET', 'POST')) return;
+  if (!allows(request.res, request.method, 'GET', 'POST')) return;
   const { req, res, home } = request;
   if (request.method === 'GET') return sendJson(res, 200, readProjects(home));
   const body = (await readJsonBody(req, BODY_LIMIT)) as { path?: unknown } | null;
@@ -163,9 +155,9 @@ async function projectsRoute(request: Request, live: Live): Promise<void> {
 }
 
 function removeRoute(request: Request, live: Live): void {
-  if (!allows(request, 'DELETE')) return;
+  if (!allows(request.res, request.method, 'DELETE')) return;
   const id = decodeURIComponent(request.pathname.slice(PROJECT_PREFIX.length));
-  removeProject(request.home, id);
+  live.runs.removeIfIdle(id, () => removeProject(request.home, id));
   live.watcher.remove(id);
   try {
     live.scheduler.drop(id);
@@ -184,7 +176,7 @@ async function featureRoutes(request: Request, live: Live): Promise<void> {
   if (await runRoute(asked, live.scheduler, live.streams)) return;
   if (await live.gates(asked, request.req)) return;
   if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(live, project, fid) })) return;
-  if (allows(request, 'GET')) await sendFeature(res, home, rawPath, live.runs);
+  if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live.runs);
 }
 
 async function cardOf({ runs, scheduler }: Live, project: Project, fid: string): Promise<BoardCard | undefined> {
@@ -203,17 +195,17 @@ async function route(req: IncomingMessage, res: ServerResponse, { home, version,
   const request = parseRequest(req, res, home);
   const { pathname, rawPath } = request;
   if (pathname === '/api/health') {
-    if (allows(request, 'GET')) sendJson(res, 200, { ok: true, version });
+    if (allows(res, request.method, 'GET')) sendJson(res, 200, { ok: true, version });
   } else if (!tokenMatches(req.headers.authorization, token)) {
     sendError(res, 401, 'the header Authorization: Bearer <token> is needed, with the token in the worker home');
   } else if (pathname === '/api/projects') {
     await projectsRoute(request, live);
   } else if (pathname === '/api/events') {
-    if (allows(request, 'GET')) await openStream(res, live.hub);
+    if (allows(res, request.method, 'GET')) await openStream(res, live.hub);
   } else if (rawPath.startsWith(FEATURE_PREFIX)) {
     await featureRoutes(request, live);
   } else if (pathname === '/api/board') {
-    if (allows(request, 'GET')) await sendBoard(res, home, new URL(request.target, 'http://127.0.0.1').searchParams, live);
+    if (allows(res, request.method, 'GET')) await sendBoard(res, home, new URL(request.target, 'http://127.0.0.1').searchParams, live);
   } else if (pathname === '/api/queue') {
     await queueRoute(request, live.scheduler, BODY_LIMIT);
   } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
@@ -230,6 +222,35 @@ function sendFailure(res: ServerResponse, error: unknown): void {
     console.error(error);
     sendError(res, 500, 'internal error');
   }
+}
+
+// The parts of the live worker the runs work with. The scheduler and the watcher are made after the runs, so each is
+// asked for when it is needed.
+interface Around {
+  readonly streams: RunStreams;
+  readonly steps: Steps;
+  // The Feature's card may have changed.
+  readonly changed: (project: string, fid: string) => void;
+  readonly scheduler: () => Scheduler;
+  readonly watcher: () => ProjectWatcher;
+}
+
+function workerRuns(home: string, timings: Timings, { streams, steps, changed, scheduler, watcher }: Around): Runs {
+  return createRuns({
+    home,
+    publish: streams.publish,
+    recorder: steps.forRun,
+    changed: (project, fid) => {
+      changed(project, fid);
+      scheduler().wake();
+    },
+    // A run that ended may have freed a slot.
+    ended: () => scheduler().runEnded(),
+    subscribe: (listener) => watcher().subscribe(listener),
+    ...(timings.waits === undefined ? {} : { waits: timings.waits }),
+    ...(timings.watchdogMs === undefined ? {} : { watchdogMs: timings.watchdogMs }),
+    ...(timings.gateMs === undefined ? {} : { gateMs: timings.gateMs }),
+  });
 }
 
 // Starts the watcher and the plan-version sync; returns what a caller needs to stop them.
@@ -251,22 +272,8 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
   const streams = createRunStreams();
   const steps = createSteps(streams.step);
   const changed = (project: string, fid: string): void => hub.notify({ project, relPath: `tasks/features/${fid}/` });
-  const runs = createRuns({
-    home,
-    publish: streams.publish,
-    recorder: steps.forRun,
-    changed: (project, fid) => {
-      changed(project, fid);
-      scheduler.wake();
-    },
-    // A run that ended may have freed a slot.
-    ended: () => scheduler.runEnded(),
-    subscribe: (listener) => watcher.subscribe(listener),
-    ...(timings.waits === undefined ? {} : { waits: timings.waits }),
-    ...(timings.watchdogMs === undefined ? {} : { watchdogMs: timings.watchdogMs }),
-    ...(timings.gateMs === undefined ? {} : { gateMs: timings.gateMs }),
-  });
-  const scheduler = createScheduler({ home, runs, changed, ...(timings.tickMs === undefined ? {} : { tickMs: timings.tickMs }) });
+  const runs: Runs = workerRuns(home, timings, { streams, steps, changed, scheduler: () => scheduler, watcher: () => watcher });
+  const scheduler: Scheduler = createScheduler({ home, runs, changed, ...(timings.tickMs === undefined ? {} : { tickMs: timings.tickMs }) });
   const watcher = watchProjects(initial, (change) => {
     hub.notify(change);
     scheduler.wake();

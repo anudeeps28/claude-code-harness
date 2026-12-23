@@ -5,6 +5,7 @@ import path from 'node:path';
 import { checkedFolder, readFeatureText } from './feature-file.js';
 import { readFeatureState } from './readers/feature-state.js';
 import { readProgressLog } from './readers/progress-log.js';
+import { touchesFeature } from './watch.js';
 import type { WatchListener } from './watch.js';
 
 const EVENTS: ReadonlySet<string> = new Set(['step', 'phase', 'review-done', 'story-committed']);
@@ -89,7 +90,7 @@ export function watchStep({ projectDir, projectId, fid, subscribe, onStep }: Ste
     before = { lines: before.lines ?? now.lines, steps: before.steps ?? now.steps };
   };
   const unsubscribe = subscribe(({ project, relPath }) => {
-    if (project === projectId && (relPath === 'tasks/' || relPath.startsWith(`tasks/features/${fid}`))) check();
+    if (project === projectId && touchesFeature(relPath, fid)) check();
   });
   const timer = setInterval(check, REREAD_MS);
   timer.unref();

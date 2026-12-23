@@ -5,6 +5,8 @@ import type { Project } from './projects.js';
 
 export interface Answer {
   readonly state: 'merged' | 'open' | 'failed';
+  // When the last of them was merged (ms), when it is merged and the script's date can be read.
+  readonly at?: number;
   // Why it failed, in words for the card.
   readonly why?: string;
 }
@@ -42,10 +44,15 @@ function isPr(value: unknown): boolean {
   return Number.isInteger(pr?.number) && typeof pr?.headSha === 'string' && typeof pr.mergedAt === 'string';
 }
 
+function merged(prs: readonly { readonly mergedAt: string }[]): Answer {
+  const times = prs.map((pr) => Date.parse(pr.mergedAt)).filter((at) => !Number.isNaN(at));
+  return { state: 'merged', ...(times.length === 0 ? {} : { at: Math.max(...times) }) };
+}
+
 function parse(text: string): Answer {
   try {
     const list: unknown = JSON.parse(text);
-    if (Array.isArray(list) && list.every(isPr)) return { state: list.length > 0 ? 'merged' : 'open' };
+    if (Array.isArray(list) && list.every(isPr)) return list.length > 0 ? merged(list as readonly { mergedAt: string }[]) : { state: 'open' };
   } catch {
     // Falls through: not the agreed JSON.
   }
@@ -75,6 +82,9 @@ function entryFor(project: Project, branch: string): Kept {
   });
   return entry;
 }
+
+// A name that starts with `-` would be read as an option by the program it is given to.
+export const isLookupBranch = (branch: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(branch);
 
 // The answer, waiting for it when none is kept. `branch` is a checked branch name.
 export function askMerged(project: Project, branch: string): Promise<Answer> {

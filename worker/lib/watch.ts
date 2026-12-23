@@ -12,6 +12,10 @@ export interface WatchChange {
 
 export type WatchListener = (change: WatchChange) => void;
 
+// Whether a change can be one of this Feature's files; `tasks/` alone stands for any of them.
+export const touchesFeature = (relPath: string, fid: string): boolean =>
+  relPath === 'tasks/' || relPath.startsWith(`tasks/features/${fid}/`);
+
 export interface ProjectWatcher {
   add(project: Project): void;
   remove(id: string): void;

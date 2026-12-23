@@ -5,9 +5,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, defaultStub, pathWithoutClaude, request, spawnWorker, tempHome, workerDir } from './helpers.js';
-import { claimFeature, runEvents, runProject, startRig } from './run-helpers.js';
+import { claimFeature, runEvents, runProject, saveFirstRun, startRig } from './run-helpers.js';
 import { requireHook } from './hooks.js';
-import { saveRun } from '../lib/runs-file.js';
 import { DONE } from './step-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { waitFor, writeProjectsFile } from './sse.js';
@@ -53,7 +52,7 @@ test('AC11 stop ends the tree and shows the run as ended', async () => {
   }
 });
 
-test('AC11 a crash leaves nothing behind: the next start ends the leftover only, spares a reused id, starts nothing', async () => {
+test('AC11 a crash leaves nothing behind: the next start ends the leftover only, spares a reused id, does not carry the run on', async () => {
   const project = runProject('proj', { F1: {}, F2: {} });
   const rig = await startRig({ stub: HELD, projects: { proj: project } });
   const bystander = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000);'], { stdio: 'ignore', detached: process.platform !== 'win32' });
@@ -63,6 +62,7 @@ test('AC11 a crash leaves nothing behind: the next start ends the leftover only,
     const second = (await rig.started('proj', 'F2')).record;
     const leftover = tree(second);
     await rig.worker.crash();
+    // Not on Windows: the run's program is not detached there (lib/spawn.ts), so Node ends it together with the worker.
     if (process.platform !== 'win32') assert.ok(leftover.every(isAlive), 'companion: the crash left the run behind');
 
     // F1's program is gone and its saved id now belongs to an unrelated process.
@@ -151,14 +151,18 @@ test('AC11 workers that save at the same moment lose no run', async () => {
   const home = tempHome();
   fs.mkdirSync(home, { recursive: true });
   const module = new URL('../lib/runs-file.js', import.meta.url).href;
-  const script = `const { saveRun } = await import(${JSON.stringify(module)});
-for (let i = 0; i < 40; i += 1) saveRun(process.argv[1], { project: 'proj', fid: process.argv[2] + '-' + i, run: '11111111-2222-4333-8444-555555555555', pid: 999, state: 'ended' });`;
+  // Each save is one a start makes: under the lock of runs.json, of a Feature with no saved run.
+  const script = `const { startRunIfUnchanged } = await import(${JSON.stringify(module)});
+for (let i = 0; i < 40; i += 1) {
+  const entry = { project: 'proj', fid: process.argv[2] + '-' + i, run: '11111111-2222-4333-8444-555555555555', pid: 999, state: 'ended' };
+  if (startRunIfUnchanged(process.argv[1], entry, undefined, undefined, () => entry) === null) process.exit(1);
+}`;
   try {
     const codes = await Promise.all(
       ['a', 'b', 'c', 'd'].map((who) => new Promise((resolve) => spawn(process.execPath, ['--input-type=module', '-e', script, home, who], { stdio: 'inherit' }).once('close', resolve))),
     );
     assert.deepEqual(codes, [0, 0, 0, 0]);
-    saveRun(home, { project: 'proj', fid: 'last', run: '11111111-2222-4333-8444-555555555555', pid: 999, state: 'ended' });
+    saveFirstRun(home, { project: 'proj', fid: 'last', run: '11111111-2222-4333-8444-555555555555', pid: 999, state: 'ended' });
     const saved = (JSON.parse(fs.readFileSync(path.join(home, 'runs.json'), 'utf8')) as { runs: unknown[] }).runs;
     assert.equal(saved.length, 161);
   } finally {
@@ -187,8 +191,8 @@ test('AC11 a leftover whose command line cannot be read stays saved as running, 
 test('a run that cannot be ended after a failed save does not take the worker down', async () => {
   const rig = await startRig({ stub: { stayAlive: true }, env: { NODE_OPTIONS: requireHook('broken-kill.cjs') } });
   try {
-    // A folder where the file goes: the run cannot be saved.
-    fs.mkdirSync(runsFile(rig));
+    // A folder where the temp file is written: the run cannot be saved.
+    fs.mkdirSync(`${runsFile(rig)}.${rig.worker.pid}.tmp`);
     // The request only queues it; the save and the kill fail when it is started from Up next.
     assert.equal((await rig.start('proj', 'F1')).status, 202);
     await waitFor(() => (/broken kill/.test(rig.worker.output().stderr) ? true : undefined), 20000, `stderr says so: ${rig.worker.output().stderr}`);

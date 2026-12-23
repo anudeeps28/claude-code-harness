@@ -1,6 +1,7 @@
 // tasks/features/<fid>/steps.jsonl: appended to only where git ignores it and never through a link, and read in pages.
 import fs from 'node:fs';
 import path from 'node:path';
+import { OWNER_FILE } from './common.js';
 import { checkedFolder } from './feature-file.js';
 import { gitIgnores } from './plan-versions.js';
 import type { StepDraft, StepRecord } from './step-record.js';
@@ -42,7 +43,8 @@ function open(projectDir: string, fid: string, flags: number): number | null {
     if (NOFOLLOW === undefined && fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
       throw Object.assign(new Error('a link'), { code: 'ELOOP' });
     }
-    fd = fs.openSync(file, flags);
+    // The mode is used only when the file is made.
+    fd = fs.openSync(file, flags, OWNER_FILE);
     if (!fs.fstatSync(fd).isFile()) throw Object.assign(new Error('not a file'), { code: 'not a file' });
     return fd;
   } catch (error) {

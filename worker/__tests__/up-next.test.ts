@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, git, request } from './helpers.js';
-import { claimFeature, runProject, startRig, writeTask } from './run-helpers.js';
+import { claimFeature, features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import {
   addOrigin, blockedFeature, blockerFeature, built, cardOf, cardSaying, eventually, finish, finishingScript, NO_PR, putQueue, queue,
@@ -12,7 +12,6 @@ import {
 } from './queue-helpers.js';
 import { featureState, RUNNING_S1 } from './sse.js';
 
-const features = (...fids: string[]) => Object.fromEntries(fids.map((fid) => [fid, {}]));
 const featureDir = (project: string, fid: string) => path.join(project, 'tasks', 'features', fid);
 
 const logEvent = (project: string, fid: string, event: string) =>

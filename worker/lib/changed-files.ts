@@ -94,11 +94,6 @@ async function lookAgain(before: Snapshot): Promise<Look> {
   return { after, files: [...now].filter(([name, seen]) => before.files.get(name) !== seen).map(([name]) => name).sort() };
 }
 
-// For the tests: one comparison, outside a run.
-export async function changedSince(before: Snapshot): Promise<readonly string[]> {
-  return (await lookAgain(before)).files;
-}
-
 // The one look a run keeps at its work folder. Each call takes its turn behind the ones made before it.
 export interface FolderWatch {
   // Settles when every look asked for so far is taken.

@@ -3,8 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { changedSince, takeSnapshot } from '../lib/changed-files.js';
-import type { Snapshot } from '../lib/changed-files.js';
+import { takeSnapshot, watchFolder } from '../lib/changed-files.js';
 import { cleanup, git, tempDir } from './helpers.js';
 
 const put = (folder: string, name: string, text: string): void => fs.writeFileSync(path.join(folder, name), text);
@@ -19,10 +18,14 @@ function repo(): string {
   return folder;
 }
 
-async function snapshot(folder: string): Promise<Snapshot> {
-  const taken = await takeSnapshot(folder);
-  assert.ok(taken, 'git can list the folder');
-  return taken;
+// A shell command of a run that works in `folder`, as the folder watch sees it: the returned call ends the command and
+// gives what it changed.
+async function command(folder: string): Promise<() => Promise<readonly string[]>> {
+  const watch = watchFolder(async () => folder);
+  watch.began();
+  // The look before the command is taken before the test changes anything.
+  await watch.settled();
+  return () => watch.changed();
 }
 
 const commit = (folder: string): void => {
@@ -34,16 +37,16 @@ test('AC1 a command that changes clean files and commits them in one go lists th
   const folder = repo();
   try {
     put(folder, 'a.txt', 'changed earlier\n');
-    const dirty = await snapshot(folder);
+    const committing = await command(folder);
     commit(folder);
-    assert.deepEqual(await changedSince(dirty), [], 'the file was changed before the command, which only committed it');
+    assert.deepEqual(await committing(), [], 'the file was changed before the command, which only committed it');
 
-    const clean = await snapshot(folder);
+    const changing = await command(folder);
     put(folder, 'b.txt', 'changed and committed\n');
     put(folder, 'new.txt', 'new\n');
     fs.rmSync(path.join(folder, 'c.txt'));
     commit(folder);
-    assert.deepEqual(await changedSince(clean), ['b.txt', 'c.txt', 'new.txt']);
+    assert.deepEqual(await changing(), ['b.txt', 'c.txt', 'new.txt']);
   } finally {
     cleanup(folder);
   }
@@ -59,11 +62,11 @@ test('AC1 a branch switch lists the files that differ between the two branches, 
     put(folder, 'sub/d.txt', 'other\n');
     put(folder, 'a.txt', 'other\n');
     commit(folder);
-    const whole = await snapshot(folder);
-    const inside = await snapshot(path.join(folder, 'sub'));
+    const whole = await command(folder);
+    const inside = await command(path.join(folder, 'sub'));
     git(folder, ['checkout', '-q', 'main']);
-    assert.deepEqual(await changedSince(whole), ['a.txt', 'sub/d.txt']);
-    assert.deepEqual(await changedSince(inside), ['d.txt']);
+    assert.deepEqual(await whole(), ['a.txt', 'sub/d.txt']);
+    assert.deepEqual(await inside(), ['d.txt']);
   } finally {
     cleanup(folder);
   }
@@ -75,12 +78,12 @@ test('AC1 a command that writes a file and makes the first commit lists it', asy
     git(folder, ['init', '-q', '-b', 'main']);
     fs.mkdirSync(path.join(folder, 'sub'));
     put(folder, 'sub/earlier.txt', 'there before the command\n');
-    const whole = await snapshot(folder);
-    const inside = await snapshot(path.join(folder, 'sub'));
+    const whole = await command(folder);
+    const inside = await command(path.join(folder, 'sub'));
     put(folder, 'sub/new.txt', 'new\n');
     commit(folder);
-    assert.deepEqual(await changedSince(whole), ['sub/new.txt']);
-    assert.deepEqual(await changedSince(inside), ['new.txt']);
+    assert.deepEqual(await whole(), ['sub/new.txt']);
+    assert.deepEqual(await inside(), ['new.txt']);
   } finally {
     cleanup(folder);
   }

@@ -11,7 +11,8 @@
 //          Orders the stories by dependency, rejects a cycle or a blocker outside the Feature, and
 //          writes the state. Closed stories are "skipped". Prints the order. Refuses to overwrite.
 //   set    --feature <fid> [--story <sid>] key=value ...     update a story, or the header (refuses plan-approved=yes: use approve)
-//          A story whose saved step= changes gets one `step` line in progress.log, naming the step that finished.
+//          A story whose saved step= changes gets one `step` line in progress.log, naming the step that finished,
+//          unless it had no step before, or `done`.
 //   next   --feature <fid>   the stories are built one after another (F72 #78): prints
 //          "running <sid>" while one runs; otherwise "story <sid>" for the first pending story whose
 //          blockers are all committed or skipped; or "done" (every story committed or skipped), or

@@ -34,7 +34,8 @@ test('AC1 Pausing at once, Paused at the step line, nothing left', async () => {
     assert.deepEqual([isAlive(mine.pid), isAlive(mine.grandchildPid)], [false, false], 'no claude process, nor a child of it');
     const line = /^\[harness\] ts=\S+ feature=F1 story=S1 event=step .*detail="[^"]*code/m.exec(textOf(project, 'F1', 'progress.log'));
     assert.ok(line, `the step line is in progress.log: ${textOf(project, 'F1', 'progress.log')}`);
-    // By order: the line was in the log when the program was asked to end. Windows ends a program without asking.
+    // By order: the line was in the log when the program was asked to end. Not on Windows: taskkill /F ends a program
+    // without telling it, so the stand-in cannot record what it saw then.
     if (process.platform !== 'win32') assert.match(rig.stub.atEnd(mine.pid), / story=S1 event=step /, 'the line came before the end');
     assert.equal(paused.readOnly, false, 'a paused build is still the worker\'s');
     assert.equal(rig.stub.runs().length, 2, 'nothing was started again');

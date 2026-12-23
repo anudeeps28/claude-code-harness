@@ -38,7 +38,7 @@ export interface Card {
   readonly position?: number | null;
 }
 
-export interface BoardView {
+interface BoardView {
   readonly cards: readonly Card[];
   readonly slots: unknown;
 }

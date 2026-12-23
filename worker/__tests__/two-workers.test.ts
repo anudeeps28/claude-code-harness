@@ -189,8 +189,10 @@ test('AC11 an owner that cannot be read is never taken for dead', async () => {
 // A process that saves one run, stopped where `hook` says (fixtures/pause-save.cjs).
 function saver(home: string, signals: string, name: string, hook: string) {
   const module = new URL('../lib/runs-file.js', import.meta.url).href;
-  const script = `const { saveRun } = await import(${JSON.stringify(module)});
-saveRun(process.argv[1], { project: 'proj', fid: process.argv[2], run: '11111111-2222-4333-8444-555555555555', pid: 999, state: 'ended' });`;
+  // The save a start makes: under the lock of runs.json, of a Feature with no saved run.
+  const script = `const { startRunIfUnchanged } = await import(${JSON.stringify(module)});
+const entry = { project: 'proj', fid: process.argv[2], run: '11111111-2222-4333-8444-555555555555', pid: 999, state: 'ended' };
+if (startRunIfUnchanged(process.argv[1], entry, undefined, undefined, () => entry) === null) process.exit(1);`;
   const hookFile = path.join(workerDir, '__tests__', 'fixtures', 'pause-save.cjs');
   const env = { ...process.env, SAVE_HOOK: hook, SAVE_NAME: name, SAVE_SIGNALS: signals };
   const child = spawn(process.execPath, ['--require', hookFile, '--input-type=module', '-e', script, home, name], { stdio: 'inherit', env });

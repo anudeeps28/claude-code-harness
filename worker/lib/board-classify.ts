@@ -3,6 +3,8 @@ import type { FeatureFacts } from './board-files.js';
 import type { Bar, BoardCard, BoardStory, Dot } from './board-types.js';
 import type { CardControl } from './control-view.js';
 import { isBranchName } from './git.js';
+import { isLookupBranch, peekMerged } from './merged-prs.js';
+import { atGate } from './readers/feature-state.js';
 import { mergedAt } from './readers/git.js';
 import { lastRunEvent } from './readers/progress-log.js';
 import type { TrackerItem } from './readers/tracker-local.js';
@@ -26,6 +28,7 @@ const READ_ONLY_REASON = 'started in a terminal';
 export const NOT_QUEUED = 'Approved · not in Up next';
 const NO_PR = 'Finished, no PR';
 const WRITING = 'Writing its plan · plan gate next';
+const UNAPPROVED = 'Plan gate · approve it again: an approval made during the planning run does not count';
 const HOLDS = 'holds a slot';
 const STOPPED = `Stopped before it finished · ${HOLDS} · start it again`;
 
@@ -80,21 +83,24 @@ interface Context {
   readonly project: string;
   readonly dir: string;
   readonly now: number;
-  readonly runs: ReadonlySet<string>;
+  // What the worker knows of its runs; each is left out where only the files count (lib/retention.ts).
+  readonly runs?: ReadonlySet<string>;
   // `<project>/<fid>` of each Feature that holds a slot although its run has ended, with why it was not carried on.
-  readonly stopped: ReadonlyMap<string, string | undefined>;
+  readonly stopped?: ReadonlyMap<string, string | undefined>;
   // `<project>/<fid>` of each Feature that is being planned, or waits to be.
-  readonly planning: ReadonlySet<string>;
+  readonly planning?: ReadonlySet<string>;
+  // `<project>/<fid>` of each Feature whose planning run approved its own plan.
+  readonly unapproved?: ReadonlySet<string>;
   // Builds that are pausing, paused or parked, by `<project>/<fid>`.
-  readonly controls: ReadonlyMap<string, CardControl>;
+  readonly controls?: ReadonlyMap<string, CardControl>;
   // The Feature's local task file, when it has one.
-  readonly task: TrackerItem | undefined;
+  readonly task?: TrackerItem | undefined;
   // What the worker's own run of each Feature shows beyond the files, by `<project>/<fid>`.
   readonly live?: ReadonlyMap<string, LiveView> | undefined;
 }
 
 function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCard {
-  const readOnly = hasRun(facts) && !ctx.runs.has(`${ctx.project}/${facts.fid}`);
+  const readOnly = hasRun(facts) && ctx.runs?.has(`${ctx.project}/${facts.fid}`) !== true;
   return {
     project: ctx.project,
     fid: facts.fid,
@@ -119,6 +125,14 @@ function finishedWithoutPr(facts: FeatureFacts, ctx: Context): Placed | null {
   return { column: 'needsYou', card: card(facts, ctx, { status: `${NO_PR} · ${next}`, dot: 'ask' }) };
 }
 
+// Merged by the code platform's word, as far as it is known now; a lookup is started when nothing fresh is kept.
+function platformMerge(facts: FeatureFacts, ctx: Context): { readonly at: number | null } | null {
+  const branch = facts.state.header['feature-branch'] ?? '';
+  if (!isLookupBranch(branch)) return null;
+  const answer = peekMerged({ id: ctx.project, path: ctx.dir }, branch);
+  return answer?.state === 'merged' ? { at: answer.at ?? null } : null;
+}
+
 async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null> {
   const opened = facts.log.find((l) => l.event === 'pr-opened');
   if (opened === undefined) return null;
@@ -126,7 +140,9 @@ async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null
   const head = facts.state.header['panel-head'] || committed[committed.length - 1]?.commit || '';
   const base = facts.state.header['base'] || 'main';
   const usable = await isBranchName(ctx.dir, base);
-  const merge = head === '' || !usable ? null : await mergedAt(ctx.dir, head, base);
+  const local = head === '' || !usable ? null : await mergedAt(ctx.dir, head, base);
+  // A squash merge leaves the commit off the base: the code platform's answer counts too.
+  const merge = local ?? platformMerge(facts, ctx);
   if (merge === null) {
     const inPr = card(facts, ctx, { status: opened.detail.startsWith('PR') ? opened.detail : 'PR open', dot: 'pr' });
     const warnings = usable ? [] : [`${ctx.project}: tasks/features/${facts.fid}: base "${base}" is not a valid branch name, so the merge was not checked`];
@@ -144,16 +160,18 @@ function needsYou(facts: FeatureFacts, ctx: Context): Placed | null {
     const open = { status, since: lastActivity(facts) ?? 0 };
     return { column: 'needsYou', card: card(facts, ctx, { status, dot, asked }), open };
   };
-  if (header['gate-shown'] === 'yes' && header['plan-approved'] !== 'yes') return ask('Plan gate', 'ask');
+  if (atGate(header)) {
+    return ask(ctx.unapproved?.has(`${ctx.project}/${facts.fid}`) === true ? UNAPPROVED : 'Plan gate', 'ask');
+  }
   // A planning run writes its questions before its gate: they are asked there.
-  if (ctx.planning.has(`${ctx.project}/${facts.fid}`)) return null;
+  if (ctx.planning?.has(`${ctx.project}/${facts.fid}`) === true) return null;
   if (stories.some((s) => s.status === 'stuck')) return ask('Stuck', 'stuck');
   return facts.openQuestions.length > 0 ? ask('Question', 'ask', true) : null;
 }
 
 // Why an ended run was not carried on after an answer, to end its card's status; empty when that was not refused.
 function refused(ctx: Context, key: string): string {
-  const why = ctx.stopped.get(key);
+  const why = ctx.stopped?.get(key);
   return why === undefined ? '' : ` · not restarted: ${why}`;
 }
 
@@ -166,7 +184,7 @@ const stopped = (facts: FeatureFacts, ctx: Context): Placed => {
 const holding = (placed: Placed, why: string): Placed =>
   ({ ...placed, card: { ...placed.card, status: `${placed.card.status} · ${HOLDS}${why}` } });
 
-// Running needs an approved plan and a story that has left pending; planning activity alone never makes a Feature Running.
+// Running needs an approved plan and a story that has left pending; planning in a terminal never makes a Feature Running.
 // `ownRun`: the worker's run of it is on, and its watchdog says when that is quiet for too long (lib/watchdog.ts).
 function started(facts: FeatureFacts, ctx: Context, ownRun: boolean): Placed | null {
   if (facts.state.header['plan-approved'] !== 'yes' || !hasRun(facts)) return null;
@@ -217,12 +235,12 @@ const writing = (facts: FeatureFacts, ctx: Context): Placed =>
 
 export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> {
   const key = `${ctx.project}/${facts.fid}`;
-  const planning = ctx.planning.has(key);
+  const planning = ctx.planning?.has(key) === true;
   if (!facts.hasState && !planning) return waiting(facts, ctx);
   // What the files say comes first; an ended run that still holds a slot is added to it, or is the card by itself.
-  const holds = ctx.stopped.has(key);
+  const holds = ctx.stopped?.has(key) === true;
   const said = (await shipped(facts, ctx)) ?? finishedWithoutPr(facts, ctx) ?? needsYou(facts, ctx);
-  const control = ctx.controls.get(key);
+  const control = ctx.controls?.get(key);
   // A parked build is in Up next, which is put together with the other entries (lib/board-tracker.ts).
   if (control !== undefined && control.control !== 'parked') return controlled(facts, ctx, said, control);
   if (said !== null) return holds ? holding(said, refused(ctx, key)) : said;

@@ -1,13 +1,9 @@
 // Pause, Stop now, Park and Resume: what counts as pausing, paused or parked, which control a build's state allows, and
 // the words a card uses for where it is.
 import type { FeatureState } from './readers/feature-state.js';
-import type { RunEntry } from './runs-file.js';
+import type { RunEntry, SavedControl } from './runs-file.js';
 
 export type Action = 'pause' | 'stop' | 'park' | 'resume';
-
-// What runs.json saves about a run a control has touched. `pausing` and `parking` while its processes are still there.
-export const SAVED_CONTROLS = ['pausing', 'parking', 'paused', 'parked'] as const;
-export type SavedControl = (typeof SAVED_CONTROLS)[number];
 
 // What a build is, of those four, or null. `queuedParked`: Up next lists it as parked. `holdsSlot`: its ended run
 // still holds one.

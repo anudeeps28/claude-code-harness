@@ -8,7 +8,7 @@ import { positionsOf, readQueue } from './queue.js';
 import type { QueueEntry } from './queue.js';
 import { readTrackerItems } from './readers/tracker-local.js';
 import type { TrackerItem } from './readers/tracker-local.js';
-import { readRuns, runKey } from './runs-file.js';
+import { readRuns, readSavedRuns, runKey, unknownKeys } from './runs-file.js';
 import { DEFAULT_SLOTS, readRunSettings, withoutHome } from './settings.js';
 import { slotHolders } from './slots.js';
 
@@ -50,6 +50,8 @@ export interface UpNextView {
   readonly resumes: ReadonlySet<string>;
   // Planning requests that wait, and planning runs that hold a slot.
   readonly planning: ReadonlySet<string>;
+  // Features whose last planning run approved its own plan, which was taken back.
+  readonly unapproved: ReadonlySet<string>;
   readonly warnings: readonly string[];
 }
 
@@ -64,6 +66,7 @@ export const EMPTY_UP_NEXT: UpNextView = {
   controls: new Map(),
   resumes: new Set(),
   planning: new Set(),
+  unapproved: new Set(),
   warnings: [],
 };
 
@@ -90,9 +93,10 @@ function totalOf(home: string): { total: number; warnings: readonly string[] } {
 export function upNextView(home: string, said: Said): UpNextView {
   const { items, problem } = readQueue(home);
   const positions = positionsOf(items);
-  const runs = readRuns(home);
+  const saved = readSavedRuns(home);
+  const { runs } = saved;
   const projects = readProjects(home);
-  const holders = slotHolders(projects, runs);
+  const holders = slotHolders(projects, runs, unknownKeys(saved));
   const starting = new Set(runs.filter((r) => r.state === 'running').map((r) => runKey(r.project, r.fid)));
   const { total, warnings } = totalOf(home);
   return {
@@ -109,7 +113,8 @@ export function upNextView(home: string, said: Said): UpNextView {
       ...items.filter((e) => e.kind === 'plan').map((e) => runKey(e.project, e.fid)),
       ...runs.filter((r) => r.kind === 'plan' && holders.has(runKey(r.project, r.fid))).map((r) => runKey(r.project, r.fid)),
     ]),
-    warnings: [...warnings, ...(problem === undefined ? [] : [problem])],
+    unapproved: new Set(runs.filter((r) => r.unapproved === true).map((r) => runKey(r.project, r.fid))),
+    warnings: [...warnings, ...[problem, saved.problem].filter((why) => why !== undefined)],
   };
 }
 

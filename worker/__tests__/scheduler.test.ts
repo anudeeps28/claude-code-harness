@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, git, request, spawnWorkerExpectExit, tempHome } from './helpers.js';
-import { runProject, startRig, writeTask } from './run-helpers.js';
+import { features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import {
   addOrigin, blockedFeature, blockerFeature, board, built, builtFids, cardOf, cardSaying, eventually, finish, finishingScript,
@@ -12,8 +12,6 @@ import {
 } from './queue-helpers.js';
 import { featureState, RUNNING_S1 } from './sse.js';
 import { isAlive } from './stub.js';
-
-const features = (...fids: string[]) => Object.fromEntries(fids.map((fid) => [fid, {}]));
 
 test('AC1 a started Feature leaves the file and is read from its state', async () => {
   const project = runProject('proj', features('F1', 'F3'));

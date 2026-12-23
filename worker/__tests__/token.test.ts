@@ -11,17 +11,24 @@ interface Route {
   readonly path: string;
 }
 
-// Read from the README's Inputs line, so a route added later cannot be missed.
+// Read from the README's Inputs line, so a route added later cannot be missed. A short `.../<action>` there is the
+// route before it with that last part.
 function documentedRoutes(): readonly Route[] {
   const readme = fs.readFileSync(path.join(workerDir, 'README.md'), 'utf8');
   const inputs = readme.split(/\r?\n/).find((line) => line.startsWith('**Inputs:**')) ?? '';
-  return [...inputs.matchAll(/`(GET|POST|PUT|PATCH|DELETE) (\/api\/[^`\s]*)`/g)].map((m) => ({ method: m[1] as string, path: m[2] as string }));
+  const named = [...inputs.matchAll(/`(?:(GET|POST|PUT|PATCH|DELETE) (\/api\/[^`\s]*)|\.\.\.\/([a-z]+))`/g)];
+  return named.reduce<readonly Route[]>((routes, [, method, full, action]) => {
+    if (action === undefined) return [...routes, { method: method as string, path: full as string }];
+    const before = routes[routes.length - 1] as Route;
+    return [...routes, { method: before.method, path: before.path.replace(/[^/]+$/, action) }];
+  }, []);
 }
 
 test('AC7 401 without the token or with a wrong one on every README route but health, and nothing is done', async () => {
   const routes = documentedRoutes();
   const names = routes.map((r) => `${r.method} ${r.path}`);
-  for (const expected of ['GET /api/health', 'DELETE /api/projects/<id>', 'GET /api/features/<project>/<fid>/stream', 'POST /api/features/<project>/<fid>/start']) {
+  for (const expected of ['GET /api/health', 'DELETE /api/projects/<id>', 'GET /api/features/<project>/<fid>/stream', 'POST /api/features/<project>/<fid>/start',
+    ...['pause', 'stop', 'park', 'resume', 'plan', 'revise', 'approve'].map((action) => `POST /api/features/<project>/<fid>/${action}`)]) {
     assert.ok(names.includes(expected), `the README's Inputs line lists ${expected}; read: ${names.join(', ')}`);
   }
   const rig = await startRig();
@@ -75,6 +82,7 @@ test('AC7 the token file holds 32 random bytes, has mode 0600 and is created onc
     const first = fs.readFileSync(file, 'utf8');
     assert.match(first.trim(), /^[0-9a-f]{64}$/i);
     assert.notEqual(fs.readFileSync(path.join(other.home, 'token'), 'utf8'), first, 'two homes get two tokens');
+    // Not on Windows: it has no mode bits, and Node reports 0666 or 0444 whatever was asked for.
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
 
     await rig.worker.stop();
@@ -110,6 +118,7 @@ test('AC7 a token already in the home is used, not replaced', async () => {
   }
 });
 
+// Skipped on Windows: it has no mode bits to tighten, and lib/token.ts leaves the file as it is there.
 test('a token file that others could read is tightened to 0600', { skip: process.platform === 'win32' }, async () => {
   const rig = await startRig();
   try {

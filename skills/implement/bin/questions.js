@@ -37,20 +37,90 @@
 //
 // Streams: every problem goes to stderr, except `validate`, which prints its problems on stdout
 // (its output is the report) and exits 1. `list` refuses a file with any problem, as `validate` would.
-// The file assumes one writer at a time (one session per Feature); there is no lock.
+// The file has more than one writer (the run, and the worker saving a person's answer from the board), so
+// every read-change-write of it (add, answer, from-plan, and approve.js's) holds <questions.json>.lock, a
+// lock of test-lock.js: a dead owner's is broken, a live one's is waited for (10 s; the environment
+// variable QUESTIONS_LOCK_TIMEOUT_MS is for tests), and then nothing is saved and the exit code is 1.
+// `list` and `validate` take no lock: the file is replaced by a rename, so they never see half of it.
 //
 // Unknown keys on an entry (kind, files, ...) are kept and never refused.
 // Required by the other scripts of the same Feature: validId, readQuestions, checkFile, unanswered,
-// recommendedOption, writeQuestions, writeFileAtomic.
+// recommendedOption, writeQuestions, writeFileAtomic, withQuestionsLock.
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { tryTake, judgeStale, breakJudged } = require('./test-lock');
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const OPTION_TEXT_FIELDS = ['id', 'label', 'means', 'pickIf', 'skipIf'];
 const OPTION_LIST_FIELDS = ['pros', 'cons'];
 
+// A write takes milliseconds; the worker gives the whole script 15 s.
+const LOCK_WAIT_MS = 10000;
+const LOCK_POLL_MS = 20;
+// What a file system says of a path that another process holds or is letting go of; Windows says EPERM or EACCES.
+const BUSY_CODES = ['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES', 'EBUSY'];
+const RENAME_TRIES = 20;
+
 class UsageError extends Error {}
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// { taken, why }: `why` is the error of a try that failed because the lock was held or being let go.
+function tryLock(lock) {
+  try {
+    return { taken: tryTake(lock), why: '' };
+  } catch (e) {
+    if (!BUSY_CODES.includes(e.code)) throw e;
+    return { taken: false, why: ` (${e.code})` };
+  }
+}
+
+// Moved aside first, so that an empty lock folder is never at its path for another process to rename over.
+function releaseLock(lock) {
+  const aside = `${lock}.done-${process.pid}`;
+  let target = lock;
+  try {
+    fs.renameSync(lock, aside);
+    target = aside;
+  } catch { /* a waiter is reading it: removed where it is */ }
+  fs.rmSync(target, { recursive: true, force: true, maxRetries: 10 });
+}
+
+function takesNewFiles(folder) {
+  try {
+    fs.accessSync(folder, fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Runs `work` while this process alone may rewrite the scope's questions.json; returns what it returns.
+function withQuestionsLock(root, scope, work) {
+  const lock = `${questionsFile(root, scope)}.lock`;
+  const wait = Number(process.env.QUESTIONS_LOCK_TIMEOUT_MS) || LOCK_WAIT_MS;
+  const deadline = Date.now() + wait;
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  // A folder that takes no new file takes no new questions.json either, so there is nothing to guard: the write
+  // in `work` fails and says why.
+  if (!takesNewFiles(path.dirname(lock))) return work();
+  for (;;) {
+    const { taken, why } = tryLock(lock);
+    if (taken) break;
+    const stale = judgeStale(lock);
+    if (stale && breakJudged(lock, stale) === 'broken') continue;
+    if (Date.now() >= deadline) {
+      throw new Error(`another process is writing questions.json${why}: nothing was saved, try again (if none is, remove ${lock})`);
+    }
+    sleep(LOCK_POLL_MS);
+  }
+  try {
+    return work();
+  } finally {
+    releaseLock(lock);
+  }
+}
 
 function isText(v) {
   return typeof v === 'string' && v.trim() !== '';
@@ -78,6 +148,19 @@ function readQuestions(root, scope) {
   }
 }
 
+// Windows refuses a rename over a file that another process is reading just then: tried again for a moment.
+function renameOver(from, to) {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (e) {
+      if (!BUSY_CODES.includes(e.code) || tries >= RENAME_TRIES) throw e;
+      sleep(5 * tries);
+    }
+  }
+}
+
 // Writes text to a temp file beside the target, then renames it over the target; the temp file is
 // removed when either step fails. The folder is made when it is missing.
 function writeFileAtomic(file, text) {
@@ -85,7 +168,7 @@ function writeFileAtomic(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, text);
-    fs.renameSync(tmp, file);
+    renameOver(tmp, file);
   } catch (e) {
     fs.rmSync(tmp, { force: true });
     throw e;
@@ -304,10 +387,15 @@ function cmdFromPlan(root, scope, positional) {
   } catch (e) {
     return fail([`plan: cannot read (${e.message})`]);
   }
+  const planned = planEntries(text);
+  if (planned.problems.length > 0) return fail(planned.problems);
+  return withQuestionsLock(root, scope, () => mergePlan(root, scope, planned));
+}
+
+// Puts the plan's questions in place of the earlier ones of its stories.
+function mergePlan(root, scope, { sids, entries }) {
   const list = readQuestions(root, scope);
   if (!Array.isArray(list)) return fail(['questions.json: not a JSON array']);
-  const { sids, entries, problems: parseProblems } = planEntries(text);
-  if (parseProblems.length > 0) return fail(parseProblems);
   const merged = entries.map((e) => keepAnswer(e, list.find((x) => x && x.id === e.id)));
   const ofPlan = (x) => x && typeof x.id === 'string' && sids.some((sid) => x.id.startsWith(`${sid}.`));
   const kept = list.filter((x) => !ofPlan(x));
@@ -332,6 +420,10 @@ function cmdAdd(root, scope, positional) {
   } catch (e) {
     return fail([`entry: cannot read as JSON (${e.message})`]);
   }
+  return withQuestionsLock(root, scope, () => appendEntry(root, scope, entry));
+}
+
+function appendEntry(root, scope, entry) {
   const list = readQuestions(root, scope);
   if (!Array.isArray(list)) return fail(['questions.json: not a JSON array']);
   if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return fail(['entry: not an object']);
@@ -352,10 +444,16 @@ function answerValue(flags) {
 function cmdAnswer(root, scope, flags) {
   if (flags.question === undefined) throw new UsageError('answer needs --question <qid>');
   const value = answerValue(flags);
+  // With no file there is no question, and no folder is made for a lock.
+  if (!fs.existsSync(questionsFile(root, scope))) return fail([`${flags.question}: no such question`]);
+  return withQuestionsLock(root, scope, () => saveAnswer(root, scope, flags.question, value));
+}
+
+function saveAnswer(root, scope, question, value) {
   const list = readQuestions(root, scope);
   if (!Array.isArray(list)) return fail(['questions.json: not a JSON array']);
-  const q = list.find((x) => x && x.id === flags.question);
-  if (!q) return fail([`${flags.question}: no such question`]);
+  const q = list.find((x) => x && x.id === question);
+  if (!q) return fail([`${question}: no such question`]);
   const next = { ...q, answer: value };
   const problems = answerProblems(next, Array.isArray(q.options) ? q.options : []);
   if (problems.length > 0) return fail(problems.map((p) => `${q.id}: ${p}`));
@@ -422,7 +520,7 @@ function main() {
 }
 
 module.exports = {
-  validId, readQuestions, checkFile, unanswered, recommendedOption, writeQuestions, writeFileAtomic,
+  validId, readQuestions, checkFile, unanswered, recommendedOption, writeQuestions, writeFileAtomic, withQuestionsLock,
 };
 
 if (require.main === module) main();

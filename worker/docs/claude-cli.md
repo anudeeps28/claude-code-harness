@@ -44,7 +44,8 @@ worker, once it wants the run to end, closes the input:
 
 - at once when the list is empty;
 - not while it holds a `local_agent` or `local_workflow` task;
-- after 30 minutes when it holds only other tasks (a shell command, such as a server a run left up);
+- after 30 minutes when it holds only other tasks (a shell command, such as a server a run left up), or after 1 minute
+  once the PR is open or the work is finished;
 - after 1 minute when the list empties and no new turn starts.
 
 ## Lines read back
@@ -70,6 +71,9 @@ One JSON object per line. Lines and fields not listed here are ignored.
 A sub-agent's line has a `parent_tool_use_id`; its `subagent_type` names the agent and `agent_id` its id. A line
 without one is the orchestrator's. `usage.tokens` is the orchestrator's last message: input, cache writes, cache
 reads and output together; `usage.window` is its model's `contextWindow` from the `result` line.
+
+On the live stream only the `turn-ended` text and the `ended` reason are masked. Live text, partial or whole, thinking,
+tool calls and tool results are sent as they are.
 
 ## Waiting, retries and the usage limit
 
@@ -114,16 +118,17 @@ is on.
 
 The worker passes its own environment on to every program it starts, without `ANTHROPIC_API_KEY` and the
 variable `apiKeyEnv` names. `claude` alone gets a key, as `ANTHROPIC_API_KEY`, only with
-`"auth": "apiKeyEnv"`, from the variable `apiKeyEnv` names. It sets `SAFETY_ALLOW_GIT_COMMIT_PUSH=1`, and
-`HARNESS_UNLISTED_COMMANDS_ACCEPTED=1` unless `acceptUnlistedCommands` is off. It also sets
+`"auth": "apiKeyEnv"`, from the variable `apiKeyEnv` names. For a build it sets `SAFETY_ALLOW_GIT_COMMIT_PUSH=1`,
+and for every run `HARNESS_UNLISTED_COMMANDS_ACCEPTED=1` unless `acceptUnlistedCommands` is off. It also sets
 `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` for every run: without it the program never says that it is idle. None of
 these is inherited from the worker's own environment.
 
 ## Ending a run
 
-- **Mac and Linux:** `claude` leads its own process group. The worker sends the group SIGTERM, then SIGKILL after
-  5 seconds. A program a tool started in a group of its own is left to `claude` to end on SIGTERM.
-- **Windows:** `taskkill /T /F`. Killing the worker itself from outside gives it no chance to clean up.
+- **Mac and Linux:** `claude` leads its own process group. The worker sends the group and every process traced to it
+  in the process table SIGTERM, then SIGKILL after 5 seconds. A program a tool started in a group of its own is found
+  there and signalled too.
+- **Windows:** `taskkill /F /T`, naming each process of the tree. Killing the worker itself from outside gives it no chance to clean up.
 - **After a crash:** at its next start the worker reads each saved process's command line (`/proc` on Linux, `ps`
   on a Mac, PowerShell on Windows) and ends it only when it holds the saved session id. One that cannot be read
   stays saved as running, and stderr says so.
@@ -132,7 +137,7 @@ these is inherited from the worker's own environment.
   `runs.json.lock`.
 
 A `claude` that npm installed as a `.cmd` file on Windows is read, and the program it points to is run instead,
-because a `.cmd` needs a shell. A `claudePath` ending in `.js` or `.mjs` is run with Node.
+because a `.cmd` needs a shell. A `claudePath` ending in `.js`, `.cjs` or `.mjs` is run with Node.
 
 ## Billing
 

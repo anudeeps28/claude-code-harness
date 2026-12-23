@@ -1,6 +1,6 @@
-// GET and PUT /api/queue. POST .../start, in run-routes.ts, is what adds to the list.
+// GET and PUT /api/queue. Start, plan, revise, approve, park and resume add to the list; none of them is here.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
+import { allows, HttpError, readJsonBody, sendJson } from './http-json.js';
 import { isQueueKey, readQueue } from './queue.js';
 import type { Scheduler } from './scheduler.js';
 
@@ -10,10 +10,7 @@ export async function queueRoute(
   bodyLimit: number,
 ): Promise<void> {
   const { req, res, home, method } = request;
-  if (method !== 'GET' && method !== 'PUT') {
-    res.setHeader('allow', 'GET, PUT');
-    return sendError(res, 405, `method ${method} is not allowed here`);
-  }
+  if (!allows(res, method, 'GET', 'PUT')) return;
   if (method === 'PUT') {
     const body = (await readJsonBody(req, bodyLimit)) as { items?: unknown } | null;
     if (!Array.isArray(body?.items) || !body.items.every(isQueueKey)) {

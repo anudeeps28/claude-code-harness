@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { keepFromChildren } from './child-env.js';
-import { stripBom } from './common.js';
+import { OWNER_FILE, OWNER_FOLDER, stripBom } from './common.js';
 
 export interface Settings {
   readonly port: number;
@@ -16,7 +16,7 @@ export interface RunSettings {
   readonly apiKeyEnv?: string;
   readonly allowCommitPush: boolean;
   readonly acceptUnlistedCommands: boolean;
-  // How many builds the worker has going at once.
+  // How many builds and planning runs the worker has going at once.
   readonly slots: number;
   // How long a run may go without a new step before it shows as stuck.
   readonly watchdogMinutes: number;
@@ -50,12 +50,13 @@ export function harnessHome(env: NodeJS.ProcessEnv): string {
   return configured !== undefined && configured !== '' ? configured : path.join(os.homedir(), '.harness');
 }
 
-// Writes a file atomically: a temp file in the same folder, then a rename.
+// Writes a file of the worker home atomically: a temp file in the same folder, then a rename. The file is its owner's
+// alone, and so is a folder made for it; one that is there keeps its mode.
 export function writeFileAtomic(file: string, text: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: OWNER_FOLDER });
   const temp = `${file}.${process.pid}.tmp`;
   try {
-    fs.writeFileSync(temp, text);
+    fs.writeFileSync(temp, text, { mode: OWNER_FILE });
     fs.renameSync(temp, file);
   } finally {
     fs.rmSync(temp, { force: true });

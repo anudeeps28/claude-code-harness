@@ -6,6 +6,7 @@ import type { Question } from './readers/questions.js';
 import { loadFeature } from './board-files.js';
 import type { RunEntry } from './runs-file.js';
 import { gateReached } from './slots.js';
+import { touchesFeature } from './watch.js';
 import type { WatchListener } from './watch.js';
 
 export interface GateView {
@@ -98,7 +99,7 @@ export function watchGate({ project, fid, waitMs = GATE_MS, subscribe, turnOver,
     timer ??= setTimeout(fire, waitMs).unref();
   };
   const unsubscribe = subscribe(({ project: id, relPath }) => {
-    if (id === project.id && (relPath === 'tasks/' || relPath.startsWith(`tasks/features/${fid}/`))) look();
+    if (id === project.id && touchesFeature(relPath, fid)) look();
   });
   const interval = setInterval(look, LOOK_MS).unref();
   return { look, stop };

@@ -18,7 +18,7 @@ const mainFile = path.join(workerDir, 'dist', 'lib', 'main.js');
 const START_LINE = /worker listening on http:\/\/127\.0\.0\.1:(\d+)/;
 const START_TIMEOUT_MS = 15000;
 
-export interface SpawnOptions {
+interface SpawnOptions {
   readonly home: string;
   // A value of null removes the variable from the child's environment.
   readonly env?: Readonly<Record<string, string | null>>;
@@ -96,7 +96,7 @@ function writeDefaultSettings(home: string): void {
   fs.writeFileSync(file, JSON.stringify({ claudePath: defaultStub().path }));
 }
 
-export interface Exited {
+interface Exited {
   readonly code: number | null;
   readonly stdout: string;
   readonly stderr: string;

@@ -5,7 +5,7 @@ import { loadFeature } from './board-files.js';
 import type { FeatureFacts } from './board-files.js';
 import { ID_PATTERN } from './common.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
-import { askMerged, peekMerged } from './merged-prs.js';
+import { askMerged, isLookupBranch, peekMerged } from './merged-prs.js';
 import type { Answer } from './merged-prs.js';
 import type { Project } from './projects.js';
 import { lastRunEvent } from './readers/progress-log.js';
@@ -54,8 +54,7 @@ function blockerOf(project: Project, id: string, items: readonly TrackerItem[]):
   if (problem !== null) return { name, done: false, note: problem };
   if (facts === null || !hasPr(facts)) return noPr(id, name, found, item);
   const branch = facts.state.header['feature-branch'] ?? '';
-  // A name that starts with `-` would be read as an option by the program it is given to.
-  if (!/^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(branch)) return { name, done: false, note: 'its feature-state.md names no usable branch' };
+  if (!isLookupBranch(branch)) return { name, done: false, note: 'its feature-state.md names no usable branch' };
   return { name, done: false, branch };
 }
 

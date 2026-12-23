@@ -120,34 +120,46 @@ test('AC2 a branch switched to while main is being fast-forwarded is not built f
   }
 });
 
-for (const by of ['this worker', 'another worker on the same home']) {
-  test(`AC1 a project removed by ${by} during the fetch is not updated and not built`, async () => {
-    let before = '';
-    let second: Worker | undefined;
-    try {
-      await whileFetching(
-        async ({ shop, rig }) => {
-          before = git(shop, ['rev-parse', 'main']);
-          if (by !== 'this worker') second = await rig.again();
-          const reply = await request((second ?? rig.worker).port, 'DELETE', '/api/projects/shop');
-          assert.equal(reply.status, 204, reply.text);
-          assert.equal(queueFile(rig.home).includes('"F1"'), false, 'its entry has left the list');
-          await queue(rig, 'other', 'F2');
-        },
-        async ({ shop, rig, pushed }) => {
-          await eventually(() => (git(shop, ['rev-parse', 'refs/remotes/origin/main']) === pushed ? true : undefined), 'the fetch is over');
-          // Starts are made one after another, so F1 has been decided on once F2 is built.
-          await built(rig, 'F2');
-          assert.deepEqual(savedFids(rig), ['F2']);
-          assert.equal(runOf(rig, 'F1'), undefined);
-          assert.equal(git(shop, ['rev-parse', 'main']), before);
-        },
-      );
-    } finally {
-      await second?.stop();
-    }
-  });
-}
+// Only another worker can: this one refuses while it is starting the build.
+test('AC1 a project removed by another worker on the same home during the fetch is not updated and not built', async () => {
+  let before = '';
+  let second: Worker | undefined;
+  try {
+    await whileFetching(
+      async ({ shop, rig }) => {
+        before = git(shop, ['rev-parse', 'main']);
+        second = await rig.again();
+        const reply = await request(second.port, 'DELETE', '/api/projects/shop');
+        assert.equal(reply.status, 204, reply.text);
+        assert.equal(queueFile(rig.home).includes('"F1"'), false, 'its entry has left the list');
+        await queue(rig, 'other', 'F2');
+      },
+      async ({ shop, rig, pushed }) => {
+        await eventually(() => (git(shop, ['rev-parse', 'refs/remotes/origin/main']) === pushed ? true : undefined), 'the fetch is over');
+        // Starts are made one after another, so F1 has been decided on once F2 is built.
+        await built(rig, 'F2');
+        assert.deepEqual(savedFids(rig), ['F2']);
+        assert.equal(runOf(rig, 'F1'), undefined);
+        assert.equal(git(shop, ['rev-parse', 'main']), before);
+      },
+    );
+  } finally {
+    await second?.stop();
+  }
+});
+
+test('a project is not removed by the worker that is starting a build of it', async () => {
+  await whileFetching(
+    async ({ rig }) => {
+      const reply = await request(rig.worker.port, 'DELETE', '/api/projects/shop');
+      assert.equal(reply.status, 409, reply.text);
+      assert.match(reply.text, /stop F1 first/);
+    },
+    async ({ rig }) => {
+      await built(rig, 'F1');
+    },
+  );
+});
 
 const settings = (rig: Rig, extra: Readonly<Record<string, unknown>>): void =>
   fs.writeFileSync(path.join(rig.home, 'settings.json'), JSON.stringify({ claudePath: rig.stub.path, ...extra }));

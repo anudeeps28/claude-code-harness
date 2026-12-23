@@ -25,7 +25,7 @@ export interface BoardCard {
   readonly stale: boolean;
   // The number in Up next, from 1; null for a card that has none.
   readonly position: number | null;
-  // null for a card no control has touched.
+  // null for a card no control has touched; a run that ended by itself and whose processes will not stop is `pausing`.
   readonly control: 'pausing' | 'paused' | 'parked' | null;
   // The run's last message on a "Waiting on you" card.
   readonly lastMessage: string | null;
@@ -40,7 +40,7 @@ export interface Board {
     readonly inPr: readonly BoardCard[];
     readonly merged: readonly BoardCard[];
   };
-  // Features merged more than a day before `now`.
+  // Features merged more than a day before `now`, and those finished without a PR whose task is closed.
   readonly completed: readonly BoardCard[];
   readonly counts: {
     readonly needsYou: number;

@@ -1,4 +1,4 @@
-// Git for the Feature detail: argument arrays only, never a shell.
+// The worker's one git runner, and the Feature detail's git facts: argument arrays only, never a shell.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

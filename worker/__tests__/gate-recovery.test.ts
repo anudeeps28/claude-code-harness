@@ -6,15 +6,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { accepted, featureState, gone, until } from './control-helpers.js';
 import {
-  answered, atGate, conflict, gate, nextRuns, planScript, post, question, replanScript, slotsBecome, slotsOf, stateOf, taken,
+  answered, atGate, BUSY, conflict, gate,nextRuns, planScript, post, question, replanScript, slotsBecome, slotsOf, stateOf, taken,
   told, upNext,
 } from './gate-helpers.js';
 import { built, cardOf, cardSaying, eventually, queue } from './queue-helpers.js';
 import { runProject, startRig, taskFile, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
-import { emit, INIT, sessionState, turnEndingWith } from './turn-helpers.js';
+import { turnEndingWith } from './turn-helpers.js';
 
-const BUSY = [{ claim: true }, ...emit(sessionState('running'), INIT)];
 const STAY = { script: [{ claim: true }, { gate: 'never' }] };
 const STORIES = JSON.stringify([{ id: 'S1', title: 'First story', state: 'OPEN', blockers: [] }]);
 

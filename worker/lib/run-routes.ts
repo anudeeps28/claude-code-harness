@@ -2,7 +2,7 @@
 import type { ServerResponse } from 'node:http';
 import { ID_PATTERN } from './common.js';
 import { checkedFolder } from './feature-file.js';
-import { HttpError, sendError, sendJson } from './http-json.js';
+import { allows, HttpError, sendJson } from './http-json.js';
 import { readProjects } from './projects.js';
 import type { Project } from './projects.js';
 import type { RunStreams } from './run-stream.js';
@@ -36,18 +36,21 @@ function openStream(res: ServerResponse, streams: RunStreams, project: string, f
   streams.add(project, fid, res);
 }
 
+// The decoded parts of `<project>/<fid>/<action>`; null for a path of another shape or with an action that is not the
+// route's.
+export function actionPath(rest: string, isAction: (action: string) => boolean) {
+  const parts = rest.split('/').map((p) => decodeURIComponent(p));
+  const [projectId = '', fid = '', action = ''] = parts;
+  return parts.length === 3 && isAction(action) ? { projectId, fid, action } : null;
+}
+
 // False when the path is not one of the three run routes; nothing has been answered then.
 export async function runRoute(request: RunRouteRequest, scheduler: Scheduler, streams: RunStreams): Promise<boolean> {
-  const parts = request.rest.split('/').map((p) => decodeURIComponent(p));
-  const [projectId = '', fid = '', action = ''] = parts;
-  const method = parts.length === 3 && Object.hasOwn(METHODS, action) ? METHODS[action] : undefined;
-  if (method === undefined) return false;
+  const path = actionPath(request.rest, (action) => Object.hasOwn(METHODS, action));
+  if (path === null) return false;
+  const { projectId, fid, action } = path;
   const { res } = request;
-  if (request.method !== method) {
-    res.setHeader('allow', method);
-    sendError(res, 405, `method ${request.method} is not allowed here`);
-    return true;
-  }
+  if (!allows(res, request.method, METHODS[action] as string)) return true;
   const project = featureOf(request.home, projectId, fid);
   if (action === 'stream') openStream(res, streams, projectId, fid);
   else if (action === 'steps') sendSteps(res, project.path, fid, request.query);

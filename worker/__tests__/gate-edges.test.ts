@@ -6,18 +6,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { plainWords } from '../lib/run-checks.js';
+import { plainWords } from '../lib/implement-scripts.js';
 import { accepted, gone, until } from './control-helpers.js';
 import {
-  answered, answersOf, atGate, conflict, detailOf, errorOf, gate, nextRuns, post, Q1, Q2, question, replanScript,
+  answered, answersOf, atGate, BUSY, conflict, detailOf, errorOf, gate, nextRuns, post, Q1, Q2, question, replanScript,
   sendAnswer, slotsOf, stateOf, taken, told, upNext,
 } from './gate-helpers.js';
 import { built, cardSaying, eventually, finish, finishingScript, queue, queueFile } from './queue-helpers.js';
 import { runProject, startRig, writeTask } from './run-helpers.js';
 import { isAlive } from './stub.js';
-import { emit, INIT, said, sessionState, turnEndingWith } from './turn-helpers.js';
+import { said, turnEndingWith } from './turn-helpers.js';
 
-const BUSY = [{ claim: true }, ...emit(sessionState('running'), INIT)];
 const ASKS = [...BUSY, { questions: [question('pause-1', 'Keep the old table?')] }];
 
 // One of the project's scripts refuses a call with `word` in it, naming the project folder both as it was given and as

@@ -661,7 +661,7 @@ PR operations live in a **separate** `code-platform/` layer, independent of the 
 - `get-pr-review-threads.sh <PR_ID>` — Returns unresolved review threads
 - `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` — Posts a reply
 - `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` — Resolves a thread
-- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the worker starts a Feature only once what it waits for is merged)
+- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the worker starts a Feature only once what it waits for is merged, or closed when it has no PR)
 
 Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no platform is configured).
 

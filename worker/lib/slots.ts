@@ -1,11 +1,12 @@
-// Which of the worker's runs hold a slot: until the run has ended with its PR open or its work finished.
+// Which of the worker's runs hold a slot: until the run has ended with its PR open or its work finished, was parked, or,
+// for a planning run, reached its gate.
 import { loadFeature } from './board-files.js';
 import { claimedSince, readClaim } from './claim.js';
 import type { Project } from './projects.js';
 import { readTrackerItems } from './readers/tracker-local.js';
 import { lastRunEvent } from './readers/progress-log.js';
-import { runKey } from './runs-file.js';
-import type { RunEntry } from './runs-file.js';
+import { runKey, unknownKeys } from './runs-file.js';
+import type { RunEntry, SavedRuns } from './runs-file.js';
 
 // Whether the Feature's own log says there is nothing left to build.
 export function featureOver(project: Project, fid: string): boolean {
@@ -45,13 +46,14 @@ function holdsSlot(projects: readonly Project[], entry: RunEntry): boolean {
   return !nothingLeft(project, entry.fid);
 }
 
-// `<project>/<fid>` of every Feature that holds a slot.
-export function slotHolders(projects: readonly Project[], runs: readonly RunEntry[]): ReadonlySet<string> {
-  return new Set(runs.filter((entry) => holdsSlot(projects, entry)).map((entry) => runKey(entry.project, entry.fid)));
+// `<project>/<fid>` of every Feature that holds a slot. `unknown` are those of the entries of runs.json that this version
+// does not understand: each counts.
+export function slotHolders(projects: readonly Project[], runs: readonly RunEntry[], unknown: readonly string[] = []): ReadonlySet<string> {
+  return new Set([...unknown, ...runs.filter((entry) => holdsSlot(projects, entry)).map((entry) => runKey(entry.project, entry.fid))]);
 }
 
 // A Feature that holds a slot already is started again in its own.
-export function hasRoom(projects: readonly Project[], runs: readonly RunEntry[], key: string, total: number): boolean {
-  const holders = slotHolders(projects, runs);
+export function hasRoom(projects: readonly Project[], saved: SavedRuns, key: string, total: number): boolean {
+  const holders = slotHolders(projects, saved.runs, unknownKeys(saved));
   return holders.has(key) || holders.size < total;
 }

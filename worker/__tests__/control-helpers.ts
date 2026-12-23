@@ -29,7 +29,7 @@ export function building(fids: readonly string[], story: string = AT_CODE): stri
   return runProject('proj', Object.fromEntries(fids.map((fid) => [fid, { story }])));
 }
 
-export interface ControlCard extends Card {
+interface ControlCard extends Card {
   readonly control?: unknown;
   readonly readOnly?: unknown;
 }

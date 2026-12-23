@@ -4,18 +4,18 @@ import type { IncomingMessage } from 'node:http';
 import { loadFeature } from './board-files.js';
 import { checkedFolder } from './feature-file.js';
 import { gateOf, notInPlan, openIds } from './gate.js';
-import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
+import { allows, HttpError, readJsonBody, sendJson } from './http-json.js';
+import { answerQuestion, approvePlan, hideGate, isLive, showGate } from './implement-scripts.js';
 import type { Project } from './projects.js';
 import { readQueue } from './queue.js';
 import { readTrackerItems } from './readers/tracker-local.js';
 import type { Question } from './readers/questions.js';
-import { answerQuestion, approvePlan, hideGate, isLive, showGate } from './run-checks.js';
 import { inTerminal, ownOrUntouched, workedOn } from './run-control.js';
 import { questionsOf } from './run-questions.js';
-import { featureOf } from './run-routes.js';
+import { actionPath, featureOf } from './run-routes.js';
 import type { RunRouteRequest } from './run-routes.js';
 import type { Runs } from './runs.js';
-import { readRuns, runKey, updateRun } from './runs-file.js';
+import { entryOf, readRuns, runKey, updateRun } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
 import type { Scheduler } from './scheduler.js';
 import { featureOver } from './slots.js';
@@ -43,7 +43,7 @@ const refuse = (why: string): HttpError => new HttpError(409, why);
 const bad = (why: string): HttpError => new HttpError(400, why);
 
 const savedOf = ({ home, project, fid }: Target): RunEntry | undefined =>
-  readRuns(home).find((r) => r.project === project.id && r.fid === fid);
+  entryOf(readRuns(home), { project: project.id, fid });
 
 const headerOf = ({ project, fid }: Target): Readonly<Record<string, string>> =>
   loadFeature(project.path, project.id, fid).value?.state.header ?? {};
@@ -171,15 +171,11 @@ export function createGateRoutes(context: GateContext, bodyLimit: number) {
     return next;
   };
   return async (request: RunRouteRequest, req: IncomingMessage): Promise<boolean> => {
-    const parts = request.rest.split('/').map((p) => decodeURIComponent(p));
-    const [projectId = '', fid = '', action = ''] = parts;
-    if (parts.length !== 3 || !ACTIONS.has(action)) return false;
+    const path = actionPath(request.rest, (action) => ACTIONS.has(action));
+    if (path === null) return false;
+    const { projectId, fid, action } = path;
     const { res } = request;
-    if (request.method !== 'POST') {
-      res.setHeader('allow', 'POST');
-      sendError(res, 405, `method ${request.method} is not allowed here`);
-      return true;
-    }
+    if (!allows(res, request.method, 'POST')) return true;
     const target: Target = { ...context, project: projectOf(context, projectId, fid), fid };
     const given = action === 'answers' ? answerOf(await readJsonBody(req, bodyLimit)) : null;
     const reply = await inTurn(runKey(projectId, fid), async () => {

@@ -1,9 +1,9 @@
 // POST /api/features/<project>/<fid>/pause, .../stop, .../park and .../resume: 202 with the card as it now stands.
 import type { BoardCard } from './board-types.js';
 import type { Action } from './controls.js';
-import { sendError, sendJson } from './http-json.js';
+import { allows, sendJson } from './http-json.js';
 import type { Project } from './projects.js';
-import { featureOf } from './run-routes.js';
+import { actionPath, featureOf } from './run-routes.js';
 import type { RunRouteRequest } from './run-routes.js';
 import type { Runs } from './runs.js';
 import { readRuns } from './runs-file.js';
@@ -18,15 +18,11 @@ export interface Controls {
 
 // False when the path is not one of the four controls; nothing has been answered then.
 export async function controlRoute(request: RunRouteRequest, { runs, card }: Controls): Promise<boolean> {
-  const parts = request.rest.split('/').map((p) => decodeURIComponent(p));
-  const [projectId = '', fid = '', action = ''] = parts;
-  if (parts.length !== 3 || !ACTIONS.has(action)) return false;
+  const path = actionPath(request.rest, (action) => ACTIONS.has(action));
+  if (path === null) return false;
+  const { projectId, fid, action } = path;
   const { res } = request;
-  if (request.method !== 'POST') {
-    res.setHeader('allow', 'POST');
-    sendError(res, 405, `method ${request.method} is not allowed here`);
-    return true;
-  }
+  if (!allows(res, request.method, 'POST')) return true;
   // A planning run can be controlled before it has made the Feature's folder.
   const project = featureOf(request.home, projectId, fid, ({ id }) =>
     readRuns(request.home).some((r) => r.project === id && r.fid === fid && r.kind === 'plan'));
