@@ -101,4 +101,5 @@ where `<state>` is exactly one of `met`, `partly`, `not-met`, `needs-person` and
 then one line per tool run on a second case, then one line per whole suite you ran, with its result and its
 duration in seconds (one test run alone is not a suite): `Suite: <name>; <passed> passed, <failed> failed,
 <skipped> skipped; <n>s`, or `no tests`, `build failed` or `did not run: <reason>` in place of the counts.
+A suite that crashed after it started is counted with at least 1 failed, and its line says `crashed`.
 For `diagnose`, the cause line. Nothing else.

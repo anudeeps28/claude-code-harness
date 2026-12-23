@@ -276,6 +276,8 @@ With a part given, no build ran: the Build and Tests rows read `not run (panel)`
 is `CLEAR — <part> found nothing` or `FINDINGS — <part>: <n> findings`, never "hard gates passed". A
 Source lines row that fails still reads BLOCKED. Without a part, this table and verdict are unchanged.
 
+A suite that crashed after it started is counted with at least 1 failed, and its line says `crashed`.
+
 [If any failures, list each one:]
 
 **Build errors:**

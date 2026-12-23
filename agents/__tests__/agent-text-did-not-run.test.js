@@ -70,6 +70,24 @@ test('SuiteRunner_ReportsACrashAsAFailure (AC5)', () => {
   assert.ok(counted(report), 'agents/suite-runner.md, "Your report"');
 });
 
+// The session records such a run with `suite-runs.js record --crashed`, so every report of a whole suite says it.
+test('SuiteReporters_ACrashedSuitesLineSaysCrashed (AC5)', () => {
+  const says = (t) => sentences(t).some((s) => /crashed after it started[^.]*\bat least 1 failed\b[^.]*\bline says `?crashed\b/i.test(s));
+  assert.ok(says('A suite that crashed after it started is counted with at least 1 failed, and its line says `crashed`.'));
+  assert.ok(!says('A suite that crashed after it started is counted with at least 1 failed.'), 'planted unmarked crash must be rejected');
+  assert.ok(!says('A suite that crashed after it started is `did not run: <reason>`, and its line says `crashed`.'), 'planted did not run must be rejected');
+  const reportOf = {
+    'suite-runner': /^## Your report$/m,
+    prover: /^## Your report$/m,
+    'acceptance-test-agent': /^## Step 7\b.*$/m,
+    'evaluator-agent': /^## Step 6\b.*$/m,
+  };
+  const silent = Object.entries(reportOf)
+    .filter(([name, heading]) => !says((bodyOf(name).split(heading)[1] || '').split(/^## /m)[0]))
+    .map(([name]) => name);
+  assert.deepStrictEqual(silent, [], 'agents whose report format does not say a crash');
+});
+
 test('AcceptanceAgent_SignOffCoversAProofThatDidNotRun (AC4)', () => {
   const covers = (t) => /^- \*\*AWAITING (HUMAN )?SIGN-OFF\*\*[^\n]*its only proof did not run/im.test(t);
   assert.ok(covers('- **AWAITING SIGN-OFF** — No machine oracle, or its only proof did not run'));

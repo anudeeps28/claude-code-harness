@@ -230,6 +230,8 @@ Rate each guardrail:
 
 Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, `STATUS: BLOCKED` or `STATUS: NEEDS_CONTEXT` (`rules/agent-handoff.md`).
 
+A suite that crashed after it started is counted with at least 1 failed, and its line says `crashed`.
+
 Then output in this exact format:
 
 ---
