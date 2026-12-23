@@ -184,6 +184,7 @@ test('Missing_CommitsAndPushesAndSaysSo (AC7)', () => {
   const p = push(r, env);
   assert.equal(p.code, 0, p.out);
   assert.ok(p.out.includes(note), `the push says it was not scanned: ${p.out}`);
+  assert.doesNotMatch(p.out, /commits scanned|^scanned for/m, 'nothing was scanned, so no count is claimed');
   assert.match(originBranches(r), /feature\/1-x/);
 });
 
@@ -322,8 +323,11 @@ test('Push_OldGitAndAMerge_SaysWhatWasNotScanned (AC7)', { skip: WIN ? 'the old 
   fs.chmodSync(path.join(shim, 'git'), 0o755);
   const p = push(r, { ...env, ...withPath([shim, ...env.PATH.split(path.delimiter)]) });
   assert.equal(p.code, 0, p.out);
-  assert.match(p.out, /^not scanned for passwords: what resolving 1 merge\(s\) changed \(needs git 2\.36\)$/m);
-  assert.doesNotMatch(p.out, /commits scanned, 0 found/, 'no line says every commit was scanned');
+  const said = p.out.split('\n').filter((l) => /scanned for pass/.test(l));
+  assert.deepEqual(said, [
+    'scanned for passwords: 2 commits scanned, 0 found',
+    'not scanned for passwords: what resolving 1 merge(s) changed (needs git 2.36)',
+  ], 'the count comes first, then what was left out');
 });
 
 // ── a branch that switches its own scan off ──────────────────────────

@@ -494,7 +494,7 @@ which prints, for example:
 ```
 
 Events: `run-started`, `run-resumed`, `run-paused`, `run-finished`, `phase` (entering a phase), `step`
-(a step finished), `review-done`, `suite-run` (one whole-suite run and its duration, below), `branch-pushed` (the run's branch reached `origin`; the detail is `<n> commits scanned, 0 found` or the first `not scanned` line), `pr-opened`, `ci-waiting` and `ci-result` (**Following CI**), `story-started` and `interface-written` (the approved Interface edit is written and checked) in both modes, a Feature and a standalone run, and `story-committed` and `story-stuck` in a Feature only. Phases:
+(a step finished), `review-done`, `suite-run` (one whole-suite run and its duration, below), `branch-pushed` (the run's branch reached `origin`; the detail is `<n> commits scanned, 0 found`, or the `not scanned` line when nothing was scanned), `pr-opened`, `ci-waiting` and `ci-result` (**Following CI**), `story-started` and `interface-written` (the approved Interface edit is written and checked) in both modes, a Feature and a standalone run, and `story-committed` and `story-stuck` in a Feature only. Phases:
 the five ids in `rules/phase-markers.md`. Always go through the script — it strips newlines and
 control characters, replaces `"` and cuts the detail to 200 characters, the same rules as `phase.md`'s
 `detail` — never `echo` a line by hand. The detail never carries secrets or PHI.
@@ -832,7 +832,8 @@ same, and every story in it is test first. Only what the table says differs.
 Every agent below is given the work folder and `<state>` as its state folder, and every brief ends with
 "This is an autonomous run — self-answer your checkpoints per `rules/autonomous-mode.md` and append
 decisions to the run's decisions log." (**Autonomous mode**; a `--step` run is not autonomous and says
-nothing of it.) Before each story, and in a standalone run before the loop starts, check the branch
+nothing of it.) Once a scan has found something, every brief also carries its find line (**A password in
+a commit**, "Nobody opens a find"; a Feature's briefs, the panel's and Prove it's included, do too). Before each story, and in a standalone run before the loop starts, check the branch
 (`rules/wave-execution.md`): in a Feature `worktree.js check-branch --path "<feature-worktree>" --expect
 "<feature-branch>"`, in a standalone run `git branch --show-current` against the saved `branch:`. A moved branch is a
 contradiction pause-anyway trigger: **stop**, never self-answered.
@@ -1535,6 +1536,21 @@ is already committed, and it counts as the story's own path in the stray-file ch
 The run never adds a `gitleaks:allow` comment; the only ignore is the `.gitleaksignore` line, on the person's answer,
 and, at the push, `--scan-exempt` for that same find (above).
 
+**Nobody opens a find.** Once a find is known, answered or not, nobody in the run prints its line, you
+included: whatever a command prints lands in the run's output. Hide that line, never a file: every file is
+still reviewed. Log commit, file and line in the decisions log. Every brief written from then on (the review
+panel, a re-review, Prove it, a fix, the docs check, PR prep, a resume) carries one line for each find:
+
+> Find: commit `<commit>`, file `<file>`, line `<line>`. Do not print that line. Look at that commit with `git show --stat <commit>` or `git show <commit> -- . ':(exclude)<file>'` (`git log -p` takes the same ending). Read everything else, that file and its diff included, in full through the filter, as in `git diff <base>...<branch> | <filter>` or `cat <file> | <filter>`, never with Read or Grep. `<filter>` is `sed 's/^\(@@*[^@]*@@*\).*/\1/' | grep -vF -- "$(git show <commit>:<file> | sed -n '<line>s/^[[:space:]]*//p')"`. Hand this line to anything you start, and never repeat the value in a report.
+
+Run these from the repository's top folder. The exclude form names the path as it was in that commit, so after
+a rename or copy `--stat` is the safe choice when unsure. The filter matches the line's text: nobody rewords
+that line while the value stays in it, and a value over several lines needs all of them (`'3,29s/…/p'`). For a
+find not committed yet, `cat <file>` stands in place of `git show <commit>:<file>`.
+
+A builder that takes an uncommitted value out has to open the file: its brief says so, and that it edits the
+line without repeating the value in its report.
+
 ---
 
 ## Feature mode
@@ -1897,7 +1913,7 @@ The one full review, run once on the whole Feature branch after every story is c
 3. **Start all seven checks in one message, each in the foreground** — seven calls, because the
    evaluator is called three times, one per part. Every one gets: **work folder** = the Feature worktree; **state folder** =
    `<state>`; **base ref** = the `base:` in `feature-state.md`, normally `main` (they diff `<base>...feature/<fid>`); the Feature id; **scripts
-   folder** = `<skill-dir>/bin`; "Feature panel"; under `verify-lock: global`, the `Test lock:` line (the
+   folder** = `<skill-dir>/bin`; "Feature panel"; each find line, after a scan found something; under `verify-lock: global`, the `Test lock:` line (the
    evaluator, the acceptance agent and the architect reviewer, whose `Migrate forward:` command stands up a database, run commands, so they queue on it; **Shared test resources**); and its **model, passed explicitly** on the Agent
    call — an answer that is a list goes on the faster model, an answer that is an argument never does:
 

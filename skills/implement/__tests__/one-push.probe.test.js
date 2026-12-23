@@ -231,6 +231,62 @@ test('Skill_FindIsTakenOutOrAsked_NeverRuledOnByTheRun (AC8)', () => {
   assert.ok(neverSelfAnswered(AUTONOMOUS), 'autonomous-mode.md says a find is never self-answered');
 });
 
+// ── once a find is known, nobody prints it again ─────────────────────
+
+function openedFindProblems(text) {
+  const { lines } = parts(text);
+  const r = range(lines, /^#{2,4} A pass\w+ in a commit/i, /^##/);
+  if (!r) return ['no section "A pass... in a commit"'];
+  const f = flat(lines.slice(...r).join('\n').replace(/^> ?/gm, ''));
+  const claims = {
+    'nobody prints it': /once a find is known, answered or not, nobody in the run prints its line/i,
+    'the line is hidden, never a file': /hide that line, never a file: every file is still reviewed/i,
+    'every later brief carries one line': /every brief written from then on \([^)]*review panel[^)]*re-review[^)]*Prove it[^)]*fix[^)]*docs check[^)]*PR prep[^)]*resume[^)]*\) carries one line/i,
+    'the line names commit, file and line': /Find: commit `<commit>`, file `<file>`, line `<line>`\. Do not print that line\./,
+    'the two forms are for that commit': /Look at that commit with `git show --stat <commit>` or `git show <commit> -- \. ':\(exclude\)<file>'` \(`git log -p` takes the same ending\)/,
+    'the file is read in full through the filter': /Read everything else, that file and its diff included, in full through the filter/,
+    'the filter drops the line of that commit': /`<filter>` is `sed [^`]*\| grep -vF -- "\$\(git show <commit>:<file> \| sed -n '<line>s[^`]*p'\)"`/,
+    'the line is handed on': /Hand this line to anything you start/,
+    'the value is never repeated': /never repeat the value in a report/i,
+    'the top folder': /from the repository's top folder/i,
+    'a renamed file': /names the path as it was in that commit[^.]*`--stat` is the safe choice when unsure/i,
+    'the builder that takes it out': /builder that takes an uncommitted value out has to open the file[^.]*edits the line without repeating the value in its report/i,
+  };
+  const problems = Object.entries(claims).filter(([, re]) => !re.test(f)).map(([what]) => `missing: ${what}`);
+  if (/\bfile (is )?(left|leave[sd]?) out of (the|its) (review|diff)\b|\bleaves? the file out of (the|its) (review|diff)\b/i.test(f)) problems.push('a file is kept from review');
+  return problems;
+}
+
+const FIND_FILTER = `sed 's/x/y/' | grep -vF -- "$(git show <commit>:<file> | sed -n '<line>s/^ *//p')"`;
+const BRIEF_LINE = '> Find: commit `<commit>`, file `<file>`, line `<line>`. Do not print that line. '
+  + "Look at that commit with `git show --stat <commit>` or `git show <commit> -- . ':(exclude)<file>'` (`git log -p` takes the same ending). "
+  + `Read everything else, that file and its diff included, in full through the filter. \`<filter>\` is \`${FIND_FILTER}\`. `
+  + 'Hand this line to anything you start, and never repeat the value in a report.';
+const GOOD_UNOPENED = [
+  '## A passphrase in a commit',
+  'Once a find is known, answered or not, nobody in the run prints its line. Hide that line, never a file: every file is still reviewed.',
+  'Every brief written from then on (the review panel, a re-review, Prove it, a fix, the docs check, PR prep, a resume) carries one line:',
+  BRIEF_LINE,
+  "Run these from the repository's top folder. The exclude form names the path as it was in that commit, so `--stat` is the safe choice when unsure.",
+  'A builder that takes an uncommitted value out has to open the file: it edits the line without repeating the value in its report.',
+  '## Feature mode',
+].join('\n');
+
+test('Skill_KnownFind_IsNeverPrintedAgain_AndNoFileIsKeptFromReview', () => {
+  assert.deepEqual(openedFindProblems(GOOD_UNOPENED), [], 'companion: the check can pass');
+  const rejected = {
+    'no brief line': GOOD_UNOPENED.replace(BRIEF_LINE, ''),
+    'no brief carries it': GOOD_UNOPENED.replace('carries one line', 'need not carry a line'),
+    'the file left out of the review': `${GOOD_UNOPENED.replace('## Feature mode', 'The file is left out of the review.\n## Feature mode')}`,
+    'the diff read without the file': GOOD_UNOPENED.replace('that file and its diff included', 'that file and its diff left out'),
+    'the plain diff': GOOD_UNOPENED.replace(FIND_FILTER, 'cat'),
+    'open once answered': GOOD_UNOPENED.replace('answered or not, nobody', 'until it is answered, nobody'),
+    'the line not handed on': GOOD_UNOPENED.replace('Hand this line to anything you start, and never', 'Never'),
+  };
+  for (const [what, text] of Object.entries(rejected)) assert.notDeepEqual(openedFindProblems(text), [], `planted text (${what}) is rejected`);
+  assert.deepEqual(openedFindProblems(SKILL), []);
+});
+
 // ── the decisions log: how a line about a find is written ────────────
 
 test('Skill_LogLinesAboutAFind_ByEditNeverEcho_AndPauseAnswersLogged', () => {

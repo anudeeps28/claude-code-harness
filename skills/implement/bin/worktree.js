@@ -316,7 +316,9 @@ function scanFirst(sub, rest, base) {
   if (unapproved.length) stopOnSwitchedOff(unapproved, result.settingsOf);
   const scanned = count.code === 0 ? `${count.out} commits scanned, ` : '';
   const exempted = switchedOff.map((f) => `not scanned for passwords: ${printable(f.file)}:${f.line} in commit ${f.commit.slice(0, 7)} (kind ${printable(f.kind)}), switched off on this branch and approved by the person`);
-  return [result.note || `scanned for passwords: ${scanned}0 found`, ...exempted];
+  // Only a `clean` state means the commits were read; its note then says what part was left out.
+  const counted = result.state === 'clean' ? `scanned for passwords: ${scanned}0 found` : '';
+  return [counted, result.note, ...exempted].filter(Boolean);
 }
 
 // Arguments go to git as an array, never as shell text.
