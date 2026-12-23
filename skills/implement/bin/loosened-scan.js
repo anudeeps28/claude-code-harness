@@ -26,7 +26,7 @@ const LOOSEN = [
 const FIND_IGNORED = [
   [/./, /(#|\/\/|\/\*|<!--|--|;)\s*gitleaks:allow(\s|$|\*\/|-->)/],
   [/(^|\/)\.gitleaksignore$/, /^\s*[^#\s]/],
-  [/(^|\/)\.gitleaks\.toml$/, /^\s*(\[\[?(rules\.)?allowlists?\]|(paths|regexes|commits|stopwords|disabledRules)\s*=|["'])/],
+  [/(^|\/)\.gitleaks\.toml$/, /^\s*(\[\[?(rules\.)?allowlists?\]|(paths|regexes|commits|stopwords|disabledRules)\s*=|useDefault\s*=\s*false|["'])/],
 ];
 const kindOf = (rec) => (FIND_IGNORED.some(([file, line]) => file.test(rec.file) && line.test(rec.text))
   ? 'password find ignored'

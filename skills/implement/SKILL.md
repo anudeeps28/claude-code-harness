@@ -1531,7 +1531,10 @@ change the password now, because taking it out does not make it safe again. Its 
 
 For `changed` and `not-secret`, and only on the person's answer, add one line to the work folder's
 `.gitleaksignore`: the text printed after `ignore line:` for that find, word for word (it holds no value;
-for a find in a merge its path may start with `b/`, which stays). It is committed with the story, or as its own `chore:` commit when the story
+for a find in a merge its path may start with `b/`, which stays). Above it, the run writes one comment line with the reason, owner and lifetime:
+`# not a secret: the person's answer to pause-3; permanent, this one find only` or
+`# password changed: the person's answer to pause-3; permanent, this one find only` (a date may be added, never
+the value; in a `--rework` run the owner is `the person's answer in chat`). It is committed with the story, or as its own `chore:` commit when the story
 is already committed, and it counts as the story's own path in the stray-file check.
 The run never adds a `gitleaks:allow` comment; the only ignore is the `.gitleaksignore` line, on the person's answer,
 and, at the push, `--scan-exempt` for that same find (above).
@@ -1539,13 +1542,13 @@ and, at the push, `--scan-exempt` for that same find (above).
 **Nobody opens a find's commit.** The value matters only in the commit that holds it: while a find is
 unanswered the run is paused, and once it is answered the value is gone from the final code, or the person
 ruled it dead or no secret. So nobody, you included, opens that commit except with `git show --stat <commit>`
-or `git show <commit> -- . ':(exclude)<file>'` (from the repository's top folder; `git log -p` takes the same
+or `git show <commit> -- ':/' ':(top,exclude)<file>'` (`git log -p` takes the same
 ending; after a rename `--stat` is the safe one): a plain `git show <commit>` prints the value. The branch's
 diff against the base and the files as they are now are read in full as always, that file included. Log
 commit, file and line in the decisions log. Every later brief (the review panel, a re-review, Prove it, a fix,
 the docs check, PR prep, a resume) carries one line per find in a commit:
 
-> Find: commit `<commit>`, file `<file>`, line `<line>`. Open that commit only with `git show --stat <commit>` or `git show <commit> -- . ':(exclude)<file>'`. Read the branch's diff and files as normal. Hand this line to anything you start, and never repeat the value in a report.
+> Find: commit `<commit>`, file `<file>`, line `<line>`. Open that commit only with `git show --stat <commit>` or `git show <commit> -- ':/' ':(top,exclude)<file>'`. Read the branch's diff and files as normal. Hand this line to anything you start, and never repeat the value in a report.
 
 A value taken out before any commit needs no find line afterwards; the builder that takes it out edits the
 line without repeating the value in its report.

@@ -235,7 +235,7 @@ test('Skill_FindIsTakenOutOrAsked_NeverRuledOnByTheRun (AC8)', () => {
 
 // ── once a find is known, nobody prints it again ─────────────────────
 
-const TWO_FORMS = "`git show --stat <commit>` or `git show <commit> -- . ':(exclude)<file>'`";
+const TWO_FORMS = "`git show --stat <commit>` or `git show <commit> -- ':/' ':(top,exclude)<file>'`";
 
 function openedFindProblems(text) {
   const { lines } = parts(text);
@@ -245,7 +245,7 @@ function openedFindProblems(text) {
   const has = (claim) => f.toLowerCase().includes(claim.toLowerCase());
   const claims = {
     'only the two forms': `nobody, you included, opens that commit except with ${TWO_FORMS}`,
-    'where they are run, log -p and a rename': "(from the repository's top folder; `git log -p` takes the same ending; after a rename `--stat` is the safe one)",
+    'log -p and a rename': '(`git log -p` takes the same ending; after a rename `--stat` is the safe one)',
     'the plain form is named as printing it': 'a plain `git show <commit>` prints the value',
     'the diff and files are read in full': "The branch's diff against the base and the files as they are now are read in full as always, that file included",
     'the brief line': `Find: commit \`<commit>\`, file \`<file>\`, line \`<line>\`. Open that commit only with ${TWO_FORMS}. Read the branch's diff and files as normal. Hand this line to anything you start, and never repeat the value in a report.`,
@@ -261,7 +261,7 @@ function openedFindProblems(text) {
 const BRIEF_LINE = `> Find: commit \`<commit>\`, file \`<file>\`, line \`<line>\`. Open that commit only with ${TWO_FORMS}. Read the branch's diff and files as normal. Hand this line to anything you start, and never repeat the value in a report.`;
 const GOOD_UNOPENED = [
   '## A passphrase in a commit',
-  `So nobody, you included, opens that commit except with ${TWO_FORMS} (from the repository's top folder; \`git log -p\` takes the same ending; after a rename \`--stat\` is the safe one): a plain \`git show <commit>\` prints the value.`,
+  `So nobody, you included, opens that commit except with ${TWO_FORMS} (\`git log -p\` takes the same ending; after a rename \`--stat\` is the safe one): a plain \`git show <commit>\` prints the value.`,
   "The branch's diff against the base and the files as they are now are read in full as always, that file included.",
   'Every later brief (the review panel, a re-review, Prove it, a fix, the docs check, PR prep, a resume) carries one line per find in a commit:',
   BRIEF_LINE,
@@ -280,23 +280,64 @@ test('Skill_KnownFind_ItsCommitIsNeverOpenedPlain_AndNoFileIsKeptFromReview', ()
   assert.deepEqual(openedFindProblems(SKILL), []);
 });
 
-test('Skill_TheExcludeForm_HidesAFileWithASpaceInItsName_AndShowsTheRest', () => {
-  assert.ok(SKILL.includes("`git show <commit> -- . ':(exclude)<file>'`"), 'the form run below is the one SKILL.md gives');
+test('Skill_TheExcludeForm_HidesAFileWithASpaceInItsName_FromAnyFolder', () => {
+  assert.ok(SKILL.includes("`git show <commit> -- ':/' ':(top,exclude)<file>'`"), 'the form run below is the one SKILL.md gives');
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'find-form-'));
-  const git = (...args) => execFileSync('git', ['-C', home, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });
-  const file = 'my notes.txt';
-  git('init', '-q');
+  const git = (folder, ...args) => execFileSync('git', ['-C', path.join(home, folder), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' });
+  const file = 'sub dir/my notes.txt';
+  git('', 'init', '-q');
+  fs.mkdirSync(path.join(home, 'sub dir'));
+  fs.mkdirSync(path.join(home, 'elsewhere'));
   fs.writeFileSync(path.join(home, file), 'HARMLESS-MARKER\n');
   fs.writeFileSync(path.join(home, 'other.txt'), 'another change\n');
-  git('add', '.');
-  git('commit', '-q', '-m', 'two files');
-  const commit = git('rev-parse', 'HEAD').trim();
-  assert.match(git('show', commit), /HARMLESS-MARKER/, 'companion: a plain show prints it');
-  const shown = git('show', commit, '--', '.', `:(exclude)${file}`);
-  assert.match(shown, /^\+another change$/m, 'the other file of the commit is shown');
-  assert.doesNotMatch(shown, /HARMLESS-MARKER/);
-  assert.doesNotMatch(git('show', '--stat', commit), /HARMLESS-MARKER/);
+  fs.writeFileSync(path.join(home, 'elsewhere', 'here.txt'), 'a change in a folder\n');
+  git('', 'add', '.');
+  git('', 'commit', '-q', '-m', 'three files');
+  const commit = git('', 'rev-parse', 'HEAD').trim();
+  assert.match(git('', 'show', commit), /HARMLESS-MARKER/, 'companion: a plain show prints it');
+  for (const folder of ['', 'sub dir', 'elsewhere']) {
+    const shown = git(folder, 'show', commit, '--', ':/', `:(top,exclude)${file}`);
+    assert.match(shown, /^\+another change$/m, `from "${folder}": the other files of the commit are shown`);
+    assert.match(shown, /^\+a change in a folder$/m, `from "${folder}"`);
+    assert.doesNotMatch(shown, /HARMLESS-MARKER/, `from "${folder}"`);
+    assert.doesNotMatch(git(folder, 'show', '--stat', commit), /HARMLESS-MARKER/);
+  }
   fs.rmSync(home, { recursive: true, force: true });
+});
+
+// ── the ignore line a find gets on the person's answer ───────────────
+
+function ignoreCommentProblems(text) {
+  const lines = text.split('\n');
+  const r = range(lines, /^#{2,4} A pass\w+ in a commit/i, /^##/);
+  if (!r) return ['no section "A pass... in a commit"'];
+  const f = flat(lines.slice(...r).join('\n'));
+  const claims = {
+    'the ignore line stays word for word': /the text printed after `ignore line:` for that find, word for word/,
+    'one comment line above it': /Above it, the run writes one comment line with the reason, owner and lifetime/,
+    'not a secret': /`# not a secret: the person's answer to pause-3; permanent, this one find only`/,
+    'password changed': /`# password changed: the person's answer to pause-3; permanent, this one find only`/,
+    'never the value': /a date may be added, never the value/,
+  };
+  return Object.entries(claims).filter(([, re]) => !re.test(f)).map(([what]) => `missing: ${what}`);
+}
+
+test('Skill_IgnoreLine_HasAReasonOwnerAndLifetimeAboveIt', () => {
+  const good = [
+    '## A passphrase in a commit',
+    'Add the text printed after `ignore line:` for that find, word for word. Above it, the run writes one comment line with the reason, owner and lifetime:',
+    "`# not a secret: the person's answer to pause-3; permanent, this one find only` or",
+    "`# password changed: the person's answer to pause-3; permanent, this one find only` (a date may be added, never the value).",
+    '## Feature mode',
+  ].join('\n');
+  assert.deepEqual(ignoreCommentProblems(good), [], 'companion: the check can pass');
+  const rejected = {
+    'no comment': good.replace('the run writes one comment line', 'the run writes no comment line'),
+    'the value in the comment': good.replace('never the value', 'and the value'),
+    'the ignore line reworded': good.replace('word for word', 'in its own words'),
+  };
+  for (const [what, text] of Object.entries(rejected)) assert.notDeepEqual(ignoreCommentProblems(text), [], `planted text (${what}) is rejected`);
+  assert.deepEqual(ignoreCommentProblems(SKILL), []);
 });
 
 // ── the decisions log: how a line about a find is written ────────────

@@ -151,6 +151,22 @@ test('Loosened_PasswordFindSwitchedOff_AllThreeWaysListed', () => {
   assert.doesNotMatch(r.out, /\.gitleaks\.toml:[12] /, 'taking the default rules is not an exemption');
 });
 
+test('Loosened_TheCommentTheRunWritesAboveAnIgnoreLine_IsItsReason', () => {
+  for (const what of ['not a secret', 'password changed']) {
+    const comment = `# ${what}: the person's answer to pause-3; permanent, this one find only`;
+    const dir = repo({ 'a.txt': 'x\n' }, { '.gitleaksignore': `${comment}\nabc123:sample.txt:generic-api-key:1\n` });
+    const r = run('loosened-scan.js', dir);
+    assert.equal(r.code, 0, r.out);
+    assert.ok(r.out.split('\n').includes(`loosened: .gitleaksignore:2  password find ignored  reason: ${JSON.stringify(comment.slice(2))}`), r.out);
+  }
+});
+
+test('Loosened_ConfigThatDropsTheDefaultRules_IsListed', () => {
+  const dir = repo({ 'a.txt': 'x\n' }, { '.gitleaks.toml': '[extend]\nuseDefault = false\n' });
+  const r = run('loosened-scan.js', dir);
+  assert.match(r.out, /^loosened: \.gitleaks\.toml:2 {2}password find ignored {2}reason: none$/m);
+});
+
 test('Loosened_TextThatOnlyNamesTheAllowComment_NotListed', () => {
   const dir = repo({ 'a.txt': 'x\n' }, {
     'docs/a.md': `Never add a \`${ALLOW}\` comment.\n`,
