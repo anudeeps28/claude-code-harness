@@ -19,6 +19,7 @@
 // count, tokens and agents per model the orchestrator recorded from each agent's result (agents=,
 // tokens=, models=sonnet:7,opus:2). A story with no measurement shows "not measured" rather than a
 // guess. Decisions and the person's answers come from the Feature's own decisions-log.md, then any per-story logs.
+// A Feature's report too long for a PR body has those lines, and nothing else, shortened (pr-size.js).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,6 +29,7 @@ const { validId } = require('./questions.js');
 const { readRecords } = require('./red-tests.js');
 const { ciState } = require('./ci-checks.js');
 const { readSuiteRuns, latestPerSuite, skippedBySuite } = require('./suite-runs.js');
+const { fitReport } = require('./pr-size.js');
 
 function duration(start, end) {
   const ms = Date.parse(end) - Date.parse(start);
@@ -152,6 +154,19 @@ const links = (text, item) => text !== null && new RegExp(`#${String(item).repla
 // The red test's own line, with the item it was settled as.
 const listsRedItem = (body, r) => hasLine(body, RED_HEADING, redStart(r), (l) => links(l, r.item));
 
+// The person's answers and the run's decisions, after the lines before them. `note` says the log lines were
+// shortened; `leftOut` counts the decisions that did not fit at all.
+function withLog(before, { answers, pauses, decisions }, note, leftOut) {
+  const lines = [...before];
+  if (note) lines.push('', note);
+  if (answers.length) lines.push('', '## Your answers at the plan gate', '', ...answers);
+  if (pauses.length) lines.push('', '## Your answers during the run', '', ...pauses);
+  lines.push('', '## Decisions made on your behalf', '');
+  if (leftOut) lines.push(...decisions, '', `${leftOut} ${leftOut === 1 ? 'decision' : 'decisions'} more, from the end, left out here.`);
+  else lines.push(...(decisions.length ? decisions : ['None.']));
+  return lines.join('\n') + '\n';
+}
+
 function report() {
   const argv = process.argv.slice(2);
   const opt = (k) => { const i = argv.indexOf(k); return i === -1 ? undefined : argv[i + 1]; };
@@ -199,6 +214,8 @@ function report() {
   const decisions = [];
   const answers = [];
   const pauseAnswers = [];
+  const featureLog = `tasks/features/${fid}/decisions-log.md`;
+  const files = [featureLog];
   // The Feature's own log first (since F72 the main session builds every story and writes here, each
   // line already prefixed "#<sid>:" when it is a story's), shown as written.
   // The person's own answers have their own sections: the lines `approve` wrote at the plan gate, and
@@ -207,20 +224,21 @@ function report() {
     if (text.startsWith(PLAN_GATE_MARKER)) return answers;
     return PAUSE_ANSWER.test(text) ? pauseAnswers : decisions;
   };
-  for (const text of logLines(path.join(root, 'tasks', 'features', fid, 'decisions-log.md'))) sectionOf(text).push(`- ${text}`);
+  for (const text of logLines(path.join(root, featureLog))) sectionOf(text).push(`- ${text}`);
   // Then any per-story logs (older runs, and /implement's single-story runs).
   for (const s of state.stories) {
-    for (const text of logLines(path.join(root, 'tasks', 'stories', s.id, 'decisions-log.md'))) {
+    const storyLog = `tasks/stories/${s.id}/decisions-log.md`;
+    const logged = logLines(path.join(root, storyLog));
+    if (logged.length) files.push(storyLog);
+    for (const text of logged) {
       const line = text.startsWith(`#${s.id}:`) ? `- ${text}` : `- #${s.id}: ${text}`;
       sectionOf(text).push(line);
     }
   }
   const red = redTestLines(readRecords(root, { feature: fid }));
   if (red.length) lines.push('', ...red);
-  if (answers.length) lines.push('', '## Your answers at the plan gate', '', ...answers);
-  if (pauseAnswers.length) lines.push('', '## Your answers during the run', '', ...pauseAnswers);
-  lines.push('', '## Decisions made on your behalf', '', ...(decisions.length ? decisions : ['None.']));
-  process.stdout.write(lines.join('\n') + '\n');
+  const log = { answers, pauses: pauseAnswers, decisions };
+  process.stdout.write(fitReport(log, (shorter, note, leftOut) => withLog(lines, shorter, note, leftOut), files));
 }
 
 // A file that cannot be read is told in one line, not as a stack trace.

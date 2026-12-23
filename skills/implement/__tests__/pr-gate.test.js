@@ -791,3 +791,44 @@ test('Gate_PrBodyNotScanned_Said', { skip: process.platform === 'win32' ? 'the P
   assert.equal(failed.code, 0, failed.out);
   assert.match(failed.out, /^not scanned for passwords: gitleaks failed: .*bad revision.* \(pr-body\.md\)$/m);
 });
+
+// GitHub refuses a longer PR body, and only after the push.
+const GITHUB_LIMIT = 65536;
+// A body of that many characters. The rocket is one character and two UTF-16 units.
+const bodyOf = (n) => `${'\u{1F680} '.repeat(100)}${'word '.repeat(n / 5)}`.slice(0, n + 100);
+
+test('Gate_PrBodyOverGitHubsLimit_Closed_AtTheLimitOpen', () => {
+  assert.strictEqual([...bodyOf(GITHUB_LIMIT)].length, GITHUB_LIMIT);
+  const at = run(setup({ gate: ALL_MET, body: bodyOf(GITHUB_LIMIT) }));
+  assert.strictEqual(at.code, 0, at.out);
+  const over = run(setup({ gate: ALL_MET, body: `${bodyOf(GITHUB_LIMIT)}x` }));
+  assert.strictEqual(over.code, 1, over.out);
+  assert.match(over.out, /^refused: pr-body\.md is 65537 characters.*\b65536\b/m);
+  assert.match(over.out, /^gate: closed, 1 to fix$/m);
+});
+
+// A report too long for a PR body keeps every part the gate reads back, word for word.
+test('Gate_ShortenedReport_KeepsTheProtectedParts_AndIsAccepted', () => {
+  const s = redFeature();
+  const fdir = path.join(s.root, 'tasks', 'features', '1');
+  fs.writeFileSync(path.join(fdir, 'prove-it.md'), `## Gate\n\n${[...ALL_MET, '- 204.1: met; broke: red'].join('\n')}\n`);
+  fs.appendFileSync(path.join(fdir, 'feature-state.md'), `story 204: status=committed title=Round \`to\` ${'cents '.repeat(200)}added=Old_Rounding\n`);
+  fs.appendFileSync(path.join(fdir, 'plan.md'), `\n## Story #204 — Round to cents\n\n${STRATEGY(1)}`);
+  s.passed('unit');
+  s.settleAsItem(`Old_${'Rounding'.repeat(20)}`, 'unit');
+  const body = () => {
+    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'run-report.js'), '--feature', '1', '--root', s.root], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stderr);
+    fs.writeFileSync(path.join(fdir, 'pr-body.md'), r.stdout);
+    return r.stdout;
+  };
+  const before = body();
+  const log = Array.from({ length: 100 }, (_, i) => `- [plan-gate] Q${i} ${'long question '.repeat(100)}→ yes\n`);
+  fs.writeFileSync(path.join(fdir, 'decisions-log.md'), log.join(''));
+  const after = body();
+  assert.match(after, /…/);
+  assert.ok([...after].length <= 45000, `${[...after].length}`);
+  assert.ok(after.startsWith(before.slice(0, before.indexOf('## Decisions made on your behalf'))), 'table, tests, added stories and red tests are unchanged');
+  const r = run(s);
+  assert.strictEqual(r.code, 0, r.out);
+});

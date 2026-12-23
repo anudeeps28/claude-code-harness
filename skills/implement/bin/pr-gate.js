@@ -16,7 +16,8 @@
 //   tasks/features/<fid>/prove-it.md           the "## Gate" list Prove it wrote, one line per criterion:
 //       - <ref>: met | partly | not-met | needs-person | waits-for-ci | deferred #<id>  [; broke: red|green|n/a]  [— <note>]
 //   tasks/features/<fid>/pr-body.md            must link every deferral's #<id>, and hold the line run-report.js prints
-//                                              for every story added to the Feature (a row with added=<test>)
+//                                              for every story added to the Feature (a row with added=<test>),
+//                                              in no more characters than GitHub takes (pr-size.js)
 //   tasks/features/<fid>/red-tests.json        no test broken on main left unsettled; an item it was settled
 //                                              as is linked on the test's own line, as run-report.js prints it
 //   tasks/features/<fid>/progress.log          the latest Feature-level run of each suite (suite-runs.js): one must
@@ -59,6 +60,7 @@ const { covers, ciState } = require('./ci-checks.js');
 const { readSuiteRuns, latestPerSuite, sameName, PASS_WORD } = require('./suite-runs.js');
 const { readQuestions } = require('./questions.js');
 const { scanText } = require('./gitleaks.js');
+const { BODY_LIMIT, sizeOf } = require('./pr-size.js');
 
 // The kind of suite each kind of proof runs in, for the proofs a machine prerequisite can stop.
 const PROOF_SUITES = new Map([['unit', 'unit'], ['integration', 'integration'], ['e2e', 'e2e'], ['ui-automation', 'e2e']]);
@@ -85,6 +87,12 @@ function shape(file) {
     if (hit) found.push(`refused: ${path.basename(file)}:${i + 1} holds ${hit[0]}; record its shape only (counts, ids, field names, status codes, pass/fail)`);
   });
   return found;
+}
+
+// GitHub refuses a longer PR body, and only after the push.
+function tooLong(body) {
+  const size = sizeOf(body ?? '');
+  return size > BODY_LIMIT ? `pr-body.md is ${size} characters; GitHub takes at most ${BODY_LIMIT} in a PR body: shorten it` : null;
 }
 
 // {refused: [...], note}: what gitleaks says about the PR body.
@@ -232,6 +240,7 @@ function gate(root, fid, trackerDir) {
   const runs = ciState(root, { feature: fid }, readSuiteRuns(root, { feature: fid }));
   for (const problem of testProblems(runs, Array.isArray(questions) ? questions : [], body, proofs)) refuse(problem);
   for (const problem of branchProblems(root, fid, state, runs, body)) refuse(problem);
+  if (tooLong(body)) refuse(tooLong(body));
 
   for (const f of ['prove-it.md', 'pr-body.md']) for (const l of shape(path.join(dir, f))) { lines.push(l); bad++; }
   const secrets = passwords(path.join(dir, 'pr-body.md'));
