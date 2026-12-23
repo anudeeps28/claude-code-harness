@@ -18,9 +18,11 @@ const OTHER = 'a'.repeat(40);
 const GREEN = '[{"name":"E2E","state":"pass"}]';
 const PENDING = '[{"name":"E2E","state":"pending"}]';
 
+// gh answers only the call that asks for a PR's head commit.
 const GH = `#!/usr/bin/env bash
 dir="$(dirname "$0")/.."
 echo head >>"$dir/calls"
+case "$*" in "pr view "*" --json headRefOid --jq .headRefOid") ;; *) echo "unexpected: $*" >&2; exit 1 ;; esac
 if [ "$(cat "$dir/head")" = FAIL ]; then echo "HTTP 502 Bad Gateway" >&2; exit 1; fi
 cat "$dir/head"
 `;
@@ -185,4 +187,82 @@ test('Wait_CommandPrintsOneAnswer', (t) => {
   const none = run('--pr', '7', '--check', 'E2E', '--work', s.options.work, '--root', s.home, '--platform-dir', s.options['platform-dir']);
   assert.equal(none.status, 1);
   assert.match(none.stderr, /codePlatform/);
+});
+
+// A Lint check pending, then nothing at all again: the ten minutes start over.
+test('Wait_WaitingRestartsTheTenMinutes', (t) => {
+  const s = setup(t, { checks: '[]' });
+  const c = clock(undefined, (n) => {
+    if (n === 5) s.write('checks', '[{"name":"Lint","state":"pending"}]');
+    if (n === 6) s.write('checks', '[]');
+  });
+  assert.equal(wait(s.options, c).answer, 'missing');
+  assert.equal(c.passed(), 16 * MINUTE);
+});
+
+test('Wait_AHeadThatMovesStopsAtOnce', (t) => {
+  const s = setup(t, { checks: PENDING });
+  const c = clock(undefined, (n) => { if (n === 1) s.write('head', OTHER); });
+  assert.throws(() => wait(s.options, c), /the PR's head is now a{40}, not the pushed commit [0-9a-f]{40}: it moved during the wait/);
+  assert.equal(c.passed(), MINUTE, 'found at the next look, not at the limit');
+});
+
+test('Wait_EveryGhAndAzCallHasATimeLimit', (t) => {
+  const s = setup(t);
+  const limits = [];
+  const timedOut = { status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync bash ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  const hangsOn = (isHung) => (command, args, options) => {
+    limits.push(options.timeout);
+    return isHung(args) ? timedOut : spawnSync(command, args, options);
+  };
+  const headHangs = hangsOn((args) => args[0] === '-c');
+  assert.throws(() => wait(s.options, { ...clock(), spawn: headHangs }), /the PR's head could not be read: no answer within 5 minutes/);
+  const checksHang = hangsOn((args) => args[0] !== '-c');
+  assert.throws(() => wait(s.options, { ...clock(), spawn: checksHang }), /get-pr-checks\.sh failed: no answer within 5 minutes/);
+  assert.equal(limits.length, 5, 'companion: two head calls, then the head and two check calls');
+  assert.deepStrictEqual([...new Set(limits)], [5 * MINUTE]);
+});
+
+const log = (...lines) => lines.map((l) => `e2e\tRun tests\t2026-12-01T10:00:00.1234567Z ${l}`).join('\n');
+const tap = (pass, skipped = 0) => [`# tests ${pass + skipped}`, '# suites 0', `# pass ${pass}`, '# fail 0', '# cancelled 0', `# skipped ${skipped}`, '# todo 0'];
+
+// The one meeting point: the wait reads the platform's get-pr-checks.sh.
+test('Wait_ReadsThePlatformScript (AC2)', (t) => {
+  const s = setup(t);
+  s.write('platform/log.txt', `${log(...tap(3))}\n`);
+  s.write('platform/get-pr-checks.sh', [
+    '#!/bin/bash',
+    'here="$(dirname "$0")"',
+    'if [ "$1" != "42" ]; then echo \'{"error": "no such PR"}\' >&2; exit 1; fi',
+    'if [ -z "$2" ]; then',
+    '  echo \'[{"name":"e2e-windows","state":"fail"},{"name":"e2e","state":"pass"},{"name":"slow","state":"pending"}]\'',
+    'elif [ "$2" = "e2e" ]; then cat "$here/log.txt"',
+    'else echo \'{"error": "no log"}\' >&2; exit 1; fi',
+    '',
+  ].join('\n'), 0o755);
+  // A limit of 0 ends the wait at its first look, whatever that look says.
+  const seen = (check, pr = '42') => wait({ ...s.options, pr, check, limit: '0' }, clock());
+  assert.equal(seen('e2e').answer, 'passed', 'the check of exactly that name, not the longer one');
+  assert.equal(seen('e2e-windows').answer, 'failed');
+  assert.equal(seen('slow').answer, 'waiting');
+  assert.equal(seen('e2').answer, 'waiting', 'not listed while another check is pending: a job behind "needs" comes late');
+  const script = path.join(s.home, 'platform', 'get-pr-checks.sh');
+  const busy = fs.readFileSync(script, 'utf8');
+  s.write('platform/get-pr-checks.sh', busy.replace(',{"name":"slow","state":"pending"}', ''));
+  assert.equal(seen('e2').answer, 'missing', 'nothing pending: it never appeared');
+  s.write('platform/get-pr-checks.sh', busy);
+
+  // The note says what was read in the log, so the person's question can say why. The counts say their own
+  // limit: a second test command that prints no summary cannot be seen.
+  for (const [text, answer, note] of [
+    [log(...tap(3)), 'passed', /^[^\n]*\b3 passed\b[^\n]*\b0 failed\b[^\n]*\b0 skipped\b[^\n]*prints none is not seen[^\n]*$/],
+    [log(...tap(5, 2)), 'tests skipped', /^[^\n]*\b5 passed\b[^\n]*\b0 failed\b[^\n]*\b2 skipped\b[^\n]*$/],
+    [log('Done in 3s.'), 'ran nothing', /^[^\n]*no test summary found[^\n]*$/],
+  ]) {
+    s.write('platform/log.txt', `${text}\n`);
+    const got = seen('e2e');
+    assert.equal(got.answer, answer);
+    assert.match(got.note, note);
+  }
+  assert.throws(() => seen('e2e', '99'), /get-pr-checks\.sh failed: .*no such PR/, 'a failed lookup is an error, never an answer');
 });

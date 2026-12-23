@@ -264,8 +264,8 @@ test('Skill_TheWaitIsOneScriptCommand (AC2)', () => {
 
 test('Skill_PrCommandsTakeThePrNumber (AC2)', () => {
   const wrong = /(--pr|gh pr (view|edit)|--id|get-pr-checks\.sh"?) <id>/;
-  assert.ok(wrong.test('ci-checks.js result --pr <id>'), 'planted text must be caught');
-  assert.ok(!wrong.test('ci-checks.js result --pr <PR#>'));
+  assert.ok(wrong.test('ci-checks.js wait --pr <id>'), 'planted text must be caught');
+  assert.ok(!wrong.test('ci-checks.js wait --pr <PR#>'));
   assert.doesNotMatch(section(BODY, 'Following CI'), wrong);
   assert.doesNotMatch(BODY, /Following CI\*\* with id `pr-/, 'the rework run does not pass its state id as the PR number');
 });
@@ -333,12 +333,12 @@ const STILL_OWED = {
   'Resume a Feature': {
     checks: {
       'on a resume before the wait': has(/On a resume[^.]*then run resume again/i),
-      'a story next hands out is built first': has(/build any story next hands out[^.]*only when next prints done go to Following CI/i),
+      'a story next hands out is built first': has(/build any story next hands out[^.]*The Feature's PR/i),
     },
-    good: 'Run **Red tests**, "On a resume", then run `resume` again: build any story `next` hands out, and only when `next` prints `done` go to **Following CI**.',
+    good: 'Run **Red tests**, "On a resume", then run `resume` again: build any story `next` hands out, then **The Feature\'s PR**.',
     plants: {
       'on a resume before the wait': ['"On a resume", ', ''],
-      'a story next hands out is built first': ['only when `next` prints `done` go to', 'then skip it and go to'],
+      'a story next hands out is built first': ['build any story `next` hands out', 'skip any story'],
     },
   },
   'Following CI': {
@@ -364,4 +364,99 @@ test('Skill_FollowingCiDoesNotWalkPastOwedWork (AC3)', () => {
   const unsaid = Object.entries(STILL_OWED)
     .flatMap(([title, { checks }]) => missing(checks, section(BODY, title)).map((k) => `${title}: ${k}`));
   assert.deepStrictEqual(unsaid, [], 'SKILL.md');
+});
+
+// Second look of the panel (architecture N1): a resume with the PR open must not push a story that the panel
+// and Prove it have not seen.
+const PHASE_CHECKS = {
+  'a built story goes through the PR step': has(/build any story next hands out \(Run the stories\), then The Feature panel, Prove it and The Feature's PR/i),
+  'reviewing goes to the panel': has(/when next prints done[^.]*saved phase: reviewing → The Feature panel/i),
+  'testing goes to Prove it': has(/testing → Prove it, each on through The Feature's PR/i),
+  'an unpushed added story goes to the PR step': has(/with shipping: when a committed added= story is not in the PR's head yet[^.]*, The Feature's PR from step 1/i),
+  'else Following CI': has(/from step 1; else Following CI\./i),
+  'a closed or merged PR is asked about': has(/PR that was closed or merged[^.]*takes no push: ask/i),
+};
+const PHASE = 'Build any story `next` hands out (**Run the stories**), then **The Feature panel**, **Prove it** and **The Feature\'s PR**. '
+  + 'When `next` prints `done`, go by the saved `phase`: `reviewing` → **The Feature panel**, `testing` → **Prove it**, each on through **The Feature\'s PR**. '
+  + 'With `shipping`: when a committed `added=` story is not in the PR\'s head yet, **The Feature\'s PR** from step 1; else **Following CI**. '
+  + 'A PR that was closed or merged meanwhile takes no push: ask.';
+
+test('Skill_ResumeWithAnOpenPrGoesByTheSavedPhase (AC3)', () => {
+  rejectsPlants(PHASE_CHECKS, PHASE, {
+    'a built story goes through the PR step': ['and **The Feature\'s PR**. When', 'and then **Following CI**. When'],
+    'reviewing goes to the panel': ['`reviewing` → **The Feature panel**', '`reviewing` → **Following CI**'],
+    'testing goes to Prove it': ['`testing` → **Prove it**', '`testing` → **Following CI**'],
+    'an unpushed added story goes to the PR step': ['is not in the PR\'s head yet', 'is committed'],
+    'else Following CI': ['else **Following CI**', 'and then **Following CI**'],
+    'a closed or merged PR is asked about': ['takes no push: ask', 'is pushed to anyway'],
+  });
+  const para = section(BODY, 'Resume a Feature').split(/\n\s*\n/).find((p) => p.startsWith('`resume` also prints')) || '';
+  assert.deepStrictEqual(missing(PHASE_CHECKS, para), [], 'SKILL.md, "Resume a Feature", the owed list');
+});
+
+const FINISH_CHECKS = {
+  'finished only after the panel and Prove it': has(/to print done, the saved phase to be shipping and every committed added= story to be in the PR's head/i),
+  'the PR head is the work folder\'s': has(/needs the PR's head to be the work folder's HEAD[^.]*push and wait again/i),
+  'no push before the panel': has(/with reviewing or testing nothing is pushed/i),
+};
+const FINISH = [
+  'Finishing also needs `next` to print `done`, the saved `phase` to be `shipping` and every committed `added=` story to be in the PR\'s head.',
+  'It needs the PR\'s head to be the work folder\'s HEAD too: otherwise push and wait again.',
+  'With `reviewing` or `testing` nothing is pushed.',
+].join('\n');
+
+test('Skill_FinishingAndEveryPushWaitForTheirPhase (AC3)', () => {
+  rejectsPlants(FINISH_CHECKS, FINISH, {
+    'finished only after the panel and Prove it': ['to be `shipping`', 'to be anything'],
+    'the PR head is the work folder\'s': ['otherwise push and wait again', 'which is not checked'],
+    'no push before the panel': ['nothing is pushed', 'the story is pushed'],
+  });
+  assert.deepStrictEqual(missing(FINISH_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+const WAITING_FIRST = { 'logged before each later push': has(/before every later push, the run logs event=ci-waiting/i) };
+
+test('Skill_CiWaitingIsLoggedBeforeEachLaterPush (AC3)', () => {
+  rejectsPlants(WAITING_FIRST, 'After the PR opens, and before every later push, the run logs `event=ci-waiting`.', {
+    'logged before each later push': ['before every later push', 'after every new push'],
+  });
+  assert.deepStrictEqual(missing(WAITING_FIRST, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+test('Architecture_AResumeNamesThePanelAndProveIt (AC3)', () => {
+  const ok = (t) => /With the PR open[^|]*then the panel, Prove it and the PR step still ahead[^|]*then CI is followed again/i.test(flat(t));
+  assert.ok(ok('With the PR open and CI still owing, owed work, then the panel, Prove it and the PR step still ahead, then CI is followed again'));
+  assert.ok(!ok('With the PR open and CI still owing, owed work is done first, then CI is followed again'), 'planted text must be rejected');
+  const row = read(path.join(ROOT, 'ARCHITECTURE.md')).split('\n').find((l) => l.startsWith('| Terminal closed')) || '';
+  assert.ok(row, 'companion: the row was found');
+  assert.ok(ok(row), 'ARCHITECTURE.md, "Terminal closed"');
+});
+
+const MOVED_CHECKS = {
+  'a moved head is fast-forwarded': has(/head that moves during the wait ends the command at once[^.]*it moved during the wait[^.]*fetched, fast-forwarded and waited for again/i),
+  'asked only when that cannot be': has(/asked only when a fast-forward is not possible/i),
+  'every other error is asked': has(/every other error of the command is asked/i),
+};
+test('Skill_AMovedHeadIsFastForwardedAndOtherErrorsAreAsked (AC3)', () => {
+  rejectsPlants(MOVED_CHECKS, 'A head that moves during the wait ends the command at once, saying `it moved during the wait`: it is fetched, fast-forwarded and waited for again, and asked only when a fast-forward is not possible. Every other error of the command is asked.', {
+    'a moved head is fast-forwarded': ['fetched, fast-forwarded and waited for again', 'asked about'],
+    'asked only when that cannot be': ['asked only when a fast-forward is not possible', 'asked every time'],
+    'every other error is asked': ['is asked.', 'is retried.'],
+  });
+  assert.deepStrictEqual(missing(MOVED_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+const AZURE_ASKS = (t) => {
+  const f = flat(t);
+  return /on Azure Repos[^.]*az repos pr update[^.]*asks[^.]*an allow rule for it would also allow completing \(merging\) a PR/i.test(f)
+    && !/az repos pr update[^.]*(add|propose)s? an allow rule/i.test(f);
+};
+test('Docs_TheAzurePrEditAsks_AndWhy (AC3)', () => {
+  const good = 'On Azure Repos the edit, `az repos pr update`, asks each time: an allow rule for it would also allow completing (merging) a PR.';
+  assert.ok(AZURE_ASKS(good));
+  assert.ok(!AZURE_ASKS(good.replace('asks each time', 'is let through')), 'planted text must be rejected');
+  assert.ok(!AZURE_ASKS(good.replace('completing (merging)', 'reading')), 'planted: no reason');
+  assert.ok(AZURE_ASKS(section(BODY, 'Before the first story')), 'SKILL.md, "Before the first story"');
+  const row = read(path.join(ROOT, 'ARCHITECTURE.md')).split('\n').find((l) => l.startsWith('| Allowed commands')) || '';
+  assert.ok(row && AZURE_ASKS(row), 'ARCHITECTURE.md, "Allowed commands"');
 });

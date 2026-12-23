@@ -83,6 +83,8 @@ An autonomous run stops and asks the human on any of these, regardless of the se
   (a clear find not yet committed is simply taken out, which decides nothing).
 - **A suite that cannot run** — opening a PR with a suite that did not run is never self-answered; only the
   person's explicit yes allows it. `/implement` first tries to get the suite running.
+- **A push that fails, a password scan that fails twice, or CI that did not answer in time** — `/implement`
+  never opens or finishes a PR over one of these.
 - **3-failed-attempts** — the 3-attempt rule fires (route to `/debug`, which itself runs inherited-
   autonomous; see "How `/debug` behaves" below).
 - **Missing dependency** — a skill, agent, script, or tracker adapter the flow names by identity is

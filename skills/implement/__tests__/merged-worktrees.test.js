@@ -120,6 +120,20 @@ test('Merged_OpenPrIsLeft_MergedPrIsOffered (AC2)', { skip: !HAS_BASH }, () => {
   fs.writeFileSync(path.join(platform, 'get-merged-pr.sh'), '#!/bin/bash\necho \'{"error": "HTTP 502"}\' >&2\nexit 1\n');
   each(/^left: .*lookup failed: .*HTTP 502/);
 
+  // An idle Feature whose progress.log never says its PR was opened is called unfinished; one that does is not.
+  answer('[]');
+  const folder = path.join(home, 'tasks', 'features', '1');
+  const logged = (event) => {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'progress.log'), `[harness] ts=2026-01-02T03:04:05Z feature=1 story=- event=${event} phase=shipping detail="x"\n`);
+  };
+  fs.writeFileSync(path.join(platform, 'get-merged-pr.sh'), '#!/bin/bash\necho \'[]\'\n');
+  logged('story-committed');
+  each(/^left: .*unfinished Feature, idle \d+m/);
+  logged('pr-opened');
+  for (const line of run()) assert.ok(/^left: .*no merged PR/.test(line) && !line.includes('unfinished Feature'), line);
+  fs.rmSync(folder, { recursive: true });
+
   // A session is building the Feature now: its claim, as feature-state.js reads it.
   const feature = path.join(home, 'tasks', 'features', '1');
   fs.mkdirSync(feature, { recursive: true });

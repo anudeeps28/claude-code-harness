@@ -30,7 +30,7 @@
 //       Fetches and prints `behind: <n>`, counted on <b>; exit 0 only at 0, exit 1 when behind, when the fetch
 //       fails or when there is no <b>, exit 5 when <b> is not the branch checked out.
 //   git -- [-C <dir>] add [-N] -- <paths> | commit -F <file> | restore [--staged] [--worktree]
-//        [--source=HEAD] -- <paths> | push -u origin <branch> [--scan-exempt <file:line>]...
+//        [--source=HEAD] -- <paths> | push -u origin <branch> [--scan-exempt <commit:file:kind:line>]...
 //       One of those git commands (the story commit and staging, the restore, the push), retried when
 //       another session holds a lock file. add and restore take named files only (no `.`, `..`, `:`
 //       pathspec, glob or folder, a tracked folder missing from disk included); push takes only the branch
@@ -40,9 +40,10 @@
 //       A git failure exits 1 with git's message; a sign-in inside a remote's address is blanked in it.
 //       commit and push are scanned with gitleaks first, when this computer has it (gitleaks.js): commit the
 //       staged changes and the message file, push every commit origin does not have. A push also stops
-//       (exit 8, each `place: <file>:<line>`) on what only the branch's own `gitleaks:allow` comment,
-//       .gitleaksignore line or .gitleaks.toml hides; each --scan-exempt names one such place the person
-//       approved, and is printed back as a `not scanned for passwords:` line. A find prints commit, file, line and kind,
+//       (exit 8, each `place: '<commit>:<file>:<kind>:<line>'`, gitleaks' ignore line, quoted to paste) on
+//       what only the branch's own `gitleaks:allow` comment, .gitleaksignore line or .gitleaks.toml hides
+//       from the settings of origin's default branch, named in the message; each --scan-exempt names one such
+//       find the person approved, and is printed back as a `not scanned for passwords:` line. A find prints commit, file, line and kind,
 //       never the value, and nothing is committed or pushed (exit 8). A failed scan lets a commit through,
 //       saying why, but not a push (exit 9). Without gitleaks both go through and say "not scanned ...".
 //
@@ -177,14 +178,15 @@ const NEEDS = {
 // `git -- <args...>` runs only the run's own fixed shapes, each optionally preceded by `-C <dir>`:
 //   add [-N] -- <paths>            commit -F <file>
 //   restore [--staged] [--worktree] [--source=HEAD] -- <paths>
-//   push -u origin <branch> [--scan-exempt <file:line>]...   (the checked-out branch; see pushableBranch)
+//   push -u origin <branch> [--scan-exempt <commit:file:kind:line>]...   (the checked-out branch; see pushableBranch)
 // Everything else is refused (exit 2) before git runs, so this wrapper cannot carry a force push, a
 // config override or any other command past the safety hook, which judges it as the git command it runs.
 const REFUSED_FLAG = /^(--force(-with-lease|-if-includes)?(=.*)?|-f|\+.*|--mirror|--delete|-d|-c|--upload-pack(=.*)?|--receive-pack(=.*)?|--exec(=.*)?)$/;
 const RESTORE_OPTS = new Set(['--staged', '--worktree', '--source=HEAD']);
 // The script's own flag of a push, never handed to git.
 const EXEMPT = '--scan-exempt';
-const PLACE = /^[^-].*:[0-9]+$/;
+// What --scan-exempt names: one find, by gitleaks' own ignore line, <commit>:<file>:<kind>:<line>.
+const PLACE = /^[0-9a-f]{7,64}:[\s\S]+:[^:]+:[0-9]+$/;
 
 // A path for add/restore must name a file: not a pathspec that sweeps (`.`, `..`, `:/`, `:(magic)`, a glob)
 // and not a folder, which would stage or restore everything under it. `base` is where git runs.
@@ -227,7 +229,7 @@ function refusal(args) {
   const scanned = sub === 'add' || sub === 'restore' ? rest.slice(0, dd === -1 ? rest.length : dd) : rest;
   const flag = scanned.find((a) => REFUSED_FLAG.test(a));
   if (flag) return `${flag} is never run through this command`;
-  const shape = `git ${sub || '(nothing)'}${rest.slice(1, 2).length ? ' ' + rest[1] : ''} is not one of the run's own shapes (add [-N] -- <paths>, commit -F <file>, restore [--staged] [--worktree] [--source=HEAD] -- <paths>, push -u origin <branch> [--scan-exempt <file:line>])`;
+  const shape = `git ${sub || '(nothing)'}${rest.slice(1, 2).length ? ' ' + rest[1] : ''} is not one of the run's own shapes (add [-N] -- <paths>, commit -F <file>, restore [--staged] [--worktree] [--source=HEAD] -- <paths>, push -u origin <branch> [--scan-exempt <commit:file:kind:line>])`;
   if (sub === 'add') {
     const opts = rest.slice(1, dd);
     if (!(dd !== -1 && rest.length > dd + 1 && opts.every((o) => o === '-N') && opts.length <= 1)) return shape;
@@ -240,7 +242,8 @@ function refusal(args) {
   }
   if (sub === 'commit') return rest.length === 3 && rest[1] === '-F' && !rest[2].startsWith('-') ? null : shape;
   if (sub === 'push') {
-    const exempted = rest.slice(4).every((a, i, all) => (i % 2 ? PLACE.test(a) : a === EXEMPT && i + 1 < all.length));
+    const tail = rest.slice(4);
+    const exempted = tail.length % 2 === 0 && tail.every((a, i) => (i % 2 ? PLACE.test(a) : a === EXEMPT));
     if (!(rest[1] === '-u' && rest[2] === 'origin' && BRANCH_RE.test(rest[3] || '') && exempted)) return shape;
     return pushableBranch(rest[3], base);
   }
@@ -255,7 +258,8 @@ const hideSignIn = (text) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"]*@/gi
 
 // Control characters in a file name or a kind could rewrite what the person reads, so they are taken out.
 const printable = (text) => String(text).replace(/[\x00-\x1f\x7f]+/g, ' '); // eslint-disable-line no-control-regex
-const placeOf = (f) => `${printable(f.file)}:${f.line}`;
+// A value the person pastes into a command: one shell word whatever a file in the branch is called.
+const shellWord = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 
 function printFind(f) {
   out(`  find: commit ${f.commit || '(not committed yet)'}, file ${printable(f.file)} line ${f.line}, kind ${printable(f.kind)}`);
@@ -268,12 +272,14 @@ function stopOnFind(result, what) {
   process.exit(8);
 }
 
-function stopOnSwitchedOff(finds) {
+function stopOnSwitchedOff(finds, settingsOf) {
   out('password-found: nothing was pushed');
-  out('Only this branch\'s own gitleaks:allow comment, .gitleaksignore line or .gitleaks.toml keeps the scan from reporting these:');
+  const settings = settingsOf ? `the gitleaks settings of ${settingsOf}` : 'gitleaks\' own default rules (origin has no default branch here)';
+  out(`Reported under ${settings}; this branch's own gitleaks:allow comment, .gitleaksignore line or .gitleaks.toml hides them:`);
   for (const f of finds) {
     printFind(f);
-    out(`    place: ${placeOf(f)}`);
+    // With no ignore line a find cannot be named, so it cannot be exempted either.
+    if (f.ignore) out(`    place: ${shellWord(printable(f.ignore))}`);
   }
   process.exit(8);
 }
@@ -306,11 +312,11 @@ function scanFirst(sub, rest, base) {
   if (result.state === 'found') stopOnFind(result, 'nothing was pushed');
   if (result.state === 'failed') die(9, `${result.note}\nnothing was pushed`);
   const switchedOff = result.switchedOff || [];
-  const unapproved = switchedOff.filter((f) => !approved.has(placeOf(f)));
-  if (unapproved.length) stopOnSwitchedOff(unapproved);
+  const unapproved = switchedOff.filter((f) => !approved.has(f.ignore));
+  if (unapproved.length) stopOnSwitchedOff(unapproved, result.settingsOf);
   const scanned = count.code === 0 ? `${count.out} commits scanned, ` : '';
-  const exempted = switchedOff.map((f) => `not scanned for passwords: ${placeOf(f)} (kind ${printable(f.kind)}), switched off on this branch and approved by the person`);
-  return [result.note || `scanned for passwords: ${scanned}0 found`, ...new Set(exempted)];
+  const exempted = switchedOff.map((f) => `not scanned for passwords: ${printable(f.file)}:${f.line} in commit ${f.commit.slice(0, 7)} (kind ${printable(f.kind)}), switched off on this branch and approved by the person`);
+  return [result.note || `scanned for passwords: ${scanned}0 found`, ...exempted];
 }
 
 // Arguments go to git as an array, never as shell text.

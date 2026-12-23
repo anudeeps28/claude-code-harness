@@ -77,6 +77,7 @@ of execution). Seeding it after work has begun defeats the purpose.
 ## One-line pattern for skills
 
 > Seed a `TodoWrite` list mirroring the plan before the first change; keep one item `in_progress`;
-> mark a story `completed` only once it is done (review and e2e gate passed, and CI owes nothing), alongside its saved
+> mark a story `completed` only once it is done (review and e2e gate passed and, in a standalone run, CI owes
+> nothing), alongside its saved
 > state (`tasks/stories/<id>/executor-state.md`). The story plan stays the source of truth; never
 > hand-write the generated `todo.md`.

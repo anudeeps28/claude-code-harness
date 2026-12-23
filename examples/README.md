@@ -95,7 +95,7 @@ Say **yes** to continue. If a job fails 3 times, `/debug` is invoked automatical
 
 **Phase 3 (Review, e2e gate, PR):** Four review agents (evaluator, acceptance, architect, security) check the change; for each finding you say **fix** or **skip**. Then the end-to-end gate runs, and Claude drafts the PR description and stops (with `--step`; otherwise it pushes and opens the PR itself):
 
-> "Review the commits and PR description above. The push and `gh pr create` below are yours to run (I do not run them); say 'pushed' when the PR is open, and paste the last line the push printed."
+> "Review the commits and PR description above. The push and `gh pr create` below are yours to run (I do not run them); say 'pushed' when the PR is open, and paste every line about the password scan the push printed."
 
 You run `git push` and create the PR. On the Enterprise pack, the sprint file's Master Status Table is updated too.
 

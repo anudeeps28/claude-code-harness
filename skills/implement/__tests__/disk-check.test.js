@@ -70,15 +70,15 @@ test('Disk_BadInput_ExitsTwo', () => {
 
 // ── several Features at once (F73 #82, AC5) ──────────────────────────
 
-// Another Feature under <home>/tasks/features/<fid>: approved, in the testing phase (not coding, so a
-// check that only counted coding Features would miss it), with or without its worktree on disk.
-function otherFeature(dir, fid, { approved = 'yes', worktreeExists = true, finished = false } = {}) {
+// Another Feature under <home>/tasks/features/<fid>: approved, in the testing phase unless told otherwise
+// (not coding, so a check that only counted coding Features would miss it), with or without its worktree.
+function otherFeature(dir, fid, { approved = 'yes', worktreeExists = true, finished = false, phase = 'testing' } = {}) {
   const f = path.join(dir, 'tasks', 'features', fid);
   fs.mkdirSync(f, { recursive: true });
   const wt = path.join(dir, '..', `${path.basename(dir)}-f${fid}`);
   if (worktreeExists) fs.mkdirSync(wt, { recursive: true });
   fs.writeFileSync(path.join(f, 'feature-state.md'),
-    `feature: ${fid}\nplan-approved: ${approved}\nphase: testing\nfeature-worktree: ${wt}\n`);
+    `feature: ${fid}\nplan-approved: ${approved}\nphase: ${phase}\nfeature-worktree: ${wt}\n`);
   fs.writeFileSync(path.join(f, 'progress.log'),
     `[harness] ts=2026-11-04T09:00:00Z feature=${fid} story=- event=run-started phase=planning detail="x"\n`
     + (finished ? `[harness] ts=2026-11-04T09:50:00Z feature=${fid} story=- event=run-finished phase=shipping detail="x"\n` : ''));
@@ -116,7 +116,7 @@ test('Disk_FinishedFeature_NotCounted', () => {
 test('Disk_FeatureWithItsPrOpen_NotCounted', () => {
   // It is past Prove it, though not finished while CI is owed: it makes no more copies.
   const opened = (d) => {
-    otherFeature(d, '124');
+    otherFeature(d, '124', { phase: 'shipping' });
     fs.appendFileSync(path.join(d, 'tasks', 'features', '124', 'progress.log'),
       '[harness] ts=2026-11-04T09:50:00Z feature=124 story=- event=pr-opened phase=shipping detail="PR #9"\n');
   };
@@ -129,7 +129,7 @@ test('Disk_FeatureWithItsPrOpen_NotCounted', () => {
 test('Disk_PrOpenWithAnAddedStoryUnfinished_IsCounted', () => {
   // An added story is followed by Prove it again, so another scratch copy is still to come.
   const opened = (status) => (d) => {
-    otherFeature(d, '124');
+    otherFeature(d, '124', { phase: 'shipping' });
     fs.appendFileSync(path.join(d, 'tasks', 'features', '124', 'feature-state.md'),
       `story 901: status=committed\nstory 902: status=${status} added=unit-orders\n`);
     fs.appendFileSync(path.join(d, 'tasks', 'features', '124', 'progress.log'),
@@ -142,4 +142,19 @@ test('Disk_PrOpenWithAnAddedStoryUnfinished_IsCounted', () => {
   }
   // Companion: with every story committed it is past Prove it.
   assert.equal(run(forFeature, { free: 8 * GB, setup: opened('committed') }).code, 0);
+});
+
+test('Disk_PrOpenButBackBeforeProveIt_IsCounted', () => {
+  // An added story that is committed sends the Feature back to the panel: Prove it is still ahead.
+  const opened = (phase) => (d) => {
+    otherFeature(d, '124', { phase });
+    fs.appendFileSync(path.join(d, 'tasks', 'features', '124', 'progress.log'),
+      '[harness] ts=2026-11-04T09:50:00Z feature=124 story=- event=pr-opened phase=shipping detail="PR #9"\n');
+  };
+  for (const phase of ['reviewing', 'testing']) {
+    const r = run(forFeature, { free: 8 * GB, setup: opened(phase) });
+    assert.equal(r.code, 1, `${phase}: ${r.out}`);
+    assert.match(r.out, /plus 1 for #124/);
+  }
+  assert.equal(run(forFeature, { free: 8 * GB, setup: opened('shipping') }).code, 0);
 });

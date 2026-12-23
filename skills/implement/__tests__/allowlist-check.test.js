@@ -136,6 +136,7 @@ test('Allowlist_CommandsRunAfterThePrOpens_ByPlatform', () => {
   };
   assert.deepStrictEqual(missing('github'), GH);
   assert.deepStrictEqual(missing(undefined), GH, 'no manifest: GitHub, as `gh pr create` assumes');
-  assert.deepStrictEqual(missing('azure-repos'), AZ);
+  // An allow rule for `az repos pr update` would also allow completing (merging) a PR, so none is proposed.
+  assert.deepStrictEqual(missing('azure-repos'), ['az repos pr show']);
   assert.deepStrictEqual(missing('none'), []);
 });

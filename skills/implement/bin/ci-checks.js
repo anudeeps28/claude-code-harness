@@ -6,20 +6,19 @@
 //          prints "covered" (exit 0) or "not covered" (exit 1): a job of that check name, in a CI file of the
 //          branch at <dir> that runs on pull requests into <branch>, runs the suite. With no --base, a
 //          workflow with a branch filter is not covered
-//        node ci-checks.js result --pr <PR#> --check <name> [--platform-dir <dir>]
-//          reads get-pr-checks.sh of <dir> (default .claude/code-platform/active, then code-platform/active)
-//          and prints one of: passed, failed, waiting, ran nothing, tests skipped, missing (exit 0). "passed"
-//          needs a test summary in the log with a test passed and none skipped, one per check of that name.
-//          A check not listed while another is pending is "waiting". Stderr says what was read in the log.
-//          A failed lookup is an error (exit 1), never an answer.
 //        node ci-checks.js wait --pr <PR#> --check <name> --work <dir> [--limit <seconds>] [--root <home>]
 //                                [--feature <fid>] [--platform-dir <dir>]
 //          the whole wait for one check: waits until the PR's head is the HEAD of <dir> (20 looks, 15 seconds
-//          apart), then looks as `result` does once a minute, and prints the one answer it ends with: a final
-//          one, "missing" after 10 minutes of it, or the last one at the limit (default 3600 seconds). A look
-//          that fails is tried once more, then exit 1 says why; so does a PR head that is not the pushed
-//          commit. --root (default .) holds the manifest naming the platform (gh or az) and, with --feature,
-//          gets tasks/features/<fid>/heartbeat rewritten at every look, so the Feature stays claimed.
+//          apart), then reads get-pr-checks.sh of --platform-dir (default .claude/code-platform/active, then
+//          code-platform/active) once a minute, and prints the one answer it ends with (exit 0): passed, failed,
+//          waiting, ran nothing, tests skipped or missing. That is a final one, "missing" after 10 minutes of it,
+//          or the last one at the limit (default 3600 seconds). "passed" needs a test summary in the log with a
+//          test passed and none skipped, one per check of that name. A check not listed while another is pending
+//          is "waiting". Stderr says what was read in the log. The head is read again at every look: a head that
+//          moved ends the wait at once. Each gh or az call, get-pr-checks.sh included, has 5 minutes. A look
+//          that fails is tried once more, then exit 1 says why, never an answer. --root (default .) holds the
+//          manifest naming the platform (gh or az) and, with --feature, gets tasks/features/<fid>/heartbeat
+//          rewritten at every look, so the Feature stays claimed.
 //
 // Exit 2: usage error.
 //
@@ -33,6 +32,7 @@ const { stateFolder, validId } = require('./questions.js');
 const { covers } = require('./ci-jobs.js');
 const { parseLine } = require('./progress.js');
 const { parseDetail, sameName } = require('./suite-runs.js');
+const { codePlatform } = require('./settings.js');
 
 const STATES = ['pass', 'fail', 'pending', 'skipped'];
 const MAX_LOG = 256 * 1024 * 1024;
@@ -46,6 +46,7 @@ const HEAD_GAP_MS = 15 * 1000;
 const LOOK_GAP_MS = 60 * 1000;
 const MISSING_MS = 10 * 60 * 1000;
 const DEFAULT_LIMIT_S = 3600;
+const CALL_MS = 5 * 60 * 1000;
 
 class UsageError extends Error {}
 
@@ -209,10 +210,16 @@ function platformDir(given) {
   return path.resolve(found);
 }
 
-function getChecks(dir, args) {
+// A call of bash that reaches the platform. A hung one would outlast the wait's limit, so it has its own.
+function bash(args, run = spawnSync) {
+  const r = run('bash', args, { encoding: 'utf8', maxBuffer: MAX_LOG, timeout: CALL_MS });
+  return r.error?.code === 'ETIMEDOUT' ? { ...r, error: new Error(`no answer within ${CALL_MS / 60000} minutes`) } : r;
+}
+
+function getChecks(dir, args, run) {
   // Forward slashes: the script finds its libraries from its own path, under git bash too.
   const script = path.join(dir, 'get-pr-checks.sh').split(path.sep).join('/');
-  const r = spawnSync('bash', [script, ...args], { encoding: 'utf8', maxBuffer: MAX_LOG });
+  const r = bash([script, ...args], run);
   if (r.error || r.status !== 0) {
     const why = String(r.error?.message || r.stderr).replace(/\s+/g, ' ').trim().slice(0, 300);
     throw new Error(`get-pr-checks.sh failed: ${why || `exit ${r.status}`}`);
@@ -220,8 +227,8 @@ function getChecks(dir, args) {
   return r.stdout;
 }
 
-function listChecks(dir, pr) {
-  const out = getChecks(dir, [pr]);
+function listChecks(dir, pr, run) {
+  const out = getChecks(dir, [pr], run);
   let list;
   try { list = JSON.parse(out); } catch { list = null; }
   if (!Array.isArray(list) || !list.every((c) => typeof c?.name === 'string' && STATES.includes(c.state))) {
@@ -231,8 +238,8 @@ function listChecks(dir, pr) {
 }
 
 // One look at a check: {answer, note}, the note being what the look has to say on stderr.
-function look(dir, pr, check) {
-  const all = listChecks(dir, pr);
+function look(dir, pr, check, run) {
+  const all = listChecks(dir, pr, run);
   const named = all.filter((c) => c.name === check);
   // A job that needs another is listed late: while CI is busy, an unlisted check is waited for.
   if (!named.length && all.some((c) => c.state === 'pending')) {
@@ -240,7 +247,7 @@ function look(dir, pr, check) {
   }
   // The log is read only for checks that are all green: it decides between passed and the rest.
   const green = named.length > 0 && named.every((c) => c.state === 'pass');
-  const log = green ? getChecks(dir, [pr, check]) : '';
+  const log = green ? getChecks(dir, [pr, check], run) : '';
   return { answer: decide(named, log), note: green ? readText(log) : '' };
 }
 
@@ -249,23 +256,18 @@ function print({ answer, note }) {
   process.stdout.write(`${answer}\n`);
 }
 
-function result({ pr, check, 'platform-dir': given }) {
-  if (!/^\d+$/.test(pr ?? '') || !check) throw new UsageError('result needs --pr <number> and --check <name>');
-  print(look(platformDir(given), pr, check));
-}
-
 // ── the wait for one check ───────────────────────────────────────────
 
 function headCommand(root) {
-  const file = path.join(root, '.claude', '.harness-manifest.json');
-  let platform;
-  try { platform = JSON.parse(fs.readFileSync(file, 'utf8')).codePlatform; } catch { platform = undefined; }
-  if (!Object.hasOwn(HEAD_COMMANDS, platform ?? '')) throw new Error(`no codePlatform of ${Object.keys(HEAD_COMMANDS).join(' or ')} in ${file}`);
+  const platform = codePlatform(root);
+  if (!Object.hasOwn(HEAD_COMMANDS, platform ?? '')) {
+    throw new Error(`no codePlatform of ${Object.keys(HEAD_COMMANDS).join(' or ')} in ${path.join(root, '.claude', '.harness-manifest.json')}`);
+  }
   return HEAD_COMMANDS[platform];
 }
 
-function headOf(command, pr) {
-  const r = spawnSync('bash', ['-c', command, 'bash', pr], { encoding: 'utf8' });
+function headOf(command, pr, run) {
+  const r = bash(['-c', command, 'bash', pr], run);
   const head = String(r.stdout ?? '').trim();
   if (!r.error && r.status === 0 && /^[0-9a-f]{40,64}$/i.test(head)) return head;
   const why = String(r.error?.message || r.stderr || head).replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -312,13 +314,15 @@ function awaitHead(head, pushed, { beat, sleep }) {
   }
 }
 
-// Looks once a minute until the answer is final, missing for 10 minutes, or the limit is reached.
-function followCheck(seeCheck, limitMs, { beat, now, sleep }) {
+// Looks once a minute until the answer is final, missing for 10 minutes, or the limit is reached. Each look
+// ends with `stillThere`, which throws when the PR's head moved: what was just seen is another commit's.
+function followCheck(seeCheck, stillThere, limitMs, { beat, now, sleep }) {
   const start = now();
   let missingSince = null;
   for (;;) {
     beat();
     const seen = twice(seeCheck, sleep);
+    stillThere();
     if (seen.answer === 'missing') missingSince ??= now();
     else if (seen.answer === 'waiting') missingSince = null;
     else return seen;
@@ -328,7 +332,7 @@ function followCheck(seeCheck, limitMs, { beat, now, sleep }) {
   }
 }
 
-// The answer for the pushed commit's check. `clock` is {now, sleep}; tests give their own.
+// The answer for the pushed commit's check. `clock` is {now, sleep, spawn?}; tests give their own.
 function wait(options, clock = { now: Date.now, sleep: pause }) {
   const { pr, check, work, feature, limit = String(DEFAULT_LIMIT_S), 'platform-dir': given } = options;
   if (!/^\d+$/.test(pr ?? '') || !check || !work || !/^\d+$/.test(limit)) {
@@ -337,14 +341,15 @@ function wait(options, clock = { now: Date.now, sleep: pause }) {
   const root = path.resolve(options.root || '.');
   const dir = platformDir(given);
   const command = headCommand(root);
-  const head = () => headOf(command, pr);
+  const head = () => headOf(command, pr, clock.spawn);
   const pushed = pushedCommit(work);
   const run = { ...clock, beat: heartbeatOf(root, feature) };
   awaitHead(head, pushed, run);
-  const seen = followCheck(() => look(dir, pr, check), Number(limit) * 1000, run);
-  const last = twice(head, run.sleep);
-  if (last !== pushed) throw new Error(`the PR's head is now ${last}, not the pushed commit ${pushed}: this answer is another commit's`);
-  return seen;
+  const stillThere = () => {
+    const now = twice(head, run.sleep);
+    if (now !== pushed) throw new Error(`the PR's head is now ${now}, not the pushed commit ${pushed}: it moved during the wait`);
+  };
+  return followCheck(() => look(dir, pr, check, clock.spawn), stillThere, Number(limit) * 1000, run);
 }
 
 function parseArgs(args) {
@@ -360,9 +365,8 @@ function main() {
   const [command, ...args] = process.argv.slice(2);
   try {
     const flags = parseArgs(args);
-    if (command === 'result') return result(flags);
     if (command === 'wait') return print(wait(flags));
-    if (command !== 'covers') throw new UsageError('commands: covers, result, wait');
+    if (command !== 'covers') throw new UsageError('commands: covers, wait');
     if (!flags.work || !flags.suite || !flags.check) throw new UsageError('covers needs --work <dir>, --suite <name> and --check <name>');
     const found = covers(flags);
     process.stdout.write(found ? 'covered\n' : 'not covered\n');

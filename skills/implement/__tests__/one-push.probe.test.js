@@ -236,10 +236,14 @@ test('Skill_FindIsTakenOutOrAsked_NeverRuledOnByTheRun (AC8)', () => {
 test('Skill_SwitchedOffPlace_ExemptedOnlyOnThePersonsAnswer (AC6)', () => {
   const holds = (t) => {
     const f = flat(t);
-    return /`--scan-exempt <file>:<line>`[^.]*only for a place the person answered `changed` or `not-secret` to/i.test(f)
+    return /`--scan-exempt <ignore line>`[^.]*names one find[^.]*only for a find the person answered `changed` or `not-secret` to/i.test(f)
+      && /origin's default branch's `.gitleaksignore`/i.test(f)
       && /UTF-16/.test(f) && /commit message[^.]*`pr-body\.md`[^.]*scanned/i.test(f);
   };
-  assert.ok(!holds('`--scan-exempt <file>:<line>` is passed for any place the run judges harmless. UTF-16. The commit message and `pr-body.md` are scanned.'), 'planted opposite is rejected');
-  assert.ok(holds('`--scan-exempt <file>:<line>` is passed only for a place the person answered `changed` or `not-secret` to. It reads no UTF-16. The commit message and `pr-body.md` are scanned.'), 'companion: the check can pass');
+  const good = "Scanned with origin's default branch's `.gitleaksignore` only. `--scan-exempt <ignore line>` names one find, and is passed only for a find the person answered `changed` or `not-secret` to. It reads no UTF-16. The commit message and `pr-body.md` are scanned.";
+  assert.ok(holds(good), 'companion: the check can pass');
+  assert.ok(!holds(good.replace('only for a find the person answered `changed` or `not-secret` to', 'for any find the run judges harmless')), 'planted opposite is rejected');
+  assert.ok(!holds(good.replace('names one find', 'names one place')), 'planted: a place, not a find');
+  assert.ok(!holds(good.replace("origin's default branch's", "the base branch's")), "planted: the PR's base instead of the default branch");
   assert.ok(holds(SKILL), 'SKILL.md says when the flag is passed and names the limits of the scan');
 });

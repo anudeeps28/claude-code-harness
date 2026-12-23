@@ -513,7 +513,8 @@ run pauses if it only shows up mid-build. In every mode.
 
 **Pause-anyway triggers** — the run stops and asks: a contradiction it can't reconcile, an
 irreversible action, a scope change, scope narrowing, a missing dependency, a suite that cannot run, a clash
-with the base branch, a password find, a big repair of a test the run did not break, or the
+with the base branch, a password find, a push that fails or a password scan that fails twice, CI that has
+not answered at the time limit, a big repair of a test the run did not break, or the
 3-failed-attempts rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
 **The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own plan-gate answers (those appear under "Your answers at the plan gate") — so you see every reversible call made without
@@ -680,7 +681,7 @@ Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no p
 
 ### Passwords and keys in commits (optional: `gitleaks`)
 
-`/implement` pushes its branch once, right before the PR. When [`gitleaks`](https://github.com/gitleaks/gitleaks) 8.19 or newer is installed, it also scans everything it commits, and every commit it is about to push, and stops on a find. Installing it is worth it; a run never installs it for you, and without it the run says `not scanned for passwords`. A commit message and a Feature's PR text are scanned too. A push also stops when only the branch's own `gitleaks:allow` comment, `.gitleaksignore` line or `.gitleaks.toml` hides a find, unless you approved that place. A clean scan means "nothing found", not "nothing there": kinds `gitleaks` does not know, an ordinary-looking password, one inside a picture or an archive and one in a UTF-16 file are not caught. The scan before a commit does not see into a file git treats as binary; the scan before the push does. With git older than 2.36, a value added only while resolving a merge made outside the run is not caught either, and a push of merges says so.
+`/implement` pushes its branch once before the PR, right before it opens (a later CI fix or added story is pushed to the open PR). When [`gitleaks`](https://github.com/gitleaks/gitleaks) 8.19 or newer is installed, it also scans everything it commits, and every commit it is about to push, and stops on a find. Installing it is worth it; a run never installs it for you, and without it the run says `not scanned for passwords`. A commit message and a Feature's PR text are scanned too. A push also stops when only the branch's own `gitleaks:allow` comment, `.gitleaksignore` line or `.gitleaks.toml` hides a find from the settings of `origin`'s default branch, unless you approved that one find. A clean scan means "nothing found", not "nothing there": kinds `gitleaks` does not know, an ordinary-looking password, one inside a picture or an archive and one in a UTF-16 file are not caught. The scan before a commit does not see into a file git treats as binary; the scan before the push does. With git older than 2.36, a value added only while resolving a merge made outside the run is not caught either, and a push of merges says so.
 
 ---
 

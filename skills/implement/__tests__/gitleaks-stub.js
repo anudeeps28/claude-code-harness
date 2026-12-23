@@ -11,7 +11,9 @@ const WIN = process.platform === 'win32';
 // ── the stub ─────────────────────────────────────────────────────────
 
 // Runs as the stub's own process. STUB_GITLEAKS_MODE: `errline` (git failed inside gitleaks, which
-// still says "no leaks found" and exits 0) or unset (a real scan for the marker). As the real one does, it
+// still says "no leaks found" and exits 0), `strictfail` (the same, but only in the scan that ignores the
+// allow comments, the second one of a push) or unset (a real scan for the marker). As the real one does, it
+// reports the same when the git it starts fails, skips a symlink, and
 // drops a find on a line holding `gitleaks:allow` (unless --ignore-gitleaks-allow), one named in a
 // .gitleaksignore of the scanned folder or the ignore path, and one in a file its config names on a
 // `# stub-allow-file: <name>` line. STUB_GITLEAKS_SEEN: a file it adds one JSON line to per call, with the
@@ -35,7 +37,20 @@ function stubMain(args) {
   if (!('--redact' in opts)) refuse('no --redact');
   if (opts['--exit-code'] !== '42') refuse('no --exit-code 42');
   const dir = positional[1] || process.cwd();
+  const stamp = opts['--no-color'] ? '3:04PM ERR' : '\x1b[90m3:04PM\x1b[0m \x1b[31mERR\x1b[0m';
+  const gitFailed = (why) => {
+    process.stderr.write(`${stamp} [git] ${why}\n3:04PM INF no leaks found\n`);
+    const report = opts['--report-path'] || opts['-r'];
+    if (report && report !== '-' && report !== '/dev/stdout') fsx.writeFileSync(report, '[]');
+    else if (report) process.stdout.write('[]');
+    process.exit(0);
+  };
   const git = (...a) => sp('git', ['-C', dir, ...a], { encoding: 'utf8' }).stdout;
+  const changes = (...a) => {
+    const r = sp('git', ['-C', dir, ...a], { encoding: 'utf8' });
+    if (r.status !== 0) gitFailed(String(r.stderr).replace(/\s+/g, ' ').trim());
+    return r.stdout;
+  };
   if (process.env.STUB_GITLEAKS_SEEN) {
     const seen = { command: positional[0], ui: git('config', '--get', 'color.ui').trim(), diff: git('config', '--get', 'color.diff').trim(),
       name: git('config', '--get', 'user.name').trim() };
@@ -43,24 +58,21 @@ function stubMain(args) {
   }
   const readOr = (file) => { try { return fsx.readFileSync(file, 'utf8'); } catch { return ''; } };
 
-  if (process.env.STUB_GITLEAKS_MODE === 'errline') {
-    const stamp = opts['--no-color'] ? '3:04PM ERR' : '\x1b[90m3:04PM\x1b[0m \x1b[31mERR\x1b[0m';
-    process.stderr.write(`${stamp} [git] fatal: bad revision 'planted'\n3:04PM INF no leaks found\n`);
-    const report = opts['--report-path'] || opts['-r'];
-    if (report && report !== '-' && report !== '/dev/stdout') fsx.writeFileSync(report, '[]');
-    else if (report) process.stdout.write('[]');
-    process.exit(0);
+  const mode = process.env.STUB_GITLEAKS_MODE;
+  if (mode === 'errline' || (mode === 'strictfail' && positional[0] === 'git' && '--ignore-gitleaks-allow' in opts)) {
+    gitFailed("fatal: bad revision 'planted'");
   }
 
   let text;
-  if (positional[0] === 'dir') text = `+++ ${dir}\n@@ +1 @@\n${readOr(dir).split('\n').map((l) => `+${l}`).join('\n')}`;
-  else if (opts['--staged']) text = git('diff', '--cached', '-U0', '--no-color');
+  const isLink = () => { try { return fsx.lstatSync(dir).isSymbolicLink(); } catch { return false; } };
+  if (positional[0] === 'dir') text = isLink() ? '' : `+++ ${dir}\n@@ +1 @@\n${readOr(dir).split('\n').map((l) => `+${l}`).join('\n')}`;
+  else if (opts['--staged']) text = changes('diff', '--cached', '-U0', '--no-color');
   else {
     const range = String(opts['--log-opts'] || '').split(/\s+/);
-    const branch = git('branch', '--show-current').trim();
+    const branch = changes('branch', '--show-current').trim();
     const wanted = ['', '--diff-merges=remerge --merges '].map((extra) => `--text --no-textconv ${extra}${branch} --not --remotes=origin --`);
     if (!wanted.includes(range.join(' '))) refuse(`wrong log range, expected "${wanted.join('" or "')}"`);
-    text = git('log', '-p', '-U0', '--no-color', '--format=COMMIT %H', ...range);
+    text = changes('log', '-p', '-U0', '--no-color', '--format=COMMIT %H', ...range);
   }
   const finds = [];
   let commit = '';

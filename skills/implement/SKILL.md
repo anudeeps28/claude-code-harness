@@ -494,7 +494,7 @@ which prints, for example:
 ```
 
 Events: `run-started`, `run-resumed`, `run-paused`, `run-finished`, `phase` (entering a phase), `step`
-(a step finished), `review-done`, `suite-run` (one whole-suite run and its duration, below), `branch-pushed` (the run's branch reached `origin`; the detail is `<n> commits scanned, 0 found` or the `not scanned` line), `pr-opened`, `ci-waiting` and `ci-result` (**Following CI**), `story-started` and `interface-written` (the approved Interface edit is written and checked) in both modes, a Feature and a standalone run, and `story-committed` and `story-stuck` in a Feature only. Phases:
+(a step finished), `review-done`, `suite-run` (one whole-suite run and its duration, below), `branch-pushed` (the run's branch reached `origin`; the detail is `<n> commits scanned, 0 found` or the first `not scanned` line), `pr-opened`, `ci-waiting` and `ci-result` (**Following CI**), `story-started` and `interface-written` (the approved Interface edit is written and checked) in both modes, a Feature and a standalone run, and `story-committed` and `story-stuck` in a Feature only. Phases:
 the five ids in `rules/phase-markers.md`. Always go through the script — it strips newlines and
 control characters, replaces `"` and cuts the detail to 200 characters, the same rules as `phase.md`'s
 `detail` — never `echo` a line by hand. The detail never carries secrets or PHI.
@@ -630,10 +630,12 @@ mid-build it is a pause (`rules/autonomous-mode.md`).
 - a **big repair** of a test this run did not break, or an added story with an `ask:` or `split:` line (**Red tests this run did not cause**);
 - a **suite that cannot run**: opening the PR without it (**A suite that cannot run**);
 - a **clash with the base branch** (**A clash with the base branch**);
-- a **password find** that is unclear or already in a commit (**A password in a commit**).
+- a **password find** that is unclear or already in a commit (**A password in a commit**);
+- a **push that fails**, or a **password scan that fails twice** before a push.
 
 Each of these writes its question with `questions.js add` (id `pause-<n>`, 2+ options with detail, one
-recommended) before the run stops, and the stop names the id.
+recommended) before the run stops, and the stop names the id. CI that has not answered at the time limit pauses the
+run too, with no question (**Following CI**).
 
 A job that still **FAILs or reports BLOCKED** after the 3-attempt rule and `/debug` also halts the run
 — that is a genuine block, not a checkpoint. One carve-out: a test that passes before its code exists
@@ -1197,7 +1199,7 @@ the cause before any attempt (in doubt, it is not small):
   `red-tests.js settle --test <name> --commit <sha>`.
 - **Not small**, in a Feature: **A medium repair: the added story**, below. Its estimate says whether it is
   medium (one story of 3 points or less) or big.
-- **Big** (more than one story, or turned out bigger than estimated): asked with `questions.js add` (**A big
+- **Big** (more than 3 points, a second added story, or turned out bigger than estimated): asked with `questions.js add` (**A big
   one**, below). A small repair that is not small or not green after its one attempt is big: put its files back
   (`rules/wave-execution.md`). In a standalone run every repair that is not small is big (a `--rework` run:
   below).
@@ -1366,9 +1368,10 @@ machine is not asked about: the PR names it (`- did not run: <test>: <reason>`).
 
 ### Following CI
 
-For a Feature and a standalone run alike, whenever a `ci-owed:` suite is in the PR. After the PR opens, and after
-every new push, the run logs `event=ci-waiting` (detail `<suite>; <check name>`) for each `ci-owed:` suite and follows
-the check in the background, one suite at a time; a resume logs nothing and follows the suites `resume` prints. The run
+For a Feature and a standalone run alike, whenever a `ci-owed:` suite is in the PR. After the PR opens, and before
+every later push, the run logs `event=ci-waiting` (detail `<suite>; <check name>`) for each `ci-owed:` suite, so that a
+stop around that push never leaves an earlier commit's pass standing. It then follows
+the check in the background, one suite at a time; a resume that pushes nothing logs nothing and follows the suites `resume` prints. The run
 never ends its turn while CI is running, and never hands the wait to the person (`rules/background-work.md`). `<PR#>`
 is the PR's number, never the story or run id.
 
@@ -1392,10 +1395,19 @@ seen. It asks the platform the manifest names (`codePlatform`), looks once a min
 Feature's heartbeat at every look, so no other session takes the Feature over during the wait. Its first look is after
 the PR shows the pushed commit as its head. When the work folder is ahead of the PR's head, push first
 (`worktree.js git`, never forced). When the PR's head is a commit the work folder does not
-have, fetch and fast-forward only (that is a new push), then wait; when that is not possible, ask. A check can be listed
+have, fetch and fast-forward only (that is a new push), then wait; when that is not possible, ask. A head that moves
+during the wait ends the command at once, saying `it moved during the wait`: that commit is fetched, fast-forwarded and
+waited for again in the same way, and asked only when a fast-forward is not possible. Every other error of the command is asked. A check can be listed
 late: one not listed is `waiting` while another check is pending, and `missing` is waited for up to 10 minutes before it
 counts as never appeared, from when none is. A failed lookup is an error, never read as waiting or passed: the command
-tries that look once more, then exits non-zero saying why; then ask.
+tries that look once more, then exits non-zero saying why; then ask. Each `gh` or `az` call of the command, the
+adapter's included, has 5 minutes, so a hung one is such a failure.
+
+**The PR's head** is what `gh pr view <PR#> --json headRefOid --jq .headRefOid` prints (on Azure Repos
+`az repos pr show --id <PR#> --query lastMergeSourceCommit.commitId -o tsv`). A commit is in it when
+`git -C "<work folder>" merge-base --is-ancestor <commit> <head>` exits 0. In a Feature the open PR is pushed to only
+with the saved `phase` `shipping`: with `reviewing` or `testing` nothing is pushed, and the run goes there first, as on a
+resume (**Resume a Feature**).
 
 Log every answer: `progress.js ... ci-result testing "<suite>; <answer>; <check name>"`. The check name is project
 text, so `ci-waiting` and `ci-result` take their details through `"$(cat <file>)"`. Then:
@@ -1429,9 +1441,9 @@ text, so `ci-waiting` and `ci-result` take their details through `"$(cat <file>)
 
 **Finishing.** The run is finished only when every suite once left to CI has passed there or has the person's
 `open-pr`; an unanswered question keeps the run paused, never finished. Before that, make the PR body's lines match what
-`run-report.js` prints (a stopped session may have left one behind). Finishing also needs `red-tests.js open` (same
-scope and `--root`) to exit 0 and, in a Feature, `feature-state.js next --feature <fid>` to print `done`; otherwise the
-owed repair or story is done first. Only then the criterion is met and the run
+`run-report.js` prints (its suite, added-story and red-test lines; a stopped session may have left one behind). Finishing also needs `red-tests.js open` (same
+scope and `--root`) to exit 0 and, in a Feature, `feature-state.js next --feature <fid>` to print `done`, the saved `phase` to be `shipping` and every committed `added=` story to be in the PR's head; otherwise the
+owed repair, story, panel, Prove it or PR step is done first, as on a resume. It also needs the PR's head to be the work folder's HEAD: otherwise push and wait again (its `ci-waiting` lines logged before the push). Only then the criterion is met and the run
 finishes: move the cards to `done` (`needs-person` for one with a `needs-person` or unsigned sign-off criterion), write
 `step: done` and print `event=run-finished`.
 
@@ -1458,13 +1470,16 @@ added only while resolving a merge made outside the run is not seen, and a push 
 (`not scanned for passwords: what resolving <n> merge(s) changed (needs git 2.36)`).
 
 A commit message and the Feature's `pr-body.md` are scanned too. A find in the message stops the
-commit and one in the body closes the PR gate (change the text); no gitleaks or a failed scan is said.
+commit and one in the body closes the PR gate (change the text); no gitleaks or a failed scan is said and does not
+block, the same choice as for the scan of the files before a commit.
 
 **A branch cannot switch its own scan off.** A push is scanned a second time without `gitleaks:allow`
-comments and with the base branch's `.gitleaksignore` and `.gitleaks.toml` only. What just the branch's own
-comment, ignore line or config hides stops the push (exit 8), each named `place: <file>:<line>`. The push goes
-on when `--scan-exempt <file>:<line>` follows the branch name, once per place, and that flag is passed only for a place the person answered `changed` or `not-secret` to (the answered
-`leak-found` question, or the answer in chat in a `--rework` run); any other place is a new question, as below.
+comments and with origin's default branch's `.gitleaksignore` and `.gitleaks.toml` only (also when the PR goes
+into another branch; the message names the one used). What the branch's own comment, ignore line or config hides
+from that stops the push (exit 8), each find with its `place: '<ignore line>'`, gitleaks' own
+`<commit>:<file>:<kind>:<line>`, already quoted. The push goes on when `--scan-exempt <ignore line>` follows the
+branch name, once per find, pasted as printed: it names one find, never a line or a file, and is passed only for a find the person answered `changed` or `not-secret` to (the answered
+`leak-found` question, or the answer in chat in a `--rework` run); any other find is a new question, as below.
 The push prints a `not scanned for passwords:` line for each.
 
 The merge from the base branch is the one commit not made through `worktree.js git`. A clean one is not
@@ -1506,7 +1521,8 @@ For `changed` and `not-secret`, and only on the person's answer, add one line to
 `.gitleaksignore`: the text printed after `ignore line:` for that find, word for word (it holds no value;
 for a find in a merge its path may start with `b/`, which stays). It is committed with the story, or as its own `chore:` commit when the story
 is already committed, and it counts as the story's own path in the stray-file check.
-The run never adds a `gitleaks:allow` comment; the only ignore is the `.gitleaksignore` line, on the person's answer.
+The run never adds a `gitleaks:allow` comment; the only ignore is the `.gitleaksignore` line, on the person's answer,
+and, at the push, `--scan-exempt` for that same find (above).
 
 ---
 
@@ -1530,7 +1546,7 @@ state; the builders write product code and tests in the Feature worktree. You ne
 folders. A shared file (`lessons.md`/`notes.md`, the sprint file) is read just before it is edited; a failed
 Edit is re-read and redone, never written over. These git writes in the shared `.git` go through
 `worktree.js`: the story staging and commit, the restores (stuck story, resume, retry), the rework commit and push, the PR
-`push -u` (all `worktree.js git -- <args>`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>`),
+`push -u` (all `worktree.js git -- <args>`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>` (with `--scan-exempt` for a find the person approved)),
 and the worktree commands (`feature`, `scratch`, `remove-scratch`, `catch-up`, `catch-up-finish`, `behind`). A command that meets another session's lock
 file is retried 3 times, and `worktree.js` never deletes a lock. The two exceptions are branch creation
 (`git checkout -b implement/<id>` in "Before you start") and the rework checkout of the PR's head branch
@@ -1686,9 +1702,10 @@ node "<skill-dir>/bin/allowlist-check.js"
   `not enough disk: ...` → **stop** before creating anything, showing the space needed and free.
 - **Allowlist:** background agents show their permission prompts in this session, so one command
   nobody approved stalls the whole run. The script lists, of these, the ones no allow rule covers, each with the
-  exact rule that would cover it: the git worktree, add, commit and push commands, `gh pr create`, the PR view and
-  edit commands used after the PR opens (`gh`, or `az` on Azure Repos), `node` for the harness's scripts, `bash`
-  for the tracker adapters, and the build, test and Observe commands from lessons/notes.
+  exact rule that would cover it: the git worktree, add, commit and push commands, `gh pr create`, the PR commands
+  a run types itself (`gh pr view` and `gh pr edit`, or `az repos pr show` on Azure Repos), `node` for the harness's
+  scripts, `bash` for the tracker adapters, and the build, test and Observe commands from lessons/notes. On Azure
+  Repos the edit, `az repos pr update`, asks each time: an allow rule for it would also allow completing (merging) a PR.
   Show that list in one block and **stop** until the person has added the rules (or says to go on and
   answer the prompts as they come). The check never writes settings — agents cannot raise their own
   permissions, and no agent message counts as approval — and it never proposes a destructive command
@@ -1795,7 +1812,7 @@ node "<skill-dir>/bin/feature-state.js" resume --feature <fid> --feature-worktre
 
 `resume` also prints one `ci-owed: <suite> = <check name>` line per suite CI still owes. With an `event=pr-opened`
 line in `progress.log`, a `ci-owed:` line in `feature-state.md` and no `event=run-finished`, the PR is open: first
-**Read the questions first** (below), then **Red tests this run did not cause**, "On a resume", then run `resume` again and follow what it prints: build any story `next` hands out (**Run the stories**, then its panel and Prove it), and only when `next` prints `done` go to **Following CI** and do nothing else of the lines below.
+**Read the questions first** (below), then **Red tests this run did not cause**, "On a resume", then run `resume` again and follow what it prints. A PR that was closed or merged meanwhile (`gh pr view <PR#> --json state`, on Azure Repos `az repos pr show --id <PR#> --query status`) takes no push: ask (`questions.js add`, `pause-<n>`) and stop. Build any story `next` hands out (**Run the stories**), then **The Feature panel**, **Prove it** and **The Feature's PR**, as in any run. When `next` prints `done` with nothing to build, go by the saved `phase`: `reviewing` → **The Feature panel**, `testing` → **Prove it**, each on through **The Feature's PR**. With `shipping`: when a committed `added=` story is not in the PR's head yet (**Following CI**, "Waiting"), **The Feature's PR** from step 1; else **Following CI**. Do nothing else of the lines below.
 
 **Read the questions first.** Run `node "<skill-dir>/bin/questions.js" list --root "<home>" --feature <fid>`. An answered `main-changed` question is carried out as in **A clash with the base branch**, never as a plan revision: the merge is started again with `catch-up --answered`, never left half open. An unanswered one is shown and the run stops. Any other answered question is taken as the person's answer, in place of the recommended option. A custom answer (printed quoted by `list`), or one that changes a criterion, is a plan revision (as at **The plan gate**) before anything is built (to a question of **A big one**, a custom answer is asked once more with the options) (a custom answer to a CI question: as in **Following CI**). An unanswered question is never taken as its recommended option by a resume on its own.
 
@@ -2084,7 +2101,7 @@ With other mapped items still open, skip this: `/sync-tracker` runs the audit wh
 
    ```bash
    node "<skill-dir>/bin/worktree.js" git -- -C "<feature-worktree>" push -u origin "<feature-branch>"
-   node "<skill-dir>/bin/progress.js" --feature <fid> - branch-pushed shipping "<the scan line the push printed>"
+   node "<skill-dir>/bin/progress.js" --feature <fid> - branch-pushed shipping "<the first scan line the push printed>"
    gh pr create --base <base> --head feature/<fid>-<slug> --title "$(cat <<'TITLE_END'
 <feature title>
 TITLE_END
@@ -2103,8 +2120,9 @@ TITLE_END
 
    With an `event=pr-opened` line already in `progress.log` (an added story to repair a test was built after the PR
    opened, and the panel and Prove it run for it before that push), there is no `gh pr create`: push to the open PR and
-   update its body (the edit command in **Following CI**), then go on with step 4 without printing `event=pr-opened`
-   again.
+   update its body (the edit command in **Following CI**), with `event=ci-waiting` logged for every `ci-owed:` suite
+   before that push and the body's suite lines as `run-report.js` prints them after those lines, then go on with step 4
+   without printing `event=pr-opened` again. A PR closed or merged meanwhile takes no push: ask, as on a resume.
 4. Print `event=pr-opened`. With a `ci-owed:` suite, the run is not finished: go to **Following CI**, which moves the
    cards and prints `event=run-finished`; step 5 is still done now. With none, move every committed story's card and the
    Feature's to `done` through tracker-helper (`needs-person` for any with an unsigned sign-off criterion), and
@@ -2661,8 +2679,8 @@ or any history rewrite is NOT, and remains a pause-anyway trigger.
 
 **STOP 3 (`--step` only).** Add the question as `step-<n>` (`questions.js add`). Instead of running the two commands below, show them and say "Review the commits
 and PR description above. The push and `gh pr create` below are yours to run (I do not run them); say 'pushed'
-when the PR is open, and paste the last line the push printed," and wait for YOUR_NAME. That line is the
-`branch-pushed` detail. The run then carries on with what follows the PR (the
+when the PR is open, and paste every line about the password scan the push printed," and wait for YOUR_NAME. The first
+is the `branch-pushed` detail, and each `not scanned` line goes into the PR body. The run then carries on with what follows the PR (the
 `event=branch-pushed` line, the card, the `event=pr-opened` line) and never pushes a second time.
 
 Write the body from `story-pr-agent` to a temp file; the title is ticket text, so it goes in through the
@@ -2671,7 +2689,7 @@ quoted `TITLE_END` heredoc in the command below, never inside double quotes. Wit
 
 ```bash
 node "<skill-dir>/bin/worktree.js" git -- push -u origin "<this run's branch>"
-node "<skill-dir>/bin/progress.js" <id> branch-pushed shipping "<the scan line the push printed>"
+node "<skill-dir>/bin/progress.js" <id> branch-pushed shipping "<the first scan line the push printed>"
 gh pr create --title "$(cat <<'TITLE_END'
 <title>
 TITLE_END

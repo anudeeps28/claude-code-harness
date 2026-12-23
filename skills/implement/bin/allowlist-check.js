@@ -5,9 +5,11 @@
 //
 // Usage: node allowlist-check.js [--command <cmd>]... [--settings <file>]... [--user-settings <file>]
 //   The commands checked: the harness's own (git worktree add and remove, git add/commit/push, gh pr create,
-//   node for its scripts, bash for the tracker adapters), the PR view and edit commands run after the PR opens
-//   (gh, or az when .claude/.harness-manifest.json says codePlatform azure-repos; neither for none), the
-//   build, test and Observe commands from tasks/lessons.md or tasks/notes.md, and any --command given.
+//   node for its scripts, bash for the tracker adapters), the PR commands a run types itself (gh pr view and
+//   edit, or az repos pr show when .claude/.harness-manifest.json says codePlatform azure-repos; neither for
+//   none), the build, test and Observe commands from tasks/lessons.md or tasks/notes.md, and any --command
+//   given. On Azure Repos the edit, az repos pr update, asks each time: an allow rule for it would also allow
+//   completing (merging) a PR.
 //   The rules read: .claude/settings.json, .claude/settings.local.json, --settings files, and the user's
 //   ~/.claude/settings.json (or --user-settings).
 //
@@ -19,7 +21,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { lessonsFile } = require('./settings.js');
+const { lessonsFile, codePlatform } = require('./settings.js');
 
 // The harness's own commands in a Feature run, each with the rule that covers it.
 const HARNESS = [
@@ -33,16 +35,17 @@ const HARNESS = [
   ['bash trackers/active/<script>.sh', 'bash'],
 ];
 
-// What following CI runs directly once the PR is open, by the manifest's codePlatform (no manifest: GitHub).
+// The PR commands a run types itself, by the manifest's codePlatform (no manifest: GitHub): view in a clash with
+// the base branch, a --rework and a look at the PR's head or state; edit while following CI. There is no rule
+// for `az repos pr update`: it would also allow completing (merging) a PR.
 const PR_COMMANDS = {
   github: [['gh pr view <PR#>', 'gh pr view'], ['gh pr edit <PR#> --body-file <file>', 'gh pr edit']],
-  'azure-repos': [['az repos pr show --id <PR#>', 'az repos pr show'], ['az repos pr update --id <PR#>', 'az repos pr update']],
+  'azure-repos': [['az repos pr show --id <PR#>', 'az repos pr show']],
   none: [],
 };
 
 function prCommands(root) {
-  let platform;
-  try { platform = JSON.parse(fs.readFileSync(path.join(root, '.claude', '.harness-manifest.json'), 'utf8')).codePlatform; } catch { platform = undefined; }
+  const platform = codePlatform(root);
   return PR_COMMANDS[Object.hasOwn(PR_COMMANDS, platform ?? '') ? platform : 'github'];
 }
 

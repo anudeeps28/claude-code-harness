@@ -346,36 +346,72 @@ test('Push_BranchSwitchesTheScanOff_StoppedAndThePlaceNamed (AC6)', () => {
     hide(r);
     const p = push(r, stubEnv());
     assert.equal(p.code, 8, `${how}: ${p.out}`);
-    assert.match(p.out, /^\s*place: a\.txt:1$/m, how);
+    assert.match(p.out, /^\s*place: '[0-9a-f]{40}:a\.txt:generic-api-key:1'$/m, how);
     assert.doesNotMatch(p.out, /PLANTED-FIND/, `${how}: the value is never printed`);
     assert.doesNotMatch(originBranches(r), /feature\/1-x/, `${how}: nothing was pushed`);
   }
 });
 
+// The places a stopped push printed, without their quotes.
+const placesOf = (out) => [...out.matchAll(/^\s*place: '(.+)'$/gm)].map((m) => m[1]);
+const exempting = (r, env, ...places) => wrapper(r, env, 'push', '-u', 'origin', 'feature/1-x', ...places.flatMap((x) => ['--scan-exempt', x]));
+const approvedLine = (file, line, sha) => `not scanned for passwords: ${file}:${line} in commit ${sha.slice(0, 7)} (kind generic-api-key), switched off on this branch and approved by the person`;
+
 test('Push_OnlyTheExemptedPlacesPass_AndEachIsSaid (AC6)', () => {
   const r = repo();
-  commit(r.home, 'a.txt', 'PLANTED-FIND # gitleaks:allow\n');
-  commit(r.home, 'b.txt', 'one\nPLANTED-FIND # gitleaks:allow\n');
+  const a = commit(r.home, 'a.txt', 'PLANTED-FIND # gitleaks:allow\n');
+  const b = commit(r.home, 'b.txt', 'one\nPLANTED-FIND # gitleaks:allow\n');
   const env = stubEnv();
-  const exempt = (...places) => wrapper(r, env, 'push', '-u', 'origin', 'feature/1-x', ...places.flatMap((x) => ['--scan-exempt', x]));
-  const one = exempt('a.txt:1');
+  const [first, second] = [`${a}:a.txt:generic-api-key:1`, `${b}:b.txt:generic-api-key:2`];
+  const one = exempting(r, env, first);
   assert.equal(one.code, 8, one.out);
-  assert.deepEqual([...one.out.matchAll(/^\s*place: (.+)$/gm)].map((m) => m[1]), ['b.txt:2']);
-  const wrong = exempt('a.txt:1', 'b.txt:1');
-  assert.equal(wrong.code, 8, `another line of the file is not the place: ${wrong.out}`);
+  assert.deepEqual(placesOf(one.out), [second]);
+  const wrong = exempting(r, env, first, `${b}:b.txt:generic-api-key:1`);
+  assert.equal(wrong.code, 8, `another line of the file is not the find: ${wrong.out}`);
   assert.doesNotMatch(originBranches(r), /feature\/1-x/);
-  const both = exempt('a.txt:1', 'b.txt:2');
+  const both = exempting(r, env, first, second);
   assert.equal(both.code, 0, both.out);
-  for (const place of ['a.txt:1', 'b.txt:2']) {
-    assert.ok(both.out.split('\n').includes(`not scanned for passwords: ${place} (kind generic-api-key), switched off on this branch and approved by the person`), both.out);
-  }
+  for (const said of [approvedLine('a.txt', 1, a), approvedLine('b.txt', 2, b)]) assert.ok(both.out.split('\n').includes(said), both.out);
   assert.match(originBranches(r), /feature\/1-x/);
+});
+
+test('Push_AnExemptionNamesOneFind_NotWhateverStandsOnThatLine (AC6)', () => {
+  const r = repo();
+  const older = commit(r.home, 'a.txt', 'PLANTED-FIND one # gitleaks:allow\n');
+  const newer = commit(r.home, 'a.txt', 'PLANTED-FIND two # gitleaks:allow\n');
+  const env = stubEnv();
+  const stopped = push(r, env);
+  const places = placesOf(stopped.out);
+  assert.deepEqual([...places].sort(), [`${older}:a.txt:generic-api-key:1`, `${newer}:a.txt:generic-api-key:1`].sort(), stopped.out);
+  const one = exempting(r, env, `${older}:a.txt:generic-api-key:1`);
+  assert.equal(one.code, 8, `approving one still stops the push: ${one.out}`);
+  assert.deepEqual(placesOf(one.out), [`${newer}:a.txt:generic-api-key:1`]);
+  assert.doesNotMatch(originBranches(r), /feature\/1-x/);
+  const both = exempting(r, env, ...places);
+  assert.equal(both.code, 0, both.out);
+  assert.equal(both.out.split('\n').filter((l) => l.startsWith('not scanned for passwords: a.txt:1 ')).length, 2, `one line per find: ${both.out}`);
+});
+
+const skipNoBash = spawnSync('bash', ['-c', 'true']).status === 0 && !WIN ? false : 'no bash, or Windows: the file name holds a quote';
+
+test('Push_ThePlaceIsReadyToPaste_WhateverTheFileIsCalled (AC6)', { skip: skipNoBash }, () => {
+  const r = repo();
+  const name = "it's $(touch pwned) x.txt";
+  const sha = commit(r.home, name, 'PLANTED-FIND # gitleaks:allow\n');
+  const env = stubEnv();
+  const stopped = push(r, env);
+  const quoted = (stopped.out.match(/^\s*place: (.+)$/m) || [])[1];
+  const pasted = spawnSync('bash', ['-c', `printf %s ${quoted}`], { cwd: r.root, encoding: 'utf8' }).stdout;
+  assert.equal(pasted, `${sha}:${name}:generic-api-key:1`, stopped.out);
+  assert.ok(!fs.existsSync(path.join(r.root, 'pwned')), 'nothing in the name is run');
+  const p = exempting(r, env, pasted);
+  assert.equal(p.code, 0, p.out);
 });
 
 test('Push_ExemptFlagWithoutAPlace_Refused (AC6)', () => {
   const r = repo();
   const env = stubEnv();
-  for (const extra of [['--scan-exempt'], ['--scan-exempt', 'a.txt'], ['--scan-exempt', '--force']]) {
+  for (const extra of [['--scan-exempt'], ['--scan-exempt', 'a.txt'], ['--scan-exempt', 'a.txt:1'], ['--scan-exempt', '--force']]) {
     const p = wrapper(r, env, 'push', '-u', 'origin', 'feature/1-x', ...extra);
     assert.equal(p.code, 2, `${extra.join(' ')}: ${p.out}`);
   }
@@ -417,7 +453,7 @@ test('RealGitleaks_EachSwitchInAWorktreeStopsThePush_TheBasesOwnDoesNot (AC6)', 
     add(wt, value);
     const stopped = spawnSync(process.execPath, [WORKTREE, 'git', '--', '-C', wt, 'push', '-u', 'origin', 'feature/1-x'], { cwd: r.home, encoding: 'utf8' });
     assert.equal(stopped.status, 8, `${how}: ${stopped.stdout}${stopped.stderr}`);
-    assert.match(stopped.stdout, /^\s*place: a\.txt:1$/m, how);
+    assert.match(stopped.stdout, /^\s*place: '[0-9a-f]{40}:a\.txt:github-pat:1'$/m, how);
     assert.ok(!stopped.stdout.includes(value), `${how}: the value is never printed`);
   }
   const r = repo();
@@ -473,4 +509,81 @@ test('Commit_FindInTheMessage_NothingCommitted (AC6)', () => {
   assert.match(c.out, /commit message line 3, kind generic-api-key/);
   assert.doesNotMatch(c.out, /PLANTED-FIND|ignore line/, 'no value, and a message has no ignore line');
   assert.equal(git(r.home, 'rev-parse', 'HEAD'), before, 'no new commit');
+});
+
+test('RealGitleaks_TwoTokensOnOneLine_EachNeedsItsOwnApproval (AC6)', { skip: skipNoGitleaks }, () => {
+  const r = repo();
+  commit(r.home, 'a.txt', `token = "${token()}" # ${'gitleaks'}:allow\n`);
+  commit(r.home, 'a.txt', `token = "${token()}" # ${'gitleaks'}:allow\n`);
+  const places = placesOf(push(r, process.env).out);
+  assert.equal(places.length, 2);
+  assert.equal(exempting(r, process.env, places[0]).code, 8, 'approving one still stops the push');
+  assert.equal(exempting(r, process.env, ...places).code, 0);
+});
+
+// A find of the second scan in a plain commit must not end the look before the merges are read.
+test('Push_AHiddenFindInAMergeResolution_NeedsItsOwnApproval (AC6)', { skip: skipOldGit }, () => {
+  const { r, env } = resolvedMerge(`${MAINS_LINE_FIRST}typed PLANTED-FIND # gitleaks:allow\n`);
+  const plain = commit(r.home, 'b.txt', 'PLANTED-FIND # gitleaks:allow\n');
+  const p = exempting(r, env, `${plain}:b.txt:generic-api-key:1`);
+  assert.equal(p.code, 8, p.out);
+  assert.match(p.out, /file app\.txt line 5,/);
+  assert.doesNotMatch(originBranches(r), /feature/);
+});
+
+test('Push_SecondScanFails_NothingPushed (AC7)', () => {
+  const r = repo();
+  commit(r.home, 'a.txt', 'clean\n');
+  const p = push(r, stubEnv('strictfail'));
+  assert.equal(p.code, 9, p.out);
+  assert.match(p.out, /gitleaks failed: .*bad revision/);
+  assert.doesNotMatch(originBranches(r), /feature\/1-x/, 'nothing is pushed on a failed scan');
+});
+
+test('Push_WhatTheBasesIgnoreFileSwitchesOff_Passes (AC6)', () => {
+  const r = repo();
+  const sha = commit(r.home, 'a.txt', 'PLANTED-FIND\n');
+  git(r.home, 'checkout', '-q', 'main');
+  commit(r.home, '.gitleaksignore', `${sha}:a.txt:generic-api-key:1\n`);
+  git(r.home, 'push', '-q', 'origin', 'main');
+  git(r.home, 'checkout', '-q', 'feature/1-x');
+  git(r.home, 'merge', '-q', '--no-ff', '-m', 'merge main', 'main');
+  const p = push(r, stubEnv());
+  assert.equal(p.code, 0, p.out);
+  assert.match(originBranches(r), /feature\/1-x/);
+});
+
+// Another user's repository that safe.directory trusts by its path: the second scan looks from a folder of
+// its own, which is not on that list.
+test('Push_RepoTrustedByItsPath_IsStillScannedTwice (AC7)', { skip: NEW_GIT ? false : 'no git 2.36 or newer on this computer' }, () => {
+  const r = repo();
+  commit(r.home, 'a.txt', 'clean\n');
+  const config = path.join(r.root, 'global.gitconfig');
+  const trusted = [r.home, r.bare].map((d) => `\tdirectory = ${fs.realpathSync(d).replace(/\\/g, '/')}`);
+  fs.writeFileSync(config, `[safe]\n${trusted.join('\n')}\n`);
+  const env = stubEnv();
+  const [stub, ...rest] = env.PATH.split(path.delimiter);
+  const p = push(r, { ...env, ...withPath([stub, NEW_GIT, ...rest]), GIT_CONFIG_GLOBAL: config, GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' });
+  assert.equal(p.code, 0, p.out);
+  assert.match(originBranches(r), /feature\/1-x/);
+});
+
+test('Commit_MessageBehindASymlink_IsScanned (AC6)', { skip: WIN ? 'a symlink needs a right Windows does not give by default' : false }, () => {
+  const r = repo();
+  const before = git(r.home, 'rev-parse', 'HEAD');
+  write(r.home, 'a.txt', 'clean\n');
+  fs.writeFileSync(path.join(r.root, 'real.txt'), 'feat: a story\n\nPLANTED-FIND\n');
+  const link = path.join(r.root, 'msg.txt');
+  fs.symlinkSync(path.join(r.root, 'real.txt'), link);
+  const c = wrapper(r, stubEnv(), 'commit', '-F', link);
+  assert.equal(c.code, 8, c.out);
+  assert.equal(git(r.home, 'rev-parse', 'HEAD'), before, 'no new commit');
+});
+
+test('Push_SwitchedOff_SaysWhoseSettingsItCompared (AC6)', () => {
+  const r = repo();
+  commit(r.home, 'a.txt', 'PLANTED-FIND # gitleaks:allow\n');
+  assert.match(push(r, stubEnv()).out, /settings of origin\/main\b/);
+  git(r.home, 'update-ref', '-d', 'refs/remotes/origin/main');
+  assert.match(push(r, stubEnv()).out, /gitleaks' own default rules \(origin has no default branch here\)/);
 });

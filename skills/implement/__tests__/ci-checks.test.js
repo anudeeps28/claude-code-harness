@@ -1,6 +1,6 @@
 'use strict';
-// Story #6jFMG2jhrRmmHXr2: when a suite may be left to CI (`covers`), and what CI's answer means (`decide`,
-// `result`). Every expected value is written by hand.
+// Story #6jFMG2jhrRmmHXr2: when a suite may be left to CI (`covers`), and what CI's answer means (`decide`;
+// the command that waits for it is ci-wait.test.js's). Every expected value is written by hand.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -209,56 +209,4 @@ test('Decide_ReadsTheLogsOfKnownRunners (AC2)', () => {
   ];
   assert.deepStrictEqual(rows.map(([what, text]) => [what, decide(checks('pass'), text)]), rows.map(([what, , answer]) => [what, answer]));
   assert.notStrictEqual(decide(checks('pass'), log(...tap(2, 0, 1))), 'passed', 'a green check whose log shows a failed test is not passed');
-});
-
-// The one meeting point: `result` reads the platform's get-pr-checks.sh.
-test('Result_ReadsThePlatformScript (AC2)', (t) => {
-  const dir = tmp(t, 'ci-platform-');
-  fs.writeFileSync(path.join(dir, 'log.txt'), `${PASSED_LOG}\n`);
-  fs.writeFileSync(path.join(dir, 'get-pr-checks.sh'), [
-    '#!/bin/bash',
-    'here="$(dirname "$0")"',
-    'if [ "$1" != "42" ]; then echo \'{"error": "no such PR"}\' >&2; exit 1; fi',
-    'if [ -z "$2" ]; then',
-    '  echo \'[{"name":"e2e-windows","state":"fail"},{"name":"e2e","state":"pass"},{"name":"slow","state":"pending"}]\'',
-    'elif [ "$2" = "e2e" ]; then cat "$here/log.txt"',
-    'else echo \'{"error": "no log"}\' >&2; exit 1; fi',
-    '',
-  ].join('\n'));
-  const result = (pr, check) => spawnSync(process.execPath, [SCRIPT, 'result', '--pr', pr, '--check', check, '--platform-dir', dir], { encoding: 'utf8' });
-  const answer = (check) => {
-    const r = result('42', check);
-    return [r.status, r.stdout.trim()];
-  };
-  assert.deepStrictEqual(answer('e2e'), [0, 'passed'], 'the check of exactly that name, not the longer one');
-  assert.deepStrictEqual(answer('e2e-windows')[1], 'failed');
-  assert.deepStrictEqual(answer('slow'), [0, 'waiting']);
-  assert.deepStrictEqual(answer('e2'), [0, 'waiting'], 'not listed while another check is pending: a job behind "needs" comes late');
-  const script = path.join(dir, 'get-pr-checks.sh');
-  const busy = fs.readFileSync(script, 'utf8');
-  fs.writeFileSync(script, busy.replace(',{"name":"slow","state":"pending"}', ''));
-  assert.deepStrictEqual(answer('e2'), [0, 'missing'], 'nothing pending: it never appeared');
-  fs.writeFileSync(script, busy);
-
-  // Stderr says what was read in the log, so the person's question can say why.
-  const said = (text) => {
-    fs.writeFileSync(path.join(dir, 'log.txt'), `${text}\n`);
-    const r = result('42', 'e2e');
-    return { answer: r.stdout.trim(), why: r.stderr.trim() };
-  };
-  for (const [text, answerWord, why] of [
-    // The counts say their own limit: a second test command that prints no summary cannot be seen.
-    [PASSED_LOG, 'passed', /^[^\n]*\b3 passed\b[^\n]*\b0 failed\b[^\n]*\b0 skipped\b[^\n]*prints none is not seen[^\n]*$/],
-    [log(...tap(5, 2)), 'tests skipped', /^[^\n]*\b5 passed\b[^\n]*\b0 failed\b[^\n]*\b2 skipped\b[^\n]*$/],
-    [log('Done in 3s.'), 'ran nothing', /^[^\n]*no test summary found[^\n]*$/],
-  ]) {
-    const got = said(text);
-    assert.strictEqual(got.answer, answerWord, 'stdout stays the one answer');
-    assert.match(got.why, why);
-  }
-
-  const failed = result('99', 'e2e');
-  assert.notStrictEqual(failed.status, 0, 'a failed lookup is an error');
-  assert.doesNotMatch(failed.stdout, /waiting|missing|passed/, 'never an answer about the check');
-  assert.match(failed.stderr, /no such PR|get-pr-checks/);
 });
