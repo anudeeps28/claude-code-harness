@@ -3,12 +3,15 @@ import type { AgentRun, AgentStatus } from './agents/adapter.js';
 import type { AgentEvent, RunEvent } from './agents/events.js';
 import { loadFeature } from './board-files.js';
 import { controlOf } from './controls.js';
+import { watchGate } from './gate.js';
+import type { GateWatch } from './gate.js';
 import { HttpError } from './http-json.js';
 import type { Project } from './projects.js';
 import type { Prepared } from './run-checks.js';
-import { savedRun, settleEnded } from './run-end.js';
+import { reachedOf, savedRun, settleEnded } from './run-end.js';
 import { watchQuestions } from './run-questions.js';
 import { createRunWatch } from './run-watch.js';
+import { gateReached } from './slots.js';
 import type { RunWatch } from './run-watch.js';
 import { startRunIfUnchanged, updateRun } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
@@ -35,6 +38,8 @@ export interface LiveOptions {
   readonly retryMs?: number;
   // How long without a new step is stuck, instead of the setting; only a test sets it.
   readonly watchdogMs?: number;
+  // How long a planning run is left after its gate was shown; only a test sets it.
+  readonly gateMs?: number;
 }
 
 export interface Launch {
@@ -48,6 +53,8 @@ export interface Launch {
   readonly queued: string | undefined;
   // Whether the saved runs still leave a slot, asked as the run is saved.
   readonly room: ((runs: readonly RunEntry[]) => boolean) | undefined;
+  // Set for a planning run, with the typed answers there are as it starts.
+  readonly planning?: { readonly asked: Readonly<Record<string, string>> } | undefined;
   // Takes the run out of the worker's list.
   readonly forget: () => void;
 }
@@ -60,6 +67,9 @@ export interface LiveRun {
   // What it shows beyond its Feature's files.
   view(): LiveView | null;
   context(): AgentStatus['context'];
+  // Its last open question has been answered: it is asked to end once its turn is over, to be carried on.
+  answered(): void;
+  wasAnswered(): boolean;
   // Ends the run at the next step-finished line.
   watch(): void;
   // Ends every process of the run now and saves what became of it.
@@ -83,9 +93,10 @@ function stamperOf(options: LiveOptions, project: Project, fid: string, { adapte
   };
 }
 
-function entryOf({ project, fid, prepared, ownerStart, queued }: Launch, pid: number): RunEntry {
+function entryOf({ project, fid, prepared, ownerStart, queued, planning }: Launch, pid: number): RunEntry {
   return {
     project: project.id, fid, run: prepared.request.sessionId, pid, owner: process.pid, state: 'running',
+    ...(planning === undefined ? {} : { kind: 'plan' as const, asked: planning.asked }),
     ...(ownerStart === undefined ? {} : { ownerStart }),
     ...(queued === undefined ? {} : { queued }),
     ...(prepared.claimBefore === undefined ? {} : { claimBefore: prepared.claimBefore }),
@@ -101,7 +112,7 @@ function pending(home: string, entry: RunEntry): boolean {
 // An end that nobody asked for.
 function endedByItself(options: LiveOptions, launch: Launch, entry: RunEntry): void {
   try {
-    updateRun(options.home, entry, { state: 'ended', left: undefined });
+    updateRun(options.home, entry, { ...reachedOf(launch.project, entry), state: 'ended', left: undefined });
   } catch (error) {
     // The next start checks the saved entry against the process, so a stale 'running' ends nothing of another's.
     console.error(`runs: the end of the run of ${launch.fid} was not saved: ${(error as Error).message}`);
@@ -194,7 +205,7 @@ function started(options: LiveOptions, launch: Launch, start: () => AgentRun, re
 }
 
 // The run as Pause, Stop now, Park and a stop of the worker see it.
-function handleOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: RunEntry, waiting: () => boolean, follow: RunWatch): LiveRun {
+function handleOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: RunEntry, turn: Listeners, follow: RunWatch): LiveRun {
   const { project, fid } = launch;
   let unwatch: (() => void) | undefined;
   // The program has ended: no step-finished line comes any more.
@@ -229,14 +240,16 @@ function handleOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: 
     }
     return unwatched(ending.halt);
   };
-  return { agent, waiting, view: follow.view, context: follow.context, watch, end, halt, exited };
+  const { waiting, answered, wasAnswered } = turn;
+  return { agent, waiting, answered: () => answered(agent), wasAnswered, view: follow.view, context: follow.context, watch, end, halt, exited };
 }
 
 // What follows one run beside its events: its watchdog and the questions it records.
-function watchRun(options: LiveOptions, { project, fid, prepared }: Launch, stamp: (event: AgentEvent) => void, agent: () => AgentRun) {
+function watchRun(options: LiveOptions, { project, fid, prepared, planning }: Launch, stamp: (event: AgentEvent) => void, agent: () => AgentRun) {
   const follow = createRunWatch({
     project,
     fid,
+    planning: planning !== undefined,
     limitMs: limitMsOf(prepared.settings, options.watchdogMs),
     subscribe: options.subscribe,
     changed: () => options.changed(project.id, fid),
@@ -259,26 +272,35 @@ function watchRun(options: LiveOptions, { project, fid, prepared }: Launch, stam
   return { follow, stop, ended };
 }
 
-type Started = { readonly entry: RunEntry; readonly handle: LiveRun };
+type Started = { readonly entry: RunEntry; readonly handle: LiveRun; readonly gate?: GateWatch | undefined };
+type Listeners = ReturnType<typeof listenersOf>;
 
 // What is done with each event and each status of one run. `run` is asked only once the program is on.
-function listenersOf(options: LiveOptions, { project, fid }: Launch, stamp: (event: AgentEvent) => void, watch: ReturnType<typeof watchRun>, run: () => Started) {
+function listenersOf(options: LiveOptions, { project, fid, planning }: Launch, stamp: (event: AgentEvent) => void, watch: ReturnType<typeof watchRun>, run: () => Started) {
   // Set for a start that is refused. A program of it that could not be saved is no run, so nothing of it is reported or saved.
   let refused = false;
   let turnOver = false;
+  let answered = false;
   const open = (): number => loadFeature(project.path, project.id, fid).value?.openQuestions.length ?? 0;
-  const waiting = (): boolean => watch.follow.settled() || (turnOver && open() > 0);
+  // A planning run writes its questions before its gate, so only the gate says that it waits.
+  const asks = (): boolean => (planning === undefined ? open() > 0 : gateReached(project, fid));
+  const waiting = (): boolean => watch.follow.settled() || (turnOver && asks());
   const endIfPausing = (): void => {
     if (pending(options.home, run().entry) && waiting()) void run().handle.end();
   };
   const onEvent = (event: AgentEvent): void => {
     if (refused) return;
-    if (event.kind === 'ended') watch.ended();
+    if (event.kind === 'ended') {
+      watch.ended();
+      run().gate?.stop();
+    }
     stamp(event);
     // At a turn's end this also asks the program to end, when its files say so.
     watch.follow.event(event);
     if (event.kind === 'turn-ended') {
       turnOver = true;
+      run().gate?.look();
+      finishIfAnswered(run().handle.agent);
       endIfPausing();
     } else if (event.kind === 'text' || event.kind === 'thinking' || event.kind === 'tool-call') turnOver = false;
     else if (event.kind === 'ended') run().handle.exited();
@@ -292,7 +314,22 @@ function listenersOf(options: LiveOptions, { project, fid }: Launch, stamp: (eve
     refused = true;
     watch.stop();
   };
-  return { waiting, onEvent, onStatus, refuse };
+  // Never in the middle of a turn, and not while another question is open.
+  const finishIfAnswered = (agent: AgentRun): void => {
+    if (answered && turnOver && open() === 0) agent.finish();
+  };
+  const onAnswered = (agent: AgentRun): void => {
+    answered = true;
+    finishIfAnswered(agent);
+  };
+  return {
+    waiting, onEvent, onStatus, refuse, turnOver: () => turnOver, answered: onAnswered, wasAnswered: () => answered,
+  };
+}
+
+// Ends a planning run at its gate.
+function gateWatchOf(options: LiveOptions, { project, fid }: Launch, turnOver: () => boolean, handle: LiveRun): GateWatch {
+  return watchGate({ project, fid, waitMs: options.gateMs, subscribe: options.subscribe, turnOver, end: () => void handle.end() });
 }
 
 // Starts the program and saves the run. The caller sends it its message.
@@ -302,8 +339,10 @@ export function launchRun(options: LiveOptions, launch: Launch): LiveRun {
   let run: Started;
   const stamp = stamperOf(options, project, fid, prepared);
   const watch = watchRun(options, launch, stamp, () => run.handle.agent);
-  const { waiting, onEvent, onStatus, refuse } = listenersOf(options, launch, stamp, watch, () => run);
+  const turn = listenersOf(options, launch, stamp, watch, () => run);
+  const { onEvent, onStatus, refuse } = turn;
   const { agent, entry } = started(options, launch, () => prepared.adapter.start(prepared.request, onEvent, onStatus), refuse);
-  run = { entry, handle: handleOf(options, launch, agent, entry, waiting, watch.follow) };
+  const handle = handleOf(options, launch, agent, entry, turn, watch.follow);
+  run = { entry, handle, gate: launch.planning === undefined ? undefined : gateWatchOf(options, launch, turn.turnOver, handle) };
   return run.handle;
 }

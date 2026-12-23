@@ -20,6 +20,8 @@ const NO_STATUS: AgentStatus = {
 export interface RunWatchOptions {
   readonly project: Project;
   readonly fid: string;
+  // A planning run.
+  readonly planning?: boolean;
   // How long without a new step is stuck.
   readonly limitMs: number;
   readonly subscribe: (listener: WatchListener) => () => void;
@@ -64,13 +66,13 @@ const beginsTurn = (before: AgentStatus, now: AgentStatus): boolean =>
 
 // Asks a run to end once its files say it has asked or finished: at its turn's end, or later. A program that does not
 // say when it is idle cannot be told apart from a waiting one, so it is asked at every turn's end.
-function createFinisher({ project, fid, agent }: RunWatchOptions) {
+function createFinisher({ project, fid, agent, planning }: RunWatchOptions) {
   // What was asked for in this turn: nothing, an end, or an end with nothing left to build.
   let asked: 'no' | 'end' | 'over' = 'no';
   return {
     newTurn: (): void => void (asked = 'no'),
     decide: ({ tellsIdle }: AgentStatus, atTurnEnd: boolean): void => {
-      if (asked === 'over' || (tellsIdle && !saidByFiles(project, fid))) return;
+      if (asked === 'over' || (tellsIdle && !saidByFiles(project, fid, planning))) return;
       const over = featureOver(project, fid);
       // Asked again only when there is more to say: each time begins the wait for a shell anew.
       if (asked === 'end' && !over && !atTurnEnd) return;

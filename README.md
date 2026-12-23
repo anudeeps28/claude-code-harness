@@ -748,7 +748,7 @@ claude-code-harness/
 ├── templates/tasks/  ← blank task files for new projects
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
-├── worker/           ← local background worker (TypeScript): the board, live updates, Feature detail, the Up next list and builds on 127.0.0.1
+├── worker/           ← local background worker (TypeScript): the board, live updates, Feature detail, the Up next list, planning runs, approvals and builds on 127.0.0.1
 ├── scripts/          ← maintainer tooling: dogfood links and the boundary checks `npm test` runs
 ├── CONTEXT.md        ← architecture map, domain glossary and codebase conventions
 ├── LICENSE           ← MIT

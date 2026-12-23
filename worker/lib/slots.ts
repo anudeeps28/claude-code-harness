@@ -2,6 +2,7 @@
 import { loadFeature } from './board-files.js';
 import { claimedSince, readClaim } from './claim.js';
 import type { Project } from './projects.js';
+import { readTrackerItems } from './readers/tracker-local.js';
 import { lastRunEvent } from './readers/progress-log.js';
 import { runKey } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
@@ -20,15 +21,27 @@ export function nothingLeft(project: Project, fid: string): boolean {
   return featureOver(project, fid) || log.some((line) => line.event === 'pr-opened');
 }
 
+// Whether the plan gate has been shown, or the plan already approved.
+export function gateReached(project: Project, fid: string): boolean {
+  const header = loadFeature(project.path, project.id, fid).value?.state.header;
+  return header?.['gate-shown'] === 'yes' || header?.['plan-approved'] === 'yes';
+}
+
+// A planning run that has not made the Feature's folder yet has its task file to show for it.
+const known = (project: Project, { fid, kind }: RunEntry): boolean =>
+  loadFeature(project.path, project.id, fid).value !== null || (kind === 'plan' && readTrackerItems(project.path).some((i) => i.id === fid));
+
 function holdsSlot(projects: readonly Project[], entry: RunEntry): boolean {
   if (entry.state === 'running') return true;
   if (entry.control === 'parked') return false;
   const project = projects.find((p) => p.id === entry.project);
   if (project === undefined) return false;
-  if (loadFeature(project.path, project.id, entry.fid).value === null) return false;
+  if (!known(project, entry)) return false;
   // A Feature that another session has claimed since is no longer the worker's.
   const claim = readClaim(project.path, entry.fid);
   if (claim !== null && claimedSince(claim, entry)) return false;
+  // A planning run holds its slot until it has reached the gate; a plan that waits there holds none.
+  if (entry.kind === 'plan') return entry.reached !== true && !gateReached(project, entry.fid);
   return !nothingLeft(project, entry.fid);
 }
 

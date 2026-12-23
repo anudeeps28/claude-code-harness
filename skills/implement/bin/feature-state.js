@@ -42,11 +42,11 @@
 //          the person said to take every recommended answer) first fills each unanswered question with its
 //          recommended option. Then, each step skipped when already done: the answers into plan.md ("## Answers",
 //          none when there are no questions) and decisions-log.md, then questions.json (taken answers only; last, so
-//          a crash leaves the nulls). A Feature only, and skipped once a run-started line exists (so the card move
-//          is not retried after that): the card to in-progress (<tracker-dir>/set-status.sh run in <root>, default
-//          <root>/.claude/trackers/active; a failure is logged as event=tracker-error, "warn:" when that cannot be
-//          written, and never stops the approval) and the run-started line (cannot be written: exit 1, nothing
-//          approved, approve can run again). Last: plan-approved=yes phase=coding (a Feature) or the header line
+//          a crash leaves the nulls). A Feature only, on every first approval: the card to in-progress
+//          (<tracker-dir>/set-status.sh run in <root>, default <root>/.claude/trackers/active; a failure is logged as
+//          event=tracker-error, "warn:" when that cannot be written, and never stops the approval) and, unless one
+//          exists already, the run-started line (cannot be written: exit 1, nothing approved, approve can run again).
+//          Last: plan-approved=yes phase=coding (a Feature) or the header line
 //          "plan-approved: yes" of the story's executor-state.md. Prints "approved <id>"; "already approved <id>"
 //          (exit 0, nothing written) the second time. questions.json is never deleted.
 //   stuck  --feature <fid> --story <sid> --reason <text>

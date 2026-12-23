@@ -150,8 +150,9 @@ function cmdApprove(deps, root, opts) {
   writeAnswersToDecisions(deps, scope, list, takenIds);
   if (takenIds.size > 0) questions.writeQuestions(root, scope.qscope, list);
   let started = null;
+  // Every first approval moves the card: planning may have written a run-started line already.
+  if (scope.isFeature) moveFeatureCard(deps, root, scope.id, opts['tracker-dir'] || path.join(root, '.claude', 'trackers', 'active'));
   if (scope.isFeature && !hasRunStarted(root, scope.id)) {
-    moveFeatureCard(deps, root, scope.id, opts['tracker-dir'] || path.join(root, '.claude', 'trackers', 'active'));
     started = progressLine(root, scope.id, 'run-started', `${facts.state.stories.length} stories`);
     if (started === null) return deps.fail(1, 'approve: the run-started line could not be written to progress.log; nothing is approved, fix it and run approve again');
   }

@@ -6,6 +6,7 @@ import type { Project } from './projects.js';
 import { featureOf } from './run-routes.js';
 import type { RunRouteRequest } from './run-routes.js';
 import type { Runs } from './runs.js';
+import { readRuns } from './runs-file.js';
 
 const ACTIONS: ReadonlySet<string> = new Set<Action>(['pause', 'stop', 'park', 'resume']);
 
@@ -26,7 +27,9 @@ export async function controlRoute(request: RunRouteRequest, { runs, card }: Con
     sendError(res, 405, `method ${request.method} is not allowed here`);
     return true;
   }
-  const project = featureOf(request.home, projectId, fid);
+  // A planning run can be controlled before it has made the Feature's folder.
+  const project = featureOf(request.home, projectId, fid, ({ id }) =>
+    readRuns(request.home).some((r) => r.project === id && r.fid === fid && r.kind === 'plan'));
   await runs.control(project, fid, action as Action);
   sendJson(res, 202, await cardOrKey(card, project, fid));
   return true;

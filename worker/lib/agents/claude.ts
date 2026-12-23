@@ -21,6 +21,8 @@ const FLAGS = [
 export interface ClaudeEnvOptions {
   readonly apiKey: string | null;
   readonly acceptUnlistedCommands: boolean;
+  // Absent is true; false for a run that commits nothing while the person's consent is off.
+  readonly allowCommitPush?: boolean;
 }
 
 // The environment of a run: the person's own, with an API key only when they chose one, the two variables the harness
@@ -31,7 +33,7 @@ export function claudeEnv(base: NodeJS.ProcessEnv, options: ClaudeEnvOptions): N
   const kept = Object.entries(childEnv(base)).filter(([name]) => !managed.includes(name.toUpperCase()));
   return {
     ...Object.fromEntries(kept),
-    SAFETY_ALLOW_GIT_COMMIT_PUSH: '1',
+    ...(options.allowCommitPush === false ? {} : { SAFETY_ALLOW_GIT_COMMIT_PUSH: '1' }),
     // Without it the program never says that it is idle.
     CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
     ...(options.acceptUnlistedCommands ? { HARNESS_UNLISTED_COMMANDS_ACCEPTED: '1' } : {}),

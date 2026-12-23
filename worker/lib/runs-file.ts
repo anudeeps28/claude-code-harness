@@ -23,6 +23,14 @@ export interface RunEntry {
   readonly claimBefore?: string;
   // That claim was one of an ended run of the worker's, which this run takes over.
   readonly ownClaim?: boolean;
+  // A planning run; absent for a build.
+  readonly kind?: 'plan' | undefined;
+  // The typed answers there were when this planning run started, each as a hash, by question id.
+  readonly asked?: Readonly<Record<string, string>> | undefined;
+  // This planning run has ended at its plan gate, or its slot was given back there.
+  readonly reached?: boolean | undefined;
+  // Why this ended run could not be carried on after an answer.
+  readonly why?: string | undefined;
   readonly state: 'running' | 'ended';
   // What Pause, Stop now, Park, or a stop or crash of the worker made of the run.
   readonly control?: SavedControl | undefined;
@@ -51,6 +59,10 @@ function isEntry(value: unknown): value is RunEntry {
     (entry.queued === undefined || typeof entry.queued === 'string') &&
     (entry.claimBefore === undefined || typeof entry.claimBefore === 'string') &&
     (entry.ownClaim === undefined || typeof entry.ownClaim === 'boolean') &&
+    (entry.kind === undefined || entry.kind === 'plan') &&
+    (entry.asked === undefined || (typeof entry.asked === 'object' && entry.asked !== null)) &&
+    (entry.reached === undefined || typeof entry.reached === 'boolean') &&
+    (entry.why === undefined || typeof entry.why === 'string') &&
     (entry.control === undefined || SAVED_CONTROLS.includes(entry.control)) &&
     (entry.finishing === undefined || typeof entry.finishing === 'string') &&
     (entry.left === undefined || typeof entry.left === 'string') &&

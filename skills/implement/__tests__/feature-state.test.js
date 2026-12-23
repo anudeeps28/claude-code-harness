@@ -1318,6 +1318,22 @@ test('Approve_NoQuestionsFile_WritesNoAnswersHeading', () => {
   assert.equal(fs.existsSync(path.join(featureFolder(dir), 'decisions-log.md')), false);
 });
 
+test('Approve_RunStartedByPlanning_FirstApprovalStillMovesCardOnce (AC7)', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const planned = '[harness] ts=2026-12-14T09:00:00Z feature=123 event=run-started phase=planning detail="2 stories"\n';
+  fs.writeFileSync(path.join(featureFolder(dir), 'progress.log'), planned);
+  const stub = stubAdapter();
+  const first = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(first.code, 0, first.out);
+  assert.equal(fs.existsSync(stub.record), true, 'the first approval moves the card, whatever the log holds');
+  assert.equal(readText(stub.record), '123 in-progress\n');
+  const started = lines(readText(featureFolder(dir), 'progress.log')).filter((l) => l.includes('event=run-started'));
+  assert.deepEqual(started, [planned.trimEnd()], 'the run-started line is still written only once');
+  const second = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(second.code, 0, second.out);
+  assert.equal(readText(stub.record), '123 in-progress\n', 'a second approval moves nothing');
+});
+
 // A progress.log nobody can append to: the run-started line cannot be written.
 function lockedProgress(dir) {
   const file = path.join(featureFolder(dir), 'progress.log');

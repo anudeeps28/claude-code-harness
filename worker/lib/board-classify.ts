@@ -25,6 +25,7 @@ const RUN_STATUSES: ReadonlySet<string> = new Set(['committed', 'running', 'stuc
 const READ_ONLY_REASON = 'started in a terminal';
 export const NOT_QUEUED = 'Approved · not in Up next';
 const NO_PR = 'Finished, no PR';
+const WRITING = 'Writing its plan · plan gate next';
 const HOLDS = 'holds a slot';
 const STOPPED = `Stopped before it finished · ${HOLDS} · start it again`;
 
@@ -80,8 +81,10 @@ interface Context {
   readonly dir: string;
   readonly now: number;
   readonly runs: ReadonlySet<string>;
-  // `<project>/<fid>` of each Feature that holds a slot although its run has ended.
-  readonly stopped: ReadonlySet<string>;
+  // `<project>/<fid>` of each Feature that holds a slot although its run has ended, with why it was not carried on.
+  readonly stopped: ReadonlyMap<string, string | undefined>;
+  // `<project>/<fid>` of each Feature that is being planned, or waits to be.
+  readonly planning: ReadonlySet<string>;
   // Builds that are pausing, paused or parked, by `<project>/<fid>`.
   readonly controls: ReadonlyMap<string, CardControl>;
   // The Feature's local task file, when it has one.
@@ -142,14 +145,26 @@ function needsYou(facts: FeatureFacts, ctx: Context): Placed | null {
     return { column: 'needsYou', card: card(facts, ctx, { status, dot, asked }), open };
   };
   if (header['gate-shown'] === 'yes' && header['plan-approved'] !== 'yes') return ask('Plan gate', 'ask');
+  // A planning run writes its questions before its gate: they are asked there.
+  if (ctx.planning.has(`${ctx.project}/${facts.fid}`)) return null;
   if (stories.some((s) => s.status === 'stuck')) return ask('Stuck', 'stuck');
   return facts.openQuestions.length > 0 ? ask('Question', 'ask', true) : null;
 }
 
-// A run that ended and left nothing else to act on keeps its slot until the person does something about it.
-const stopped = (facts: FeatureFacts, ctx: Context): Placed => ({ column: 'needsYou', card: card(facts, ctx, { status: STOPPED, dot: 'stuck' }) });
+// Why an ended run was not carried on after an answer, to end its card's status; empty when that was not refused.
+function refused(ctx: Context, key: string): string {
+  const why = ctx.stopped.get(key);
+  return why === undefined ? '' : ` · not restarted: ${why}`;
+}
 
-const holding = (placed: Placed): Placed => ({ ...placed, card: { ...placed.card, status: `${placed.card.status} · ${HOLDS}` } });
+// A run that ended and left nothing else to act on keeps its slot until the person does something about it.
+const stopped = (facts: FeatureFacts, ctx: Context): Placed => {
+  const status = `${STOPPED}${refused(ctx, `${ctx.project}/${facts.fid}`)}`;
+  return { column: 'needsYou', card: card(facts, ctx, { status, dot: 'stuck' }) };
+};
+
+const holding = (placed: Placed, why: string): Placed =>
+  ({ ...placed, card: { ...placed.card, status: `${placed.card.status} · ${HOLDS}${why}` } });
 
 // Running needs an approved plan and a story that has left pending; planning activity alone never makes a Feature Running.
 // `ownRun`: the worker's run of it is on, and its watchdog says when that is quiet for too long (lib/watchdog.ts).
@@ -197,18 +212,23 @@ function controlled(facts: FeatureFacts, ctx: Context, said: Placed | null, { co
   return { ...said, card: { ...said.card, status: `${said.card.status} · ${status}`, control } };
 }
 
+const writing = (facts: FeatureFacts, ctx: Context): Placed =>
+  ({ column: 'running', card: card(facts, ctx, { status: WRITING, dot: 'live' }) });
+
 export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> {
-  if (!facts.hasState) return waiting(facts, ctx);
-  // What the files say comes first; an ended run that still holds a slot is added to it, or is the card by itself.
   const key = `${ctx.project}/${facts.fid}`;
+  const planning = ctx.planning.has(key);
+  if (!facts.hasState && !planning) return waiting(facts, ctx);
+  // What the files say comes first; an ended run that still holds a slot is added to it, or is the card by itself.
   const holds = ctx.stopped.has(key);
   const said = (await shipped(facts, ctx)) ?? finishedWithoutPr(facts, ctx) ?? needsYou(facts, ctx);
   const control = ctx.controls.get(key);
   // A parked build is in Up next, which is put together with the other entries (lib/board-tracker.ts).
   if (control !== undefined && control.control !== 'parked') return controlled(facts, ctx, said, control);
-  if (said !== null) return holds ? holding(said) : said;
+  if (said !== null) return holds ? holding(said, refused(ctx, key)) : said;
   if (holds) return stopped(facts, ctx);
   const view = ctx.live?.get(key);
   if (view !== undefined && view.kind !== 'busy') return fromRun(facts, ctx, view);
+  if (view !== undefined && planning) return writing(facts, ctx);
   return started(facts, ctx, view !== undefined) ?? waiting(facts, ctx);
 }

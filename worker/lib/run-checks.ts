@@ -1,5 +1,7 @@
 // Whether a build may start, and with what: each refusal is a 409 that says why.
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import { claudeAdapter, claudeEnv } from './agents/claude.js';
 import type { Waits } from './agents/claude.js';
@@ -8,6 +10,7 @@ import { loadFeature } from './board-files.js';
 import { readClaim } from './claim.js';
 import type { Claim } from './claim.js';
 import { findHarnessScript, runHarnessScript } from './harness-scripts.js';
+import { maskText } from './mask.js';
 import { HttpError } from './http-json.js';
 import type { Project } from './projects.js';
 import type { RunEntry } from './runs-file.js';
@@ -31,22 +34,33 @@ export interface PrepareOptions {
   readonly waits?: Waits | undefined;
   // A paused or parked build is carried on, in a new session.
   readonly resumes?: boolean;
+  // A planning run; absent for a build.
+  readonly kind?: 'plan' | undefined;
 }
 
 const refuse = (why: string): HttpError => new HttpError(409, why);
 
-function settingsOf(home: string): RunSettings {
+function settingsOf(home: string, kind: PrepareOptions['kind']): RunSettings {
   let settings: RunSettings;
   try {
     settings = readRunSettings(home);
   } catch (error) {
     throw refuse(withoutHome(home, (error as Error).message));
   }
-  if (!settings.allowCommitPush) throw refuse('"allowCommitPush" is off in settings.json: a build commits and pushes, so it cannot start');
+  // Planning commits nothing, so it needs no consent and is given none (below).
+  if (kind !== 'plan' && !settings.allowCommitPush) throw refuse('"allowCommitPush" is off in settings.json: a build commits and pushes, so it cannot start');
   return settings;
 }
 
-function checkApproved(project: Project, fid: string): void {
+// A build needs the approval; a planning run is only for a plan that has none.
+function checkApproval(project: Project, fid: string, kind: PrepareOptions['kind']): void {
+  if (kind === 'plan') {
+    const { value, warnings } = loadFeature(project.path, project.id, fid);
+    // No folder is nothing to read; a state that is there and cannot be read may hold an approval.
+    if (value === null && warnings.length > 0) throw refuse(`the files of ${fid} cannot be read`);
+    if (value?.state.header['plan-approved'] === 'yes') throw refuse(`the plan of ${fid} is already approved`);
+    return;
+  }
   const state = loadFeature(project.path, project.id, fid).value?.state;
   if (state === undefined) throw refuse(`the files of ${fid} cannot be read`);
   if (state.header['plan-approved'] !== 'yes') throw refuse(`the plan of ${fid} is not approved yet`);
@@ -58,11 +72,65 @@ function claimOf(project: Project, fid: string): Claim | null {
   return claim;
 }
 
-// One command of the project's own `feature-state.js`.
-async function featureState(project: Project, args: readonly string[]) {
-  const script = findHarnessScript(project.path, 'implement', 'feature-state.js');
-  if (script === null) throw refuse("the harness's feature-state.js is not installed in the project or in ~/.claude");
-  return runHarnessScript(project.path, script, [...args, '--root', project.path]);
+// An approval also moves the Feature's card on the tracker, which talks to the network.
+const APPROVE_TIMEOUT_MS = 60 * 1000;
+
+// One command of one of /implement's scripts, as the project has it installed. Its arguments are never read by a shell.
+async function implementScript(project: Project, name: string, args: readonly string[], timeoutMs?: number) {
+  const script = findHarnessScript(project.path, 'implement', name);
+  if (script === null) throw refuse(`the harness's ${name} is not installed in the project or in ~/.claude`);
+  return runHarnessScript(project.path, script, [...args, '--root', project.path], timeoutMs);
+}
+
+const featureState = (project: Project, args: readonly string[], timeoutMs?: number) =>
+  implementScript(project, 'feature-state.js', args, timeoutMs);
+
+function realOf(folder: string): string {
+  try {
+    return fs.realpathSync.native(folder);
+  } catch {
+    return folder;
+  }
+}
+
+// What a script printed, without the folders of this machine and without keys.
+export function plainWords(project: Project, { code, stdout, stderr }: { code: number; stdout: string; stderr: string }): string {
+  const said = `${stdout}\n${stderr}`.split('\n').map((line) => line.trim()).filter(Boolean).join('; ');
+  // As the folders really are first: the name they were given under can be part of that one.
+  const folders = [project.path, os.homedir()].flatMap((folder) => [realOf(folder), folder]);
+  const local = folders.reduce((text, folder) => text.split(folder).join('.'), said);
+  return maskText(local) || `it exited with code ${code}`;
+}
+
+export async function answerQuestion(
+  project: Project,
+  fid: string,
+  { question, option, custom }: { readonly question: string; readonly option?: string; readonly custom?: string },
+): Promise<void> {
+  // Each value follows its flag, where the script takes it as it is, also one that starts with `--`.
+  const value = option === undefined ? ['--custom', custom as string] : ['--option', option];
+  const run = await implementScript(project, 'questions.js', ['answer', '--question', question, ...value, '--feature', fid]);
+  if (run.code !== 0) throw new HttpError(400, plainWords(project, run));
+}
+
+export async function approvePlan(project: Project, fid: string): Promise<void> {
+  const run = await featureState(project, ['approve', '--feature', fid], APPROVE_TIMEOUT_MS);
+  if (run.code !== 0) throw refuse(plainWords(project, run));
+}
+
+// Takes back that the gate was shown, so that a planning run that resumes cannot take it as the approval, and makes
+// the run an interactive one, so that it cannot approve itself either: only a person approves. A Feature whose planning
+// has not begun has no state to write.
+export async function hideGate(project: Project, fid: string): Promise<void> {
+  if (loadFeature(project.path, project.id, fid).value?.hasState !== true) return;
+  const run = await featureState(project, ['set', '--feature', fid, 'gate-shown=no', 'run-mode=interactive']);
+  if (run.code !== 0) throw refuse(`the plan gate of ${fid} could not be set back, so nothing is started: ${plainWords(project, run)}`);
+}
+
+// Puts back a gate that was hidden for an update that then was not queued.
+export async function showGate(project: Project, fid: string): Promise<void> {
+  const run = await featureState(project, ['set', '--feature', fid, 'gate-shown=yes']);
+  if (run.code !== 0) throw refuse(`the plan gate of ${fid} could not be put back: ${plainWords(project, run)}`);
 }
 
 // Clears the stories' hang counts, so that /implement does not ask whether a build that was paused is stuck.
@@ -121,10 +189,10 @@ export async function prepareRun(
   project: Project,
   fid: string,
   saved: RunEntry | undefined,
-  { waits, resumes = false }: PrepareOptions = {},
+  { waits, resumes = false, kind }: PrepareOptions = {},
 ): Promise<Prepared> {
-  const settings = settingsOf(home);
-  checkApproved(project, fid);
+  const settings = settingsOf(home, kind);
+  checkApproval(project, fid, kind);
   const claim = claimOf(project, fid);
   const { takeOver, ...session } = resumes
     ? await resumedSession(project, fid, claim, saved)
@@ -132,15 +200,17 @@ export async function prepareRun(
   const adapter = claudeAdapter({ claudePath: settings.claudePath ?? 'claude', ...(waits === undefined ? {} : { waits }) });
   const ready = await adapter.check();
   if (!ready.ok) throw refuse(ready.reason ?? 'claude cannot be run');
-  const env = claudeEnv(process.env, { apiKey: apiKeyOf(settings), acceptUnlistedCommands: settings.acceptUnlistedCommands });
+  const { acceptUnlistedCommands } = settings;
+  const allowCommitPush = kind !== 'plan' && settings.allowCommitPush;
+  const env = claudeEnv(process.env, { apiKey: apiKeyOf(settings), acceptUnlistedCommands, allowCommitPush });
   const claimBefore = claim?.mark === undefined ? {} : { claimBefore: claim.mark };
   return { adapter, request: { cwd: project.path, env, ...session }, settings, ...claimBefore, ...(takeOver === true ? { takeOver } : {}) };
 }
 
 // Throws when what `prepareRun` allowed no longer holds. It never waits, so the program can start right after it.
-export function recheck(home: string, project: Project, fid: string, prepared: Prepared): void {
-  const settings = settingsOf(home);
-  checkApproved(project, fid);
+export function recheck(home: string, project: Project, fid: string, prepared: Prepared, kind: PrepareOptions['kind']): void {
+  const settings = settingsOf(home, kind);
+  checkApproval(project, fid, kind);
   if (claimOf(project, fid)?.mark !== prepared.claimBefore) throw refuse(`another session has just claimed ${fid}`);
   if (!isDeepStrictEqual(settings, prepared.settings)) throw refuse('settings.json was changed during the start: it is tried again');
 }

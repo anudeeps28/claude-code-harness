@@ -21,11 +21,12 @@ export interface RunRouteRequest {
 const METHODS: Readonly<Record<string, string>> = { start: 'POST', stream: 'GET', steps: 'GET' };
 
 // The registered project of a path that names it and one of its Features; a 400 or a 404 otherwise.
-export function featureOf(home: string, projectId: string, fid: string): Project {
+// `known`: whether a Feature with no folder counts all the same.
+export function featureOf(home: string, projectId: string, fid: string, known: (project: Project) => boolean = () => false): Project {
   if (!ID_PATTERN.test(projectId) || !ID_PATTERN.test(fid)) throw new HttpError(400, 'the path must name a project id and a feature id');
   const project = readProjects(home).find((p) => p.id === projectId);
   if (project === undefined) throw new HttpError(404, `unknown project: ${projectId}`);
-  if (checkedFolder(project.path, 'features', fid).dir === null) throw new HttpError(404, `unknown feature: ${fid}`);
+  if (checkedFolder(project.path, 'features', fid).dir === null && !known(project)) throw new HttpError(404, `unknown feature: ${fid}`);
   return project;
 }
 

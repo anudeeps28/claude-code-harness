@@ -28,6 +28,24 @@ async function queuedRig(): Promise<Rig> {
   }
 }
 
+test('AC6 a queue.json written without a kind is read as builds, and they start', async () => {
+  const projects = { proj: runProject('proj', { F1: {} }) };
+  // With allowCommitPush off the entry waits, so it can be read.
+  const rig = await startRig({ stub: { script: finishingScript() }, settings: { allowCommitPush: false }, projects });
+  try {
+    const { port } = rig.worker;
+    fs.writeFileSync(path.join(rig.home, 'queue.json'), JSON.stringify({ items: [entry('F1')] }));
+    const listed = (await queueItems(port)) as ReadonlyArray<{ fid: string; kind?: unknown; position?: number }>;
+    assert.deepEqual(listed.map((i) => [i.fid, i.kind, i.position]), [['F1', 'build', 1]]);
+
+    fs.writeFileSync(path.join(rig.home, 'settings.json'), JSON.stringify({ claudePath: rig.stub.path }));
+    assert.equal((await putQueue(port, { items: [entry('F1')] })).status, 200);
+    await built(rig, 'F1');
+  } finally {
+    await rig.dispose();
+  }
+});
+
 test('AC7 reorder, refuse, survive a restart', async () => {
   const rig = await queuedRig();
   let next: Awaited<ReturnType<Rig['again']>> | undefined;

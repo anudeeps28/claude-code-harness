@@ -1,5 +1,5 @@
 // Builds the /api/board shape of worker/README.md's Interface from each project's files. Nothing is cached.
-import { loadFeature, featureFolders } from './board-files.js';
+import { loadFeature, featureFolders, unmadeFacts } from './board-files.js';
 import type { Read } from './board-files.js';
 import { place } from './board-classify.js';
 import type { Column, Placed } from './board-classify.js';
@@ -17,15 +17,22 @@ const byPosition = (a: BoardCard, b: BoardCard): number => (a.position ?? Number
 
 async function projectCards(project: Project, options: BoardOptions): Promise<Read<readonly Placed[]>> {
   const now = options.now.getTime();
-  const loaded = featureFolders(project.path).map((fid) => loadFeature(project.path, project.id, fid));
+  const folders = featureFolders(project.path);
   const tracker = readTrackerItemsChecked(project.path);
   const items = tracker.value;
   const upNext = options.upNext ?? EMPTY_UP_NEXT;
+  // A Feature that is being planned has its card before it has a folder.
+  const unmade = items.filter((i) => !folders.includes(i.id) && upNext.planning.has(`${project.id}/${i.id}`));
+  const loaded = [
+    ...folders.map((fid) => loadFeature(project.path, project.id, fid)),
+    ...unmade.map((i) => ({ value: unmadeFacts(i.id, i.title), warnings: [] })),
+  ];
   const placed = await Promise.all(
     loaded.flatMap((r) => {
       if (r.value === null) return [];
       const fid = r.value.fid;
-      const context = { project: project.id, dir: project.path, now, runs: options.workerRuns, stopped: upNext.stopped, controls: upNext.controls, live: options.live };
+      const { stopped, controls, planning } = upNext;
+      const context = { project: project.id, dir: project.path, now, runs: options.workerRuns, stopped, controls, planning, live: options.live };
       return [place(r.value, { ...context, task: items.find((i) => i.id === fid) })];
     }),
   );

@@ -11,7 +11,7 @@ export interface QuestionWatch {
   stop(): void;
 }
 
-function read(projectDir: string, fid: string): QuestionsRead {
+export function questionsOf(projectDir: string, fid: string): QuestionsRead {
   const folder = checkedFolder(projectDir, 'features', fid);
   if (folder.dir === null) return { questions: [], warnings: [] };
   const { text, warning } = readFeatureText(path.join(folder.dir, 'questions.json'), 'questions.json');
@@ -26,7 +26,7 @@ const idOf = (question: Question): string => question.id || question.text;
 export function watchQuestions(projectDir: string, fid: string, onQuestion: (text: string) => void): QuestionWatch {
   let warned: ReadonlySet<string> = new Set();
   const current = (): readonly Question[] => {
-    const { questions, warnings } = read(projectDir, fid);
+    const { questions, warnings } = questionsOf(projectDir, fid);
     for (const warning of warnings.filter((w) => !warned.has(w))) console.warn(`runs: ${fid}: ${warning}`);
     warned = new Set([...warned, ...warnings]);
     return questions;

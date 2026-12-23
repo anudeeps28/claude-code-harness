@@ -42,16 +42,29 @@ export function buildState(home: string, project: Project, fid: string, saved: R
   return holds ? 'stopped' : 'none';
 }
 
+// Whether stories of the Feature have run.
+export function workedOn(project: Project, fid: string): boolean {
+  const facts = loadFeature(project.path, project.id, fid).value;
+  return facts !== null && hasRun(facts);
+}
+
+// The worker's own Feature, or one that nothing else has touched: neither a claim nor a story that has run.
+export function ownOrUntouched(project: Project, fid: string, saved: RunEntry | undefined): boolean {
+  if (saved?.state === 'running') return true;
+  const claim = readClaim(project.path, fid);
+  if (saved !== undefined && (claim === null || !claimedSince(claim, saved))) return true;
+  return (claim?.holder ?? null) === null && !workedOn(project, fid);
+}
+
+export const inTerminal = (fid: string): HttpError =>
+  new HttpError(409, `${fid} is being built in a terminal: another session holds it, so the worker leaves it alone`);
+
 // A build the worker did not start, or that another session has claimed since, is never touched. A parked one holds
 // nothing, so a session that has gone quiet since does not keep it from the person who parked it.
 async function refuseForeign({ project, fid, saved }: Target, state: BuildState): Promise<void> {
-  if (saved?.state === 'running') return;
-  const claim = readClaim(project.path, fid);
-  if (saved !== undefined && (claim === null || !claimedSince(claim, saved))) return;
-  const facts = loadFeature(project.path, project.id, fid).value;
-  if ((claim?.holder ?? null) === null && (facts === null || !hasRun(facts))) return;
+  if (ownOrUntouched(project, fid, saved)) return;
   if (saved !== undefined && (state === 'parked' || state === 'waiting') && !(await isLive(project, fid))) return;
-  throw new HttpError(409, `${fid} is being built in a terminal: another session holds it, so the worker leaves it alone`);
+  throw inTerminal(fid);
 }
 
 // Pause, Stop now and Park of a run that is on. The control is saved before anything is done about it.
@@ -70,7 +83,7 @@ async function hold({ context, project, fid, saved }: Target, action: Action): P
 // Park of a build whose run has ended: at once. The parked entry is written first, so a crash loses neither.
 function park({ context, project, fid, saved }: Target): void {
   const { home, changed, ended } = context.options;
-  parkInQueue(home, { project: project.id, fid });
+  parkInQueue(home, { project: project.id, fid, kind: saved?.kind });
   if (saved !== undefined) updateRun(home, saved, { control: 'parked' });
   changed(project.id, fid);
   ended();
@@ -80,7 +93,7 @@ function unpark({ context, project, fid, saved }: Target): void {
   const { home, changed } = context.options;
   // First: a run that is not saved as parked would take a slot again.
   if (saved !== undefined) updateRun(home, saved, { control: 'parked' });
-  unparkInQueue(home, { project: project.id, fid }, featureOver(project, fid));
+  unparkInQueue(home, { project: project.id, fid, kind: saved?.kind }, featureOver(project, fid));
   changed(project.id, fid);
 }
 

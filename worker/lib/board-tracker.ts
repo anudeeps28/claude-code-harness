@@ -27,7 +27,8 @@ function queuedCard(project: Project, placed: Placed, items: readonly TrackerIte
   const { fid } = placed.card;
   const key = runKey(project.id, fid);
   const parked = position === null ? view.controls.get(key) : undefined;
-  const waiting = parked?.status ?? queuedStatus(project, fid, items, view.reasons.get(key), view.resumes.has(key));
+  const said = { said: view.reasons.get(key), resumes: view.resumes.has(key), plan: view.planning.has(key) };
+  const waiting = parked?.status ?? queuedStatus(project, fid, items, said);
   const status = withOpen(placed, waiting, view.queuedAt.get(key));
   return { ...withCard(placed, { position, status, dot: 'hollow', stale: false, control: parked?.control ?? null, lastMessage: null }), column: 'upNext' };
 }

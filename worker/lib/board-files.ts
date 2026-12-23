@@ -100,6 +100,11 @@ function openQuestionsOf(dir: string, label: string): Read<readonly Question[]> 
   return { value: parsed.questions.filter((q) => q.answer === null), warnings: parsed.warnings.map((w) => rel(label, w)) };
 }
 
+// The facts of a Feature that has no folder yet.
+export const unmadeFacts = (fid: string, title: string): FeatureFacts => ({
+  fid, hasState: false, state: { ...EMPTY_STATE, header: { title } }, log: [], markers: [], signals: [], openQuestions: [],
+});
+
 // Null (and a warning) when feature-state.md exists but cannot be read, or the folder is or lies behind a symlink;
 // a missing feature-state.md is a Feature still being planned.
 export function loadFeature(projectDir: string, projectId: string, fid: string): Read<FeatureFacts | null> {

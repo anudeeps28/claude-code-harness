@@ -14,10 +14,12 @@ import { slotHolders } from './slots.js';
 
 export const READY = 'Ready · starts at the next free slot';
 const RESUMES = 'Resumes at the next free slot';
+const PLAN_WAITS = 'Plan waits for a free slot';
 
 export interface QueueItem {
   readonly project: string;
   readonly fid: string;
+  readonly kind: 'build' | 'plan';
   readonly position: number | null;
   readonly reason: string;
 }
@@ -40,12 +42,14 @@ export interface UpNextView {
   readonly notes: ReadonlyMap<string, string>;
   // Features whose program is on.
   readonly starting: ReadonlySet<string>;
-  // Features that hold a slot although their run has ended.
-  readonly stopped: ReadonlySet<string>;
+  // Features that hold a slot although their run has ended, each with why it could not be carried on, if that was tried.
+  readonly stopped: ReadonlyMap<string, string | undefined>;
   // Builds that are pausing, paused or parked.
   readonly controls: ReadonlyMap<string, CardControl>;
   // Entries that are resumed builds.
   readonly resumes: ReadonlySet<string>;
+  // Planning requests that wait, and planning runs that hold a slot.
+  readonly planning: ReadonlySet<string>;
   readonly warnings: readonly string[];
 }
 
@@ -56,14 +60,22 @@ export const EMPTY_UP_NEXT: UpNextView = {
   reasons: new Map(),
   notes: new Map(),
   starting: new Set(),
-  stopped: new Set(),
+  stopped: new Map(),
   controls: new Map(),
   resumes: new Set(),
+  planning: new Set(),
   warnings: [],
 };
 
 // The status of a waiting entry: what holds it now, else why its last start failed, else that it is ready.
-export function queuedStatus(project: Project, fid: string, items: readonly TrackerItem[], said: string | undefined, resumes: boolean): string {
+export function queuedStatus(
+  project: Project,
+  fid: string,
+  items: readonly TrackerItem[],
+  { said, resumes, plan }: { readonly said: string | undefined; readonly resumes: boolean; readonly plan: boolean },
+): string {
+  // A planning request waits for nothing but a slot.
+  if (plan) return said ?? PLAN_WAITS;
   return unstartable(fid, items) ?? waitingNow(project, fid, items) ?? said ?? (resumes ? RESUMES : READY);
 }
 
@@ -90,9 +102,13 @@ export function upNextView(home: string, said: Said): UpNextView {
     reasons: said.reasons,
     notes: said.notes,
     starting,
-    stopped: new Set([...holders].filter((key) => !starting.has(key))),
+    stopped: new Map([...holders].filter((key) => !starting.has(key)).map((key) => [key, runs.find((r) => runKey(r.project, r.fid) === key)?.why])),
     controls: controlsOf(projects, runs, items, holders),
     resumes: new Set(items.filter((e) => e.resume === true).map((e) => runKey(e.project, e.fid))),
+    planning: new Set([
+      ...items.filter((e) => e.kind === 'plan').map((e) => runKey(e.project, e.fid)),
+      ...runs.filter((r) => r.kind === 'plan' && holders.has(runKey(r.project, r.fid))).map((r) => runKey(r.project, r.fid)),
+    ]),
     warnings: [...warnings, ...(problem === undefined ? [] : [problem])],
   };
 }
@@ -108,9 +124,11 @@ export function queueView(home: string, said: Said): readonly QueueItem[] {
     const project = projects.find((p) => p.id === id);
     const waiting = (folder: Project): string =>
       (entry.parked === true ? parked.get(key)?.status : undefined) ??
-      queuedStatus(folder, fid, readTrackerItems(folder.path), said.reasons.get(key), entry.resume === true);
+      queuedStatus(folder, fid, readTrackerItems(folder.path), {
+        said: said.reasons.get(key), resumes: entry.resume === true, plan: entry.kind === 'plan',
+      });
     const reason = project === undefined ? 'Its project is no longer listed' : waiting(project);
-    return { project: id, fid, position: positions.get(key) ?? null, reason };
+    return { project: id, fid, kind: entry.kind === 'plan' ? 'plan' : 'build', position: positions.get(key) ?? null, reason };
   };
   return items.map(itemOf);
 }

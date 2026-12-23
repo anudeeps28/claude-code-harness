@@ -4,6 +4,11 @@ import path from 'node:path';
 import { HttpError } from './http-json.js';
 import { loadFeature } from './board-files.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
+import { gateOf } from './gate.js';
+import type { GateView } from './gate.js';
+import type { Question } from './readers/questions.js';
+import { questionsOf } from './run-questions.js';
+import type { RunEntry } from './runs-file.js';
 import { branchChanges, isBranchName, runGit } from './git.js';
 import { hasRun } from './board-classify.js';
 import type { BranchChanges } from './git.js';
@@ -29,6 +34,8 @@ export interface FeatureDetail {
   readonly readOnly: boolean;
   // null unless this worker owns the run and its counts are known.
   readonly contextUsed: { readonly percent: number; readonly tokens: number; readonly window: number } | null;
+  readonly gate: GateView;
+  readonly questions: readonly Question[];
   readonly warnings: readonly string[];
 }
 
@@ -112,6 +119,7 @@ export async function featureDetail(
   fid: string,
   workerRuns: ReadonlySet<string> = new Set(),
   context: { readonly tokens: number; readonly window: number } | null = null,
+  saved?: RunEntry,
 ): Promise<FeatureDetail> {
   const folder = checkedFolder(project.path, 'features', fid);
   if (folder.dir === null) throw new HttpError(404, `unknown feature: ${fid}`);
@@ -141,6 +149,8 @@ export async function featureDetail(
     changes: changes.changes,
     readOnly: facts !== null && hasRun(facts) && !workerRuns.has(`${project.id}/${fid}`),
     contextUsed: context !== null && workerRuns.has(`${project.id}/${fid}`) ? percentOf(context) : null,
+    gate: gateOf(project, fid, saved),
+    questions: questionsOf(project.path, fid).questions.map(({ id, kind, text, options, answer }) => ({ id, kind, text, options, answer })),
     warnings: [
       ...loaded.warnings,
       ...(changes.reason === undefined ? [] : [changes.reason]),

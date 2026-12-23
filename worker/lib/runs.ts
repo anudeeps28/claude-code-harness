@@ -3,13 +3,15 @@ import type { AgentStatus } from './agents/adapter.js';
 import type { Waits } from './agents/claude.js';
 import { claimedSince, readClaim } from './claim.js';
 import type { Action } from './controls.js';
+import { typedAnswers } from './gate.js';
 import { HttpError } from './http-json.js';
 import { endLeftover, ownStart } from './leftovers.js';
 import { endQuietly, launchRun } from './live-run.js';
 import type { LiveOptions, LiveRun } from './live-run.js';
 import type { Project } from './projects.js';
 import { readQueue } from './queue.js';
-import { clearHangs, prepareRun, recheck, takeClaim } from './run-checks.js';
+import { loadFeature } from './board-files.js';
+import { clearHangs, hideGate, prepareRun, recheck, takeClaim } from './run-checks.js';
 import type { Prepared } from './run-checks.js';
 import { buildState, controlRun } from './run-control.js';
 import type { ControlContext } from './run-control.js';
@@ -26,10 +28,12 @@ export interface RunsOptions extends LiveOptions {
 export interface StartFrom {
   // The id of the entry; a run saved from it is not started again.
   readonly queued?: string;
+  // A planning run; absent for a build.
+  readonly kind?: 'plan' | undefined;
   // Whether the saved runs still leave a slot, asked as the run is saved.
   readonly room: (runs: readonly RunEntry[]) => boolean;
   // The checks that cost little, so that a refusal by them starts no other program.
-  readonly precheck: () => Promise<void>;
+  readonly precheck?: () => Promise<void>;
   // Runs once everything else allows the start; the program starts right after it.
   readonly prepare: () => Promise<void>;
 }
@@ -38,7 +42,10 @@ export interface Runs {
   // The new run's id; an HttpError when it cannot start.
   start(project: Project, fid: string, from?: StartFrom): Promise<string>;
   // Throws what a start from the API would refuse with now; starts nothing.
-  check(project: Project, fid: string): Promise<void>;
+  check(project: Project, fid: string, kind?: 'plan'): Promise<void>;
+  // No question of the Feature is open after an answer: a build or planning run that waited for it is carried on in the
+  // slot it kept. `wasOpen`: this answer closed the last one. A failure is said on the card, not thrown.
+  answered(project: Project, fid: string, wasOpen: boolean): Promise<void>;
   // Pause, Stop now, Park or Resume; an HttpError when it does not fit.
   control(project: Project, fid: string, action: Action): Promise<void>;
   // `<project>/<fid>` of every Feature of `projects` whose run the worker owns.
@@ -92,19 +99,24 @@ async function savedEntry(home: string, project: Project, fid: string): Promise<
   throw new HttpError(409, `a run is already on: the run of ${fid} is still saved as running (${why ?? 'another worker has just started it'})`);
 }
 
+// A run that a control ended, and any run after a planning run, goes on in a new session that takes its claim.
+const takesOver = (saved: RunEntry | undefined): boolean => saved?.control !== undefined || saved?.kind === 'plan';
+
 // Everything up to the start of the program: nothing is started when it throws.
 async function prepare(options: RunsOptions, { project, fid, from, resume }: Begin) {
   const saved = await savedEntry(options.home, project, fid);
   if (from?.queued !== undefined && saved?.queued === from.queued) throw new HttpError(409, `${fid} has already been started`);
-  await from?.precheck();
-  // A build that a control ended, or that is resumed, goes on in a new session that takes its claim.
+  await from?.precheck?.();
+  // A start from Up next is what its entry says; a carried-on run is what it was.
+  const kind = from === undefined ? saved?.kind : from.kind;
   const held = saved?.control !== undefined;
-  const prepared = await prepareRun(options.home, project, fid, saved, { waits: options.waits, resumes: resume === true || held });
+  const prepared = await prepareRun(options.home, project, fid, saved, { waits: options.waits, kind, resumes: resume === true || takesOver(saved) });
   const ownerStart = await ownStart();
   await from?.prepare();
   // A deliberate pause is no hang.
   if (held) await clearHangs(project, fid);
-  return { saved, prepared, ownerStart };
+  if (kind === 'plan') await hideGate(project, fid);
+  return { saved, prepared, ownerStart, kind };
 }
 
 // Takes the claim of the worker's ended run for the new one, before the new one is told to do anything.
@@ -122,21 +134,27 @@ async function handOver(options: RunsOptions, { project, fid }: Begin, prepared:
 async function begin(options: RunsOptions, registry: Registry, wanted: Begin): Promise<string> {
   const { project, fid, from } = wanted;
   await registry.cleaned;
-  const { saved, prepared, ownerStart } = await prepare(options, wanted);
+  const { saved, prepared, ownerStart, kind } = await prepare(options, wanted);
   // Nothing below waits until the program is on: what is checked here still holds when it starts.
-  recheck(options.home, project, fid, prepared);
+  recheck(options.home, project, fid, prepared, kind);
   if (registry.closing) throw new HttpError(409, 'the worker is stopping');
   const key = runKey(project.id, fid);
+  const planning = kind === 'plan' ? { asked: typedAnswers(project, fid) } : undefined;
+  // A planning run of a Feature that has no state yet has nothing to resume.
+  const begun = kind !== 'plan' || loadFeature(project.path, project.id, fid).value?.hasState === true;
   const forget = (): void => {
+    const answered = registry.live.get(key)?.wasAnswered() === true;
     registry.counted = new Map([...registry.counted, [key, registry.live.get(key)?.context() ?? null]]);
     registry.live = new Map([...registry.live].filter(([other]) => other !== key));
     options.changed(project.id, fid);
+    // Its question was answered while it was still ending.
+    if (answered) void carryOnOrSay(contextOf(options, registry), project, fid);
   };
-  const live = launchRun(options, { project, fid, prepared, seen: saved, ownerStart, queued: from?.queued, room: from?.room, forget });
+  const live = launchRun(options, { project, fid, prepared, seen: saved, ownerStart, queued: from?.queued, room: from?.room, planning, forget });
   registry.live = new Map([...registry.live, [key, live]]);
   options.changed(project.id, fid);
   if (prepared.takeOver === true) await handOver(options, wanted, prepared, live);
-  live.agent.send(`/implement --resume ${fid}`);
+  live.agent.send(begun ? `/implement --resume ${fid}` : `/implement ${fid}`);
   return prepared.request.sessionId;
 }
 
@@ -156,7 +174,7 @@ async function start(options: RunsOptions, registry: Registry, wanted: Begin): P
   }
 }
 
-async function check(options: RunsOptions, registry: Registry, project: Project, fid: string): Promise<void> {
+async function check(options: RunsOptions, registry: Registry, project: Project, fid: string, kind?: 'plan'): Promise<void> {
   refuseBusy(registry, runKey(project.id, fid), fid);
   await registry.cleaned;
   const saved = await savedEntry(options.home, project, fid);
@@ -164,7 +182,29 @@ async function check(options: RunsOptions, registry: Registry, project: Project,
   if (saved !== undefined && buildState(options.home, project, fid, saved) === 'paused') {
     throw new HttpError(409, `${fid} is paused: press Resume to carry it on`);
   }
-  await prepareRun(options.home, project, fid, saved, { waits: options.waits, resumes: saved?.control !== undefined });
+  await prepareRun(options.home, project, fid, saved, { waits: options.waits, kind, resumes: takesOver(saved) });
+}
+
+// Resume, for a run that ended by itself and has no open question left: never one that was paused, parked or stopped
+// by the person.
+async function carryOn(context: ControlContext, project: Project, fid: string): Promise<void> {
+  const saved = await context.settled(project, fid);
+  if (saved === undefined || buildState(context.options.home, project, fid, saved) !== 'stopped') return;
+  if ((loadFeature(project.path, project.id, fid).value?.openQuestions.length ?? 0) > 0) return;
+  await controlRun(context, project, fid, 'resume');
+}
+
+// The answer is saved whatever happens here, so what keeps the run from starting is said on its card.
+async function carryOnOrSay(context: ControlContext, project: Project, fid: string): Promise<void> {
+  try {
+    await carryOn(context, project, fid);
+  } catch (error) {
+    console.warn(`runs: ${fid} could not be carried on after the answer: ${(error as Error).message}`);
+    const saved = context.saved(project, fid);
+    if (saved?.state !== 'ended') return;
+    updateRun(context.options.home, saved, { why: error instanceof HttpError ? error.message : 'see the worker log' });
+    context.options.changed(project.id, fid);
+  }
 }
 
 function ownedKeys(home: string, registry: Registry, projects: readonly Project[]): ReadonlySet<string> {
@@ -230,7 +270,16 @@ export function createRuns(options: RunsOptions): Runs {
   const context = contextOf(options, registry);
   return {
     start: (project, fid, from) => start(options, registry, { project, fid, ...(from === undefined ? {} : { from }) }),
-    check: (project, fid) => check(options, registry, project, fid),
+    check: (project, fid, kind) => check(options, registry, project, fid, kind),
+    answered: async (project, fid, wasOpen) => {
+      const live = registry.live.get(runKey(project.id, fid));
+      // A run that is on is ended only for the answer it waited for.
+      if (live !== undefined) return wasOpen ? live.answered() : undefined;
+      // A run that had ended is carried on when this answer closed what it asked, or when carrying it on was refused
+      // before: an old answer that is changed does not restart one that failed by itself.
+      if (registry.closing || (!wasOpen && context.saved(project, fid)?.why === undefined)) return;
+      await carryOnOrSay(context, project, fid);
+    },
     control: async (project, fid, action) => {
       if (registry.closing) throw new HttpError(409, 'the worker is stopping');
       await controlRun(context, project, fid, action);

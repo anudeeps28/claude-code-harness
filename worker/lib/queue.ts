@@ -14,6 +14,8 @@ export interface QueueKey {
 }
 
 export interface QueueEntry extends QueueKey {
+  // A planning request; absent for a build.
+  readonly kind?: 'plan' | undefined;
   // Names this stay in the list, so that a run started from it is recognised after a crash.
   readonly id?: string;
   // The process id of the worker that added it, and when (ms): it has the first go at starting it.
@@ -72,23 +74,36 @@ function change(home: string, work: (items: readonly QueueEntry[]) => readonly Q
 
 const keyOf = (entry: QueueKey): string => runKey(entry.project, entry.fid);
 
+const newEntry = ({ project, fid, kind }: QueueEntry) => ({
+  project, fid, id: randomUUID(), by: process.pid, at: Date.now(), ...(kind === 'plan' ? { kind } : {}),
+});
+
+function refuseListed(items: readonly QueueEntry[], key: QueueKey): void {
+  if (items.some((e) => keyOf(e) === keyOf(key))) throw new HttpError(409, `${key.fid} is already in Up next`);
+}
+
+// Throws what adding the Feature would refuse with now; writes nothing.
+export function checkAddable(home: string, key: QueueKey): void {
+  const { items, problem } = readQueue(home);
+  if (problem !== undefined) throw new HttpError(409, problem);
+  refuseListed(items, key);
+}
+
 // Puts the Feature last and returns its number. `refusal` is asked under the lock, so that a Feature that has just left
 // the list to be built is not added again.
-export function addToQueue(home: string, added: QueueKey & { readonly over?: boolean }, refusal: () => string | null): number {
+export function addToQueue(home: string, added: QueueEntry, refusal: () => string | null): number {
   const items = change(home, (current) => {
-    if (current.some((e) => keyOf(e) === keyOf(added))) throw new HttpError(409, `${added.fid} is already in Up next`);
+    refuseListed(current, added);
     const why = refusal();
     if (why !== null) throw new HttpError(409, why);
     const over = added.over === true ? { over: true } : {};
-    return [...current, { project: added.project, fid: added.fid, id: randomUUID(), by: process.pid, at: Date.now(), ...over }];
+    return [...current, { ...newEntry(added), ...over }];
   });
   return positionsOf(items).get(keyOf(added)) as number;
 }
 
-const newEntry = ({ project, fid }: QueueKey) => ({ project, fid, id: randomUUID(), by: process.pid, at: Date.now() });
-
 // Marks the Feature parked in the list; one that is not listed is added.
-export function parkInQueue(home: string, key: QueueKey): void {
+export function parkInQueue(home: string, key: QueueEntry): void {
   change(home, (current) => {
     if (current.some((e) => keyOf(e) === keyOf(key) && e.parked === true)) return current;
     return [...current.filter((e) => keyOf(e) !== keyOf(key)), { ...newEntry(key), parked: true }];
@@ -96,7 +111,7 @@ export function parkInQueue(home: string, key: QueueKey): void {
 }
 
 // Puts a parked Feature last, as an entry that waits for its start.
-export function unparkInQueue(home: string, key: QueueKey, over: boolean): void {
+export function unparkInQueue(home: string, key: QueueEntry, over: boolean): void {
   change(home, (current) => [
     ...current.filter((e) => keyOf(e) !== keyOf(key)),
     { ...newEntry(key), resume: true, ...(over ? { over: true } : {}) },

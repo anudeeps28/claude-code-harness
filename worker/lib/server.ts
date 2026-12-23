@@ -9,6 +9,8 @@ import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
 import { buildBoard } from './board.js';
 import type { BoardCard } from './board-types.js';
 import { controlRoute } from './control-routes.js';
+import { createGateRoutes } from './gate-routes.js';
+import { readRuns } from './runs-file.js';
 import { ID_PATTERN } from './common.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.js';
@@ -39,6 +41,7 @@ interface Live {
   readonly watcher: ProjectWatcher;
   readonly runs: Runs;
   readonly scheduler: Scheduler;
+  readonly gates: ReturnType<typeof createGateRoutes>;
   readonly streams: RunStreams;
   readonly steps: Steps;
 }
@@ -98,7 +101,8 @@ async function sendFeature(res: ServerResponse, home: string, rawPath: string, r
   const project = readProjects(home).find((p) => p.id === projectId);
   if (project === undefined) throw new HttpError(404, `unknown project: ${projectId}`);
   const context = runs.contextUsed(project.id, fid as string);
-  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context));
+  const saved = readRuns(home).find((r) => r.project === project.id && r.fid === fid);
+  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context, saved));
 }
 
 async function openStream(res: ServerResponse, hub: EventHub): Promise<void> {
@@ -178,6 +182,7 @@ async function featureRoutes(request: Request, live: Live): Promise<void> {
   const query = new URL(target, 'http://127.0.0.1').searchParams;
   const asked = { res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query };
   if (await runRoute(asked, live.scheduler, live.streams)) return;
+  if (await live.gates(asked, request.req)) return;
   if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(live, project, fid) })) return;
   if (allows(request, 'GET')) await sendFeature(res, home, rawPath, live.runs);
 }
@@ -259,6 +264,7 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
     subscribe: (listener) => watcher.subscribe(listener),
     ...(timings.waits === undefined ? {} : { waits: timings.waits }),
     ...(timings.watchdogMs === undefined ? {} : { watchdogMs: timings.watchdogMs }),
+    ...(timings.gateMs === undefined ? {} : { gateMs: timings.gateMs }),
   });
   const scheduler = createScheduler({ home, runs, changed, ...(timings.tickMs === undefined ? {} : { tickMs: timings.tickMs }) });
   const watcher = watchProjects(initial, (change) => {
@@ -275,7 +281,7 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
   });
   for (const project of initial) void syncProject(project);
   return {
-    live: { hub, watcher, runs, scheduler, streams, steps },
+    live: { hub, watcher, runs, scheduler, gates: createGateRoutes({ home, runs, scheduler }, BODY_LIMIT), streams, steps },
     teardown: () => {
       stopPlanSync();
       watcher.close();
@@ -323,6 +329,8 @@ export interface Timings {
   readonly waits?: Waits;
   // How long a run may go without a new step, instead of the setting `watchdogMinutes`.
   readonly watchdogMs?: number;
+  // How long a planning run whose turn goes on is left after the plan gate was shown.
+  readonly gateMs?: number;
 }
 
 export function startServer(options: { home: string; port: number; timings?: Timings }): Promise<RunningServer> {

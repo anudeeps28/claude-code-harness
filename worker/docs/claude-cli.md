@@ -21,10 +21,14 @@ One message is one line of JSON, ended by a newline. `<text>` is the message, es
 
     {"type":"user","message":{"role":"user","content":"<text>"},"parent_tool_use_id":null}
 
-A build sends one message, `/implement --resume <fid>`. The program stays up while its input is open and exits
-once it is closed, so the worker decides when the run is over. It asks for this only when the Feature's files hold an
-open question, a plan gate, a stuck story, a PR or a finish. A run whose turn ended with none of those keeps its input open and
-waits for the person.
+A build sends one message, `/implement --resume <fid>`. A planning run sends `/implement <fid>`, or
+`/implement --resume <fid>` when planning had begun; the worker ends it at its plan gate, when its turn is over or 60
+seconds after `gate-shown: yes`, and it has no consent to commit or push (`SAFETY_ALLOW_GIT_COMMIT_PUSH` is not set
+for it, whatever `allowCommitPush` says). The program stays up while its input is open and exits
+once it is closed, so the worker decides when the run is over. It asks for this when the Feature's files hold an
+open question, a plan gate, a stuck story, a PR or a finish; of a planning run only the plan gate counts, and it also
+ends once the person has answered its last open question. A run whose turn ended with none of those keeps its input
+open and waits for the person.
 
 ## When the input is closed
 

@@ -26,8 +26,13 @@ export function findPlatformScript(projectDir: string, script: string): string |
   return installed(projectDir, (root) => path.join(root, '.claude', 'code-platform', 'active', script));
 }
 
-export function runHarnessScript(projectDir: string, file: string, args: readonly string[]): Promise<ScriptResult> {
-  return runScript(process.execPath, [file, ...args], { cwd: projectDir, timeoutMs: SCRIPT_TIMEOUT_MS });
+export function runHarnessScript(
+  projectDir: string,
+  file: string,
+  args: readonly string[],
+  timeoutMs: number = SCRIPT_TIMEOUT_MS,
+): Promise<ScriptResult> {
+  return runScript(process.execPath, [file, ...args], { cwd: projectDir, timeoutMs });
 }
 
 // On Windows it is Git for Windows' own bash, found next to git: `bash` on PATH may be another one.

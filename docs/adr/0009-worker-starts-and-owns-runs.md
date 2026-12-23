@@ -42,6 +42,11 @@ The worker starts and owns each Claude Code run.
 For a build that is paused, parked or stopped, this replaces "that session is resumed" under **One owner per run**:
 Resume starts a new session with `/implement --resume <fid>`.
 
+**Amendment (2026-12-23, story 6j2VjG4g28qV4rH2):** the worker also starts planning runs, before a Feature has an
+approval, on the person's click. A planning run approves nothing: only the person's approval does, and the worker
+gets no consent to commit or push for such a run. A run that follows a planning run the worker started and saw end
+takes over its claim, as under the amendment above.
+
 ## Consequences
 
 - A client of the API must send the token.

@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { addQuestion, atGate, question } from './gate-helpers.js';
 import { git, makeFolder, tempDir, tempHome, request, cleanup } from './helpers.js';
 import { startOn, getDetail, featureDir, cleanAll } from './detail-helpers.js';
 import type { Detail } from './detail-helpers.js';
@@ -104,6 +106,30 @@ test('detail returns branch, started, story titles and commits from the saved fi
   }
 });
 
+test('AC2 the detail gives the gate and every question, answered ones too', async () => {
+  const folder = runProject('proj', {});
+  // Approved with everything answered, then a build asks one more: all through the harness's own scripts.
+  atGate(folder, 'F1', [question('q1', 'First?', 'plan')]);
+  const script = (name: string, ...args: string[]) =>
+    execFileSync(process.execPath, [path.join(folder, '.claude', 'skills', 'implement', 'bin', name), ...args, '--feature', 'F1', '--root', folder], { stdio: 'pipe' });
+  script('questions.js', 'answer', '--question', 'q1', '--option', 'b');
+  script('feature-state.js', 'approve');
+  addQuestion(folder, 'F1', question('pause-1', 'Second?', 'pause'));
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const detail = (await getDetail(worker)) as Detail & { gate?: unknown; questions?: unknown };
+    assert.deepEqual(detail.gate, { shown: true, approved: true, unanswered: ['pause-1'], needsRevision: false, canApprove: false });
+    assert.deepEqual(detail.questions, [
+      { id: 'q1', kind: 'plan', text: 'First?', options: question('q1', 'First?').options, answer: 'b' },
+      { id: 'pause-1', kind: 'pause', text: 'Second?', options: question('pause-1', 'Second?').options, answer: null },
+    ]);
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
 test('bad or unknown ids are refused (AC7)', async () => {
   const folder = featureRepo();
   const dir = featureDir(folder);
@@ -141,7 +167,7 @@ interface Commit {
   readonly story?: string;
 }
 
-const INTERFACE_KEYS = ['base', 'branch', 'changes', 'commits', 'contextUsed', 'fid', 'plan', 'readOnly', 'started', 'stories', 'title', 'warnings'];
+const INTERFACE_KEYS = ['base', 'branch', 'changes', 'commits', 'contextUsed', 'fid', 'gate', 'plan', 'questions', 'readOnly', 'started', 'stories', 'title', 'warnings'];
 
 function stateText(header: Readonly<Record<string, string>>, stories: readonly string[]): string {
   const base: Record<string, string> = { feature: 'F1', title: 'Detail feature', 'plan-approved': 'yes', base: 'main', 'feature-branch': 'feature/F1-x', phase: 'coding', 'gate-shown': 'yes' };

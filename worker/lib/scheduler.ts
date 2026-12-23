@@ -8,13 +8,13 @@ import { HttpError } from './http-json.js';
 import { KEPT_MS, onMergedAnswer } from './merged-prs.js';
 import { readProjects } from './projects.js';
 import type { Project } from './projects.js';
-import { addToQueue, dropFromQueue, readQueue, removeFromQueue, reorderQueue } from './queue.js';
+import { addToQueue, checkAddable, dropFromQueue, readQueue, removeFromQueue, reorderQueue } from './queue.js';
 import type { QueueEntry, QueueKey } from './queue.js';
 import { readTrackerItems } from './readers/tracker-local.js';
 import { readRuns, runKey } from './runs-file.js';
 import type { Runs } from './runs.js';
 import { readRunSettings } from './settings.js';
-import { featureOver, hasRoom } from './slots.js';
+import { featureOver, gateReached, hasRoom } from './slots.js';
 import { exists } from './spawn.js';
 import { queueView, upNextView } from './up-next-view.js';
 import type { QueueItem, Said, UpNextView } from './up-next-view.js';
@@ -42,9 +42,13 @@ export interface SchedulerOptions {
   readonly tickMs?: number;
 }
 
+// A change to make before the entry is written; it gives back how to undo it, for an entry that was not.
+type Before = () => Promise<() => Promise<void>>;
+
 export interface Scheduler {
-  // Puts an approved Feature last in Up next and returns its number.
-  add(project: Project, fid: string): Promise<number>;
+  // Puts an approved Feature, or a planning request, last in Up next and returns its number. `before` runs once
+  // nothing refuses the start, just before the entry is written.
+  add(project: Project, fid: string, kind?: 'plan', before?: Before): Promise<number>;
   reorder(items: readonly QueueKey[]): void;
   drop(project: string): void;
   list(): readonly QueueItem[];
@@ -97,6 +101,8 @@ function stillWanted(home: string, state: State, project: Project, entry: QueueE
   if (!readProjects(home).some((p) => p.id === project.id && p.path === project.path)) return false;
   const same = (e: QueueEntry): boolean => e.project === entry.project && e.fid === entry.fid && e.id === entry.id;
   if (!readQueue(home).items.some((e) => same(e) && e.parked !== true)) return false;
+  // A planning request needs only a free slot.
+  if (entry.kind === 'plan') return true;
   const items = readTrackerItems(project.path);
   return unstartable(entry.fid, items) === null && waitingNow(project, entry.fid, items) === null;
 }
@@ -108,17 +114,22 @@ async function startEntry(options: SchedulerOptions, state: State, project: Proj
   const still = (): void => {
     if (!stillWanted(home, state, project, entry, order)) throw new Overtaken();
   };
+  const plan = entry.kind === 'plan';
+  // Main is brought up to date for a build only.
+  const prepare = async (): Promise<void> => {
+    if (plan) return still();
+    const { note } = await updateBase(project, base, still);
+    state.notes = note === undefined ? without(state.notes, key) : new Map([...state.notes, [key, note]]);
+    // Once more, whether or not there was anything to fetch: the program starts in the folder as it is now.
+    await checkClean(project, base);
+    still();
+  };
   await runs.start(project, entry.fid, {
     ...(entry.id === undefined ? {} : { queued: entry.id }),
+    kind: entry.kind,
     room: (saved) => hasRoom(readProjects(home), saved, key, readRunSettings(home).slots),
-    precheck: () => checkClean(project, base),
-    prepare: async () => {
-      const { note } = await updateBase(project, base, still);
-      state.notes = note === undefined ? without(state.notes, key) : new Map([...state.notes, [key, note]]);
-      // Once more, whether or not there was anything to fetch: the program starts in the folder as it is now.
-      await checkClean(project, base);
-      still();
-    },
+    ...(plan ? {} : { precheck: () => checkClean(project, base) }),
+    prepare,
   });
   leave(options, state, entry);
 }
@@ -151,7 +162,8 @@ async function consider(options: SchedulerOptions, state: State, project: Projec
   // Started already: a worker stopped between saving the run and taking the entry out.
   const startedAlready = entry.id !== undefined && saved.some((r) => r.queued === entry.id && runKey(r.project, r.fid) === key);
   // Or finished since it was added, or with its PR open since: built in a terminal.
-  const builtSince = entry.over !== true && featureOver(project, entry.fid);
+  // For a planning request: its gate was shown, or its plan approved, since.
+  const builtSince = entry.over !== true && (featureOver(project, entry.fid) || (entry.kind === 'plan' && gateReached(project, entry.fid)));
   if (startedAlready || builtSince) return leave(options, state, entry);
   const left = leftToAdder(entry);
   if (left > 0) {
@@ -160,7 +172,7 @@ async function consider(options: SchedulerOptions, state: State, project: Projec
     return;
   }
   const items = readTrackerItems(project.path);
-  const held = unstartable(entry.fid, items) ?? (await waitingFor(project, entry.fid, items));
+  const held = entry.kind === 'plan' ? null : (unstartable(entry.fid, items) ?? (await waitingFor(project, entry.fid, items)));
   const total = readRunSettings(home).slots;
   // The board works out what holds a Feature by itself, so only a failed start is kept here.
   if (held !== null || !hasRoom(readProjects(home), saved, key, total)) return say(options, state, entry, null);
@@ -228,10 +240,25 @@ function queueChanged(options: SchedulerOptions, state: State, items: readonly Q
   wake(options, state);
 }
 
-async function add(options: SchedulerOptions, state: State, project: Project, fid: string): Promise<number> {
-  await options.runs.check(project, fid);
-  const added = { project: project.id, fid, over: featureOver(project, fid) };
-  const position = addToQueue(options.home, added, () => (options.runs.active(project.id, fid) ? `a run is already on: ${fid} is being built` : null));
+interface Added {
+  readonly project: Project;
+  readonly fid: string;
+  readonly kind?: 'plan' | undefined;
+  readonly before?: Before | undefined;
+}
+
+async function add(options: SchedulerOptions, state: State, { project, fid, kind, before }: Added): Promise<number> {
+  await options.runs.check(project, fid, kind);
+  const added = { project: project.id, fid, kind, over: featureOver(project, fid) };
+  checkAddable(options.home, added);
+  const undo = await before?.();
+  let position: number;
+  try {
+    position = addToQueue(options.home, added, () => (options.runs.active(project.id, fid) ? `a run is already on: ${fid} is running` : null));
+  } catch (error) {
+    await undo?.().catch((failure: unknown) => console.error(`up next: ${project.id}/${fid}: ${(failure as Error).message}`));
+    throw error;
+  }
   state.reasons = without(state.reasons, runKey(project.id, fid));
   queueChanged(options, state, [added]);
   return position;
@@ -255,7 +282,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   tick.unref();
   const stopAnswers = onMergedAnswer(() => wake(options, state));
   return {
-    add: (project, fid) => add(options, state, project, fid),
+    add: (project, fid, kind, before) => add(options, state, { project, fid, kind, before }),
     reorder: (items) => {
       reorderQueue(home, items);
       state.order += 1;

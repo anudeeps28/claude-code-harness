@@ -57,7 +57,7 @@ async function isFinished(project: Project, fid: string, active: Cleanup['active
   const loaded = loadFeature(project.path, project.id, fid);
   if (loaded.value === null || loaded.warnings.length > 0) return false;
   // No task file is given: a Feature without a PR is then never taken for finished.
-  const context = { project: project.id, dir: project.path, now: Date.now(), runs: new Set<string>(), stopped: new Set<string>(), controls: new Map<string, never>() };
+  const context = { project: project.id, dir: project.path, now: Date.now(), runs: new Set<string>(), stopped: new Map<string, undefined>(), planning: new Set<string>(), controls: new Map<string, never>() };
   const { column } = await place(loaded.value, { ...context, task: undefined });
   if (column !== 'merged' && column !== 'completed') return false;
   // Asked last: nothing is awaited between this answer and the deletion.

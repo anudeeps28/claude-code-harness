@@ -27,14 +27,14 @@ flowchart TB
     panel["Feature panel: seven checks (security + /security-review, architect, acceptance, made-false, complexity, dead code, loosened)"]
     prove["Prove it (prover), PR gate, gh pr create to main"]
   end
-  worker["worker: local process on 127.0.0.1 (worker/), reads tasks/ for the board and Feature detail, starts builds; its own code writes only plan.v-n.md and steps.jsonl, and clears old history"]
+  worker["worker: local process on 127.0.0.1 (worker/), reads tasks/ for the board and Feature detail, starts planning runs and builds; its own code writes only plan.v-n.md and steps.jsonl, and clears old history"]
   app[("Project app, via the Observe section: launch, screenshot, read-only API, read-only DB")]
 
   human -->|"/implement 123, one plan approval"| orch
   orch <--> trk
   orch <--> state
   worker -.->|"reads; writes plan.v-n.md and steps.jsonl"| state
-  worker -.->|"starts claude: /implement --resume fid"| orch
+  worker -.->|"starts claude: /implement fid, /implement --resume fid"| orch
   orch -->|"next story, in plan order"| iface
   iface -.->|"or straight to tests when there is no Interface change"| tests
   tests --> code --> rev
@@ -57,7 +57,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 | **Feature worktree** | The Feature branch and every story's code, kept out of the home folder so home stays on main ([git-worktrees.md](rules/git-worktrees.md)) | none |
 | **`story-builder`, `suite-runner`, `story-reviewer`, `story-pr-agent`** | The per-story work: the approved Interface edit (job `interface`, when the story's plan changes an Interface), tests then code, the suite run, the two reviews, and the docs freshness call (`story-pr-agent` in `mode: freshness`, every story, before its commit). The plan is checked first with `module-lines.js check`. Each gets a **work folder** (the Feature worktree) and a **state folder** (home `tasks/`) | Stage, commit or push (the orchestrator commits) |
 | **`tracker-helper`** (Haiku) | Every tracker read and write, so tickets stay out of the main session | Anything but the tracker adapters |
-| **Worker** (local process, `worker/`, [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md), [ADR-0009](docs/adr/0009-worker-starts-and-owns-runs.md)) | Reads every registered project's `tasks/` for the board, live updates and Feature detail on 127.0.0.1, writes `tasks/features/<fid>/plan.v<n>.md` and `steps.jsonl`, deletes old history files of merged Features, keeps the Up next list, and starts, streams and ends the Claude Code run that builds an approved Feature once a slot is free and its blockers are merged, after a fetch and fast-forward of the project's clean base branch | Edit any other file in a project with its own code (its own files are in `<home>`: `token`, `runs.json`, `queue.json`, `settings.json`, `projects.json`), listen beyond 127.0.0.1, open an outbound connection itself (the programs it starts do), or read the Claude login |
+| **Worker** (local process, `worker/`, [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md), [ADR-0009](docs/adr/0009-worker-starts-and-owns-runs.md)) | Reads every registered project's `tasks/` for the board, live updates and Feature detail on 127.0.0.1, writes `tasks/features/<fid>/plan.v<n>.md` and `steps.jsonl`, deletes old history files of merged Features, keeps the Up next list, and starts, streams and ends Claude Code runs: one that plans a Feature on the person's click once a slot is free, ended at its plan gate, and one that builds an approved Feature once a slot is free and its blockers are merged, after a fetch and fast-forward of the project's clean base branch. Answers and the approval given in the app are written by the project's own `questions.js` and `feature-state.js approve` | Edit any other file in a project with its own code (its own files are in `<home>`: `token`, `runs.json`, `queue.json`, `settings.json`, `projects.json`), listen beyond 127.0.0.1, open an outbound connection itself (the programs it starts do), or read the Claude login |
 | **Feature panel** | The whole-branch review on `git diff main...feature/<fid>` | Edits the tree while it reads (Hydra rule: commit first, change nothing during the reviews) |
 
 **How deep agents go:** main → builder, runner or reviewer is 1 layer below the main session, and none of them starts agents of its own.

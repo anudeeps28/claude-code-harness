@@ -95,7 +95,7 @@ function run() {
     input += chunk;
     if (!began && input.includes('\n')) {
       began = true;
-      fid = /\/implement --resume ([A-Za-z0-9._-]+)/.exec(input)?.[1] ?? '';
+      fid = /\/implement (?:--resume )?([A-Za-z0-9._-]+)/.exec(input)?.[1] ?? '';
       void script_().then(() => {
         done = true;
         // Lets the last lines reach the pipe before the process goes.
@@ -188,8 +188,13 @@ async function play(steps) {
     if (step.emit !== undefined) emit([step.emit]);
     if (step.pause !== undefined) await new Promise((resolve) => setTimeout(resolve, step.pause));
     if (step.write !== undefined) {
-      fs.mkdirSync(path.dirname(path.resolve(step.write)), { recursive: true });
-      fs.writeFileSync(step.write, step.text);
+      fs.mkdirSync(path.dirname(path.resolve(named(step.write))), { recursive: true });
+      fs.writeFileSync(named(step.write), step.text);
+    }
+    // {questions: [entries]} records each with the project's own questions.js, as /implement does.
+    for (const entry of step.questions ?? []) {
+      const script = path.resolve('.claude', 'skills', 'implement', 'bin', 'questions.js');
+      execFileSync(process.execPath, [script, 'add', '-', '--feature', fid, '--root', '.'], { input: JSON.stringify(entry), stdio: ['pipe', 'ignore', 'pipe'] });
     }
     if (step.remove !== undefined) fs.rmSync(step.remove, { force: true });
     if (step.lines !== undefined) await linesIn(step.lines, step.count);
