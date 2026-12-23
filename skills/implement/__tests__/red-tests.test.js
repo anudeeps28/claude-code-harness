@@ -296,6 +296,15 @@ test('RedTests_SmallMeasuresOnlyTheListedPaths (AC2)', (t) => {
   assert.strictEqual(cli('small', '--feature', '1', '--root', work, '--work', work, '--paths-file', list).stdout.trim(), 'small');
 });
 
+test('RedTests_SmallReadsAListedPathAsAName_NotAPattern (AC2)', (t) => {
+  const work = workFolder(t, { '[ab].js': 'const a = 1;\n', 'a.js': 'const a = 1;\n' });
+  fs.writeFileSync(path.join(work, '[ab].js'), 'const a = 2;\n');
+  fs.writeFileSync(path.join(work, 'a.js'), 'dirty before the repair\n');
+  const list = path.join(tmp(t, 'red-list-'), 'paths.txt');
+  fs.writeFileSync(list, '[ab].js\n');
+  assert.strictEqual(cli('small', '--feature', '1', '--root', work, '--work', work, '--paths-file', list).stdout.trim(), 'small');
+});
+
 test('RedTests_SmallReadsTheWorkFolder (AC2)', (t) => {
   const work = workFolder(t, { 'pay.js': 'const a = 1;\n' });
   const small = () => cli('small', '--feature', '1', '--root', work, '--work', work).stdout.trim();

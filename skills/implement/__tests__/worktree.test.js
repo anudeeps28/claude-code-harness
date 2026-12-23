@@ -308,7 +308,7 @@ test('Git_AddAndRestoreWithABroadPath_RefusedAndGitNeverRuns', () => {
   fs.mkdirSync(path.join(r.home, 'sub'));
   fs.writeFileSync(path.join(r.home, 'sub', 'in.txt'), 'x\n');
   fs.writeFileSync(path.join(r.home, 'app.txt'), 'dirty\n');
-  const broad = ['.', '..', ':/', ':(top)app.txt', ':!app.txt', '*', 'a?.txt', 'f[ab].txt', 'sub', './sub', 'sub/'];
+  const broad = ['.', '..', ':/', ':(top)app.txt', ':!app.txt', 'sub', './sub', 'sub/'];
   for (const sub of [['add'], ['add', '-N'], ['restore', '--worktree'], ['restore', '--staged', '--worktree', '--source=HEAD']]) {
     for (const p of broad) {
       const s = runIn(r.home, 'git', '--', ...sub, '--', p);
@@ -435,6 +435,84 @@ test('Git_AddAndRestoreOfATrackedFolderMissingFromDisk_Refused', () => {
   fs.rmSync(path.join(r.home, 'app.txt'));
   assert.equal(runIn(r.home, 'git', '--', 'restore', '--worktree', '--', 'app.txt').code, 0);
   assert.equal(fs.existsSync(path.join(r.home, 'app.txt')), true);
+});
+
+// A file name holding `[ * ?` is a name, never a pattern: git reads the paths literally.
+const put = (dir, name, text) => {
+  fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+  fs.writeFileSync(path.join(dir, name), text);
+};
+const staged = (dir) => git(dir, 'diff', '--cached', '--name-only').split('\n').filter(Boolean).sort();
+const read = (dir, name) => fs.readFileSync(path.join(dir, name), 'utf8');
+
+for (const [named, sibling] of [['app/[id]/page.tsx', 'app/i/page.tsx'], ['[ab].txt', 'a.txt']]) {
+  test(`Git_AddAndRestoreOfANameThatReadsAsAPattern_TouchThatFileOnly: ${named}`, () => {
+    const r = repo();
+    put(r.home, named, 'one\n');
+    put(r.home, sibling, 'one\n');
+    const added = runIn(r.home, 'git', '--', 'add', '--', named);
+    assert.equal(added.code, 0, added.out);
+    assert.deepEqual(staged(r.home), [named]);
+    git(r.home, 'add', '-A');
+    git(r.home, 'commit', '-q', '-m', 'both');
+    put(r.home, named, 'two\n');
+    put(r.home, sibling, 'two\n');
+    const back = runIn(r.home, 'git', '--', 'restore', '--worktree', '--', named);
+    assert.equal(back.code, 0, back.out);
+    assert.equal(read(r.home, named), 'one\n');
+    assert.equal(read(r.home, sibling), 'two\n', 'the sibling keeps its change');
+    // in git but gone from disk: the deletion is staged, then taken back
+    fs.rmSync(path.join(r.home, named));
+    const gone = runIn(r.home, 'git', '--', 'add', '--', named);
+    assert.equal(gone.code, 0, gone.out);
+    assert.deepEqual(staged(r.home), [named]);
+    const restored = runIn(r.home, 'git', '--', 'restore', '--staged', '--worktree', '--source=HEAD', '--', named);
+    assert.equal(restored.code, 0, restored.out);
+    assert.equal(read(r.home, named), 'one\n');
+    assert.equal(read(r.home, sibling), 'two\n');
+  });
+}
+
+test('Git_APatternThatNamesNoFile_FailsAndTouchesNothing', () => {
+  const r = repo();
+  put(r.home, 'other.txt', 'x\n');
+  put(r.home, 'app.txt', 'dirty\n');
+  for (const sub of [['add'], ['restore', '--worktree']]) {
+    for (const p of ['*.txt', 'a?p.txt', '[a]pp.txt', '*']) {
+      const s = runIn(r.home, 'git', '--', ...sub, '--', p);
+      assert.equal(s.code, 1, `${sub[0]} -- ${p}: ${s.out}`);
+    }
+  }
+  assert.deepEqual(staged(r.home), []);
+  assert.equal(read(r.home, 'app.txt'), 'dirty\n');
+});
+
+test('Git_AStarInAName_AddsAndRestoresThatFileOnly', { skip: process.platform === 'win32' && 'Windows has no * in file names' }, () => {
+  const r = repo();
+  put(r.home, '*.txt', 'one\n');
+  put(r.home, 'other.txt', 'one\n');
+  const added = runIn(r.home, 'git', '--', 'add', '--', '*.txt');
+  assert.equal(added.code, 0, added.out);
+  assert.deepEqual(staged(r.home), ['*.txt']);
+  git(r.home, 'add', '-A');
+  git(r.home, 'commit', '-q', '-m', 'both');
+  put(r.home, '*.txt', 'two\n');
+  put(r.home, 'other.txt', 'two\n');
+  const back = runIn(r.home, 'git', '--', 'restore', '--worktree', '--', '*.txt');
+  assert.equal(back.code, 0, back.out);
+  assert.equal(read(r.home, '*.txt'), 'one\n');
+  assert.equal(read(r.home, 'other.txt'), 'two\n');
+});
+
+test('Git_ATrackedPatternNamedFolderMissingFromDisk_StillRefused', () => {
+  const r = repo();
+  put(r.home, 'app/[id]/page.tsx', 'x\n');
+  git(r.home, 'add', '.');
+  git(r.home, 'commit', '-q', '-m', 'page');
+  fs.renameSync(path.join(r.home, 'app', '[id]'), path.join(r.root, 'moved-away'));
+  const s = runIn(r.home, 'git', '--', 'add', '--', 'app/[id]');
+  assert.equal(s.code, 2, s.out);
+  assert.match(s.out, /tracked folder/);
 });
 
 // ── One push at the end (#6j2VQwhfrHJfqMm2) ─────────────────────────

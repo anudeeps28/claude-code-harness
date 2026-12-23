@@ -33,7 +33,8 @@
 //        [--source=HEAD] -- <paths> | push -u origin <branch> [--scan-exempt <commit:file:kind:line>]...
 //       One of those git commands (the story commit and staging, the restore, the push), retried when
 //       another session holds a lock file. add and restore take named files only (no `.`, `..`, `:`
-//       pathspec, glob or folder, a tracked folder missing from disk included); push takes only the branch
+//       pathspec or folder, a tracked folder missing from disk included) and git reads each name literally,
+//       so `[`, `*` and `?` are part of the name, never a pattern; push takes only the branch
 //       checked out in the folder git runs in, never main, master, HEAD or a ref (so a feature/, implement/,
 //       fix/ or chore/ branch of the run, or a --rework head). Any other command or flag: exit 2, "refused", git not run.
 //       A push never takes submodule commits with it: only this repository is scanned.
@@ -188,17 +189,20 @@ const EXEMPT = '--scan-exempt';
 // What --scan-exempt names: one find, by gitleaks' own ignore line, <commit>:<file>:<kind>:<line>.
 const PLACE = /^[0-9a-f]{7,64}:[\s\S]+:[^:]+:[0-9]+$/;
 
-// A path for add/restore must name a file: not a pathspec that sweeps (`.`, `..`, `:/`, `:(magic)`, a glob)
+// add and restore, and the look-up below, run with this: a name such as `app/[id]/page.tsx` or `*.txt`
+// means that file, never every file the pattern would match.
+const LITERAL = '--literal-pathspecs';
+
+// A path for add/restore must name a file: not a pathspec that sweeps (`.`, `..`, `:/`, `:(magic)`)
 // and not a folder, which would stage or restore everything under it. `base` is where git runs.
 function broadPath(p, base) {
   if (p === '.' || p === '..' || p === ':/' || p.startsWith(':')) return `${p} is a pathspec that names more than a file`;
-  if (/[*?[]/.test(p)) return `${p} has a glob character; name the files`;
   try {
     if (fs.statSync(path.resolve(base, p)).isDirectory()) return `${p} is a folder; name the files in it`;
   } catch {
     // Not on disk: a deleted or new file, which git judges itself, unless git tracks files under it (a moved-away folder).
     const dir = p.replace(/\/+$/, '');
-    if (git(base, ['ls-files', '--', `${dir}/`]).out) return `${p} is a tracked folder; name the files in it`;
+    if (git(base, [LITERAL, 'ls-files', '--', `${dir}/`]).out) return `${p} is a tracked folder; name the files in it`;
   }
   return null;
 }
@@ -332,7 +336,7 @@ function cmdGit(args) {
   const notes = sub === 'commit' || sub === 'push' ? scanFirst(sub, rest, folderOf(args)) : [];
   // Submodule commits are in another repository, which no scan here reads, so a push never takes them along.
   const gitArgs = sub === 'push' ? [...args.slice(0, at), '-c', 'push.recurseSubmodules=no', ...rest.slice(0, 4)] : args;
-  const r = git(process.cwd(), gitArgs);
+  const r = git(process.cwd(), sub === 'add' || sub === 'restore' ? [LITERAL, ...gitArgs] : gitArgs);
   const shown = (text) => (sub === 'push' ? hideSignIn(text) : text);
   if (r.out) out(shown(r.out));
   if (r.code !== 0) die(1, shown(r.err) || `git ${sub} failed`);

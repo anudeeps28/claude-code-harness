@@ -31,10 +31,10 @@ Read `YOUR_PROJECT_ROOT\tasks\lessons.md`. Note the "PR Comment Review Process" 
 
 Check you are on the right branch:
 ```bash
-cd YOUR_PROJECT_ROOT && git status && git branch --show-current
+cd YOUR_PROJECT_ROOT && git status && git branch --show-current && git rev-parse --abbrev-ref '@{upstream}'
 ```
 
-If the branch shown does not match PR #$ARGUMENTS, tell YOUR_NAME and stop.
+The local branch must track the PR's branch under the same name (upstream `origin/<the branch shown>`), because the push sends it to that name. If it does not, or the branch shown does not match PR #$ARGUMENTS, tell YOUR_NAME and stop.
 
 Initialize an **attempt tracker**: a map of `{file}:{lineStart}:{commentHash}` → count. Starts empty. Persists for the entire session — you update it every loop.
 
@@ -117,6 +117,11 @@ For each fix item, increment its `{file}:{lineStart}:{commentHash}` count in the
 
 ### 2B. Spawn the fixer
 
+First list what is already changed; Gate 2 needs it:
+```bash
+git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false status --porcelain --untracked-files=all
+```
+
 Spawn a **`babysit-pr-fixer`** (foreground) with this prompt:
 > Apply these fix items to the YOUR_ORG codebase, then run full build and all tests.
 >
@@ -138,21 +143,29 @@ Output the fixer's full report (build status, test status, table of changes, out
 
 ## GATE 2 — Review Fixes Before Committing
 
-List every changed file, the diff (what is already staged included) and the commits not on origin yet:
+First check that the PR's branch has not moved:
 ```bash
-cd YOUR_PROJECT_ROOT && git status --porcelain --untracked-files=all
-cd YOUR_PROJECT_ROOT && git diff HEAD
-cd YOUR_PROJECT_ROOT && git log --oneline HEAD --not --remotes=origin --
+git -C "YOUR_PROJECT_ROOT" fetch origin
+git -C "YOUR_PROJECT_ROOT" rev-list --count 'HEAD..@{upstream}'
 ```
 
-The **fix files** are the files this loop's fixes changed: those `babysit-pr-fixer` reported (or `/debug`, when it took over), plus anything YOUR_NAME asked to change at this gate. Only they are committed.
+If the count is not `0`, or either command fails, the push would be refused: tell YOUR_NAME and stop, before any commit. Never force.
 
-Output the diff, with the content of any new fix file (the diff leaves untracked files out), under the heading:
+The **fix files** are the files this loop's fixes changed: those `babysit-pr-fixer` reported (or `/debug`, when it took over), plus anything YOUR_NAME asked to change at this gate. A rename is two fix files, the old path and the new; a deletion is a fix file. Only fix files are committed. Put each path in its own single quotes.
+
+```bash
+git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false status --porcelain --untracked-files=all
+git -C "YOUR_PROJECT_ROOT" --literal-pathspecs -c core.quotePath=false diff HEAD -- '<fix files>'
+git -C "YOUR_PROJECT_ROOT" log --oneline HEAD --not --remotes=origin --
+```
+
+Output the diff of the fix files, with the content of any new one (the diff leaves untracked files out), under the heading:
 
 ### Changes to commit — PR #$ARGUMENTS
 
 Under it, name:
-- every changed or already staged file that is not a fix file: **it is left out of the commit** (a staged one is unstaged, its changes stay in the file);
+- every other changed file, by name only: it is left out of the commit (a staged one must be committed or unstaged by YOUR_NAME first);
+- every fix file that already had changes in the 2B list: YOUR_NAME's own edits in it would be committed too;
 - every commit not on origin yet: **the push sends it too**.
 
 Then say **exactly**:
@@ -170,19 +183,23 @@ Do NOT commit until YOUR_NAME says "commit".
 
 When YOUR_NAME says "commit":
 
-Stage by path and go through `/implement`'s wrapper, which scans for passwords before a commit and before a push. Write the commit message (format from `tasks/lessons.md`, e.g. "Fix Code Rabbit review comments") to a file under the system temp folder. Run one command per call, and go on only when it succeeded. The first is only for staged files that are not fix files:
+Stage by path and go through `/implement`'s wrapper, which scans for passwords before a commit and before a push. Write the commit message (format from `tasks/lessons.md`, e.g. "Fix Code Rabbit review comments") to a file under the system temp folder. Run one command per call, and go on only when it succeeded:
 
 ```bash
-node .claude/skills/implement/bin/worktree.js git -- -C "YOUR_PROJECT_ROOT" restore --staged -- <staged files that are not fix files>
-node .claude/skills/implement/bin/worktree.js git -- -C "YOUR_PROJECT_ROOT" add -- <fix files>
-node .claude/skills/implement/bin/worktree.js git -- -C "YOUR_PROJECT_ROOT" commit -F <message file>
-node .claude/skills/implement/bin/worktree.js git -- -C "YOUR_PROJECT_ROOT" push -u origin "<the PR's branch>"
+node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" add -- '<fix files>'
+git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false diff --cached --name-only --no-renames
+node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" commit -F '<message file>'
+node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" push -u origin '<the PR's branch>'
 ```
+
+Leave a path already staged as removed out of `add`. The staged list must hold fix files only: if it shows anything else, stop before the commit and ask YOUR_NAME to commit or unstage it themselves.
 
 When the project has no `.claude/skills/implement`, the path is `~/.claude/skills/implement/bin/worktree.js` (a global install). With neither, stop and say so; never use plain git instead.
 
 What the wrapper answers:
-- **A find (exit 8, `password-found:`):** stop. Nothing was committed, or at the push nothing was pushed (the commit is then only on this computer). Name each file, line and kind (gitleaks' rule), never the value, and ask YOUR_NAME what to do. Do not open the value, and add no ignore line, `gitleaks:allow` comment or `--scan-exempt` unless YOUR_NAME says so. A changed fix goes through Gate 2 again.
+- **A find (exit 8, `password-found:`):** stop. Name each file, line and kind (gitleaks' rule), never the value, and ask YOUR_NAME what to do. Never open the value or the commit that holds it, never force, and add no ignore line or `gitleaks:allow` comment on your own.
+  - Before the commit: nothing was committed. A changed fix goes through Gate 2 again.
+  - At the push: nothing was pushed, but the commit is made. A new commit on top does not clear it, since the value stays in the earlier one; a real one must be changed now. YOUR_NAME decides: take it out of that commit themselves (an interactive rebase of the unpushed commits); or, if it has been changed or is not a real one, add the wrapper's `ignore line:` to `.gitleaksignore` under a comment with the reason, commit that file the same way, and push with `--scan-exempt '<that ignore line>'`. Both need YOUR_NAME's word.
 - **A `not scanned for passwords: ...` line** (for example `gitleaks is not installed`): tell YOUR_NAME that line as printed, also in your confirmation below.
 - **Any other failure** (a failed scan before a push is exit 9): stop and show the message. Never force a push.
 

@@ -102,7 +102,8 @@ function size(diff) {
 }
 
 function git(work, args, okStatus = [0]) {
-  const r = spawnSync('git', ['-c', 'core.quotepath=false', ...args], { cwd: work, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  // --literal-pathspecs: a listed `app/[id]/page.tsx` is that file, not also `app/i/page.tsx`.
+  const r = spawnSync('git', ['--literal-pathspecs', '-c', 'core.quotepath=false', ...args], { cwd: work, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
   if (!okStatus.includes(r.status)) throw new Error(`git ${args[0]} failed in ${work}: ${(r.stderr || String(r.error || '')).trim()}`);
   return r.stdout;
 }
