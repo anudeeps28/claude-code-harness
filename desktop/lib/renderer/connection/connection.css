@@ -1,11 +1,9 @@
 /* The prototype's dashed empty box. */
 .connection-box {
-  max-width: 560px;
   padding: 16px;
   border: 1px dashed var(--line2);
   border-radius: 12px;
   color: var(--muted);
-  text-align: center;
 }
 
 .connection-box p,
@@ -19,6 +17,11 @@
 
 .connection-word {
   color: var(--muted);
+}
+
+/* "Connected" is a quiet line above the screen. */
+.connection-connected {
+  font-size: var(--fs-sm);
 }
 
 .connection-box code,

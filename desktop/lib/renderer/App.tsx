@@ -1,19 +1,43 @@
+// The shell around every screen: header, project rail and the content, which the connection guards.
+import { useState } from 'react';
 import { Connection } from './connection/Connection.js';
 import { useToldConnection } from './connection/useConnection.js';
+import { systemName, wording } from './shared/platform.js';
+import { useLook } from './shared/theme.js';
+import { Header, type HomeScreen } from './shell/Header.js';
+import { Rail } from './shell/Rail.js';
 
-// The H mark is the one in docs/ui-design/prototype/Prototype.dc.html.
+interface View {
+  // 'run' is one feature's run; nothing opens it yet.
+  readonly screen: 'home' | 'run';
+  // Which home screen Home goes back to.
+  readonly home: HomeScreen;
+}
+
 export function App() {
   const connection = useToldConnection();
+  const { look, toggleTheme } = useLook();
+  const [view, setView] = useState<View>({ screen: 'home', home: 'board' });
+  const { searchKey, projects } = wording(systemName());
+  const goHome = () => setView({ ...view, screen: 'home' });
   return (
-    <main className="shell">
-      <div className="brand">
-        <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true">
-          <rect x="1.5" y="1.5" width="19" height="19" rx="5" stroke="currentColor" strokeWidth="1.5" />
-          <path d="M7 7v8M15 7v8M7 11h8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-        </svg>
-        Harness
+    <div className="app">
+      <Header
+        searchKey={searchKey}
+        theme={look.theme}
+        home={view.home}
+        onHome={goHome}
+        onScreen={(home) => setView({ screen: 'home', home })}
+        onToggleTheme={toggleTheme}
+      />
+      <div className="app-body">
+        <Rail title={projects} home={view.home} onHome={goHome} />
+        <main className="content">
+          <Connection {...connection}>
+            <div data-screen={view.screen === 'home' ? view.home : view.screen} />
+          </Connection>
+        </main>
       </div>
-      <Connection {...connection} />
-    </main>
+    </div>
   );
 }

@@ -15,6 +15,8 @@ export interface ConnectionProps {
   readonly worker?: string;
   // Where the app's log is; without it there is none.
   readonly log?: string;
+  // The screen. Until the worker answers it is hidden, not thrown away, so that its place is kept.
+  readonly children?: ReactNode;
 }
 
 const REASONS: ReadonlyMap<string, ReactNode> = new Map<string, ReactNode>([
@@ -45,11 +47,12 @@ function shownState(state: ConnectionState, { answers, everAnswered }: OwnCheck)
   return answers === false || everAnswered ? 'reconnecting' : 'starting';
 }
 
-export function Connection({ state, reason, error, worker, log }: ConnectionProps) {
-  const check = useWorkerCheck(state === 'ready' ? worker : undefined);
-  const shown = shownState(state, check);
-  if (shown === 'ready') return <p className="connection-word">Connected</p>;
-  const why = state === 'ready' || reason === undefined ? undefined : REASONS.get(reason);
+type MessageProps = Omit<ConnectionProps, 'state' | 'worker' | 'children'> & {
+  readonly shown: Exclude<ConnectionState, 'ready'>;
+};
+
+function Message({ shown, reason, error, log }: MessageProps) {
+  const why = reason === undefined ? undefined : REASONS.get(reason);
   return (
     <section className="connection-box" aria-live="polite">
       <p className="connection-word">{shown === 'starting' ? 'Starting' : 'Reconnecting'}</p>
@@ -57,5 +60,27 @@ export function Connection({ state, reason, error, worker, log }: ConnectionProp
       {why !== undefined && error !== undefined && <p className="connection-error">{error}</p>}
       {why !== undefined && !ON_ITS_WAY.has(reason!) && <p>{whereLogged(log)}</p>}
     </section>
+  );
+}
+
+export function Connection({ state, reason, error, worker, log, children }: ConnectionProps) {
+  const check = useWorkerCheck(state === 'ready' ? worker : undefined);
+  const shown = shownState(state, check);
+  // What Electron said about an earlier loss is not repeated while it says "ready".
+  const said = state === 'ready' || reason === undefined ? {} : { reason };
+  return (
+    <>
+      {shown === 'ready'
+        ? <p className="connection-word connection-connected">Connected</p>
+        : (
+          <Message
+            shown={shown}
+            {...said}
+            {...(error === undefined ? {} : { error })}
+            {...(log === undefined ? {} : { log })}
+          />
+        )}
+      <div hidden={shown !== 'ready'}>{children}</div>
+    </>
   );
 }

@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). This project adh
 
 ### Added
 
+- **The desktop app has its frame (Feature #6j2VQPRQQ8Xff9r2).** A header and a project rail, as in the design, in dark and light, with Mac or Windows wording and the fonts carried by the app. Board, Focus and the light or dark button work, and the choice is kept; controls of later versions are disabled and say "Not available yet". The screen itself is still empty.
+
 - **A desktop app for Mac and Windows (`desktop/`, Feature #6j2VQPRQQ8Xff9r2).** It opens one window named "Harness", locked down: no Node or file access from the page, no second window, no navigation elsewhere, every permission refused. `npm --prefix desktop run screenshot -- --out <folder>` writes a picture of it while a worker runs, and CI builds, packages (unsigned) and opens it on both systems. `npm test` now also runs its tests, so run `npm --prefix desktop install` once; because of them, contributors now need Node `^22.22.2`, `^24.15.0` or 26 and newer for `npm test` (installing the harness still needs only Node 20 or newer). The installer never copies it ([ADR-0008](docs/adr/0008-desktop-app.md)).
 
 - **The desktop app and the worker keep logs (Feature #6j2VQPRQQ8Xff9r2).** `~/.harness/logs/app.log` and `worker.log` record starts, stops, crashes, freezes, restarts and errors, with the time, the version and the full error; keys, passwords, tokens and patches are left out, and each log stays under 4 MB. When the app cannot recover, the window says where the log is. Nothing is sent anywhere.

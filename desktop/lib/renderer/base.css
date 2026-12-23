@@ -1,0 +1,89 @@
+/* The design's tokens, the fonts the app carries, and the styles of the browser's own elements. */
+@import '../../../docs/ui-design/tokens.css';
+@import '@fontsource/inter/400.css';
+@import '@fontsource/inter/500.css';
+@import '@fontsource/inter/600.css';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-base);
+}
+
+button {
+  transition: background-color var(--dur-hover) ease, border-color var(--dur-hover) ease, color var(--dur-hover) ease;
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+button:disabled:active {
+  transform: none;
+}
+
+kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  box-sizing: border-box;
+  border-radius: 50%;
+}
+
+.dot-needs {
+  background: var(--amber);
+}
+
+.dot-working {
+  background: var(--blue);
+}
+
+/* Square, so that stuck is told by its shape too. */
+.dot-stuck {
+  border-radius: 2px;
+  background: var(--red);
+}
+
+.dot-pr {
+  background: var(--violet);
+}
+
+.dot-waiting {
+  border: 1.5px solid var(--hollow);
+}
+
+.dot-done {
+  background: var(--done);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button {
+    transition: none;
+  }
+
+  button:active {
+    transform: none;
+  }
+}

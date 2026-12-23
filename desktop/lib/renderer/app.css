@@ -1,25 +1,29 @@
-body {
-  margin: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: Inter, system-ui, sans-serif;
-  font-size: 14px;
-}
-
-.shell {
+/* The header above, then the rail beside the content. */
+.app {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
   min-height: 100vh;
-  padding: 16px;
-  box-sizing: border-box;
 }
 
-.brand {
+.app-body {
+  flex: 1;
   display: flex;
-  align-items: center;
-  gap: 10px;
-  font-weight: 600;
+  flex-wrap: wrap;
+}
+
+.content {
+  flex: 999 1 600px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 22px 24px 32px;
+}
+
+/* Narrower than this the content wraps below the rail, which then keeps its own height. The rail needs
+   245px (220 basis, 24 padding, 1 line) and the content 648px (600 basis, 48 padding): 893px side by side. */
+@media (max-width: 892px) {
+  .app-body {
+    align-content: flex-start;
+  }
 }

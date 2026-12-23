@@ -37,6 +37,8 @@ export interface OpenOptions {
   readonly port?: number;
   // Another copy of the built app (never used with a packaged run).
   readonly appDir?: string;
+  // A folder the test made, and removes itself, to open the app twice on the same page storage.
+  readonly userData?: string;
   // Added to the app's environment. HARNESS_HOME cannot be changed here.
   readonly env?: Readonly<Record<string, string>>;
 }
@@ -89,12 +91,15 @@ function readOutput(app: ElectronApplication): () => string {
 }
 
 export async function openApp(options: OpenOptions = {}): Promise<OpenApp> {
-  const userData = tempDir('harness-userdata-');
+  const userData = options.userData ?? tempDir('harness-userdata-');
   const home = options.home ?? tempDir('harness-home-');
   const env = { ...appEnv(home, options.port ?? 0), ...options.env, HARNESS_HOME: home };
   const appDir = options.appDir ?? desktopDir;
   const flag = `--user-data-dir=${userData}`;
-  const cleanUp = () => { removeDir(userData); if (options.home === undefined) removeDir(home); };
+  const cleanUp = () => {
+    if (options.userData === undefined) removeDir(userData);
+    if (options.home === undefined) removeDir(home);
+  };
   try {
     requireTempHome(home);
   } catch (error) {

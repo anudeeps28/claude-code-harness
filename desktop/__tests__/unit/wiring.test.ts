@@ -265,3 +265,15 @@ test('own package, React and Vite, no component library (AC4)', () => {
     remove(out);
   }
 });
+
+// ── The shell story, AC1: the shell is opened in the packaged app too ──────────
+
+test('CI also runs the shell spec against the packaged app (AC1)', () => {
+  const runsShell = (yaml: string) => stepsOf(jobText(yaml.replace(/\r\n/g, '\n'), 'desktop')!).some((step) =>
+    step.commands.some((c) => /^desktop: (npm run e2e --|npx playwright test)( [\w-]+)* shell\b/.test(c))
+    && /HARNESS_APP:\s*['"]?packaged/.test(step.text) && !/^\s*(?:- )?if:/m.test(step.text));
+  // The check can fail, and can pass.
+  expect(runsShell(GOOD_CI)).toBe(false);
+  expect(runsShell(GOOD_CI.replace('e2e -- window', 'e2e -- shell'))).toBe(true);
+  expect(runsShell(readText(path.join(repoRoot, '.github', 'workflows', 'ci.yml'))), 'no packaged shell run').toBe(true);
+});
