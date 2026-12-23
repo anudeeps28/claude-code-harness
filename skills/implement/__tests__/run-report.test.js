@@ -162,3 +162,51 @@ test('RunReport_NoState_Fails', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-empty-'));
   assert.equal(run(dir).code, 1);
 });
+
+// Story #6j2VR38QPm6PH6GR: the red tests this change did not cause.
+const RED = [
+  { test: 'Old_Rounding', level: 'unit', failure: 'assertion', alone: 'fail', main: 'fail', own: 'no', verdict: 'already-broken', origin: 'main', commit: 'abc1234' },
+  { test: 'Old_Export', level: 'integration', failure: 'assertion', alone: 'pass', main: 'fail', own: 'no', verdict: 'flaky', origin: 'main', item: '90', question: 'pause-1' },
+  { test: 'New_Total', level: 'unit', failure: 'assertion', alone: 'fail', main: 'pass', own: 'no', verdict: 'broken', origin: 'this-feature' },
+];
+
+function assertRedSection(out) {
+  const at = out.search(/^## Red tests this change did not cause$/m);
+  assert.notStrictEqual(at, -1, out);
+  const section = out.slice(at).split(/\n(?=## (?!Red tests))/)[0];
+  const row = (name) => section.split('\n').find((l) => l.includes(name)) || '';
+  assert.match(row('Old_Rounding'), /already-broken/);
+  assert.match(row('Old_Rounding'), /alone\b[^|;,]*fail/i, 'the evidence: the run alone');
+  assert.match(row('Old_Rounding'), /main\b[^|;,]*fail/i, 'the evidence: the run on main');
+  assert.match(row('Old_Rounding'), /abc1234/);
+  assert.match(row('Old_Export'), /flaky/);
+  assert.match(row('Old_Export'), /#90\b/);
+  assert.doesNotMatch(section, /New_Total/, 'a test of this change is not listed as not caused by it');
+}
+
+test('RunReport_ListsTheTestsNotCaused (AC2)', () => {
+  const dir = setup();
+  fs.writeFileSync(path.join(dir, 'tasks', 'features', '123', 'red-tests.json'), JSON.stringify(RED));
+  const r = run(dir);
+  assert.strictEqual(r.code, 0, r.out);
+  assertRedSection(r.out);
+});
+
+test('RunReport_StandaloneStory_ListsTheTestsNotCaused (AC2)', () => {
+  const dir = setup();
+  fs.writeFileSync(path.join(dir, 'tasks', 'stories', '201', 'red-tests.json'), JSON.stringify(RED));
+  const r = spawnSync(process.execPath, [SCRIPT, '--story', '201', '--root', dir], { encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assertRedSection(r.stdout);
+});
+
+test('RunReport_CorruptRedTests_SaysWhichFile_NoStackTrace (AC2)', () => {
+  for (const [folder, args] of [[['features', '123'], null], [['stories', '201'], ['--story', '201']]]) {
+    const dir = setup();
+    fs.writeFileSync(path.join(dir, 'tasks', ...folder, 'red-tests.json'), '{ half');
+    const r = spawnSync(process.execPath, [SCRIPT, ...(args || ['--feature', '123']), '--root', dir], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /^run-report\.js: cannot read .*red-tests\.json/);
+    assert.doesNotMatch(r.stderr, /^\s+at /m, 'no stack trace');
+  }
+});

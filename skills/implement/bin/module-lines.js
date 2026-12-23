@@ -566,7 +566,7 @@ function mainFrontDoorsFiles(argv, usageText) {
 
 // A changed file that is a document, not code: it needs no test run when it is in no module.
 const BUILD_INPUT = /(^|\/)(((requirements|constraints)[^/]*|CMakeLists)\.txt|requirements\/.*\.txt)$/i;
-const DOCUMENT = /\.(md|markdown|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico|pdf)$|(^|\/)(LICENSE|NOTICE|CODEOWNERS|\.gitignore|\.gitattributes|\.editorconfig)$|^docs\/(.*\.html|(.*\/)?)$/i;
+const DOCUMENT = /\.(md|markdown|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico|pdf)$|(^|\/)(LICENSE|NOTICE|CODEOWNERS|\.gitignore|\.gitattributes|\.editorconfig)$|^docs\/(.*\.html|(?!(.*\/)?dist\/$)(.*\/)?)$/i;
 
 // The module (name and folder) of a changed file, from the map when there is one; null when it is in none.
 function testModuleOf(file, map) {
@@ -601,13 +601,16 @@ const asListed = (raw) => path.posix.normalize(raw.replace(/^"(.*)"$/, '$1').rep
 
 const NOT_WALKED = new Set(['node_modules', 'dist', '.git']);
 
-// The files inside a folder, at any depth. No symlink and no folder of NOT_WALKED is followed or listed.
+// The files inside a folder, at any depth. No symlink and no folder of NOT_WALKED is followed; a `dist` folder
+// is listed as itself ("x/dist/"), so built output is still seen as a change.
 function filesInside(root, folder) {
   return fs.readdirSync(path.join(root, folder), { withFileTypes: true })
-    .filter((e) => !e.isSymbolicLink() && !(e.isDirectory() && NOT_WALKED.has(e.name)))
+    .filter((e) => !e.isSymbolicLink())
     .flatMap((e) => {
       const inner = path.posix.join(folder, e.name);
-      return e.isDirectory() ? filesInside(root, inner) : [inner];
+      if (!e.isDirectory()) return [inner];
+      if (e.name === 'dist') return [`${inner}/`];
+      return NOT_WALKED.has(e.name) ? [] : filesInside(root, inner);
     });
 }
 

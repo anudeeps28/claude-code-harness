@@ -247,7 +247,7 @@ Every change must be checked for regression:
 - The evaluator checks for unintended side effects in the diff
 - The acceptance-test-agent verifies existing behavior is preserved
 
-If a test breaks and it's not related to the current feature — that's a regression. Fix it before proceeding, don't skip it.
+If a test breaks and it's not related to the current feature — that's a regression. Never skip it: `/implement` sorts it first and repairs it, or asks (`skills/implement/SKILL.md`).
 
 ---
 

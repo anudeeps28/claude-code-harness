@@ -92,6 +92,9 @@ An autonomous run stops and asks the human on any of these, regardless of the se
   missing identity and the phase that needed it. This is a harness defect, not a decision — route it
   to `/improve-harness` once unblocked.
 
+**A red test the run did not break** (`/implement`): a small repair is self-answered and is not a scope
+change, even in a module the plan does not list; a bigger one is asked.
+
 A job that still **FAILs** after the 3-attempt rule and `/debug`, or reports **BLOCKED**, also halts the run — that is a genuine block, not a checkpoint. One carve-out, and only one: a test that passes before its code exists because **the behaviour already exists** is self-answered, not halted. It is recorded as `shape: already-met` with the existing code as `path:line` (`skills/implement/bin/red-evidence.js` refuses it without one); the main session opens that code, confirms it is real code and not an empty shell, logs one decisions-log line, and the test stays as a regression test. A test that passes for any other reason goes back to the builder (the story loop), and any other BLOCKED halts.
 
 ---

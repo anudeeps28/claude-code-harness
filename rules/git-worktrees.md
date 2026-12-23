@@ -136,6 +136,8 @@ confirmation: the person approved it when they approved the Feature plan (ADR-00
   setup** section below.
 - Every story is built in it, one after another, as one commit each. There is no worktree or branch
   per story.
+- **Scratch copies**, detached, with no branch, removed by the run that made them: `<repo>-f<fid>-prove` (Prove
+  it) and `<repo>-f<fid>-main` (a red test run on the base branch; `<repo>-<id>-main` in a standalone run).
 - State never lives in a worktree: every agent writes to the home folder's `tasks/` (its **state
   folder**, ADR-0004).
 

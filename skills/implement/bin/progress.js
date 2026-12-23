@@ -17,7 +17,7 @@ const EVENTS = new Set([
   'phase', 'step', 'review-done', 'branch-pushed', 'pr-opened',
   'tracker-error',
   'story-started', 'story-committed', 'story-stuck',
-  'interface-written',
+  'interface-written', 'suite-run',
 ]);
 const PHASES = new Set(['planning', 'coding', 'testing', 'reviewing', 'shipping']);
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

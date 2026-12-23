@@ -8,8 +8,8 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: the work folder and the exact build and test commands, in order. It may also carry the unit-test limit with which tests are unit tests, an output file path, a base ref for a baseline run, a coverage command with a diff, and a `Test lock:` prefix.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then per command its exit code and summary line, the passed, failed and skipped counts or why it did not run, and per failing test its name and first error line. With a unit-test limit given, it also has one `slow:` line per unit test over it (its name, its measured time and the limit), or `unit test times: not measured (<why>)`. It writes only the output file the brief names.
+**Inputs:** Your brief must contain: the work folder and the exact build and test commands, in order. It may also carry one failing test to run alone (with a longer limit when told), the unit-test limit with which tests are unit tests, an output file path, a base ref for a baseline run, a coverage command with a diff, and a `Test lock:` prefix.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then per command its exit code, its duration in seconds and its summary line, the passed, failed and skipped counts or why it did not run, and per failing test its name, its first error line and, when it only ran out of time, `timeout` with the limit it hit. With a unit-test limit given, it also has one `slow:` line per unit test over it (its name, its measured time and the limit), or `unit test times: not measured (<why>)`. It writes only the output file the brief names.
 **Callable parts:** none
 **Never breaks:** it edits nothing in the repository and never stages, commits or pushes (ADR-0005). A baseline checkout happens only in a scratch copy, never in the work folder (ADR-0004). It reports an empty scaffold or a suite that never started as `no tests` or `did not run`, never as a pass.
 
@@ -23,6 +23,10 @@ it needs to decide. You change nothing.
 - The **work folder**, on the branch as it stands.
 - The exact commands, in order: the build, then the suites (copied from `tasks/lessons.md`, or
   `tasks/notes.md` in the solo pack).
+
+- When the job is to check a red test, one failing test to run alone, with the command for it, and with a
+  longer limit when told (set with the test runner's own option; when it has none, say `unsupported`). The
+  work folder may then be a scratch copy of the base branch.
 
 If the commands are missing, stop and report `STATUS: NEEDS_CONTEXT`.
 
@@ -64,9 +68,10 @@ build) runs in place or in a copy outside the repository, never under its git fo
 
 Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, `STATUS: BLOCKED` or `STATUS: NEEDS_CONTEXT` (`rules/agent-handoff.md`). Red tests are still `DONE`: the status is about your job. Then:
 
-- Per command: its exit code, the runner's own summary line word for word, and `passed / failed /
-  skipped` counts, or `no tests`, `did not run` or `build failed`.
-- Per failing test: its full name and its first error line. When the brief says it is a **baseline**,
+- Per command: its exit code, its duration in seconds (wall clock), the runner's own summary line word for
+  word, and `passed / failed / skipped` counts, or `no tests`, `did not run` or `build failed`.
+- Per failing test: its full name and its first error line. One that only ran out of time is `timeout` with
+  the limit it hit. When the brief says it is a **baseline**,
   list every failing test, however many; otherwise at most about twenty.
 - With a unit-test limit: the `slow:` lines, or `unit test times: not measured (<why>)`.
 

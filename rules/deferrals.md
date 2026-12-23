@@ -42,6 +42,10 @@ leaving all or part of it undone changes *what* is delivered, not *how*. Only a 
 that: ask at the plan gate, or pause mid-build (`rules/autonomous-mode.md`, "Never shrink scope"). The
 ship test applies to everything else a review raises.
 
+**A red test is never deferred by the run, whoever broke it; only a person can choose that.** One this run
+did not break is still repaired: a small repair at once, a bigger one after asking
+(`skills/implement/SKILL.md`).
+
 **When the change introduces a NEW input, ask the question of its intended use, not of today's
 config.** A brand-new option, flag or environment variable is by definition declared nowhere yet, so
 every finding about it answers "No" vacuously — the code is unreachable, therefore it cannot misbehave

@@ -118,3 +118,9 @@ test('Progress_InterfaceWrittenEvent_IsAcceptedAndPrinted (step 1b prints event=
   assert.ok(m, `line does not match the contract: ${r.out}`);
   assert.deepEqual(m.slice(1), ['42', 'interface-written', 'coding', 'Interface edit written']);
 }));
+
+test('Progress_SuiteRunEvent_IsAccepted (AC3)', () => withRoot((root) => {
+  const r = run(root, ['--feature', '1', '2', 'suite-run', 'testing', 'unit 42s']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /event=suite-run phase=testing detail="unit 42s"/);
+}));

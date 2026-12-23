@@ -268,3 +268,20 @@ test('TestsOf_AFolderWithNoFilesIsStillAChange (AC3)', (t) => {
     assert.ok(!runsAll(out), `${folder} needs no whole run: ${out}`);
   }
 });
+
+test('TestsOf_BuiltOutputUnderDocsIsNotADocument (carry-in 4)', (t) => {
+  const root = repo(t, { ...APP, 'CONTEXT.md': MAP });
+  for (const rel of ['docs/dist/app.js', 'docs/site/dist/app.js', 'src/billing/dist/y.js']) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), '');
+  }
+  fs.mkdirSync(path.join(root, 'docs/empty'));
+  const changed = changedPerGit(root);
+  assert.deepStrictEqual(sorted(changed), ['docs/dist/', 'docs/site/', 'src/billing/dist/']);
+  assert.ok(runsAll(cli(root, ['docs/dist/'])), 'built output in a new docs/dist/ is not a document');
+  assert.ok(runsAll(cli(root, ['docs/site/'])), 'nor in a new docs/site/ holding only dist/');
+  const billing = cli(root, ['src/billing/dist/']);
+  assert.ok(!runsAll(billing), 'companion: a dist inside a module is that module');
+  assert.ok(listed(billing).includes('src/billing/pay.test.js'), billing.join('\n'));
+  assert.deepStrictEqual(cli(root, ['docs/empty/']), [], 'companion: an empty docs folder prints nothing');
+});

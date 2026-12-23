@@ -9,7 +9,7 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: the job (`prove`, the default, or `diagnose`); for `prove` the scratch copy (a detached copy of the Feature branch outside the repository), the state folder, the Feature id, the path of the Feature's `plan.md` (each criterion's Proof, Seen by and Would lie if lines) and the Observe section of `tasks/lessons.md` (or `tasks/notes.md`). For `diagnose` it needs the failed criterion, its three records and what was seen. It may carry a `Test lock:` prefix.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). For `prove`, one line per criterion, `- <id>: <state>; broke: <result> — <intended / built / observed>`, where state is `met`, `partly`, `not-met` or `needs-person` and result is `red`, `green` or `n/a` (the words `bin/pr-gate.js` reads), then one line per tool run on a second case. For `diagnose`, the cause line.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). For `prove`, one line per criterion, `- <id>: <state>; broke: <result> — <intended / built / observed>`, where state is `met`, `partly`, `not-met` or `needs-person` and result is `red`, `green` or `n/a` (the words `bin/pr-gate.js` reads), then one line per tool run on a second case, and one `Suite:` line per whole suite it ran, with its result and duration in seconds. For `diagnose`, the cause line.
 **Callable parts:** none
 **Never breaks:** it never edits code and never fixes a failure; the failure goes back to the session. It runs only in the test environment, never against production, and never reads production data. Everything it runs or changes happens in the scratch copy, never in the Feature worktree.
 
@@ -97,4 +97,7 @@ where `<state>` is exactly one of `met`, `partly`, `not-met`, `needs-person` and
 - 202.1: needs-person; broke: n/a — wording signed off / text changed / screenshot named for the person
 ```
 
-then one line per tool run on a second case. For `diagnose`, the cause line. Nothing else.
+then one line per tool run on a second case, then one line per whole suite you ran, with its result and its
+duration in seconds (one test run alone is not a suite): `Suite: <name>; <passed> passed, <failed> failed,
+<skipped> skipped; <n>s`, or `no tests`, `build failed` or `did not run: <why>` in place of the counts.
+For `diagnose`, the cause line. Nothing else.

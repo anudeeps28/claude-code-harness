@@ -41,7 +41,7 @@
 //
 // Unknown keys on an entry (kind, files, ...) are kept and never refused.
 // Required by the other scripts of the same Feature: validId, readQuestions, checkFile, unanswered,
-// recommendedOption, writeQuestions, writeFileAtomic.
+// recommendedOption, writeQuestions, writeFileAtomic, stateFolder.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -62,10 +62,13 @@ function validId(id) {
   return typeof id === 'string' && ID_PATTERN.test(id) && !id.includes('..');
 }
 
-function questionsFile(root, scope) {
+// The state folder of a Feature ({feature}) or of a standalone story ({story}).
+function stateFolder(root, scope) {
   const folder = scope.feature !== undefined ? ['features', scope.feature] : ['stories', scope.story];
-  return path.join(root, 'tasks', ...folder, 'questions.json');
+  return path.join(root, 'tasks', ...folder);
 }
+
+const questionsFile = (root, scope) => path.join(stateFolder(root, scope), 'questions.json');
 
 // The parsed array, [] when there is no file, null when the file cannot be read as JSON.
 function readQuestions(root, scope) {
@@ -422,7 +425,7 @@ function main() {
 }
 
 module.exports = {
-  validId, readQuestions, checkFile, unanswered, recommendedOption, writeQuestions, writeFileAtomic,
+  validId, readQuestions, checkFile, unanswered, recommendedOption, writeQuestions, writeFileAtomic, stateFolder,
 };
 
 if (require.main === module) main();

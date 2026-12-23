@@ -16,6 +16,8 @@
 //   tasks/features/<fid>/prove-it.md           the "## Gate" list Prove it wrote, one line per criterion:
 //       - <ref>: met | partly | not-met | needs-person | deferred #<id>  [; broke: red|green|n/a]  [— <note>]
 //   tasks/features/<fid>/pr-body.md            must link every deferral's #<id>
+//   tasks/features/<fid>/red-tests.json        no test broken on main left unsettled; an item it was settled
+//                                              as is linked in pr-body.md
 // A deferral's item is looked up with <tracker-dir>/get-issue.sh (default .claude/trackers/active,
 // then trackers/active): it must exist and not be closed.
 //
@@ -28,6 +30,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { readState } = require('./feature-state.js');
 const { parseCriteria, storySections } = require('./proof-check.js');
+const { readRecords, openTests } = require('./red-tests.js');
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const GATE_LINE = /^-\s+([A-Za-z0-9]+\.\d+):\s+(met|partly|not-met|needs-person|deferred)(?:\s+#([A-Za-z0-9._-]+))?\s*(?:;\s*broke:\s*(red|green|n\/a))?\s*(?:[—–-]\s+(.*))?$/i;
@@ -79,6 +82,18 @@ function itemOpen(trackerDir, id) {
   return null;
 }
 
+const links = (body, item) => body !== null && new RegExp(`#${String(item).replace(/\./g, '\\.')}\\b`).test(body);
+
+// A red test this change did not cause stops the PR until it is repaired, or settled as an item the PR links.
+function redTestProblems(root, fid, body) {
+  let records;
+  try { records = readRecords(root, { feature: fid }); } catch (e) { return [e.message]; }
+  return [
+    ...openTests(records).map((r) => `red test ${r.test} is ${r.verdict} on main and neither repaired nor settled`),
+    ...records.filter((r) => r.item && !links(body, r.item)).map((r) => `red test ${r.test} is settled as #${r.item}, but pr-body.md does not link it`),
+  ];
+}
+
 function gate(root, fid, trackerDir) {
   const state = readState(root, fid);
   if (!state) return { lines: [`refused: no feature-state.md for Feature ${fid}`], bad: 1 };
@@ -122,10 +137,12 @@ function gate(root, fid, trackerDir) {
       if (!g.item || !ID_RE.test(g.item)) { refuse(`${name} is deferred with no tracker item; a deferral is an item, not a note`); continue; }
       const problem = itemOpen(trackerDir, g.item);
       if (problem) refuse(`${name} is deferred to #${g.item}, which ${problem}`);
-      else if (body === null || !new RegExp(`#${g.item.replace(/\./g, '\\.')}\\b`).test(body)) refuse(`${name} is deferred to #${g.item}, but pr-body.md does not link it`);
+      else if (!links(body, g.item)) refuse(`${name} is deferred to #${g.item}, but pr-body.md does not link it`);
       else lines.push(`deferred: ${c.ref} → #${g.item}`);
     }
   }
+
+  for (const problem of redTestProblems(root, fid, body)) refuse(problem);
 
   const base = state.header.base || 'main';
   const behind = behindProblem(behindOf(root, state.header, base), base);

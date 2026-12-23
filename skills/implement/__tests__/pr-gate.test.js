@@ -274,3 +274,38 @@ test('Gate_NoWorktreeOrBranchInTheState_CannotTell (AC4)', () => {
     assert.match(r.out, /^refused: cannot tell whether the branch is behind$/m);
   }
 });
+
+test('Gate_OpenRedTestOrUnlinkedItem_Closed (AC5)', () => {
+  const s = setup({ gate: ALL_MET });
+  const script = (name, ...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', name), ...args], { encoding: 'utf8' });
+  const red = (command, ...args) => script('red-tests.js', command, '--feature', '1', '--root', s.root, ...args);
+  const ok = (r) => assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  ok(red('record', '--test', 'Old_Rounding', '--level', 'unit', '--failure', 'assertion', '--alone', 'fail', '--main', 'fail', '--own', 'no'));
+
+  const open = run(s);
+  assert.strictEqual(open.code, 1, open.out);
+  assert.match(open.out, /^refused: .*Old_Rounding/m);
+
+  const option = (id, recommended) => ({ id, label: id, means: 'm', pros: ['p'], cons: ['c'], pickIf: 'p', skipIf: 's', recommended });
+  const entry = path.join(s.root, 'question.json');
+  const question = { id: 'pause-1', text: 'Old_Rounding is broken on main. What now?', options: [option('item', true), option('fix', false)] };
+  fs.writeFileSync(entry, JSON.stringify(question));
+  const added = script('questions.js', 'add', '--root', s.root, '--feature', '1', entry);
+  assert.strictEqual(added.status, 0, added.stderr);
+  ok(script('questions.js', 'answer', '--root', s.root, '--feature', '1', '--question', 'pause-1', '--option', 'item'));
+  ok(red('settle', '--test', 'Old_Rounding', '--item', '90', '--answered', 'pause-1'));
+
+  const unlinked = run(s);
+  assert.strictEqual(unlinked.code, 1, unlinked.out);
+  assert.match(unlinked.out, /^refused: .*Old_Rounding.*#90|^refused: .*#90.*Old_Rounding/m);
+
+  fs.writeFileSync(path.join(s.root, 'tasks', 'features', '1', 'pr-body.md'), 'Old_Rounding is not from this change: #90\n');
+  const linked = run(s);
+  assert.strictEqual(linked.code, 0, linked.out);
+  assert.match(linked.out, /^gate: open$/m);
+
+  fs.writeFileSync(path.join(s.root, 'tasks', 'features', '1', 'red-tests.json'), '{ half');
+  const corrupt = run(s);
+  assert.strictEqual(corrupt.code, 1, corrupt.out);
+  assert.match(corrupt.out, /^refused: .*red-tests\.json/m);
+});

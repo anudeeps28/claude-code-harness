@@ -6,6 +6,8 @@
 // "Your answers at the plan gate" (the lines approve.js marked) and "Decisions made on your behalf" (every other line).
 //
 // Usage: node run-report.js --feature <fid> [--root <home folder>]
+//        node run-report.js --story <id> [--root <home folder>]   only a standalone run's red-test section
+// Both list the red tests this change did not cause (red-tests.json), when there are any.
 //
 // Per story it shows time taken (started → finished), attempts, findings, and the measured agent
 // count, tokens and agents per model the orchestrator recorded from each agent's result (agents=,
@@ -16,8 +18,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { readState } = require('./feature-state.js');
 const { PLAN_GATE_MARKER } = require('./approve.js');
-
-const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const { validId } = require('./questions.js');
+const { readRecords } = require('./red-tests.js');
 
 function duration(start, end) {
   const ms = Date.parse(end) - Date.parse(start);
@@ -47,12 +49,30 @@ function logLines(file) {
   return out;
 }
 
-function main() {
+// The tests judged as broken on main, not by this change: verdict, evidence, and how each was settled.
+// [] when there are none.
+function redTestLines(records) {
+  const rows = records.filter((r) => r.origin === 'main').map((r) => {
+    const evidence = [`alone ${r.alone}`, r.longer && `longer limit ${r.longer}`, `main ${r.main}`].filter(Boolean).join(', ');
+    const done = r.commit ? `commit ${r.commit}` : r.item ? `#${r.item}` : 'not settled';
+    return `- ${r.test}: ${r.verdict}; ${evidence}; ${done}`;
+  });
+  return rows.length ? ['## Red tests this change did not cause', '', ...rows] : [];
+}
+
+function report() {
   const argv = process.argv.slice(2);
   const opt = (k) => { const i = argv.indexOf(k); return i === -1 ? undefined : argv[i + 1]; };
   const fid = opt('--feature');
+  const sid = opt('--story');
   const root = opt('--root') || process.cwd();
-  if (!fid || !ID_RE.test(fid) || fid.includes('..')) { process.stderr.write('usage: run-report.js --feature <fid> [--root <dir>]\n'); process.exit(2); }
+  const id = fid ?? sid;
+  if (!validId(id) || (fid !== undefined && sid !== undefined)) { process.stderr.write('usage: run-report.js (--feature <fid> | --story <id>) [--root <dir>]\n'); process.exit(2); }
+  if (sid !== undefined) {
+    const section = redTestLines(readRecords(root, { story: sid }));
+    if (section.length) process.stdout.write(section.join('\n') + '\n');
+    return;
+  }
   const state = readState(root, fid);
   if (!state) { process.stderr.write(`no feature-state.md for Feature #${fid}\n`); process.exit(1); }
 
@@ -92,9 +112,21 @@ function main() {
       (isAnswer(text) ? answers : decisions).push(line);
     }
   }
+  const red = redTestLines(readRecords(root, { feature: fid }));
+  if (red.length) lines.push('', ...red);
   if (answers.length) lines.push('', '## Your answers at the plan gate', '', ...answers);
   lines.push('', '## Decisions made on your behalf', '', ...(decisions.length ? decisions : ['None.']));
   process.stdout.write(lines.join('\n') + '\n');
+}
+
+// A file that cannot be read is told in one line, not as a stack trace.
+function main() {
+  try {
+    report();
+  } catch (e) {
+    process.stderr.write(`run-report.js: ${e.message}\n`);
+    process.exitCode = 1;
+  }
 }
 
 main();
