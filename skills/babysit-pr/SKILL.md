@@ -149,7 +149,7 @@ git -C "YOUR_PROJECT_ROOT" fetch origin
 git -C "YOUR_PROJECT_ROOT" rev-list --count 'HEAD..@{upstream}'
 ```
 
-If the count is not `0`, or either command fails, the push would be refused: tell YOUR_NAME and stop, before any commit. Never force. The fixes stay uncommitted in the folder: YOUR_NAME can set them aside (`git stash -u`), bring the branch up to date, put them back (`git stash pop`) and run `/babysit-pr` again.
+If the count is not `0`, or either command fails, the push would be refused: tell YOUR_NAME and stop, before any commit. Never force. The fixes stay uncommitted in the folder: YOUR_NAME can set them aside (`git stash -u`), bring the branch up to date, put them back (`git stash pop --index`; on a conflict the stash is kept and YOUR_NAME resolves it) and run `/babysit-pr` again. The fixer finds nothing to change on that rerun, so YOUR_NAME names them as fix files at Gate 2.
 
 The **fix files** are the files this loop's fixes changed: those `babysit-pr-fixer` reported (or `/debug`, when it took over), plus anything YOUR_NAME asked to change at this gate. A rename is two fix files, the old path and the new; a deletion is a fix file. Only fix files are committed. Put each path in its own single quotes; write a single quote inside a name as `'\''`.
 

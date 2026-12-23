@@ -1,27 +1,20 @@
 // pr-size.js — GitHub's limit on a PR body, and how the run report's log lines are shortened to fit it.
+// An answer or a decision is never cut: cut, it can read as something else.
 //
 // A length is counted in Unicode code points, the "characters" GitHub counts: an emoji is one, not the two
 // UTF-16 units of `.length`. A line end counts too.
 
 const BODY_LIMIT = 65536;
-// What the report may take; the rest of the body (summary, criteria, review, proof) needs about 15,000.
+// What the report may take; the rest of the body (summary, criteria, review, proof) needs about 15,500.
 const REPORT_BUDGET = 45000;
 // The ceiling when the parts never shortened leave no way to keep within the budget.
 const LAST_CEILING = BODY_LIMIT - 5000;
-// The least that is kept of a line's question, and of its answer or decision. The first is long enough for
-// "Story #<id>: Interface change — <module>" to keep a module name as long as "implement-planner-agent".
+// The least that is kept of a line's question. It is long enough for "Story #<id>: Interface change —
+// <module>" to keep a module name as long as "implement-planner-agent".
 const MIN_QUESTION = 82;
-const MIN_ANSWER = 100;
 
 // The ending of an answer that its heading already says, by list; it is the first thing left out.
 const REPEATED = { answers: " (the person's answer at the plan gate)", pauses: " (the person's answer)" };
-// This one says something its heading does not, so it stays, also on an answer that is cut.
-const RECOMMENDED = ' (recommended answer taken at the plan gate)';
-
-// A word that turns an answer round, with the word it turns.
-const NEGATION = /(?:\b(?:not|never|no|nothing|neither|nor|without)\b|n't\b)(?:\s+\S+)?/gi;
-// How far into an answer such a word is still kept whole; further on, keeping it would cost the other lines.
-const NOT_REACH = 300;
 // A Markdown link or a bare address.
 const LINK = /\[[^\]]*\]\([^)\s]*\)|<?https?:\/\/[^\s<>]+>?/g;
 
@@ -86,48 +79,29 @@ function cut(text, cap) {
   return `${head}…${span.start < head.length ? span.ticks : ''}`;
 }
 
-// Cut, but not before what a "not" (or the like) turns round, when that ends within NOT_REACH characters:
-// more than `cap` is kept instead.
-function cutKeepingNot(text, cap) {
-  const reaches = [...text.matchAll(NEGATION)].map((m) => sizeOf(text.slice(0, m.index + m[0].length)) + 2);
-  return cut(text, Math.max(cap, ...reaches.filter((n) => n <= NOT_REACH)));
-}
-
-// An answer or decision at about `cap` characters: its reason, the part in parentheses at its end, is cut
-// first, and the answer itself only when that is not enough.
-function cutDecision(text, cap) {
-  if (sizeOf(text) <= cap) return text;
-  const reason = parenSpans(text).find((s) => s.end === text.length && text[s.start - 1] === ' ');
-  if (!reason) return cutKeepingNot(text, cap);
-  const answer = text.slice(0, reason.start - 1);
-  const room = cap - sizeOf(answer) - 3;
-  if (room > 0) return `${answer} (${cut(text.slice(reason.start + 1, -1), room)})`;
-  return `${cutKeepingNot(answer, cap - 4)} (…)`;
-}
-
-// Where a log line's " → " is: the last one outside code and parentheses, or else the last outside code;
-// -1 when there is none. It is `clear` when only one can be the separator of question and answer.
-function separator(line) {
+// The " → " of a line outside code, and those of them outside parentheses too. Question and answer are
+// surely told apart only when there is exactly one of the latter.
+function arrows(line) {
   const code = codeSpans(line);
   const brackets = parenSpans(line);
   const outside = [...line.matchAll(/ → /g)].map((m) => m.index).filter((at) => !inside(code, at));
-  const free = outside.filter((at) => !inside(brackets, at));
-  return { at: (free.length ? free : outside).at(-1) ?? -1, clear: free.length === 1 };
+  return { outside, free: outside.filter((at) => !inside(brackets, at)) };
 }
 
-// Only a question that surely ends where the answer starts is shortened; the answer is never what is lost.
 function cutQuestion(line, cap) {
-  const { at, clear } = separator(line);
-  return clear ? `${cut(line.slice(0, at), cap)}${line.slice(at)}` : line;
+  const { free } = arrows(line);
+  return free.length === 1 ? `${cut(line.slice(0, free[0]), cap)}${line.slice(free[0])}` : line;
 }
 
-// What follows the separator is cut, and nothing before it; a line with none is cut at its end.
-function cutAnswer(line, cap) {
-  const { at } = separator(line);
-  const from = at === -1 ? 0 : at + 3;
-  const answer = line.slice(from);
-  const ending = answer.endsWith(RECOMMENDED) ? RECOMMENDED : '';
-  return `${line.slice(0, from)}${cutDecision(without(answer, ending), cap)}${ending}`;
+// A decision's reason is the part in parentheses at its end, after something that stays. A line whose
+// answer cannot be told apart is left whole.
+function cutReason(line, cap) {
+  const { outside, free } = arrows(line);
+  if (outside.length && free.length !== 1) return line;
+  const from = free.length ? free[0] + ' → '.length : '- '.length;
+  const reason = parenSpans(line).find((s) => s.end === line.length && line[s.start - 1] === ' ');
+  if (!reason || reason.start - 1 <= from) return line;
+  return `${line.slice(0, reason.start + 1)}${cut(line.slice(reason.start + 1, -1), cap)})`;
 }
 
 // The largest number from `low` to `high` that passes `fits`, which holds up to some number and not above
@@ -147,16 +121,18 @@ const mapLog = (log, change) => Object.fromEntries(Object.entries(log).map(([nam
 const withoutRepeated = (log) => Object.fromEntries(Object.entries(log)
   .map(([name, list]) => [name, list.map((line) => without(line, REPEATED[name]))]));
 
+// What is shortened after the endings, in order, each with the least it keeps.
+const STEPS = [
+  [(log, cap) => mapLog(log, (line) => cutQuestion(line, cap)), MIN_QUESTION],
+  [(log, cap) => ({ ...log, decisions: log.decisions.map((line) => cutReason(line, cap)) }), 1],
+];
+
 const differs = (log, other) => Object.keys(log).some((name) => log[name].some((line, i) => line !== other[name][i]));
 
 function noteFor(files, endingsLeftOut) {
   const endings = endingsLeftOut ? `, and no "(the person's answer…)" endings` : '';
   return `The log below is shortened ("…"${endings}) to fit GitHub's limit on a PR body. The full text is in ${files.join(' and ')}, on the computer that ran it.`;
 }
-
-// Every line at its shortest, none left out.
-const shortest = (log) => mapLog(mapLog(withoutRepeated(log), (line) => cutQuestion(line, MIN_QUESTION)),
-  (line) => cutAnswer(line, MIN_ANSWER));
 
 // The report within `budget`, shortened only as far as needed; null when nothing can bring it there.
 function fitWithin(budget, log, render, files) {
@@ -166,11 +142,10 @@ function fitWithin(budget, log, render, files) {
   const note = noteFor(files, differs(log, shorter));
   const fits = (candidate, leftOut = 0) => sizeOf(render(candidate, note, leftOut)) <= budget;
   const longest = Math.max(0, ...Object.values(log).flat().map(sizeOf));
-  for (const [shorten, least] of [[cutQuestion, MIN_QUESTION], [cutAnswer, MIN_ANSWER]]) {
-    const at = (cap) => mapLog(shorter, (line) => shorten(line, cap));
-    const cap = largest(least, longest, (n) => fits(at(n)));
-    if (cap !== null) return render(at(cap), note, 0);
-    shorter = at(least);
+  for (const [shorten, least] of STEPS) {
+    const cap = largest(least, longest, (n) => fits(shorten(shorter, n)));
+    if (cap !== null) return render(shorten(shorter, cap), note, 0);
+    shorter = shorten(shorter, least);
   }
   const total = shorter.decisions.length;
   const keeping = (n) => ({ ...shorter, decisions: shorter.decisions.slice(0, n) });
@@ -184,8 +159,9 @@ function fitReport(log, render, files) {
   const fitted = fitWithin(REPORT_BUDGET, log, render, files) ?? fitWithin(LAST_CEILING, log, render, files);
   if (fitted !== null) return fitted;
   // The parts never shortened are too long by themselves: leaving decisions out would not help.
-  const least = shortest(log);
-  return render(least, differs(log, least) ? noteFor(files, differs(log, withoutRepeated(log))) : '', 0);
+  const trimmed = withoutRepeated(log);
+  const least = STEPS.reduce((shorter, [shorten, keeps]) => shorten(shorter, keeps), trimmed);
+  return render(least, differs(log, least) ? noteFor(files, differs(log, trimmed)) : '', 0);
 }
 
 module.exports = { BODY_LIMIT, fitReport, sizeOf };

@@ -1,6 +1,6 @@
 // GitHub refuses a PR body over 65,536 characters, so run-report.js keeps its report within a budget:
-// long question parts are shortened first, then long answers and decisions, and only then are decisions
-// (never a person's answer) left out from the end.
+// long question parts are shortened first, then the reason at the end of a decision, and only then are
+// decisions (never a person's answer) left out from the end. An answer or a decision itself is never cut.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -80,22 +80,48 @@ test('RunReportSize_LongQuestions_AreShortenedFirst_EveryLineKept', () => {
   assert.doesNotMatch(out, /left out/);
 });
 
-test('RunReportSize_LongAnswersAndDecisions_AreCut_EveryLineKept', () => {
-  const logged = [
-    ...times(30, (i) => gateLine(i, 'Why?').replace(ANSWER, `${'a long answer '.repeat(150)}(the person's answer at the plan gate)`)),
-    ...times(30, (i) => `${tag('D', i)} Which? → ${'a long choice '.repeat(150)}(reversible)`),
-    ...times(30, (i) => `${tag('N', i)} no arrow ${'in this long line '.repeat(120)}`),
+// Answers that read as something else when cut: after a long link, "don’t", and a "Yes" with its condition.
+const lead = 'as agreed before, '.repeat(12);
+const TRAPS = [
+  `[the ${'very '.repeat(30)}long page](https://example.test/${'deep/'.repeat(30)}) says to keep it`,
+  `${lead}write the script, but don’t run it`,
+  `${lead}Yes, delete the old rows, but only the test rows`,
+  `${lead}yes (but only the test rows)`,
+];
+const trap = (i) => TRAPS[i % TRAPS.length];
+
+test('RunReportSize_AnAnswerOrDecision_IsNeverCut', () => {
+  const why = `(reversible; ${'why '.repeat(300)})`;
+  const answered = [
+    ...times(40, (i) => `[plan-gate] ${tag('Q', i)} Why? → ${trap(i)} (recommended answer taken at the plan gate)`),
+    // A person's answer may end in brackets as long as a reason; it stays whole.
+    ...times(5, (i) => `[pause-1] ${tag('P', i)} Why? → yes (${'but only the test rows, '.repeat(30)}no more)`),
   ];
-  const out = report(logged);
+  const decided = times(60, (i) => `${tag('D', i)} Which? → ${trap(i)} ${why}`);
+  const plain = times(20, (i) => `${tag('N', i)} no arrow: ${trap(i)} ${why}`);
+  const out = report([...answered, ...decided, ...plain]);
   assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
   assert.ok(size(out) > BUDGET - 3000, `shortened more than needed: ${size(out)}`);
-  for (let i = 0; i < 30; i++) {
-    assert.match(lineWith(out, tag('Q', i)), / Why\? → a long answer .*…/);
-    assert.match(lineWith(out, tag('D', i)), / Which\? → a long choice .*… \(…\)$/);
-    assert.match(lineWith(out, tag('N', i)), / no arrow in this long line .*…$/);
+  for (const line of answered) assert.ok(out.includes(`- ${line}\n`), line);
+  for (const line of [...decided, ...plain]) {
+    const found = lineWith(out, line.slice(0, 5));
+    assert.ok(found.startsWith(`- ${line.slice(0, line.length - why.length)}(reversible; why `) && found.endsWith('…)'), found);
   }
-  assert.strictEqual((out.match(NOTE) || []).length, 1);
   assert.doesNotMatch(out, /left out/);
+});
+
+test('RunReportSize_AReason_IsDotsAtItsShortest', () => {
+  const out = report(times(1600, (i) => `${tag('D', i)} Which? → this one (reversible; ${'why '.repeat(20)})`));
+  assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
+  assert.match(out, /^- D0000 Which\? → this one \(…\)$/m);
+  assert.match(out, /decisions? more, from the end, left out/);
+});
+
+// Brackets that are all there is after the arrow are the answer, not its reason.
+test('RunReportSize_ADecisionThatIsAllBrackets_IsNotCut', () => {
+  const logged = times(60, (i) => `${tag('D', i)} Which? → (${'keep every row of it, '.repeat(20)}all)`);
+  const out = report([...logged, ...times(200, (i) => `${tag('E', i)} Short? → yes (reversible; ${'why '.repeat(200)})`)]);
+  for (const line of logged) assert.ok(out.includes(`- ${line}\n`), line);
 });
 
 test('RunReportSize_LastResort_LeavesOutDecisionsFromTheEnd_NeverAnAnswer', () => {
@@ -140,12 +166,6 @@ test('RunReportSize_TheEndingTheHeadingRepeats_IsDroppedFirst', () => {
   assert.ok(out.includes(`- ${logged[442]}\n`), 'a decision is not under an answers heading');
   assert.strictEqual((out.match(NOTE) || []).length, 1);
   assert.match(out, /^.*shortened.*"\(the person's answer…\)".*$/m, 'the note says the ending was left out');
-});
-
-test('RunReportSize_ACutRecommendedAnswer_KeepsItsEnding', () => {
-  const out = report(times(60, (i) => `[plan-gate] ${tag('R', i)} Why? → ${'a long answer '.repeat(150)}${RECOMMENDED}`));
-  assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
-  for (let i = 0; i < 60; i++) assert.ok(lineWith(out, tag('R', i)).endsWith(`… ${RECOMMENDED}`), lineWith(out, tag('R', i)));
 });
 
 test('RunReportSize_TheShortestQuestion_StillNamesTheModule', () => {
@@ -207,16 +227,13 @@ test('RunReportSize_AnArrowInTheAnswerOrReason_TheAnswerIsKept', () => {
   }
 });
 
-// With two arrows outside code and parentheses, either may be the separator: only the end is cut.
-test('RunReportSize_AnUnclearLine_IsCutOnlyAfterItsLastArrow', () => {
-  const start = `Which? → first ${'kept words '.repeat(80)}→ then`;
-  const others = many('O', 100, `Which? → ${'a long choice '.repeat(150)}`);
-  const out = report([...many('U', 20, `${start} ${'tail '.repeat(600)}`), ...others]);
+// With two arrows outside code and parentheses, either may be the separator: nothing of the line is cut.
+test('RunReportSize_AnUnclearLine_IsNotCut', () => {
+  const unclear = many('U', 20, `${'A long question. '.repeat(40)}Which? → first → then (reversible; ${'why '.repeat(100)})`);
+  const out = report([...unclear, ...many('C', 100, `Which? → this (reversible; ${'why '.repeat(300)})`)]);
   assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
-  for (let i = 0; i < 20; i++) {
-    const line = lineWith(out, tag('U', i));
-    assert.ok(line.startsWith(`- ${tag('U', i)} ${start} tail`) && line.endsWith('…'), line);
-  }
+  for (const line of unclear) assert.ok(out.includes(`- ${line}\n`), line);
+  for (let i = 0; i < 100; i++) assert.match(lineWith(out, tag('C', i)), /→ this \(reversible; why .*…\)$/);
 });
 
 test('RunReportSize_AnArrowInCode_IsNotASeparator', () => {
@@ -233,25 +250,6 @@ test('RunReportSize_AReasonIsCutBeforeTheAnswer', () => {
     const line = lineWith(out, tag('W', i));
     assert.ok(line.includes(`→ ${answer} (`) && line.endsWith('…)'), line);
   }
-});
-
-test('RunReportSize_ALateNot_IsNeverCutAway', () => {
-  const start = `${'rename the column in the report and '.repeat(5)}do not delete`;
-  const out = report([
-    ...many('N', 100, `Delete? → ${start} ${'the old one later on '.repeat(40)}`),
-    ...many('L', 150, `Which? → ${'a long choice '.repeat(150)}`),
-  ]);
-  assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
-  for (let i = 0; i < 100; i++) assert.ok(lineWith(out, tag('N', i)).includes(`→ ${start}`), lineWith(out, tag('N', i)));
-  for (let i = 0; i < 150; i++) lineWith(out, tag('L', i));
-});
-
-// Far into an answer, keeping such a word would cost the other lines.
-test('RunReportSize_ANotFarIntoAnAnswer_DoesNotHoldTheLineLong', () => {
-  const out = report(many('F', 120, `Which? → ${'a long choice '.repeat(60)}but not that ${'and more '.repeat(60)}`));
-  assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
-  assert.doesNotMatch(out, /but not that|left out here/);
-  for (let i = 0; i < 120; i++) lineWith(out, tag('F', i));
 });
 
 test('RunReportSize_ATagInsideCode_IsNotOpen', () => {
@@ -277,6 +275,15 @@ test('RunReportSize_ProtectedPartsOverTheBudget_DecisionsAreNotAllDropped', () =
   assert.ok(size(out) <= 65536 - 5000, `${size(out)}`);
   assert.doesNotMatch(out, /left out here/);
   for (let i = 0; i < 100; i++) lineWith(out, tag('D', i));
+});
+
+test('RunReportSize_ProtectedPartsOverTheBudget_TheSecondCeilingHolds', () => {
+  const answered = gateLine(0, 'Which store?');
+  const out = report([answered, ...many('D', 1500, 'Short? → yes')], undefined, 'T'.repeat(50000));
+  assert.ok(size(out) <= 65536 - 5000 && size(out) > 65536 - 5200, `${size(out)}`);
+  assert.match(out, /^- D0000 Short\? → yes$/m);
+  assert.match(out, /decisions? more, from the end, left out/);
+  lineWith(out, 'Q0000');
 });
 
 test('RunReportSize_ProtectedPartsOverEveryCeiling_NothingIsDropped', () => {

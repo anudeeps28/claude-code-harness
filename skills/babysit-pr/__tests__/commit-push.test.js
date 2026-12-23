@@ -100,6 +100,12 @@ test('a moved branch says what the person can do with the uncommitted fixes', ()
   assert.match(GATE, /fixes stay uncommitted[^.]*git stash/i);
 });
 
+// After the fixes are put back the fixer has nothing left to change, so it reports no fix files.
+test('a rerun after a moved branch takes the put-back fixes from the person', () => {
+  assert.match(GATE, /git stash pop --index[^.]*conflict[^.]*stash is kept[^.]*YOUR_NAME resolves/i);
+  assert.match(GATE, /on that rerun[^.]*YOUR_NAME names them as fix files at Gate 2/i, 'the person names the fix files');
+});
+
 test('a name holding a single quote is quoted', () => {
   assert.ok(GATE.includes("`'\\''`"), "says to write ' as '\\''");
 });
