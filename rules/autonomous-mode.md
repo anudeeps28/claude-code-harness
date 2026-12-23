@@ -85,6 +85,7 @@ An autonomous run stops and asks the human on any of these, regardless of the se
   person's explicit yes allows it. `/implement` first tries to get the suite running.
 - **A push that fails, a password scan that fails twice, or CI that did not answer in time** — `/implement`
   never opens or finishes a PR over one of these.
+- **A PR closed without merging, or merged with work still ahead** — `/implement` asks and pushes nothing.
 - **3-failed-attempts** — the 3-attempt rule fires (route to `/debug`, which itself runs inherited-
   autonomous; see "How `/debug` behaves" below).
 - **Missing dependency** — a skill, agent, script, or tracker adapter the flow names by identity is

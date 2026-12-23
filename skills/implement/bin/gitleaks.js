@@ -165,9 +165,9 @@ function scanRanges(dir, ranges, extra, git, env) {
   return { state: finds.length ? 'found' : 'clean', finds, note: '' };
 }
 
-// The same commits scanned as the base branch alone would have them: no `gitleaks:allow` comment counts,
-// and only the base's .gitleaksignore and .gitleaks.toml. gitleaks always reads the ignore file and the
-// config of the folder it scans, so it is given a folder holding only git's address and the base's ignore
+// The same commits scanned as origin's default branch alone would have them: no `gitleaks:allow` comment counts,
+// and only that branch's .gitleaksignore and .gitleaks.toml. gitleaks always reads the ignore file and the
+// config of the folder it scans, so it is given a folder holding only git's address and that branch's ignore
 // lines. git is told the repository by GIT_DIR too: that folder is on no safe.directory list, and a
 // repository trusted only by its path would be refused from there. A config the person set for this computer
 // in the environment stays. `settingsOf` names the branch whose settings were used, null when origin has none.

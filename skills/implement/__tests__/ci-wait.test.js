@@ -18,11 +18,11 @@ const OTHER = 'a'.repeat(40);
 const GREEN = '[{"name":"E2E","state":"pass"}]';
 const PENDING = '[{"name":"E2E","state":"pending"}]';
 
-// gh answers only the call that asks for a PR's head commit.
+// gh answers only the call that asks for the head commit of the PR named in the `pr` file.
 const GH = `#!/usr/bin/env bash
 dir="$(dirname "$0")/.."
 echo head >>"$dir/calls"
-case "$*" in "pr view "*" --json headRefOid --jq .headRefOid") ;; *) echo "unexpected: $*" >&2; exit 1 ;; esac
+case "$*" in "pr view $(cat "$dir/pr") --json headRefOid --jq .headRefOid") ;; *) echo "unexpected: $*" >&2; exit 1 ;; esac
 if [ "$(cat "$dir/head")" = FAIL ]; then echo "HTTP 502 Bad Gateway" >&2; exit 1; fi
 cat "$dir/head"
 `;
@@ -49,6 +49,7 @@ function setup(t, { checks = GREEN, platform = 'github' } = {}) {
   git('commit', '-q', '--allow-empty', '-m', 'one');
   const pushed = git('rev-parse', 'HEAD');
   write('head', pushed);
+  write('pr', '7');
   write('checks', checks);
   write('calls', '');
   write('bin/gh', GH, 0o755);
@@ -229,6 +230,7 @@ const tap = (pass, skipped = 0) => [`# tests ${pass + skipped}`, '# suites 0', `
 // The one meeting point: the wait reads the platform's get-pr-checks.sh.
 test('Wait_ReadsThePlatformScript (AC2)', (t) => {
   const s = setup(t);
+  s.write('pr', '42');
   s.write('platform/log.txt', `${log(...tap(3))}\n`);
   s.write('platform/get-pr-checks.sh', [
     '#!/bin/bash',
@@ -264,5 +266,6 @@ test('Wait_ReadsThePlatformScript (AC2)', (t) => {
     assert.equal(got.answer, answer);
     assert.match(got.note, note);
   }
+  s.write('pr', '99');
   assert.throws(() => seen('e2e', '99'), /get-pr-checks\.sh failed: .*no such PR/, 'a failed lookup is an error, never an answer');
 });

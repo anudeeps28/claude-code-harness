@@ -514,8 +514,8 @@ run pauses if it only shows up mid-build. In every mode.
 **Pause-anyway triggers** — the run stops and asks: a contradiction it can't reconcile, an
 irreversible action, a scope change, scope narrowing, a missing dependency, a suite that cannot run, a clash
 with the base branch, a password find, a push that fails or a password scan that fails twice, CI that has
-not answered at the time limit, a big repair of a test the run did not break, or the
-3-failed-attempts rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
+not answered at the time limit, a PR closed without merging or merged with work still ahead, a big repair of a
+test the run did not break, or the 3-failed-attempts rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
 **The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own plan-gate answers (those appear under "Your answers at the plan gate") — so you see every reversible call made without
 you. There is no auto-merge: the PR always waits for your verdict — approve to merge, or request

@@ -182,7 +182,7 @@ const ROUND2_CHECKS = {
   'owed while asked and after a crash': has(/stays owed while the question is open and after a crash/i),
   'only open-pr records': has(/only on the person's open-pr: record[^;]*--did-not-run/i),
   'the body line is the report\'s': has(/body's line to the did not run: line run-report\.js prints/i),
-  'any other answer waits again': has(/any other answer[^.]*: do it, re-run the check or push, log ci-waiting again and wait/i),
+  'any other answer waits again': has(/any other answer[^.]*: do it: re-run the check and log ci-waiting again, or log it for every ci-owed: suite and push; then wait/i),
   'the same answer is asked again': has(/same answer from CI after that is a new question, also when the reason is the same/i),
   'never listed is missing': has(/check stderr still calls not listed counts as missing/i),
   'a head from elsewhere is fetched': has(/head is a commit the work folder does not have, fetch and fast-forward only[^.]*then wait/i),
@@ -193,7 +193,7 @@ const ROUND2_CHECKS = {
 const ROUND2 = [
   '`tests skipped`: the person is asked first, with the counts. Record nothing yet: the suite stays owed while the question is open and after a crash.',
   'Only on the person\'s `open-pr`: record it (`suite-runs.js record ... --did-not-run "<reason>"`); put the PR body\'s line to the `did not run:` line `run-report.js` prints.',
-  'On any other answer: do it, re-run the check or push, log `ci-waiting` again and wait. The same answer from CI after that is a new question, also when the reason is the same.',
+  'On any other answer: do it: re-run the check and log `ci-waiting` again, or log it for every `ci-owed:` suite and push; then wait. The same answer from CI after that is a new question, also when the reason is the same.',
   'At the limit, a check stderr still calls not listed counts as `missing`.',
   'When the PR\'s head is a commit the work folder does not have, fetch and fast-forward only, then wait; when that is not possible, ask.',
   'Edit the body from a file, never inline (on Azure Repos `az repos pr update --id <PR#> --description "$(cat <file>)"`).',
@@ -205,7 +205,7 @@ test('Skill_CiQuestionsKeepTheSuiteOwed (AC2, AC3)', () => {
     'owed while asked and after a crash': ['stays owed', 'is settled'],
     'only open-pr records': ['Only on the person\'s `open-pr`', 'Before asking'],
     'the body line is the report\'s': ['`run-report.js` prints', 'the run writes'],
-    'any other answer waits again': ['log `ci-waiting` again and wait', 'finish'],
+    'any other answer waits again': ['log it for every `ci-owed:` suite and push', 'push, then log the asked suite'],
     'the same answer is asked again': ['is a new question', 'is not asked again'],
     'never listed is missing': ['counts as `missing`', 'pauses the run'],
     'a head from elsewhere is fetched': ['fast-forward only', 'merge'],
@@ -374,12 +374,13 @@ const PHASE_CHECKS = {
   'testing goes to Prove it': has(/testing → Prove it, each on through The Feature's PR/i),
   'an unpushed added story goes to the PR step': has(/with shipping: when a committed added= story is not in the PR's head yet[^.]*, The Feature's PR from step 1/i),
   'else Following CI': has(/from step 1; else Following CI\./i),
-  'a closed or merged PR is asked about': has(/PR that was closed or merged[^.]*takes no push: ask/i),
+  'a closed or merged PR with work ahead is asked about': has(/PR that was closed or merged.*takes no push: when a story, a panel, Prove it or a push is still ahead, or it was closed without merging, ask/i),
+  'a merged PR with nothing left goes on': has(/a merged one with nothing left to push goes to Following CI/i),
 };
 const PHASE = 'Build any story `next` hands out (**Run the stories**), then **The Feature panel**, **Prove it** and **The Feature\'s PR**. '
   + 'When `next` prints `done`, go by the saved `phase`: `reviewing` → **The Feature panel**, `testing` → **Prove it**, each on through **The Feature\'s PR**. '
   + 'With `shipping`: when a committed `added=` story is not in the PR\'s head yet, **The Feature\'s PR** from step 1; else **Following CI**. '
-  + 'A PR that was closed or merged meanwhile takes no push: ask.';
+  + 'A PR that was closed or merged meanwhile takes no push: when a story, a panel, Prove it or a push is still ahead, or it was closed without merging, ask; a merged one with nothing left to push goes to **Following CI**.';
 
 test('Skill_ResumeWithAnOpenPrGoesByTheSavedPhase (AC3)', () => {
   rejectsPlants(PHASE_CHECKS, PHASE, {
@@ -388,7 +389,8 @@ test('Skill_ResumeWithAnOpenPrGoesByTheSavedPhase (AC3)', () => {
     'testing goes to Prove it': ['`testing` → **Prove it**', '`testing` → **Following CI**'],
     'an unpushed added story goes to the PR step': ['is not in the PR\'s head yet', 'is committed'],
     'else Following CI': ['else **Following CI**', 'and then **Following CI**'],
-    'a closed or merged PR is asked about': ['takes no push: ask', 'is pushed to anyway'],
+    'a closed or merged PR with work ahead is asked about': ['closed without merging, ask', 'closed without merging, go on'],
+    'a merged PR with nothing left goes on': ['nothing left to push goes to', 'nothing left to push is asked, not'],
   });
   const para = section(BODY, 'Resume a Feature').split(/\n\s*\n/).find((p) => p.startsWith('`resume` also prints')) || '';
   assert.deepStrictEqual(missing(PHASE_CHECKS, para), [], 'SKILL.md, "Resume a Feature", the owed list');
@@ -396,19 +398,19 @@ test('Skill_ResumeWithAnOpenPrGoesByTheSavedPhase (AC3)', () => {
 
 const FINISH_CHECKS = {
   'finished only after the panel and Prove it': has(/to print done, the saved phase to be shipping and every committed added= story to be in the PR's head/i),
-  'the PR head is the work folder\'s': has(/needs the PR's head to be the work folder's HEAD[^.]*push and wait again/i),
+  'the PR head is the work folder\'s': has(/needs the PR's head to be the work folder's HEAD[^.]*otherwise push, or fast-forward as in Waiting, and wait again/i),
   'no push before the panel': has(/with reviewing or testing nothing is pushed/i),
 };
 const FINISH = [
   'Finishing also needs `next` to print `done`, the saved `phase` to be `shipping` and every committed `added=` story to be in the PR\'s head.',
-  'It needs the PR\'s head to be the work folder\'s HEAD too: otherwise push and wait again.',
+  'It needs the PR\'s head to be the work folder\'s HEAD too: otherwise push, or fast-forward as in **Waiting**, and wait again.',
   'With `reviewing` or `testing` nothing is pushed.',
 ].join('\n');
 
 test('Skill_FinishingAndEveryPushWaitForTheirPhase (AC3)', () => {
   rejectsPlants(FINISH_CHECKS, FINISH, {
     'finished only after the panel and Prove it': ['to be `shipping`', 'to be anything'],
-    'the PR head is the work folder\'s': ['otherwise push and wait again', 'which is not checked'],
+    'the PR head is the work folder\'s': ['push, or fast-forward as in **Waiting**,', 'push'],
     'no push before the panel': ['nothing is pushed', 'the story is pushed'],
   });
   assert.deepStrictEqual(missing(FINISH_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
@@ -444,6 +446,47 @@ test('Skill_AMovedHeadIsFastForwardedAndOtherErrorsAreAsked (AC3)', () => {
     'every other error is asked': ['is asked.', 'is retried.'],
   });
   assert.deepStrictEqual(missing(MOVED_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+// Third look of the panel: a commit someone else pushed, and a PR head this computer does not have yet.
+const FOREIGN_CHECKS = {
+  'a fast-forward is logged before it': has(/fast-forward only \(that is a new push: before the fast-forward, log ci-waiting for every ci-owed: suite, on a resume too/i),
+  'only a resume that changes nothing is silent': has(/a resume that neither pushes nor fast-forwards logs nothing/i),
+  'the branch is fetched before the head is checked': has(/fetch the branch first[^;]*fetch origin <branch>/i),
+  'another exit is an error': has(/any other exit is an error to ask about, never a no/i),
+};
+const FOREIGN = 'A resume that neither pushes nor fast-forwards logs nothing. Fetch and fast-forward only (that is a new push: before the fast-forward, log `ci-waiting` for every `ci-owed:` suite, on a resume too). '
+  + 'Fetch the branch first (`git fetch origin <branch>`). Exit 1 is a no; any other exit is an error to ask about, never a no.';
+
+test('Skill_AForeignCommitIsOwedAndAnUnknownHeadIsFetched (AC3)', () => {
+  rejectsPlants(FOREIGN_CHECKS, FOREIGN, {
+    'a fast-forward is logged before it': ['before the fast-forward', 'some time after the wait'],
+    'only a resume that changes nothing is silent': ['neither pushes nor fast-forwards', 'pushes nothing'],
+    'the branch is fetched before the head is checked': ['Fetch the branch first', 'Use the head as it is'],
+    'another exit is an error': ['is an error to ask about, never a no', 'is a no'],
+  });
+  assert.deepStrictEqual(missing(FOREIGN_CHECKS, section(BODY, 'Following CI')), [], 'SKILL.md, "Following CI"');
+});
+
+// The closed-or-merged rule is written once, in "Resume a Feature"; the other ways to a push point at it.
+const CLOSED_PR = {
+  'Resume mode': {
+    checks: { 'a standalone resume goes by the same rule': has(/PR closed or merged meanwhile goes by the rule in Resume a Feature/i) },
+    good: 'A PR closed or merged meanwhile goes by the rule in **Resume a Feature**.',
+    plants: { 'a standalone resume goes by the same rule': ['goes by the rule in **Resume a Feature**', 'is pushed to'] },
+  },
+  'Following CI': {
+    checks: { 'a CI fix is checked before its push': has(/before that push, a PR closed or merged meanwhile goes by the rule in Resume a Feature/i) },
+    good: 'Before that push, a PR closed or merged meanwhile goes by the rule in **Resume a Feature**.',
+    plants: { 'a CI fix is checked before its push': ['Before that push', 'After that push'] },
+  },
+};
+
+test('Skill_AClosedOrMergedPrHasOneRuleForEveryRun (AC3)', () => {
+  for (const { checks, good, plants } of Object.values(CLOSED_PR)) rejectsPlants(checks, good, plants);
+  const unsaid = Object.entries(CLOSED_PR)
+    .flatMap(([title, { checks }]) => missing(checks, section(BODY, title)).map((k) => `${title}: ${k}`));
+  assert.deepStrictEqual(unsaid, [], 'SKILL.md');
 });
 
 const AZURE_ASKS = (t) => {

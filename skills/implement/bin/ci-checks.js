@@ -346,8 +346,8 @@ function wait(options, clock = { now: Date.now, sleep: pause }) {
   const run = { ...clock, beat: heartbeatOf(root, feature) };
   awaitHead(head, pushed, run);
   const stillThere = () => {
-    const now = twice(head, run.sleep);
-    if (now !== pushed) throw new Error(`the PR's head is now ${now}, not the pushed commit ${pushed}: it moved during the wait`);
+    const seenHead = twice(head, run.sleep);
+    if (seenHead !== pushed) throw new Error(`the PR's head is now ${seenHead}, not the pushed commit ${pushed}: it moved during the wait`);
   };
   return followCheck(() => look(dir, pr, check, clock.spawn), stillThere, Number(limit) * 1000, run);
 }
