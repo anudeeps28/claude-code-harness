@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). This project adh
 
 ### Added
 
+- **The desktop app has Home · Focus (Feature #6j2VQPRQQ8Xff9r2).** A headline says how many things need you, with one decision at a time (previous and next), then what is running with the slots in use, and "Since you left": the newest 8 events in plain words with their local time. Choosing a project filters it too. The worker gains `GET /api/activity`.
+
 - **The desktop app shows the Board (Feature #6j2VQPRQQ8Xff9r2).** A rail row for each project with its most urgent status and open count; a click filters the whole screen. A "Needs you" card for each question, plan gate and stuck story, and four columns (Up next, Running, In PR, Merged) where each Feature shows a bar per story and a line in the worker's words; pointing at a waiting Feature shows what it waits on. Everything is read-only, and the board is fetched when the app connects. `GET /api/board` gains each card's line, column, blocker and need, each project's status and counts, and the slots in use; `settings.json` gains `slots` (default 5).
 
 - **The desktop app has its frame (Feature #6j2VQPRQQ8Xff9r2).** A header and a project rail, as in the design, in dark and light, with Mac or Windows wording and the fonts carried by the app. Board, Focus and the light or dark button work, and the choice is kept; controls of later versions are disabled and say "Not available yet".

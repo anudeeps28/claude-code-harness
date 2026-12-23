@@ -1,5 +1,6 @@
 // One segment per story, in the plan's order; the colour is the worker's state, also told in words.
 import type { BoardCard } from '../../worker-client/index.js';
+import './story-bar.css';
 
 export function StoryBar({ stories }: { readonly stories: BoardCard['stories'] }) {
   if (stories.length === 0) return null;

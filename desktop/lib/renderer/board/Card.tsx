@@ -5,9 +5,9 @@ import { Button } from '../shared/Button.js';
 import { Dot } from '../shared/Dot.js';
 import { LinkIcon } from '../shared/icons.js';
 import { NOT_YET } from '../shared/NotYet.js';
-import { dotOf } from './dots.js';
+import { dotOf } from '../shared/dots.js';
 import type { Link } from './hover.js';
-import { StoryBar } from './StoryBar.js';
+import { StoryBar } from '../shared/StoryBar.js';
 
 export interface CardProps {
   readonly card: BoardCard;

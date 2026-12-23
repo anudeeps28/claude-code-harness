@@ -1,7 +1,7 @@
 // The project rail: the projects, then the other places of the app.
 import type { Board, Summary } from '../../worker-client/index.js';
-import { chosenIn } from '../board/columns.js';
-import { dotOf } from '../board/dots.js';
+import { chosenIn } from '../shared/shown.js';
+import { dotOf } from '../shared/dots.js';
 import { Button } from '../shared/Button.js';
 import { Dot } from '../shared/Dot.js';
 import { GearIcon, PlusIcon } from '../shared/icons.js';
@@ -13,6 +13,8 @@ export interface RailProps {
   // The rail's title, in the system's own words.
   readonly title: string;
   readonly home: HomeScreen;
+  // Whether a home screen is in front.
+  readonly atHome: boolean;
   // The chosen project's id; null is all of them.
   readonly scope: string | null;
   // Absent while there is no board: then there are no dots, counts or projects.
@@ -42,7 +44,7 @@ function ProjectRow({ name, summary, chosen, onClick }: ProjectRowProps) {
   );
 }
 
-export function Rail({ title, home, scope, board, onScope, onHome }: RailProps) {
+export function Rail({ title, home, atHome, scope, board, onScope, onHome }: RailProps) {
   const chosen = board === undefined ? null : chosenIn(board, scope).id;
   return (
     <nav className="rail" aria-label="Projects">
@@ -60,7 +62,7 @@ export function Rail({ title, home, scope, board, onScope, onHome }: RailProps) 
       <NotYet className="new-project"><PlusIcon />New project</NotYet>
       <div className="rail-end">
         <div className="places">
-          <Button className="place" aria-current="page" onClick={onHome}>
+          <Button className="place" aria-current={atHome ? 'page' : undefined} onClick={onHome}>
             Home<span className="place-note">{HOME_NAMES[home]}</span>
           </Button>
           <NotYet className="place">Vision &amp; roadmap</NotYet>

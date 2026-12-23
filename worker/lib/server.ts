@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
+import { recentActivity } from './activity.js';
 import { buildBoard } from './board.js';
 import type { BoardOptions } from './board-types.js';
 import { ID_PATTERN } from './common.js';
@@ -68,15 +69,26 @@ function boardOptions(slots: number | undefined): BoardOptions {
   return { now: new Date(), workerRuns: new Set(), ...(slots === undefined ? {} : { slots }) };
 }
 
-// ?project=<id> is checked against the id pattern before it is compared to the registered projects.
-async function sendBoard(res: ServerResponse, home: string, slots: number | undefined, query: URLSearchParams): Promise<void> {
+// ?project=<id> is checked against the id pattern before it is compared to the registered projects. `id` is null
+// when all projects are asked for.
+function askedFor(home: string, query: URLSearchParams): { readonly projects: readonly Project[]; readonly id: string | null } {
   const projects = readProjects(home);
   const id = query.get('project');
   if (id !== null) {
     if (!ID_PATTERN.test(id)) throw new HttpError(400, 'project must be a project id');
     if (!projects.some((p) => p.id === id)) throw new HttpError(404, `unknown project: ${id}`);
   }
+  return { projects, id };
+}
+
+async function sendBoard(res: ServerResponse, home: string, slots: number | undefined, query: URLSearchParams): Promise<void> {
+  const { projects, id } = askedFor(home, query);
   sendJson(res, 200, await buildBoard(projects, { ...boardOptions(slots), ...(id === null ? {} : { only: id }) }));
+}
+
+function sendActivity(res: ServerResponse, home: string, query: URLSearchParams): void {
+  const { projects, id } = askedFor(home, query);
+  sendJson(res, 200, { events: recentActivity(projects.filter((p) => id === null || p.id === id)) });
 }
 
 // GET /api/features/<project>/<fid>. The ids come from the raw request path (a URL parser would drop `..`) and are
@@ -134,6 +146,8 @@ function parseRequest(req: IncomingMessage, res: ServerResponse, home: string): 
   return { req, res, home, method, target, pathname, rawPath: target.split('?')[0] as string };
 }
 
+const queryOf = (request: Request): URLSearchParams => new URL(request.target, 'http://127.0.0.1').searchParams;
+
 async function projectsRoute(request: Request, live: Live): Promise<void> {
   if (!allows(request, 'GET', 'POST')) return;
   const { req, res, home } = request;
@@ -170,7 +184,9 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
   } else if (rawPath.startsWith(FEATURE_PREFIX)) {
     if (allows(request, 'GET')) await sendFeature(res, home, rawPath);
   } else if (pathname === '/api/board') {
-    if (allows(request, 'GET')) await sendBoard(res, home, live.slots, new URL(request.target, 'http://127.0.0.1').searchParams);
+    if (allows(request, 'GET')) await sendBoard(res, home, live.slots, queryOf(request));
+  } else if (pathname === '/api/activity') {
+    if (allows(request, 'GET')) sendActivity(res, home, queryOf(request));
   } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
     removeRoute(request, live);
   } else {

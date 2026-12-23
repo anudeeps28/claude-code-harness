@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { Board as BoardData } from '../../worker-client/index.js';
 import { Column } from './Column.js';
-import { type ColumnId, shownOn } from './columns.js';
+import { type ColumnId, shownOn } from '../shared/shown.js';
 import { linksOf } from './hover.js';
 import { NeedsYou } from './NeedsYou.js';
 import { TitleRow } from './TitleRow.js';

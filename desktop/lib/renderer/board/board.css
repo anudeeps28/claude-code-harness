@@ -283,35 +283,6 @@
   color: var(--dim);
 }
 
-.bar {
-  display: flex;
-  gap: 3px;
-  width: 100%;
-}
-
-.bar-seg {
-  flex: 1;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--raised);
-}
-
-.bar-seg[data-bar='done'] {
-  background: var(--done);
-}
-
-.bar-seg[data-bar='inProgress'] {
-  background: var(--blue);
-}
-
-.bar-seg[data-bar='question'] {
-  background: var(--amber);
-}
-
-.bar-seg[data-bar='stuck'] {
-  background: var(--red);
-}
-
 .board-card-line,
 .board-card-asked {
   font-size: var(--fs-sm);

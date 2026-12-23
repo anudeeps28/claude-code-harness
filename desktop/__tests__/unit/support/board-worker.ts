@@ -52,18 +52,39 @@ export function board(data: BoardData = {}) {
   };
 }
 
+export interface EventData {
+  readonly ts: string;
+  readonly project: string;
+  readonly fid: string;
+  readonly kind: string;
+  readonly text: string;
+}
+
+// The events /api/activity answers with, for all projects (null) or for the one asked for.
+// A promise holds the answer back until it settles; undefined answers 404.
+export type Activity = (project: string | null) => readonly EventData[] | Promise<readonly EventData[]> | undefined;
+
+const NO_EVENTS: Activity = () => [];
+
+async function activityBody(activity: Activity, project: string | null) {
+  const events = await activity(project);
+  return events === undefined ? undefined : { events };
+}
+
 // `data` answers /api/board; with `later` it answers only the first time, and `later` every time after.
-export async function boardWorker(data: unknown, later: unknown = data) {
+export async function boardWorker(data: unknown, later: unknown = data, activity: Activity = NO_EVENTS) {
   let asked = 0;
   const cors = { 'access-control-allow-origin': '*' };
-  const server = http.createServer((req, res) => {
-    const path = (req.url ?? '').split('?')[0];
+  const server = http.createServer(async (req, res) => {
+    const { pathname: path, searchParams } = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (path === '/api/events') {
       res.writeHead(200, { ...cors, 'content-type': 'text/event-stream' });
       res.write(`event: board\ndata: ${JSON.stringify(data)}\n\n`);
       return;
     }
-    const body = path === '/api/health' ? { ok: true, version: '0.1.0' } : path === '/api/board' ? (asked++ === 0 ? data : later) : undefined;
+    const body = path === '/api/health' ? { ok: true, version: '0.1.0' }
+      : path === '/api/board' ? (asked++ === 0 ? data : later)
+        : path === '/api/activity' ? await activityBody(activity, searchParams.get('project')) : undefined;
     res.writeHead(body === undefined ? 404 : 200, { ...cors, 'content-type': 'application/json' })
       .end(JSON.stringify(body ?? { error: 'unknown' }));
   });
@@ -97,8 +118,8 @@ export function cardIn(title: string, words: string): HTMLElement {
 }
 
 // The app, connected to the stand-in, once its board has arrived.
-export async function openBoard(data: ReturnType<typeof board>) {
-  const worker = await boardWorker(data);
+export async function openBoard(data: ReturnType<typeof board>, activity?: Activity) {
+  const worker = await boardWorker(data, data, activity);
   window.location.hash = worker.ready;
   const view = render(createElement(App));
   await waitFor(() => expect(page.queryByRole('region', { name: 'Board' })).not.toBeNull(), { timeout: 10_000 });

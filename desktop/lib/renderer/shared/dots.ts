@@ -1,6 +1,6 @@
 // The worker's dot as the app's status dot and the word that goes with it.
 import type { CardDot } from '../../worker-client/index.js';
-import type { Status } from '../shared/Dot.js';
+import type { Status } from './Dot.js';
 
 const DOTS: Readonly<Record<CardDot, { readonly status: Status; readonly word: string }>> = {
   ask: { status: 'needs', word: 'needs you' },

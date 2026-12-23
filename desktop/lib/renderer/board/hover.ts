@@ -1,6 +1,6 @@
 // What pointing at a card says about the cards it is linked to by waiting (prototype lines 1866-1872).
 import type { BoardCard } from '../../worker-client/index.js';
-import { keyOf } from './columns.js';
+import { keyOf } from '../shared/shown.js';
 
 export interface Link {
   // The words on a linked card.

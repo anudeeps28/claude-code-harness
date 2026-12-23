@@ -1,7 +1,7 @@
 // One column of the board: its title, count, hint and cards.
 import type { BoardCard } from '../../worker-client/index.js';
 import { Card } from './Card.js';
-import { keyOf } from './columns.js';
+import { keyOf } from '../shared/shown.js';
 import type { Link } from './hover.js';
 
 export interface ColumnProps {

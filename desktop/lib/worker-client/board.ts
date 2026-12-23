@@ -1,4 +1,6 @@
 // The shape of GET /api/board (worker/README.md's Interface), as far as the app reads it.
+import { listOf, numbers, object, texts } from './shape.js';
+
 export type CardDot = 'ask' | 'live' | 'stuck' | 'pr' | 'hollow' | 'done';
 export type StoryBarState = 'done' | 'inProgress' | 'question' | 'stuck' | 'empty';
 export type CardLane = 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
@@ -45,18 +47,6 @@ export interface Board {
   readonly slots: { readonly inUse: number; readonly total: number };
   readonly columns: Readonly<Record<keyof Counts, readonly BoardCard[]>>;
 }
-
-type Unknown = Readonly<Record<string, unknown>>;
-
-const object = (value: unknown): Unknown => (value !== null && typeof value === 'object' ? value as Unknown : {});
-
-const texts = (value: unknown, ...fields: readonly string[]): boolean =>
-  fields.every((field) => typeof object(value)[field] === 'string');
-
-const numbers = (value: unknown, ...fields: readonly string[]): boolean =>
-  fields.every((field) => typeof object(value)[field] === 'number');
-
-const listOf = (value: unknown, is: (each: unknown) => boolean): boolean => Array.isArray(value) && value.every(is);
 
 const COLUMNS = ['needsYou', 'upNext', 'running', 'inPr', 'merged'] as const;
 

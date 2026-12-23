@@ -1,6 +1,6 @@
 // The decisions that wait for you, or the box that says there are none.
 import type { BoardCard } from '../../worker-client/index.js';
-import { keyOf } from './columns.js';
+import { keyOf } from '../shared/shown.js';
 import { NeedCard } from './NeedCard.js';
 
 export function NeedsYou({ cards }: { readonly cards: readonly BoardCard[] }) {
