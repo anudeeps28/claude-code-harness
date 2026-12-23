@@ -9,6 +9,11 @@ files:
   # Vite bundles everything the page needs, and the main process uses Electron and Node only.
   - '!**/node_modules/**'
 extraResources:
+  # The worker the app starts, outside the archive so that it can be run as a file.
+  - from: ../worker/dist/lib
+    to: worker/dist/lib
+  - from: ../worker/package.json
+    to: worker/package.json
   - from: node_modules/@fontsource/inter/LICENSE
     to: licenses/Inter-OFL.txt
   - from: node_modules/@fontsource/jetbrains-mono/LICENSE

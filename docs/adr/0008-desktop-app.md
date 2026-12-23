@@ -24,7 +24,19 @@ The Feature's later stories build the parts about the worker and notifications.
   permission.
 - **The worker allows one origin, `app://harness`**, so the page can call it. Every other origin is still refused.
 - **The app starts the worker when none answers, and stops only that one**, through its standard input, so a
-  worker a person started is left alone and the app's own worker ends even when the app is ended by force.
+  worker a person started is left alone and the app's own worker ends even when the app is ended by force. The
+  packaged app carries the built worker and runs it with its own program as plain Node.
+- **A port held by another program is left alone**: the app's worker takes a free one.
+- **The app brings its worker back without end.** One that stops or stops answering is started again after 1, 5,
+  15 and 30 s, then every 60 s; the count starts again after a minute of answers. A new one is started only after
+  the old one has ended.
+- **No second worker beside a known one.** While a worker the app did not start is too old or no longer answers,
+  the app starts none and asks the person to stop it.
+- **The page is told why the worker is down.** Besides the worker's address and whether it is up, Electron puts a
+  reason and the worker's last error line after the `#` of the page's address. Still no channel: the page only
+  reads it, and shows it as text.
+- **Only one app runs at a time**, and Electron refuses every request of the page that is not for the app itself
+  or the worker's current address.
 - **Electron shows the notifications the worker announces.** A click tells the page only which card to show.
 - **The worker client sits in a folder of its own** (`lib/worker-client/`) that uses nothing else of the module,
   so a later `mobile/` can take it.
@@ -34,6 +46,10 @@ The Feature's later stories build the parts about the worker and notifications.
 
 - A person runs `npm --prefix desktop install` once before `npm test`, which now runs the desktop tests too.
 - CI builds, packages and opens the app on macOS and Windows. The packaged app is unsigned.
+- Two workers can still run at once in two rare cases: the app's worker sits on a free port because another
+  program held the configured one, that program ends and a person then starts a worker there; or a worker that was
+  already frozen holds the port when the app opens, and cannot be told from another program. A worker only reads
+  projects today; this is settled before the worker starts builds (#6jFR2939GVWGq4M2).
 - The TypeScript is not read by boundary checks 1, 5 and 6, so the map's **Depends on** column does not show that
   `desktop` depends on `worker`; the Interface and the map row say it.
 

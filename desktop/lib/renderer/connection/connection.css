@@ -1,0 +1,29 @@
+/* The prototype's dashed empty box. */
+.connection-box {
+  max-width: 560px;
+  padding: 16px;
+  border: 1px dashed var(--line2);
+  border-radius: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.connection-box p,
+.connection-word {
+  margin: 0;
+}
+
+.connection-box p + p {
+  margin-top: 8px;
+}
+
+.connection-word {
+  color: var(--muted);
+}
+
+.connection-box code,
+.connection-error {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}

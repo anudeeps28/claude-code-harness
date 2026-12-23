@@ -1,0 +1,52 @@
+// The three states of the connection, and why the worker is not there. Everything is shown as text.
+import type { ReactNode } from 'react';
+import { type OwnCheck, useWorkerCheck } from './useConnection.js';
+import './connection.css';
+
+export type ConnectionState = 'starting' | 'ready' | 'reconnecting';
+
+export interface ConnectionProps {
+  readonly state: ConnectionState;
+  // Why the worker is not there. One the page does not know shows the state alone.
+  readonly reason?: string;
+  // The worker's last error line, when there is one.
+  readonly error?: string;
+  // With state 'ready': the worker's address, whose /api/health the page also asks itself.
+  readonly worker?: string;
+}
+
+const REASONS: ReadonlyMap<string, ReactNode> = new Map<string, ReactNode>([
+  ['crashed', 'The worker stopped. Starting it again.'],
+  ['keeps-stopping', 'The worker keeps stopping. Harness keeps trying.'],
+  ['frozen', 'The worker stopped answering. Starting it again.'],
+  ['start-failed', 'The worker could not start. Harness keeps trying.'],
+  ['not-built', (
+    <>The worker is not built. Run <code>npm --prefix worker run build</code>, and Harness connects by itself.</>
+  )],
+  ['settings', 'The settings file cannot be read. Correct it, and Harness connects by itself.'],
+  ['port-variable', 'HARNESS_WORKER_PORT is not a port number. Correct it, and open Harness again.'],
+  ['no-worker', 'No worker answers, and this window does not start one.'],
+  ['too-old', 'The worker that is running is older than this app. Stop it, and Harness starts its own.'],
+  ['gone', 'Your worker stopped. Starting one.'],
+  ['not-answering', 'The worker that is running does not answer. Stop it, and Harness starts its own.'],
+]);
+
+// Electron's "ready" counts as connected only once the page has had its own answer.
+function shownState(state: ConnectionState, { answers, everAnswered }: OwnCheck): ConnectionState {
+  if (state !== 'ready' || answers === true) return state;
+  return answers === false || everAnswered ? 'reconnecting' : 'starting';
+}
+
+export function Connection({ state, reason, error, worker }: ConnectionProps) {
+  const check = useWorkerCheck(state === 'ready' ? worker : undefined);
+  const shown = shownState(state, check);
+  if (shown === 'ready') return <p className="connection-word">Connected</p>;
+  const why = state === 'ready' || reason === undefined ? undefined : REASONS.get(reason);
+  return (
+    <section className="connection-box" aria-live="polite">
+      <p className="connection-word">{shown === 'starting' ? 'Starting' : 'Reconnecting'}</p>
+      {why !== undefined && <p>{why}</p>}
+      {why !== undefined && error !== undefined && <p className="connection-error">{error}</p>}
+    </section>
+  );
+}

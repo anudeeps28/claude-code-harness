@@ -42,13 +42,13 @@ export function isListening(port: number): Promise<boolean> {
   });
 }
 
-export interface Worker { readonly port: number; readonly stop: () => Promise<void> }
+export interface Worker { readonly port: number; readonly pid: number; readonly stop: () => Promise<void> }
 
-export async function startWorker(home: string): Promise<Worker> {
+export async function startWorker(home: string, onPort = 0): Promise<Worker> {
   const main = path.join(repoRoot, 'worker', 'dist', 'lib', 'main.js');
   if (!fs.existsSync(main)) throw new Error(`${main} is missing: run "npm --prefix worker run build" first`);
   const child = spawn(process.execPath, [main], {
-    env: { ...process.env, HARNESS_HOME: home, HARNESS_WORKER_PORT: '0' },
+    env: { ...process.env, HARNESS_HOME: home, HARNESS_WORKER_PORT: String(onPort) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
@@ -69,7 +69,7 @@ export async function startWorker(home: string): Promise<Worker> {
     child.once('exit', (code) => { clearTimeout(timer); reject(new Error(`the worker exited ${code}: ${output}`)); });
   });
   try {
-    return { port: await port, stop };
+    return { port: await port, pid: child.pid!, stop };
   } catch (error) {
     await stop();
     throw error;
@@ -84,7 +84,7 @@ function killTree(child: ChildProcess): void {
     return;
   }
   try {
-    process.kill(-child.pid, 'SIGKILL');
+    process.kill(-child.pid, 'SIGTERM');
   } catch {
     // The whole group has already ended.
   }

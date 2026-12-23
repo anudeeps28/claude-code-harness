@@ -28,6 +28,8 @@ export interface RunningServer {
 }
 
 const LOOPBACK_HOST = '127.0.0.1';
+// The desktop app's page (ADR-0008): the one origin beside this server's own that is answered.
+const APP_ORIGIN = 'app://harness';
 const BODY_LIMIT = 64 * 1024;
 const PROJECT_PREFIX = '/api/projects/';
 const FEATURE_PREFIX = '/api/features/';
@@ -39,15 +41,23 @@ function packageVersion(): string {
   return manifest.version;
 }
 
-// A request is refused unless its Host (and Origin, when sent) is this server's own loopback name.
+// A request is refused unless its Host is this server's own loopback name, and its Origin, when sent, is that
+// name too or the desktop app's.
 function guard(req: IncomingMessage, port: number): string | null {
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   if (!hosts.includes((req.headers.host ?? '').toLowerCase())) return 'Host is not a loopback address of this worker';
   const origin = req.headers.origin;
-  if (origin !== undefined && !hosts.map((h) => `http://${h}`).includes(origin.toLowerCase())) {
+  if (origin !== undefined && origin !== APP_ORIGIN && !hosts.map((h) => `http://${h}`).includes(origin.toLowerCase())) {
     return 'Origin is not a loopback address of this worker';
   }
   return null;
+}
+
+// Set before anything is answered, so that errors and the stream carry them too.
+function letAppRead(req: IncomingMessage, res: ServerResponse): void {
+  if (req.headers.origin !== APP_ORIGIN) return;
+  res.setHeader('access-control-allow-origin', APP_ORIGIN);
+  res.setHeader('vary', 'Origin');
 }
 
 // ?project=<id> is checked against the id pattern before it is compared to the registered projects.
@@ -205,6 +215,7 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
   const { live, teardown } = startLive(options, hub);
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
+      letAppRead(req, res);
       const refused = guard(req, (server.address() as AddressInfo).port);
       if (refused !== null) {
         sendError(res, 403, refused);

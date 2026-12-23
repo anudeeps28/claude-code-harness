@@ -7,6 +7,7 @@ import {
   expectPermissionsRefused, onlyPage, startTargets,
 } from './support/locked.js';
 import { readPng } from './support/png.js';
+import { program, slowWorker, workerSlowForWindow } from './support/standins.js';
 import {
   desktopDir, freePort, isListening, removeDir, runScreenshot, runScreenshotIn, startWorker, tempDir,
   writeBlankApp, writeProject,
@@ -124,6 +125,80 @@ test('the screenshot command exits 1 when the picture is blank (AC3)', async () 
   } finally {
     await worker.stop();
     removeDir(appDir);
+    removeDir(home);
+    removeDir(out);
+  }
+});
+
+test('the screenshot command takes the picture only once the window is connected (AC3)', async () => {
+  const home = tempDir('harness-home-');
+  const out = tempDir('harness-shot-');
+  const worker = await workerSlowForWindow(3_000);
+  try {
+    const env = { HARNESS_HOME: home, HARNESS_WORKER_PORT: String(worker.port) };
+    const run = await runScreenshot(['--out', out], env);
+    expect(run.code, run.output).toBe(0);
+    expect(worker.answeredAt(), 'the window had its answer before the command ended').toBeDefined();
+    expect(fs.statSync(path.join(out, 'board.png')).mtimeMs, 'the picture is from after that answer')
+      .toBeGreaterThanOrEqual(worker.answeredAt()!);
+  } finally {
+    await worker.close();
+    removeDir(home);
+    removeDir(out);
+  }
+});
+
+test('the screenshot command exits 1 with the reason when the window never connects (AC3)', async () => {
+  const home = tempDir('harness-home-');
+  const out = tempDir('harness-shot-');
+  const worker = await workerSlowForWindow('never');
+  try {
+    const env = { HARNESS_HOME: home, HARNESS_WORKER_PORT: String(worker.port) };
+    const run = await runScreenshot(['--out', out], env);
+    expect(run.code, run.output).toBe(1);
+    expect(run.output, 'the reason').toMatch(/^screenshot failed: the window did not say Connected within \d+ s/m);
+    expect(fs.readdirSync(out)).toEqual([]);
+  } finally {
+    await worker.close();
+    removeDir(home);
+    removeDir(out);
+  }
+});
+
+test('the screenshot command takes another program for no worker, and starts none (AC3)', async () => {
+  const home = tempDir('harness-home-');
+  const out = tempDir('harness-shot-');
+  const other = await program(200, 'text/html', '<h1>another program</h1>');
+  try {
+    const env = { HARNESS_HOME: home, HARNESS_WORKER_PORT: String(other.port) };
+    const run = await runScreenshot(['--out', out], env);
+    expect(run.code, run.output).toBe(1);
+    expect(run.output, 'the reason').toMatch(/^screenshot failed: no worker answers at /m);
+    expect(fs.readdirSync(out)).toEqual([]);
+    // A worker the app started would have written its settings here.
+    expect(fs.readdirSync(home)).toEqual([]);
+  } finally {
+    await other.close();
+    removeDir(home);
+    removeDir(out);
+  }
+});
+
+test('the screenshot command starts no worker when the worker answers too slowly for the app (AC3)', async () => {
+  const home = tempDir('harness-home-');
+  const out = tempDir('harness-shot-');
+  // Within the command's 5 s, later than each of the app's three checks of 2 s.
+  const slow = await slowWorker(3_000);
+  try {
+    const env = { HARNESS_HOME: home, HARNESS_WORKER_PORT: String(slow.port) };
+    const run = await runScreenshot(['--out', out], env);
+    // A worker the app started would have written its settings here.
+    expect(fs.readdirSync(home), run.output).toEqual([]);
+    expect(run.code, run.output).toBe(1);
+    expect(run.output, 'the reason').toMatch(/^screenshot failed: the window did not say Connected/m);
+    expect(fs.readdirSync(out)).toEqual([]);
+  } finally {
+    await slow.close();
     removeDir(home);
     removeDir(out);
   }

@@ -112,6 +112,11 @@ jobs:
         env:
           HARNESS_APP: packaged
 
+      - name: The worker spec against the packaged app
+        run: npm run e2e -- worker
+        env:
+          HARNESS_APP: packaged
+
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-screenshots-${{ matrix.os }}

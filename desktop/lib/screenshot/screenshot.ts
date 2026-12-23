@@ -1,20 +1,37 @@
 // `npm run screenshot -- --out <folder>`: writes a picture of the app as it shows a running worker.
 // It never starts a worker, and is not part of the packaged app.
-import { _electron, type ElectronApplication } from '@playwright/test';
+import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { NEVER_START_SWITCH } from '../main/launch-flags.js';
 import { workerPort } from '../main/worker-port.js';
+import { probeWorker } from '../main/worker-probe.js';
 import { launchOptions } from './launch-options.js';
 
+// How long the window may take to say Connected.
+const CONNECTED_LIMIT_MS = 20_000;
+const FIRST_ANSWER_LIMIT_MS = 5_000;
+
+// Says at once why there is no picture to take, before a window is opened.
 async function requireWorker(port: number): Promise<void> {
   const address = `http://127.0.0.1:${port}`;
-  const answered = await fetch(`${address}/api/health`, { signal: AbortSignal.timeout(5_000) })
-    .then((response) => response.ok, () => false);
-  if (!answered) {
-    throw new Error(`no worker answers at ${address}: start one first (npm --prefix worker start)`);
+  const found = await probeWorker(port, FIRST_ANSWER_LIMIT_MS);
+  if (found === 'usable') return;
+  if (found === 'too-old') {
+    throw new Error(`the worker at ${address} is older than the app: stop it and start this one`);
   }
+  throw new Error(`no worker answers at ${address}: start one first (npm --prefix worker start)`);
+}
+
+// Resolves with why the window is not connected, or with nothing once it is.
+function waitUntilConnected(page: Page): Promise<string | undefined> {
+  return page.getByText('Connected', { exact: true }).waitFor({ state: 'visible', timeout: CONNECTED_LIMIT_MS })
+    .then(() => undefined, async () => {
+      const shown = (await page.locator('body').innerText()).replace(/\s+/g, ' ').trim();
+      return `the window did not say Connected within ${CONNECTED_LIMIT_MS / 1_000} s, it shows: ${shown}`;
+    });
 }
 
 // True when every pixel of the picture is the same, which is what a page that drew nothing gives.
@@ -35,13 +52,17 @@ async function takePicture(userData: string): Promise<Buffer> {
     // Set by some editors' terminals, it would run Electron as plain Node.
     if (value !== undefined && key !== 'ELECTRON_RUN_AS_NODE') env[key] = value;
   }
-  const app = await _electron.launch({ ...launchOptions(import.meta.url, userData), env });
+  const { args, cwd } = launchOptions(import.meta.url, userData);
+  // The command never starts a worker, and neither does the app it opens, whatever that one finds.
+  const app = await _electron.launch({ args: [...args, `--${NEVER_START_SWITCH}`], cwd, env });
   try {
     const page = await app.firstWindow();
-    await page.getByText('Harness').first().waitFor({ state: 'visible' });
+    const notConnected = await waitUntilConnected(page);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const picture = await page.screenshot();
+    // A page that drew nothing never says Connected either, and being blank is then the reason.
     if (await isBlank(app, picture)) throw new Error('the picture of the window is blank');
+    if (notConnected !== undefined) throw new Error(notConnected);
     return picture;
   } finally {
     await app.close();

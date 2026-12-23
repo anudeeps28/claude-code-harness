@@ -1,8 +1,9 @@
 // Opens the built app, or with HARNESS_APP=packaged the packaged one, with its own --user-data-dir and a
-// temp HARNESS_HOME, and closes it again.
+// temp HARNESS_HOME, reads what it prints, and closes it again, with any worker it started.
 import { _electron, type ElectronApplication } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { endWorkers, workersOf } from './processes.js';
 import { desktopDir, removeDir, tempDir } from './world.js';
 
 export const packaged = process.env['HARNESS_APP'] === 'packaged';
@@ -18,36 +19,108 @@ export function packagedExecutable(): string {
   return found;
 }
 
-export interface OpenApp { readonly app: ElectronApplication; readonly close: () => Promise<void> }
+export interface OpenApp {
+  readonly app: ElectronApplication;
+  readonly close: () => Promise<void>;
+  // Everything the app has printed on standard output so far.
+  readonly output: () => string;
+  readonly userData: string;
+  readonly home: string;
+  readonly env: Readonly<Record<string, string>>;
+}
 
-export async function openApp(): Promise<OpenApp> {
-  const userData = tempDir('harness-userdata-');
-  const home = tempDir('harness-home-');
+export interface OpenOptions {
+  // A home the test made, and removes itself. Without it the app gets one of its own.
+  readonly home?: string;
+  // Without it 0: the app starts a worker of its own on a free port, never meeting one on the real port.
+  readonly port?: number;
+  // Another copy of the built app (never used with a packaged run).
+  readonly appDir?: string;
+}
+
+export function appEnv(home: string, port: number): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && key !== 'ELECTRON_RUN_AS_NODE') env[key] = value;
   }
-  // Port 0: whatever the app does with a worker, it never meets one already running on the real port.
   env['HARNESS_HOME'] = home;
-  env['HARNESS_WORKER_PORT'] = '0';
+  env['HARNESS_WORKER_PORT'] = String(port);
+  return env;
+}
+
+// The process ids on the app's "worker started" lines.
+export const startedPids = (output: string): number[] => output.split('\n')
+  .filter((line) => line.includes('worker started'))
+  .map((line) => Number(/\d+/.exec(line.replace(/https?:\/\/\S+/g, ''))?.[0]))
+  .filter((pid) => Number.isInteger(pid) && pid > 0);
+
+interface LogsCollector { onMessage: (listener: (message: string) => void) => void }
+
+// The packaged app runs before the launch returns, and Playwright has read its first lines by then, so a
+// listener on the process misses them. Playwright keeps every line it read; this takes them from there,
+// which is inside Playwright (its version is pinned).
+function readOutput(app: ElectronApplication): () => string {
+  const inside = app as unknown as {
+    _connection: { toImpl?: (x: unknown) => { _browserContext: { _browser: { options: {
+      browserLogsCollector: LogsCollector;
+    } } } } };
+  };
+  const logs = inside._connection.toImpl?.(app)._browserContext._browser.options.browserLogsCollector;
+  if (!logs) throw new Error("Playwright no longer keeps the app's output where this reads it");
+  let printed = '';
+  logs.onMessage((message) => {
+    const line = /^\[pid=\d+\]\[out\] (.*)$/s.exec(message);
+    if (line) printed += `${line[1]}\n`;
+  });
+  return () => printed;
+}
+
+export async function openApp(options: OpenOptions = {}): Promise<OpenApp> {
+  const userData = tempDir('harness-userdata-');
+  const home = options.home ?? tempDir('harness-home-');
+  const env = appEnv(home, options.port ?? 0);
+  const appDir = options.appDir ?? desktopDir;
   const flag = `--user-data-dir=${userData}`;
-  const cleanUp = () => { removeDir(userData); removeDir(home); };
-  if (!packaged && !fs.existsSync(path.join(desktopDir, 'dist', 'main', 'main.js'))) {
+  const cleanUp = () => { removeDir(userData); if (options.home === undefined) removeDir(home); };
+  if (!packaged && !fs.existsSync(path.join(appDir, 'dist', 'main', 'main.js'))) {
     cleanUp();
     throw new Error('the app is not built: run "npm run build" first');
   }
   const app = await _electron.launch(packaged
     ? { executablePath: packagedExecutable(), args: [flag], env }
-    : { args: [desktopDir, flag], cwd: desktopDir, env });
+    : { args: [appDir, flag], cwd: appDir, env });
+  // Taken now: Playwright cannot give it once the app has ended.
+  const child = app.process();
+  let printed: () => string;
+  try {
+    printed = readOutput(app);
+  } catch (error) {
+    // The test gets no handle to close it with.
+    try {
+      await app.close();
+    } finally {
+      cleanUp();
+    }
+    throw error;
+  }
+  let closed = false;
   const close = async () => {
-    const child = app.process();
-    const force = setTimeout(() => child.kill('SIGKILL'), 15_000);
+    if (closed) return;
+    closed = true;
+    // While the app still runs, its children show which workers are its own.
+    const mainPid = await app.evaluate(() => process.pid).catch(() => 0);
+    const own = mainPid ? workersOf(mainPid) : [];
+    const force = setTimeout(() => child.kill(), 30_000);
     try {
       await app.close();
     } finally {
       clearTimeout(force);
-      cleanUp();
+      try {
+        await endWorkers([...own, ...startedPids(printed())]);
+      } finally {
+        cleanUp();
+      }
     }
   };
-  return { app, close };
+  return { app, close, output: printed, userData, home, env };
 }

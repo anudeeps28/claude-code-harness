@@ -3,8 +3,9 @@ import { protocol } from 'electron';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { APP_ORIGIN } from './app-origin.js';
 
-export const APP_ORIGIN = 'app://harness';
+export { APP_ORIGIN };
 
 const pageDir = fileURLToPath(new URL('../renderer', import.meta.url));
 
