@@ -4,7 +4,7 @@
 - **Date:** 2026-12-15
 - **Decided by:** Anudeep Sharma (Feature 6j2VQM8pQJWxJ7x2 plan gate)
 - **Modules:** worker, scripts
-- **Refined by:** [ADR-0009](0009-worker-starts-and-owns-runs.md): the worker now starts programs, and its API needs a token
+- **Refined by:** [ADR-0009](0009-worker-starts-and-owns-runs.md): the worker now starts programs, its API needs a token, and it appends step files and deletes old history
 
 ## Context
 

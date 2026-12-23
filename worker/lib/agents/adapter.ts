@@ -20,8 +20,15 @@ export interface AgentRun {
   end(): Promise<void>;
 }
 
+// What a tool call does to the files of the work folder.
+export type ToolEffect =
+  | { readonly kind: 'shell' }
+  | { readonly kind: 'writes'; readonly paths: readonly string[] }
+  | { readonly kind: 'none' };
+
 export interface AgentAdapter {
   // Whether a run can start here; `reason` says why not.
   check(): Promise<{ readonly ok: boolean; readonly reason?: string }>;
   start(request: RunRequest, onEvent: (event: AgentEvent) => void): AgentRun;
+  effectOf(tool: string, input: unknown): ToolEffect;
 }

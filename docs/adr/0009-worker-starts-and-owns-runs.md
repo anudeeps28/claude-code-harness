@@ -34,6 +34,9 @@ The worker starts and owns each Claude Code run.
   process whose command line carries a saved session id, and starts nothing.
 - **One more file may start programs:** `lib/spawn.ts` (`spawn` only, argument arrays), beside `lib/git.ts`.
 
+**Amendment (2026-12-23, story 6j2VRfxPc5RRR6W2):** the worker's own code also appends
+`tasks/features/<fid>/steps.jsonl`, and deletes step, proof and side-chat files past `historyDays`.
+
 ## Consequences
 
 - A client of the API must send the token.

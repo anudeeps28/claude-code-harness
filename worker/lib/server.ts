@@ -12,6 +12,10 @@ import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.
 import { runRoute } from './run-routes.js';
 import { createRunStreams } from './run-stream.js';
 import type { RunStreams } from './run-stream.js';
+import { cleanHistory } from './retention.js';
+import { readHistoryDays } from './settings.js';
+import { createSteps } from './steps.js';
+import type { Steps } from './steps.js';
 import { createRuns } from './runs.js';
 import type { Runs } from './runs.js';
 import { ensureToken, tokenMatches } from './token.js';
@@ -27,6 +31,7 @@ interface Live {
   readonly watcher: ProjectWatcher;
   readonly runs: Runs;
   readonly streams: RunStreams;
+  readonly steps: Steps;
 }
 
 export interface RunningServer {
@@ -153,8 +158,9 @@ function removeRoute(request: Request, live: Live): void {
 }
 
 async function featureRoutes(request: Request, live: Live): Promise<void> {
-  const { res, home, method, rawPath } = request;
-  if (await runRoute({ res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length) }, live.runs, live.streams)) return;
+  const { res, home, method, rawPath, target } = request;
+  const query = new URL(target, 'http://127.0.0.1').searchParams;
+  if (await runRoute({ res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query }, live.runs, live.streams)) return;
   if (allows(request, 'GET')) await sendFeature(res, home, rawPath, live.runs);
 }
 
@@ -212,9 +218,11 @@ function startLive(home: string): { readonly live: Live; readonly teardown: () =
     },
   });
   const streams = createRunStreams();
+  const steps = createSteps(streams.step);
   const runs = createRuns({
     home,
     publish: streams.publish,
+    recorder: steps.forRun,
     changed: (project, fid) => hub.notify({ project, relPath: `tasks/features/${fid}/` }),
   });
   const watcher = watchProjects(initial, (change) => hub.notify(change));
@@ -228,7 +236,7 @@ function startLive(home: string): { readonly live: Live; readonly teardown: () =
   });
   for (const project of initial) void syncProject(project);
   return {
-    live: { hub, watcher, runs, streams },
+    live: { hub, watcher, runs, streams, steps },
     teardown: () => {
       stopPlanSync();
       watcher.close();
@@ -241,12 +249,23 @@ function startLive(home: string): { readonly live: Live; readonly teardown: () =
 // Ends the runs first, so their last events still reach the clients.
 async function closeServer(server: http.Server, live: Live, teardown: () => void): Promise<void> {
   await live.runs.stopAll();
+  await live.steps.drain();
   teardown();
   await new Promise((resolve) => setTimeout(resolve, FLUSH_MS));
   await new Promise<void>((done) => {
     server.close(() => done());
     server.closeAllConnections();
   });
+}
+
+// Old history goes once per start. It runs beside the requests, and a failure stops nothing.
+async function cleanUpHistory(home: string, runs: Runs): Promise<void> {
+  try {
+    const days = readHistoryDays(home);
+    await cleanHistory({ projects: readProjects(home), days, active: runs.active });
+  } catch (error) {
+    console.warn(`history: nothing was cleaned up: ${(error as Error).message}`);
+  }
 }
 
 export function startServer(options: { home: string; port: number }): Promise<RunningServer> {
@@ -271,7 +290,11 @@ export function startServer(options: { home: string; port: number }): Promise<Ru
       const port = (server.address() as AddressInfo).port;
       // Only now: a second worker that cannot listen must not end the first one's runs.
       const running = { url: `http://${LOOPBACK_HOST}:${port}`, port, close: () => closeServer(server, live, teardown) };
-      live.runs.cleanUp().then(() => resolve(running), reject);
+      live.runs.cleanUp().then(() => {
+        resolve(running);
+        // After the leftovers are ended, so that their Features count as idle.
+        void cleanUpHistory(options.home, live.runs);
+      }, reject);
     });
   });
 }

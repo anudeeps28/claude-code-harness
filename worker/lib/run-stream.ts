@@ -4,10 +4,13 @@ import type { RunEvent } from './agents/events.js';
 import { createFanout } from './events-fanout.js';
 import { DEFAULT_PING_MS } from './events.js';
 import { runKey } from './runs-file.js';
+import type { StepRecord } from './step-record.js';
 
 export interface RunStreams {
   add(project: string, fid: string, client: Writable): void;
   publish(event: RunEvent): void;
+  // `event: step`, to the same clients.
+  step(project: string, fid: string, record: StepRecord): void;
   close(): void;
 }
 
@@ -30,6 +33,7 @@ export function createRunStreams(): RunStreams {
       });
     },
     publish: (event) => streams.get(runKey(event.project, event.fid))?.send([`event: run\ndata: ${JSON.stringify(event)}\n\n`]),
+    step: (project, fid, record) => streams.get(runKey(project, fid))?.send([`event: step\ndata: ${JSON.stringify(record)}\n\n`]),
     close: () => {
       clearInterval(ping);
       for (const fanout of streams.values()) fanout.close();

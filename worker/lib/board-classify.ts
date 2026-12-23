@@ -13,7 +13,7 @@ export interface Placed {
 }
 
 const MINUTE = 60 * 1000;
-const STALE_AFTER = 30 * MINUTE;
+export const STALE_AFTER = 30 * MINUTE;
 const DAY = 24 * 60 * MINUTE;
 const RUN_STATUSES: ReadonlySet<string> = new Set(['committed', 'running', 'stuck', 'skipped']);
 const READ_ONLY_REASON = 'started in a terminal';
@@ -32,7 +32,7 @@ function stamp(text: string): number | null {
 
 // The newest sign of life, by the sources of `feature-state.js live`: the progress log's last line, every phase marker,
 // the test-lock heartbeat and the claim.
-function lastActivity(facts: FeatureFacts): number | null {
+export function lastActivity(facts: FeatureFacts): number | null {
   const times = [...facts.log.map((l) => l.ts), ...facts.markers.map((m) => m.updated)]
     .map(stamp)
     .filter((t): t is number => t !== null);

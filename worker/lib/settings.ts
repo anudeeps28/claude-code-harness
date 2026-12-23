@@ -18,6 +18,8 @@ export interface RunSettings {
   readonly acceptUnlistedCommands: boolean;
 }
 
+export type HistoryDays = 30 | 90 | 365 | 'forever';
+
 const DEFAULT_PORT = 4000;
 
 export function harnessHome(env: NodeJS.ProcessEnv): string {
@@ -98,4 +100,13 @@ export function readSettings(home: string, env: NodeJS.ProcessEnv): Settings {
 // What a run needs from the same file; read at each start, so an edit counts without a restart.
 export function readRunSettings(home: string): RunSettings {
   return parseRunSettings(readSettingsFile(home));
+}
+
+// How long step, proof and side-chat files are kept.
+export function readHistoryDays(home: string): HistoryDays {
+  const { historyDays = 90 } = readSettingsFile(home);
+  if (historyDays !== 30 && historyDays !== 90 && historyDays !== 365 && historyDays !== 'forever') {
+    throw new Error('"historyDays" in settings.json must be 30, 90, 365 or "forever"');
+  }
+  return historyDays;
 }

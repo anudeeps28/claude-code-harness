@@ -10,10 +10,13 @@ import type { Prepared } from './run-checks.js';
 import { watchQuestions } from './run-questions.js';
 import { markEnded, readRuns, runKey, saveRunIfUnchanged } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
+import type { Steps } from './steps.js';
 
 export interface RunsOptions {
   readonly home: string;
   readonly publish: (event: RunEvent) => void;
+  // Given every published event of one run, for its step history.
+  readonly recorder: Steps['forRun'];
   // A run of this Feature started or ended.
   readonly changed: (project: string, fid: string) => void;
 }
@@ -23,6 +26,8 @@ export interface Runs {
   start(project: Project, fid: string): Promise<string>;
   // `<project>/<fid>` of every Feature of `projects` whose run the worker owns.
   ownedKeys(projects: readonly Project[]): ReadonlySet<string>;
+  // Whether a run of the Feature is starting or saved as running, by this worker or another on the same home.
+  active(project: string, fid: string): boolean;
   // Ends the processes a crashed worker left behind. Starts nothing.
   cleanUp(): Promise<void>;
   // Ends every run; no run starts afterwards.
@@ -48,13 +53,22 @@ interface Launch {
   readonly onEnded: () => void;
 }
 
+// Names the run of each of its events, sends it on and records its steps.
+function stamperOf(options: RunsOptions, project: Project, fid: string, { adapter, request }: Prepared): (event: AgentEvent) => void {
+  const record = options.recorder(project, fid, adapter.effectOf);
+  return (event) => {
+    const stamped = { ...event, ts: new Date().toISOString(), project: project.id, fid, run: request.sessionId };
+    options.publish(stamped);
+    record(stamped);
+  };
+}
+
 // Starts the program, saves the run and sends it its one message.
 function launch(options: RunsOptions, { project, fid, prepared, seen, ownerStart, onEnded }: Launch): AgentRun {
   const { adapter, request } = prepared;
   // Set for a program another worker was faster than: it is no run, so nothing of it is reported or saved.
   let refused = false;
-  const stamp = (event: AgentEvent): void =>
-    options.publish({ ...event, ts: new Date().toISOString(), project: project.id, fid, run: request.sessionId });
+  const stamp = stamperOf(options, project, fid, prepared);
   const questions = watchQuestions(project.path, fid, (text) => stamp({ kind: 'question', text, agent: 'orchestrator' }));
   const entry = (pid: number, state: RunEntry['state']): RunEntry =>
     ({ project: project.id, fid, run: request.sessionId, pid, owner: process.pid, ...(ownerStart === undefined ? {} : { ownerStart }), state });
@@ -154,6 +168,12 @@ function ownedKeys(home: string, registry: Registry, projects: readonly Project[
   return new Set([...registry.live.keys(), ...owned.map((entry) => runKey(entry.project, entry.fid))]);
 }
 
+function active(home: string, registry: Registry, project: string, fid: string): boolean {
+  const key = runKey(project, fid);
+  if (registry.live.has(key) || registry.starting.has(key)) return true;
+  return readRuns(home).some((r) => r.state === 'running' && runKey(r.project, r.fid) === key);
+}
+
 function cleanUp(home: string, registry: Registry): Promise<void> {
   const leftovers = readRuns(home).filter((r) => r.state === 'running' && !registry.live.has(runKey(r.project, r.fid)));
   registry.cleaned = Promise.all(leftovers.map((entry) => endLeftover(home, entry))).catch((error: unknown) =>
@@ -167,6 +187,7 @@ export function createRuns(options: RunsOptions): Runs {
   return {
     start: (project, fid) => start(options, registry, project, fid),
     ownedKeys: (projects) => ownedKeys(options.home, registry, projects),
+    active: (project, fid) => active(options.home, registry, project, fid),
     cleanUp: () => cleanUp(options.home, registry),
     stopAll: async () => {
       registry.closing = true;

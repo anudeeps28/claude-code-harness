@@ -6,6 +6,7 @@ import type { Column, Placed } from './board-classify.js';
 import { withTracker } from './board-tracker.js';
 import type { Board, BoardCard, BoardOptions } from './board-types.js';
 import type { Project } from './projects.js';
+import { stepWarnings } from './steps-file.js';
 
 export type { Bar, Board, BoardCard, BoardOptions, BoardStory, Dot } from './board-types.js';
 
@@ -17,7 +18,7 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
   );
   const tracked = withTracker(project, placed);
   const placedWarnings = placed.flatMap((p) => p.warnings ?? []);
-  return { value: tracked.value, warnings: [...loaded.flatMap((r) => r.warnings), ...placedWarnings, ...tracked.warnings] };
+  return { value: tracked.value, warnings: [...loaded.flatMap((r) => r.warnings), ...placedWarnings, ...tracked.warnings, ...stepWarnings(project.path, project.id)] };
 }
 
 export async function buildBoard(projects: readonly Project[], options: BoardOptions): Promise<Board> {

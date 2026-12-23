@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { harnessHome, readSettings } from '../lib/settings.js';
+import { harnessHome, readHistoryDays, readSettings } from '../lib/settings.js';
 import { tempHome, cleanup } from './helpers.js';
 
 test('harnessHome defaults to ~/.harness (AC2)', () => {
@@ -32,6 +32,26 @@ test('readSettings names the key of an invalid port (AC4)', () => {
     fs.mkdirSync(home, { recursive: true });
     fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ port: 'x' }));
     assert.throws(() => readSettings(home, {}), /"port"|\bport\b/);
+  } finally {
+    cleanup(path.dirname(home));
+  }
+});
+
+test('historyDays is 30, 90 (default), 365 or "forever", and anything else is refused by name (AC2)', () => {
+  const home = tempHome();
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    const write = (settings: object) => fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify(settings));
+    write({});
+    assert.equal(readHistoryDays(home), 90);
+    for (const value of [30, 90, 365, 'forever']) {
+      write({ historyDays: value });
+      assert.equal(readHistoryDays(home), value);
+    }
+    for (const value of [0, 7, '90', 'never', null]) {
+      write({ historyDays: value });
+      assert.throws(() => readHistoryDays(home), /historyDays/, `${JSON.stringify(value)} is refused`);
+    }
   } finally {
     cleanup(path.dirname(home));
   }

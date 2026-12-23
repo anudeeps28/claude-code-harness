@@ -6,7 +6,7 @@ import { childEnv } from '../child-env.js';
 import { findOnPath } from '../git.js';
 import { endTree, runScript, startProcess } from '../spawn.js';
 import type { Child } from '../spawn.js';
-import type { AgentAdapter, AgentRun, RunRequest } from './adapter.js';
+import type { AgentAdapter, AgentRun, RunRequest, ToolEffect } from './adapter.js';
 import type { AgentEvent, EventKind } from './events.js';
 
 const MIN_VERSION = [2, 1, 302] as const;
@@ -97,6 +97,15 @@ const object = (value: unknown): Json => (value !== null && typeof value === 'ob
 const string = (value: unknown): string => (typeof value === 'string' ? value : '');
 const count = (value: unknown): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
 const list = (value: unknown): readonly Json[] => (Array.isArray(value) ? value.map(object) : []);
+
+const SHELL_TOOLS = ['Bash', 'PowerShell'];
+const WRITE_TOOLS = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
+
+function effectOf(tool: string, input: unknown): ToolEffect {
+  if (SHELL_TOOLS.includes(tool)) return { kind: 'shell' };
+  const file = string(object(input)['file_path']) || string(object(input)['notebook_path']);
+  return WRITE_TOOLS.includes(tool) && file !== '' ? { kind: 'writes', paths: [file] } : { kind: 'none' };
+}
 
 // What a line's sender is called: the orchestrator, or a sub-agent under its type.
 interface Sender {
@@ -371,5 +380,6 @@ export function claudeAdapter(options: { readonly claudePath: string; readonly w
   return {
     check: () => check(options.claudePath),
     start: (request, onEvent) => start(options.claudePath, options.waits ?? DEFAULT_WAITS, request, onEvent),
+    effectOf,
   };
 }

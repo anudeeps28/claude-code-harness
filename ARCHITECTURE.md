@@ -27,13 +27,13 @@ flowchart TB
     panel["Feature panel: seven checks (security + /security-review, architect, acceptance, made-false, complexity, dead code, loosened)"]
     prove["Prove it (prover), PR gate, gh pr create to main"]
   end
-  worker["worker: local process on 127.0.0.1 (worker/), reads tasks/ for the board and Feature detail, starts builds; its own code writes only plan.v-n.md"]
+  worker["worker: local process on 127.0.0.1 (worker/), reads tasks/ for the board and Feature detail, starts builds; its own code writes only plan.v-n.md and steps.jsonl, and clears old history"]
   app[("Project app, via the Observe section: launch, screenshot, read-only API, read-only DB")]
 
   human -->|"/implement 123, one plan approval"| orch
   orch <--> trk
   orch <--> state
-  worker -.->|"reads; writes plan.v-n.md"| state
+  worker -.->|"reads; writes plan.v-n.md and steps.jsonl"| state
   worker -.->|"starts claude: /implement --resume fid"| orch
   orch -->|"next story, in plan order"| iface
   iface -.->|"or straight to tests when there is no Interface change"| tests
@@ -57,7 +57,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 | **Feature worktree** | The Feature branch and every story's code, kept out of the home folder so home stays on main ([git-worktrees.md](rules/git-worktrees.md)) | none |
 | **`story-builder`, `suite-runner`, `story-reviewer`, `story-pr-agent`** | The per-story work: the approved Interface edit (job `interface`, when the story's plan changes an Interface), tests then code, the suite run, the two reviews, and the docs freshness call (`story-pr-agent` in `mode: freshness`, every story, before its commit). The plan is checked first with `module-lines.js check`. Each gets a **work folder** (the Feature worktree) and a **state folder** (home `tasks/`) | Stage, commit or push (the orchestrator commits) |
 | **`tracker-helper`** (Haiku) | Every tracker read and write, so tickets stay out of the main session | Anything but the tracker adapters |
-| **Worker** (local process, `worker/`, [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md), [ADR-0009](docs/adr/0009-worker-starts-and-owns-runs.md)) | Reads every registered project's `tasks/` for the board, live updates and Feature detail on 127.0.0.1, writes `tasks/features/<fid>/plan.v<n>.md`, and starts, streams and ends the Claude Code run that builds an approved Feature | Edit any other file in a project with its own code (its own files are in `<home>`: `token`, `runs.json`, `settings.json`, `projects.json`), listen beyond 127.0.0.1, open an outbound connection itself (the programs it starts do), or read the Claude login |
+| **Worker** (local process, `worker/`, [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md), [ADR-0009](docs/adr/0009-worker-starts-and-owns-runs.md)) | Reads every registered project's `tasks/` for the board, live updates and Feature detail on 127.0.0.1, writes `tasks/features/<fid>/plan.v<n>.md` and `steps.jsonl`, deletes old history files of merged Features, and starts, streams and ends the Claude Code run that builds an approved Feature | Edit any other file in a project with its own code (its own files are in `<home>`: `token`, `runs.json`, `settings.json`, `projects.json`), listen beyond 127.0.0.1, open an outbound connection itself (the programs it starts do), or read the Claude login |
 | **Feature panel** | The whole-branch review on `git diff main...feature/<fid>` | Edits the tree while it reads (Hydra rule: commit first, change nothing during the reviews) |
 
 **How deep agents go:** main → builder, runner or reviewer is 1 layer below the main session, and none of them starts agents of its own.
@@ -136,6 +136,7 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 | `tasks/features/<fid>/plan.md` | orchestrator | story order, Demo, proof and observation per criterion | kept |
 | `tasks/features/<fid>/plan.v<n>.md` | worker only (a new numbered copy of `plan.md`, written once after the plan gate was shown, never edited) | the plan as it stood at each version | kept |
 | `tasks/features/<fid>/phase.md` | orchestrator | Feature-level marker | kept |
+| `tasks/features/<fid>/steps.jsonl` | worker only (appended; ADR-0009) | one record per tool call and message of the runs the worker starts, known key shapes masked, long values cut at 8 KB | until `historyDays` (90) after the PR is merged; so are `evidence/` and `side-chat.jsonl` |
 | `tasks/features/<fid>/progress.log` | orchestrator | progress lines, appended (§7) | kept |
 | `tasks/features/<fid>/questions.json` | `bin/questions.js` only | every question asked a person, with its options and the answer given | kept |
 | `tasks/features/<fid>/review/status.log` | `bin/panel-status.js` | one status line per Feature panel check | kept |
@@ -144,7 +145,7 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 
 **One commit per story**, with the trailer `Story: #<sid>`, on the Feature branch. The Feature worktree is the only place story code lives.
 
-**One writer per file** is true per Feature, so nothing inside one Feature needs locking: only one story runs at a time, and the orchestrator writes every state file, except `ticket.md`, which `tracker-helper` writes, and `plan.v<n>.md`, which the worker writes ([ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md)). Across sessions some things are shared, and each is handled: `lessons.md`/`notes.md` and the sprint file are read just before they are edited and re-read after a failed Edit; the shared `.git` is written through `worktree.js`, which retries a lock file another session holds and never deletes one; the test commands queue on one lock under `verify-lock: global`; and the home folder stays on main (the two plain-git writes that remain, branch creation and the rework checkout of the PR's head branch, are not retried, and each asks first when a Feature session is open; a standalone run asks first when a Feature session is open, and stays on main unless the person picks (B)). The builders and reviewers write product code and tests, and report back. A Feature run keeps one decisions log, with each line prefixed by its story ([autonomous-mode.md](rules/autonomous-mode.md)).
+**One writer per file** is true per Feature, so nothing inside one Feature needs locking: only one story runs at a time, and the orchestrator writes every state file, except `ticket.md`, which `tracker-helper` writes, and `plan.v<n>.md` and `steps.jsonl`, which the worker writes ([ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md)). Across sessions some things are shared, and each is handled: `lessons.md`/`notes.md` and the sprint file are read just before they are edited and re-read after a failed Edit; the shared `.git` is written through `worktree.js`, which retries a lock file another session holds and never deletes one; the test commands queue on one lock under `verify-lock: global`; and the home folder stays on main (the two plain-git writes that remain, branch creation and the rework checkout of the PR's head branch, are not retried, and each asks first when a Feature session is open; a standalone run asks first when a Feature session is open, and stays on main unless the person picks (B)). The builders and reviewers write product code and tests, and report back. A Feature run keeps one decisions log, with each line prefixed by its story ([autonomous-mode.md](rules/autonomous-mode.md)).
 
 **`phase.md`** gets two optional keys, `feature:` and `story:`. The contract already says unknown keys are ignored, so `schemaVersion` stays 1.
 
@@ -326,7 +327,7 @@ test after a merge, were retired with the merge step ([ADR-0003](docs/adr/0003-o
 | One session per Feature, all opened in the home folder (refines ADR-0004 and the one-terminal rule) | two Features at once, as the factory's `work-feature` runs | [ADR-0006](docs/adr/0006-one-session-per-feature.md) |
 | Story worktrees, and merge-tested by the orchestrator (superseded) | parallel stories without shared files; kept for the record | [ADR-0002](docs/adr/0002-story-worktrees.md), [ADR-0003](docs/adr/0003-orchestrator-only-merger.md) |
 | Work folder and state folder split for every agent | the only way agents can work in a worktree; changes the prompts every build uses | [ADR-0004](docs/adr/0004-work-folder-state-folder.md) |
-| The worker: a local TypeScript process on 127.0.0.1 that writes only `plan.v<n>.md` in a project | a live board across projects | [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md) |
+| The worker: a local TypeScript process on 127.0.0.1 that writes only `plan.v<n>.md` and `steps.jsonl` in a project | a live board across projects | [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md) |
 | The worker starts and owns Claude Code runs, behind a token on its API | builds started and watched from the app | [ADR-0009](docs/adr/0009-worker-starts-and-owns-runs.md) |
 | One writer per state file; one decisions log per Feature, lines prefixed `#<sid>:` | one story at a time, so no locking and no lost lines | in this document |
 | Verify lock per working folder, with a global setting | builds that share a port or cache queue | in this document |

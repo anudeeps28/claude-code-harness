@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { harnessHome, readRunSettings, readSettings } from './settings.js';
+import { harnessHome, readHistoryDays, readRunSettings, readSettings } from './settings.js';
 import { startServer } from './server.js';
 
 async function main(): Promise<void> {
@@ -7,6 +7,7 @@ async function main(): Promise<void> {
   const { port } = readSettings(home, process.env);
   // Checked at start, so that a wrong setting is said here and not at the first build.
   readRunSettings(home);
+  readHistoryDays(home);
   try {
     const server = await startServer({ home, port });
     console.log(`worker listening on ${server.url}`);

@@ -12,6 +12,8 @@ export interface StubConfig {
   readonly version?: string;
   readonly lines?: readonly unknown[];
   readonly tail?: readonly unknown[];
+  // Played after `lines`: see `play` in fixtures/stub-claude.mjs.
+  readonly script?: readonly unknown[];
   readonly go?: boolean;
   readonly hold?: boolean;
   readonly stayAlive?: boolean;

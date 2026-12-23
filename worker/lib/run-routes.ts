@@ -1,4 +1,4 @@
-// POST /api/features/<project>/<fid>/start and GET /api/features/<project>/<fid>/stream.
+// POST /api/features/<project>/<fid>/start, and GET .../stream and .../steps.
 import type { ServerResponse } from 'node:http';
 import { ID_PATTERN } from './common.js';
 import { checkedFolder } from './feature-file.js';
@@ -7,6 +7,7 @@ import { readProjects } from './projects.js';
 import type { Project } from './projects.js';
 import type { RunStreams } from './run-stream.js';
 import type { Runs } from './runs.js';
+import { sendSteps } from './step-routes.js';
 
 export interface RunRouteRequest {
   readonly res: ServerResponse;
@@ -14,9 +15,10 @@ export interface RunRouteRequest {
   readonly method: string;
   // The raw path after /api/features/, so that a `..` in it is still there to be refused.
   readonly rest: string;
+  readonly query: URLSearchParams;
 }
 
-const METHODS: Readonly<Record<string, string>> = { start: 'POST', stream: 'GET' };
+const METHODS: Readonly<Record<string, string>> = { start: 'POST', stream: 'GET', steps: 'GET' };
 
 function featureOf(home: string, projectId: string, fid: string): Project {
   if (!ID_PATTERN.test(projectId) || !ID_PATTERN.test(fid)) throw new HttpError(400, 'the path must name a project id and a feature id');
@@ -32,7 +34,7 @@ function openStream(res: ServerResponse, streams: RunStreams, project: string, f
   streams.add(project, fid, res);
 }
 
-// False when the path is not one of the two run routes; nothing has been answered then.
+// False when the path is not one of the three run routes; nothing has been answered then.
 export async function runRoute(request: RunRouteRequest, runs: Runs, streams: RunStreams): Promise<boolean> {
   const parts = request.rest.split('/').map((p) => decodeURIComponent(p));
   const [projectId = '', fid = '', action = ''] = parts;
@@ -46,6 +48,7 @@ export async function runRoute(request: RunRouteRequest, runs: Runs, streams: Ru
   }
   const project = featureOf(request.home, projectId, fid);
   if (action === 'stream') openStream(res, streams, projectId, fid);
+  else if (action === 'steps') sendSteps(res, project.path, fid, request.query);
   else sendJson(res, 202, { run: await runs.start(project, fid) });
   return true;
 }

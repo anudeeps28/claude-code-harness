@@ -58,7 +58,7 @@ async function commonDirOf(dir: string): Promise<string | null> {
 }
 
 // The Feature worktree when it is a worktree of the project's own repository, else the project folder (the refs are shared).
-async function gitDir(projectDir: string, worktree: string): Promise<string> {
+export async function workFolder(projectDir: string, worktree: string): Promise<string> {
   if (worktree === '') return projectDir;
   const dir = path.resolve(projectDir, worktree);
   try {
@@ -114,7 +114,7 @@ export async function featureDetail(project: Project, fid: string, workerRuns: R
   }));
   const base = header.base ?? '';
   const branch = header['feature-branch'] ?? '';
-  const cwd = await gitDir(project.path, header['feature-worktree'] ?? '');
+  const cwd = await workFolder(project.path, header['feature-worktree'] ?? '');
   const numbers = copyNumbers(dir);
   const changes = await changesOf(cwd, base, branch);
   const plan = readText(path.join(dir, 'plan.md'));

@@ -87,6 +87,29 @@ function emit(lines) {
 async function script_() {
   if (config.go) await gate('go');
   emit(config.lines);
+  await play(config.script);
   if (config.hold) await gate('release');
   emit(config.tail);
+}
+
+// `script`: lines to print mixed with things the program does while it runs, one step after another.
+// {emit: line} prints it, {pause: ms} waits, {write: file, text} writes and {remove: file} deletes (from the working folder),
+// {lines: file, count} waits until the file holds that many lines.
+async function play(steps) {
+  for (const step of steps ?? []) {
+    if (step.emit !== undefined) emit([step.emit]);
+    if (step.pause !== undefined) await new Promise((resolve) => setTimeout(resolve, step.pause));
+    if (step.write !== undefined) {
+      fs.mkdirSync(path.dirname(path.resolve(step.write)), { recursive: true });
+      fs.writeFileSync(step.write, step.text);
+    }
+    if (step.remove !== undefined) fs.rmSync(step.remove, { force: true });
+    if (step.lines !== undefined) await linesIn(step.lines, step.count);
+  }
+}
+
+// Waits until the file holds `count` whole lines.
+async function linesIn(file, count) {
+  const read = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').length - 1 : 0);
+  while (read() < count) await new Promise((resolve) => setTimeout(resolve, 10));
 }
