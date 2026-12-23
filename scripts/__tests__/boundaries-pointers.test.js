@@ -84,6 +84,31 @@ test('check 2 names a pointer into a code module\'s private file (AC4, AC9, AC13
   });
 });
 
+test('check 2 guards desktop/ pointers, to a private file and to a heading of its README (AC2)', () => {
+  inFixture({
+    'skills/s/SKILL.md': withBlock({}, '\n# T\n\nsee `desktop/lib/private.ts` here\n\nand desktop/README.md "Setup"\n'),
+    'desktop/README.md': withBlock({ 'Callable parts': 'the lib/ folder is private' }),
+    'desktop/lib/private.ts': '// x\n',
+  }, (root) => {
+    const pointers = fn('checkFilePointers')(root, { exempt: [] });
+    assert.ok(pointers.some((p) => p.includes('skills/s/SKILL.md:') && p.includes('desktop/lib/private.ts')), `files: ${pointers.join('\n')}`);
+    const headings = fn('checkHeadingPointers')(root, { exempt: [] });
+    assert.ok(headings.some((p) => p.includes('desktop/README.md') && p.includes('Setup')), `headings: ${headings.join('\n')}`);
+  });
+});
+
+test("check 2 reads desktop/'s own files for pointers at a skill's file (AC2)", () => {
+  inFixture({
+    'skills/s/SKILL.md': withBlock({ 'Callable parts': 'none' }),
+    'skills/s/bin/x.js': '// x\n',
+    'desktop/lib/probe.ts': '// runs skills/s/bin/x.js\n',
+  }, (root) => {
+    assert.deepEqual(namedFiles(root, 's'), ['bin/x.js']);
+    const problems = checkCallableParts(root, { exempt: [] });
+    assert.ok(problems.some((p) => p.includes('skills/s/bin/x.js') && p.includes('desktop/lib/probe.ts')), problems.join('\n'));
+  });
+});
+
 test('check 2 allows main files, listed files, adapter aliases and rules (AC6, AC9)', () => {
   inFixture({
     'skills/s/SKILL.md': withBlock({}, '\n# T\n\nsee agents/x.md, hooks/README.md, `.claude/trackers/active/get-issue.sh`, hooks/listed.js and rules/r.md\n'),

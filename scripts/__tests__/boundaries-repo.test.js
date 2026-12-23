@@ -21,7 +21,8 @@ function repoFiles() {
   const walk = (dir, rel) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!rel && SKIP.has(e.name)) continue;
-      if (e.name === 'node_modules' || e.name === '.git') continue;
+      // dist/ is build output: a packaged app holds copies of the repo's files.
+      if (e.name === 'node_modules' || e.name === '.git' || e.name === 'dist') continue;
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) walk(path.join(dir, e.name), r);
       else out.push(r);
@@ -158,8 +159,9 @@ test('Renamed_TheBaseReleaseHashOfHooksSecurityIsTheRealFilesHash', (t) => {
 });
 
 // The probes' absence checks that name files of other modules are asserted above; this one pins the helper itself.
-test('the file walk finds this file and skips tasks/', () => {
+test('the file walk finds this file and skips tasks/ and build output (AC2)', () => {
   assert.ok(exists('scripts', '__tests__', 'boundaries-repo.test.js'), 'the walk lists the repo');
   assert.ok(!FILES.some((f) => f.startsWith('tasks/')), 'tasks/ is not part of the repo walk');
+  assert.ok(!FILES.some((f) => /(^|\/)dist\//.test(f)), 'dist/ is not part of the repo walk');
   assert.ok(flat(' a  b ') === ' a b ', 'companion: flat collapses whitespace');
 });

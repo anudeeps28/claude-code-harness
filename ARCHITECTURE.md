@@ -34,6 +34,9 @@ flowchart TB
   orch <--> trk
   orch <--> state
   worker -.->|"reads; writes plan.v-n.md"| state
+  desktop["desktop app (desktop/, Electron): shows what the worker returns, read-only"]
+  human -.->|"watches"| desktop
+  desktop -.->|"GET on 127.0.0.1"| worker
   orch -->|"next story, in plan order"| iface
   iface -.->|"or straight to tests when there is no Interface change"| tests
   tests --> code --> rev
@@ -57,6 +60,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 | **`story-builder`, `suite-runner`, `story-reviewer`, `story-pr-agent`** | The per-story work: the approved Interface edit (job `interface`, when the story's plan changes an Interface), tests then code, the suite run, the two reviews, and the docs freshness call (`story-pr-agent` in `mode: freshness`, every story, before its commit). The plan is checked first with `module-lines.js check`. Each gets a **work folder** (the Feature worktree) and a **state folder** (home `tasks/`) | Stage, commit or push (the orchestrator commits) |
 | **`tracker-helper`** (Haiku) | Every tracker read and write, so tickets stay out of the main session | Anything but the tracker adapters |
 | **Worker** (local process, `worker/`, [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md)) | Reads every registered project's `tasks/` for the board, live updates and Feature detail on 127.0.0.1, and writes `tasks/features/<fid>/plan.v<n>.md` | Edit any other file in a project (its own files are `<home>/settings.json` and `<home>/projects.json`), listen beyond 127.0.0.1 or call out to the network |
+| **Desktop app** (Electron, `desktop/`, [ADR-0008](docs/adr/0008-desktop-app.md)) | One window that shows every project's Features from the worker's localhost API; starts the worker when none answers | Hold logic, edit a project, call any other network address, or stop a worker it did not start |
 | **Feature panel** | The whole-branch review on `git diff main...feature/<fid>` | Edits the tree while it reads (Hydra rule: commit first, change nothing during the reviews) |
 
 **How deep agents go:** main → builder, runner or reviewer is 1 layer below the main session, and none of them starts agents of its own.
@@ -326,6 +330,7 @@ test after a merge, were retired with the merge step ([ADR-0003](docs/adr/0003-o
 | Story worktrees, and merge-tested by the orchestrator (superseded) | parallel stories without shared files; kept for the record | [ADR-0002](docs/adr/0002-story-worktrees.md), [ADR-0003](docs/adr/0003-orchestrator-only-merger.md) |
 | Work folder and state folder split for every agent | the only way agents can work in a worktree; changes the prompts every build uses | [ADR-0004](docs/adr/0004-work-folder-state-folder.md) |
 | The worker: a local TypeScript process on 127.0.0.1 that writes only `plan.v<n>.md` in a project | a live board across projects | [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md) |
+| The desktop app: an Electron module with no logic, preload or message channel; it starts and stops only its own worker | a window on the board that cannot change anything | [ADR-0008](docs/adr/0008-desktop-app.md) |
 | One writer per state file; one decisions log per Feature, lines prefixed `#<sid>:` | one story at a time, so no locking and no lost lines | in this document |
 | Verify lock per working folder, with a global setting | builds that share a port or cache queue | in this document |
 | Soft limit of 8 stories per Feature | reviewer depth is the real limit | in this document |

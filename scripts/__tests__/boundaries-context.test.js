@@ -11,14 +11,14 @@ const { bare, linkTarget, cellNames } = require('../lib/context.js');
 // ── The architecture map in CONTEXT.md (rules/modules.md, "The architecture map") ──────────────────
 
 const MAP_COLUMNS = ['Module', 'Kind', 'Owns', 'Private agents', 'Depends on', 'Interface'];
-const CODE_MODULE_NAMES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker'];
+const CODE_MODULE_NAMES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker', 'desktop'];
 
 const mapRow = (module, kind, priv, link) => `| ${module} | ${kind} | owns x | ${priv} | none | ${link} |`;
 const mapText = (rows, first = '## Architecture map') =>
   `# CONTEXT.md\n\nintro\n\n${first}\n\n| ${MAP_COLUMNS.join(' | ')} |\n|---|---|---|---|---|---|\n${rows.join('\n')}\n\n## Domain glossary\n\n| Term | Definition |\n|---|---|\n| a | b |\n`;
 const BLOCK = '## Interface\n\n**Inputs:** x\n';
 
-// A repo with one skill (implement), one owned agent (prover), one shared agent (x) and the six code modules.
+// A repo with one skill (implement), one owned agent (prover), one shared agent (x) and the seven code modules.
 function contextRepo(overrides = {}) {
   const files = {
     'skills/implement/SKILL.md': `---\nname: implement\ndescription: d\n---\n${BLOCK}`,
@@ -189,7 +189,7 @@ function repoModules() {
   return { skills, owners: agentOwners(repoRoot) };
 }
 
-test('check 6 — CONTEXT.md maps every module (AC1)', () => {
+test('check 6 — CONTEXT.md maps every module, desktop included (AC1, AC2)', () => {
   // The repo's own map passes the check ...
   assert.deepEqual(checkContextMap(repoRoot, { exempt: EXEMPT_SKILLS }), []);
 
@@ -207,7 +207,7 @@ test('check 6 — CONTEXT.md maps every module (AC1)', () => {
     assert.equal(rowFor(a.name).length, 1, `agent ${a.name} has exactly one row`);
     assert.equal(bare(rowFor(a.name)[0].Kind), a.owner === 'person' ? 'agent (person)' : 'agent (shared)');
   }
-  for (const m of CODE_MODULES) assert.equal(rowFor(m).length, 1, `code module ${m} has exactly one row`);
+  for (const m of CODE_MODULE_NAMES) assert.equal(rowFor(m).length, 1, `code module ${m} has exactly one row`);
 
   // Each agent a skill owns is in that skill's Private agents cell, read from owner: frontmatter.
   const owned = owners.filter((a) => a.owner !== 'shared' && a.owner !== 'person');

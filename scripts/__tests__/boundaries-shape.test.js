@@ -26,7 +26,7 @@ test('check 4 — every code module has README.md and only what its Interface na
   const problems = codeProblems(run(repoRoot, { exempt: EXEMPT_SKILLS }));
   assert.deepEqual(problems, []);
   // Companion: every code module is really there with a README.
-  for (const mod of ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker']) {
+  for (const mod of ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker', 'desktop']) {
     assert.ok(fs.existsSync(path.join(repoRoot, mod, 'README.md')), `${mod}/README.md was not found`);
   }
 });
@@ -102,6 +102,16 @@ test("a code module's node_modules/ and dist/ are not counted (AC8)", () => {
     const problems = codeProblems(run(root)).filter((p) => p.startsWith('worker'));
     assert.equal(problems.length, 1, problems.join('\n'));
     assert.ok(problems[0].includes('worker/foo.txt'), problems[0]);
+  });
+});
+
+test('check 4 guards desktop/ as a code module (AC2)', () => {
+  const readme = '# Desktop\n\nIntro.\n\n## Interface\n\n**Inputs:** a\n**Outputs:** b\n**Callable parts:** Top-level files: `package.json`.\n**Never breaks:** c\n';
+  const files = { 'desktop/README.md': readme, 'desktop/package.json': '{}', 'desktop/dist/package/x': 'x', 'desktop/node_modules/dep/index.js': 'x' };
+  inFixture({ ...files, 'desktop/foo.txt': 'x' }, (root) => {
+    const problems = codeProblems(run(root)).filter((p) => p.startsWith('desktop'));
+    assert.equal(problems.length, 1, `desktop/foo.txt, and nothing from dist/ or node_modules/: ${problems.join('\n')}`);
+    assert.ok(problems[0].includes('desktop/foo.txt'), problems[0]);
   });
 });
 

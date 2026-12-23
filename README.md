@@ -748,6 +748,7 @@ claude-code-harness/
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
 ├── worker/           ← local background worker (TypeScript): the board, live updates and Feature detail on 127.0.0.1
+├── desktop/          ← desktop app (Electron, Windows and Mac): every project's Features from the worker, read-only
 ├── scripts/          ← maintainer tooling: dogfood links and the boundary checks `npm test` runs
 ├── CONTEXT.md        ← architecture map, domain glossary and codebase conventions
 ├── LICENSE           ← MIT
