@@ -319,7 +319,13 @@ test('Push_OldGitAndAMerge_SaysWhatWasNotScanned (AC7)', { skip: WIN ? 'the old 
   const env = stubEnv();
   const shim = fs.mkdtempSync(path.join(os.tmpdir(), 'old-git-'));
   const real = pathDirs().map((d) => path.join(d, 'git')).find((g) => fs.existsSync(g));
-  fs.writeFileSync(path.join(shim, 'git'), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "git version 2.33.1"; exit 0; fi\nexec "${real}" "$@"\n`);
+  // The product asks with `git -C <dir> --version`, so the flag is looked for in every argument.
+  fs.writeFileSync(path.join(shim, 'git'), `#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "--version" ]; then echo "git version 2.33.1"; exit 0; fi
+done
+exec "${real}" "$@"
+`);
   fs.chmodSync(path.join(shim, 'git'), 0o755);
   const p = push(r, { ...env, ...withPath([shim, ...env.PATH.split(path.delimiter)]) });
   assert.equal(p.code, 0, p.out);
