@@ -651,7 +651,8 @@ reason goes back to the builder and the red step repeats.
 shared sink `tasks/stories/<id>/decisions-log.md` (create it if absent) — inherited sub-skills append
 to the **same** file — and surface it verbatim (long lines shortened only to fit GitHub's PR body limit) in the PR body under **"Decisions made on your
 behalf"** (Phase 3). Because it is rendered verbatim into the PR (public on a public repo), each line
-is human-readable rationale only — never a secret, a token, or personal or health data.
+is human-readable rationale only — never a secret, a token, or personal or health data. The line's one
+` → ` is the one before the chosen option: write any other arrow as `->`.
 Log lines, and any other text that may name a password find, are added with the Edit or Write tool, never with
 `echo`: the safety hook refuses an `echo` that mentions a password, and the line would be lost (name the kind
 and place, never the value of a find). A person's answer to a `pause-<n>` question is logged there too, as
@@ -2227,7 +2228,9 @@ yes: register it through tracker-helper (`TRACKER_ITEM_TYPE=<Bug|Task> bash .cla
 the title and body written to temp files under the system temp directory and passed as `"$(cat <file>)"`, never inline and never in an inline heredoc,
 `agents/tracker-helper.md`; `rules/deferrals.md`), write `deferred #<id>` on its gate line, link `#<id>` in the PR body, and run the
 gate again. The gate also refuses raw evidence in `prove-it.md` or `pr-body.md`, naming the line and
-the kind, never the value, and a `pr-body.md` over GitHub's 65,536 characters. A lying test, a claim with nothing behind it and a relaxed check with no
+the kind, never the value, and a `pr-body.md` over GitHub's 65,536 characters (shorten your own prose, such as
+the summary, review and proof; never a person's answer, nor the lines the gate reads back under "Tests", "Stories
+added to this Feature" and "Red tests this change did not cause"). A lying test, a claim with nothing behind it and a relaxed check with no
 reason are fixed before the PR, not listed.
 
 It stays closed while a test broken on the base branch is neither repaired nor settled, or `pr-body.md` does
@@ -2693,7 +2696,7 @@ Spawn a **`story-pr-agent`** (foreground, model: `sonnet`) with:
 - Docs: the freshness check is done (step 6b ran per story), so the brief says so and does not set `mode: freshness`. Anything it still finds the session commits as one `docs:` commit, staged by path, with `git diff --cached --name-only` holding only those paths, as in the Feature PR.
 - Test report: what `node "<skill-dir>/bin/run-report.js" --story <id> --root "<home>"` prints, as `Test report:` (left out when it prints nothing), with any module a repair touched that the plan does not list. Before this call `red-tests.js open --story <id>` must exit 0 (this run has no PR gate), and each item's `#<id>` goes in the PR body
 - Pack: [`enterprise` or `solo`] — its Step 6 updates the sprint file's Master Status Table only on `enterprise`
-- Decisions log (every run past its plan gate; empty only under `--step`): the contents of `tasks/stories/<id>/decisions-log.md` (the shared sink that `/implement` **and** every inherited sub-skill appended to) — the PR body MUST include a **"Decisions made on your behalf"** section rendering this list verbatim (long lines shortened only to fit GitHub's PR body limit), so the reviewer sees every reversible call made without them. The lines `feature-state.js approve` wrote at the plan gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers: render them under their own heading **"Your answers at the plan gate"**, never under "Decisions made on your behalf". The lines starting `- [pause-<n>] ` are their answers during the run: render them under **"Your answers during the run"**, after the plan gate's, left out when there are none.
+- Decisions log (every run past its plan gate; empty only under `--step`): what `node "<skill-dir>/bin/run-report.js" --story <id> --decisions --root "<home>"` prints from `tasks/stories/<id>/decisions-log.md` (the shared sink that `/implement` **and** every inherited sub-skill appended to) — the PR body MUST include it exactly as printed, so the reviewer sees every reversible call made without them. The script renders the lines `feature-state.js approve` wrote (each starting `- [plan-gate] `) under **"Your answers at the plan gate"**; the lines starting `- [pause-<n>] ` it renders under **"Your answers during the run"**, after the plan gate's, left out when there are none; every other line goes under **"Decisions made on your behalf"**. It shortens long lines only to fit GitHub's PR body limit.
 
 Output the PR preparation report.
 

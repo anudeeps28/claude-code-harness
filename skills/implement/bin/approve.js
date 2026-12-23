@@ -74,12 +74,15 @@ function appendText(file, text) {
   fs.writeFileSync(file, old + gap + text);
 }
 
+// "<question> → <answer>": the only " → " in the line, so run-report.js knows where the answer starts.
+const answerText = (deps, q) => [q.text, answerLabel(q)].map((t) => deps.clean(t).replace(/→/g, '->')).join(' → ');
+
 function writeAnswersToPlan(deps, scope, list) {
   if (list.length === 0) return;
   const file = path.join(scope.dir, 'plan.md');
   const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   if (/^## Answers$/m.test(old)) return;
-  const lines = list.map((q) => `- ${q.id} ${deps.clean(q.text)} → ${deps.clean(answerLabel(q))}`);
+  const lines = list.map((q) => `- ${q.id} ${answerText(deps, q)}`);
   // appendText adds the newline a file lacks at its end; a blank line sets the section apart from earlier text.
   appendText(file, `${old === '' ? '' : '\n'}## Answers\n\n${lines.join('\n')}\n`);
 }
@@ -90,7 +93,7 @@ const PLAN_GATE_MARKER = '[plan-gate] ';
 function writeAnswersToDecisions(deps, scope, list, takenIds) {
   const file = path.join(scope.dir, 'decisions-log.md');
   const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
-  const lines = list.map((q) => `- ${PLAN_GATE_MARKER}${deps.clean(q.text)} → ${deps.clean(answerLabel(q))} (${takenIds.has(q.id) ? 'recommended answer taken' : "the person's answer"} at the plan gate)`)
+  const lines = list.map((q) => `- ${PLAN_GATE_MARKER}${answerText(deps, q)} (${takenIds.has(q.id) ? 'recommended answer taken' : "the person's answer"} at the plan gate)`)
     .filter((l) => !have.includes(l));
   if (lines.length > 0) appendText(file, `${lines.join('\n')}\n`);
 }

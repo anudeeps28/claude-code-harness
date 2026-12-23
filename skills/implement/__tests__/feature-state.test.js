@@ -1659,3 +1659,12 @@ test('Resume_PrintsWhatCiOwes_Standalone (AC3)', () => {
   ciEvent(dir, ['42'], 'ci-waiting', 'e2e; E2E (Node 20)');
   ranNowhere(dir, ['42'], ['--story', '42'], owed);
 });
+
+// run-report.js splits a decisions line at its " → ", so approve writes only that one.
+test('Approve_AnArrowInAQuestionOrAnswer_IsStoredAsAHyphenArrow', () => {
+  const dir = gateFeature({ questions: [{ ...Q1({ custom: 'rename total → amount' }), text: 'Map old→new how?' }] });
+  assert.equal(approve(dir, '--tracker-dir', stubAdapter().folder).code, 0);
+  assert.ok(lines(readText(featureFolder(dir), 'decisions-log.md'))
+    .includes("- [plan-gate] Map old->new how? → rename total -> amount (the person's answer at the plan gate)"));
+  assert.ok(lines(readText(featureFolder(dir), 'plan.md')).includes('- q1 Map old->new how? → rename total -> amount'));
+});

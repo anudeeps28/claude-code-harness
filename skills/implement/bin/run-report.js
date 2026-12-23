@@ -8,6 +8,7 @@
 //
 // Usage: node run-report.js --feature <fid> [--root <home folder>]
 //        node run-report.js --story <id> [--root <home folder>]   only a standalone run's test and red-test sections
+//        node run-report.js --story <id> --decisions [--root <home folder>]   only its three log sections
 // Both print "## Tests" when a suite run is recorded: the latest result of each suite (suite-runs.js), a suite
 // that did not run with its reason, then one line per test skipped because of this machine, and one per suite
 // with skips whose names were not reported. A suite left to CI reads "not run here, CI runs it: <check>" while
@@ -164,7 +165,29 @@ function withLog(before, { answers, pauses, decisions }, note, leftOut) {
   lines.push('', '## Decisions made on your behalf', '');
   if (leftOut) lines.push(...decisions, '', `${leftOut} ${leftOut === 1 ? 'decision' : 'decisions'} more, from the end, left out here.`);
   else lines.push(...(decisions.length ? decisions : ['None.']));
-  return lines.join('\n') + '\n';
+  // A standalone story has nothing before its log, so no blank line starts it.
+  return lines.join('\n').replace(/^\n+/, '') + '\n';
+}
+
+// The log lines in their three lists. The person's own answers have their own sections: the lines
+// `approve` wrote at the plan gate, and the "[pause-<n>] " lines for the questions answered during the run.
+function emptyLog() {
+  return { answers: [], pauses: [], decisions: [] };
+}
+function addLine(log, text, line) {
+  if (text.startsWith(PLAN_GATE_MARKER)) log.answers.push(line);
+  else (PAUSE_ANSWER.test(text) ? log.pauses : log.decisions).push(line);
+}
+
+const printLog = (before, log, files) =>
+  process.stdout.write(fitReport(log, (shorter, note, leftOut) => withLog(before, shorter, note, leftOut), files));
+
+// A standalone story's decisions, for its PR body.
+function storyDecisions(root, sid) {
+  const file = `tasks/stories/${sid}/decisions-log.md`;
+  const log = emptyLog();
+  for (const text of logLines(path.join(root, file))) addLine(log, text, `- ${text}`);
+  printLog([], log, [file]);
 }
 
 function report() {
@@ -174,7 +197,8 @@ function report() {
   const sid = opt('--story');
   const root = opt('--root') || process.cwd();
   const id = fid ?? sid;
-  if (!validId(id) || (fid !== undefined && sid !== undefined)) { process.stderr.write('usage: run-report.js (--feature <fid> | --story <id>) [--root <dir>]\n'); process.exit(2); }
+  if (!validId(id) || (fid !== undefined && sid !== undefined)) { process.stderr.write('usage: run-report.js (--feature <fid> | --story <id> [--decisions]) [--root <dir>]\n'); process.exit(2); }
+  if (sid !== undefined && argv.includes('--decisions')) { storyDecisions(root, sid); return; }
   if (sid !== undefined) {
     const sections = [testLines(root, { story: sid }), redTestLines(readRecords(root, { story: sid }))].filter((s) => s.length);
     if (sections.length) process.stdout.write(sections.map((s) => s.join('\n')).join('\n\n') + '\n');
@@ -211,20 +235,12 @@ function report() {
   const added = addedStoryLines(state.stories);
   if (added.length) lines.push('', ...added);
 
-  const decisions = [];
-  const answers = [];
-  const pauseAnswers = [];
+  const log = emptyLog();
   const featureLog = `tasks/features/${fid}/decisions-log.md`;
   const files = [featureLog];
   // The Feature's own log first (since F72 the main session builds every story and writes here, each
   // line already prefixed "#<sid>:" when it is a story's), shown as written.
-  // The person's own answers have their own sections: the lines `approve` wrote at the plan gate, and
-  // the "[pause-<n>] " lines for the questions answered during the run.
-  const sectionOf = (text) => {
-    if (text.startsWith(PLAN_GATE_MARKER)) return answers;
-    return PAUSE_ANSWER.test(text) ? pauseAnswers : decisions;
-  };
-  for (const text of logLines(path.join(root, featureLog))) sectionOf(text).push(`- ${text}`);
+  for (const text of logLines(path.join(root, featureLog))) addLine(log, text, `- ${text}`);
   // Then any per-story logs (older runs, and /implement's single-story runs).
   for (const s of state.stories) {
     const storyLog = `tasks/stories/${s.id}/decisions-log.md`;
@@ -232,13 +248,12 @@ function report() {
     if (logged.length) files.push(storyLog);
     for (const text of logged) {
       const line = text.startsWith(`#${s.id}:`) ? `- ${text}` : `- #${s.id}: ${text}`;
-      sectionOf(text).push(line);
+      addLine(log, text, line);
     }
   }
   const red = redTestLines(readRecords(root, { feature: fid }));
   if (red.length) lines.push('', ...red);
-  const log = { answers, pauses: pauseAnswers, decisions };
-  process.stdout.write(fitReport(log, (shorter, note, leftOut) => withLog(lines, shorter, note, leftOut), files));
+  printLog(lines, log, files);
 }
 
 // A file that cannot be read is told in one line, not as a stack trace.

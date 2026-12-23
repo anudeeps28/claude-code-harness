@@ -117,7 +117,7 @@ For each fix item, increment its `{file}:{lineStart}:{commentHash}` count in the
 
 ### 2B. Spawn the fixer
 
-First list what is already changed; Gate 2 needs it:
+First list what is already changed; Gate 2 needs it. Take this list once per loop, before the first fixer run, not again on a retry (it would then hold the first run's own changes):
 ```bash
 git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false status --porcelain --untracked-files=all
 ```
@@ -149,9 +149,9 @@ git -C "YOUR_PROJECT_ROOT" fetch origin
 git -C "YOUR_PROJECT_ROOT" rev-list --count 'HEAD..@{upstream}'
 ```
 
-If the count is not `0`, or either command fails, the push would be refused: tell YOUR_NAME and stop, before any commit. Never force.
+If the count is not `0`, or either command fails, the push would be refused: tell YOUR_NAME and stop, before any commit. Never force. The fixes stay uncommitted in the folder: YOUR_NAME can set them aside (`git stash -u`), bring the branch up to date, put them back (`git stash pop`) and run `/babysit-pr` again.
 
-The **fix files** are the files this loop's fixes changed: those `babysit-pr-fixer` reported (or `/debug`, when it took over), plus anything YOUR_NAME asked to change at this gate. A rename is two fix files, the old path and the new; a deletion is a fix file. Only fix files are committed. Put each path in its own single quotes.
+The **fix files** are the files this loop's fixes changed: those `babysit-pr-fixer` reported (or `/debug`, when it took over), plus anything YOUR_NAME asked to change at this gate. A rename is two fix files, the old path and the new; a deletion is a fix file. Only fix files are committed. Put each path in its own single quotes; write a single quote inside a name as `'\''`.
 
 ```bash
 git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false status --porcelain --untracked-files=all
@@ -186,13 +186,14 @@ When YOUR_NAME says "commit":
 Stage by path and go through `/implement`'s wrapper, which scans for passwords before a commit and before a push. Write the commit message (format from `tasks/lessons.md`, e.g. "Fix Code Rabbit review comments") to a file under the system temp folder. Run one command per call, and go on only when it succeeded:
 
 ```bash
+git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false diff --cached --name-only --no-renames
 node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" add -- '<fix files>'
 git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false diff --cached --name-only --no-renames
 node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" commit -F '<message file>'
 node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" push -u origin '<the PR's branch>'
 ```
 
-Leave a path already staged as removed out of `add`. The staged list must hold fix files only: if it shows anything else, stop before the commit and ask YOUR_NAME to commit or unstage it themselves.
+Leave a path already staged as removed out of `add`. The staged list, read before `add` and again after it, must hold fix files only: if it shows anything else, stop there (nothing more is added or committed) and ask YOUR_NAME to commit or unstage it themselves.
 
 When the project has no `.claude/skills/implement`, the path is `~/.claude/skills/implement/bin/worktree.js` (a global install). With neither, stop and say so; never use plain git instead.
 

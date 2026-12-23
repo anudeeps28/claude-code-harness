@@ -76,10 +76,32 @@ test('the wrapper is found from any folder, in both install places', () => {
 test('the staged list is checked between add and commit', () => {
   const commands = commandsIn(STEP);
   const add = at(commands, /\sadd -- /, 'add');
-  const list = at(commands, /\bdiff --cached --name-only --no-renames$/, 'the staged list is read');
+  const list = commands.findLastIndex((l) => /\bdiff --cached --name-only --no-renames$/.test(l));
   const commit = at(commands, /\scommit -F /, 'commit');
   assert.ok(add < list && list < commit, 'add, then the staged list, then commit');
   assert.match(STEP, /commit or unstage/i, 'anything else staged is the person\'s to deal with');
+});
+
+// Staging the fix files first would leave them beside the person's staged work, to go out unscanned with it.
+test('other staged work stops the run before anything is added, and again after', () => {
+  const commands = commandsIn(STEP);
+  const lists = commands.flatMap((l, i) => (/\bdiff --cached --name-only --no-renames$/.test(l) ? [i] : []));
+  const add = at(commands, /\sadd -- /, 'add');
+  assert.equal(lists.length, 2);
+  assert.ok(lists[0] < add && add < lists[1], 'the staged list, add, the staged list again');
+  assert.match(STEP, /before `add`[^.]*after it[^.]*fix files only/i);
+});
+
+test('the already-changed list is taken once per loop, not again on a retry', () => {
+  assert.match(FIXER, /once per loop[^.]*before the first fixer run[^.]*not again on a retry/i);
+});
+
+test('a moved branch says what the person can do with the uncommitted fixes', () => {
+  assert.match(GATE, /fixes stay uncommitted[^.]*git stash/i);
+});
+
+test('a name holding a single quote is quoted', () => {
+  assert.ok(GATE.includes("`'\\''`"), "says to write ' as '\\''");
 });
 
 test('the changed files are listed before the fixer runs', () => {
@@ -108,7 +130,7 @@ test('Gate 2 shows the changed files, the diff of the fix files only, and the un
 
 test('the reading commands give file names as they are, from the project folder', () => {
   const reads = commandsIn(FIXER + GATE + STEP).filter((l) => /^git\b.*\s(status|diff)\s/.test(l));
-  assert.equal(reads.length, 4);
+  assert.equal(reads.length, 5);
   for (const l of reads) {
     assert.match(l, /-C "YOUR_PROJECT_ROOT"/, l);
     assert.match(l, /-c core\.quotePath=false/, l);
