@@ -129,7 +129,7 @@ export async function featureDetail(project: Project, fid: string, workerRuns: R
     commits: await commitsOf(cwd, base, branch, stories),
     plan: { version: numbers[numbers.length - 1] ?? 0, text: plan.text },
     changes: changes.changes,
-    readOnly: facts !== null && hasRun(facts) && !workerRuns.has(fid),
+    readOnly: facts !== null && hasRun(facts) && !workerRuns.has(`${project.id}/${fid}`),
     warnings: [
       ...loaded.warnings,
       ...(changes.reason === undefined ? [] : [changes.reason]),

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { makeFolder, tempDir } from './helpers.js';
+import { makeFolder, tempDir, tokenFor } from './helpers.js';
 
 export interface SseFrame {
   readonly event: string;
@@ -70,10 +70,12 @@ export interface SseClient {
   close(): void;
 }
 
-export function openEvents(port: number): Promise<SseClient> {
+export function openEvents(port: number, urlPath = '/api/events'): Promise<SseClient> {
   return new Promise((resolve, reject) => {
     const parser = new SseParser();
-    const req = http.get({ host: '127.0.0.1', port, path: '/api/events', headers: { accept: 'text/event-stream' } }, (res) => {
+    const token = tokenFor(port);
+    const headers = { accept: 'text/event-stream', ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) };
+    const req = http.get({ host: '127.0.0.1', port, path: urlPath, headers }, (res) => {
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => parser.push(chunk, now()));
       res.on('error', () => undefined);

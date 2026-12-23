@@ -9,6 +9,10 @@ export interface Project {
   readonly path: string;
 }
 
+// Sent when a project is added: registering it is the consent to run builds in it (ADR-0009).
+export const TRUST_NOTE =
+  "Builds the worker starts in this project run its hooks and MCP servers, without Claude Code's question whether you trust the folder.";
+
 function projectsFile(home: string): string {
   return path.join(home, 'projects.json');
 }

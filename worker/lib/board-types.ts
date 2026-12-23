@@ -46,6 +46,6 @@ export interface Board {
 
 export interface BoardOptions {
   readonly now: Date;
-  // Feature ids the worker itself started; every other run is read-only ("started in a terminal").
+  // `<project>/<fid>` of each run the worker itself started; every other run is read-only ("started in a terminal").
   readonly workerRuns: ReadonlySet<string>;
 }

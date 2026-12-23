@@ -1,0 +1,103 @@
+// A per-test copy of the stand-in `claude` (fixtures/stub-claude.mjs) and what it recorded (not a test file).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+// Compiled to worker/dist/__tests__; the stub and the fixtures stay in worker/__tests__/fixtures.
+const sources = path.resolve(here, '..', '..', '__tests__', 'fixtures');
+
+export interface StubConfig {
+  readonly version?: string;
+  readonly lines?: readonly unknown[];
+  readonly tail?: readonly unknown[];
+  readonly go?: boolean;
+  readonly hold?: boolean;
+  readonly stayAlive?: boolean;
+  readonly grandchild?: boolean;
+}
+
+export interface StubRun {
+  readonly pid: number;
+  readonly ppid: number;
+  readonly script: string;
+  readonly argv: readonly string[];
+  readonly cwd: string;
+  // `keyHash` is the sha256 of the ANTHROPIC_API_KEY the program received, or null when it received none.
+  readonly env: { readonly safetyAllow: string | null; readonly unlistedAccepted: string | null; readonly keyHash: string | null };
+  readonly grandchildPid: number | null;
+}
+
+export interface Stub {
+  readonly dir: string;
+  readonly path: string;
+  runs(): readonly StubRun[];
+  // Everything written to that run's stdin so far.
+  stdin(pid: number): string;
+  // Whether that run's stdin has been closed.
+  inputClosed(pid: number): boolean;
+  go(): void;
+  release(): void;
+  // Ends every process the stub recorded, and removes its folder.
+  dispose(): void;
+}
+
+export function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export function killQuietly(pid: number): void {
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // already gone
+  }
+}
+
+export function recordedLines(): readonly unknown[] {
+  return fs
+    .readFileSync(path.join(sources, 'claude-stream.jsonl'), 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line !== '')
+    .map((line) => JSON.parse(line) as unknown);
+}
+
+export function makeStub(config: StubConfig = {}): Stub {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'worker-stub-')));
+  const program = path.join(dir, 'claude-stub.mjs');
+  fs.copyFileSync(path.join(sources, 'stub-claude.mjs'), program);
+  fs.writeFileSync(path.join(dir, 'stub.json'), JSON.stringify(config));
+  const runs = (): readonly StubRun[] =>
+    fs
+      .readdirSync(dir)
+      .filter((name) => /^run-\d+\.json$/.test(name))
+      .map((name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as StubRun);
+  return {
+    dir,
+    path: program,
+    runs,
+    stdin: (pid) => {
+      try {
+        return fs.readFileSync(path.join(dir, `stdin-${pid}.txt`), 'utf8');
+      } catch {
+        return '';
+      }
+    },
+    inputClosed: (pid) => fs.existsSync(path.join(dir, `closed-${pid}`)),
+    go: () => fs.writeFileSync(path.join(dir, 'go'), ''),
+    release: () => fs.writeFileSync(path.join(dir, 'release'), ''),
+    dispose: () => {
+      for (const run of runs()) {
+        killQuietly(run.pid);
+        if (run.grandchildPid !== null) killQuietly(run.grandchildPid);
+      }
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    },
+  };
+}

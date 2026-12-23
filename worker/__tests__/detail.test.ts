@@ -358,8 +358,8 @@ test('readOnly is false for a run the worker started (workerRuns holds the fid) 
   try {
     const project = { id: 'proj', path: folder };
     assert.equal((await featureDetail(project, 'F1', new Set())).readOnly, true, 'a run nobody here started is read-only');
-    assert.equal((await featureDetail(project, 'F1', new Set(['F2']))).readOnly, true, 'another Feature\'s run does not count');
-    assert.equal((await featureDetail(project, 'F1', new Set(['F1']))).readOnly, false, 'a run the worker started is not read-only');
+    assert.equal((await featureDetail(project, 'F1', new Set(['proj/F2']))).readOnly, true, 'another Feature\'s run does not count');
+    assert.equal((await featureDetail(project, 'F1', new Set(['proj/F1']))).readOnly, false, 'a run the worker started is not read-only');
   } finally {
     cleanup(path.dirname(folder));
   }

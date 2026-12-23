@@ -6,6 +6,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { makeStub } from './stub.js';
+import type { Stub } from './stub.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Compiled to worker/dist/__tests__, so the worker folder is two up and the repo root three.
@@ -19,13 +21,78 @@ export interface SpawnOptions {
   readonly home: string;
   // A value of null removes the variable from the child's environment.
   readonly env?: Readonly<Record<string, string | null>>;
+  // false leaves <home> without a settings.json; by default one naming the stand-in claude is written when absent.
+  readonly settings?: false;
+  // The entry file as it is typed after `node`, relative to the worker folder; the built main.js by default.
+  readonly entry?: string;
 }
 
 export interface Worker {
   readonly url: string;
   readonly port: number;
   readonly home: string;
+  readonly pid: number;
+  // Everything the worker has written to its stdout and stderr so far.
+  output(): { readonly stdout: string; readonly stderr: string };
   stop(): Promise<void>;
+  // Ends the worker with no chance to clean up, as a crash does.
+  crash(): Promise<void>;
+}
+
+let shared: Stub | undefined;
+
+// The stand-in every test worker gets unless it brings its own: no test can reach a real claude (AC13).
+export function defaultStub(): Stub {
+  if (shared === undefined) {
+    const stub = makeStub();
+    process.once('exit', () => stub.dispose());
+    shared = stub;
+  }
+  return shared;
+}
+
+const CLAUDE_NAMES = process.platform === 'win32' ? ['claude.exe', 'claude.cmd', 'claude.bat', 'claude'] : ['claude'];
+const GIT_NAME = process.platform === 'win32' ? 'git.exe' : 'git';
+
+let safePath: string | undefined;
+
+// PATH without any folder that holds a `claude`; git is linked back in when its folder had to go.
+export function pathWithoutClaude(): string {
+  if (safePath !== undefined) return safePath;
+  const all = (process.env.PATH ?? process.env.Path ?? '').split(path.delimiter).filter((entry) => entry !== '');
+  const has = (entry: string, name: string) => fs.existsSync(path.join(entry, name));
+  const kept = all.filter((entry) => !CLAUDE_NAMES.some((name) => has(entry, name)));
+  const gitFolder = all.find((entry) => has(entry, GIT_NAME));
+  if (gitFolder !== undefined && !kept.some((entry) => has(entry, GIT_NAME)) && process.platform !== 'win32') {
+    const links = tempDir('worker-path-');
+    fs.symlinkSync(path.join(gitFolder, GIT_NAME), path.join(links, GIT_NAME));
+    process.once('exit', () => fs.rmSync(links, { recursive: true, force: true }));
+    kept.unshift(links);
+  }
+  safePath = kept.join(path.delimiter);
+  return safePath;
+}
+
+const tokens = new Map<number, string>();
+
+// The token of the worker on `port`, when its home holds one.
+export function tokenFor(port: number): string | undefined {
+  return tokens.get(port);
+}
+
+export function useToken(port: number, home: string): void {
+  try {
+    tokens.set(port, fs.readFileSync(path.join(home, 'token'), 'utf8').trim());
+  } catch {
+    tokens.delete(port);
+  }
+}
+
+function writeDefaultSettings(home: string): void {
+  const file = path.join(home, 'settings.json');
+  if (fs.existsSync(file)) return;
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ claudePath: defaultStub().path }));
 }
 
 export interface Exited {
@@ -36,6 +103,12 @@ export interface Exited {
 
 function childEnv(options: SpawnOptions): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: options.home, HARNESS_WORKER_PORT: '0' };
+  // What the person running the tests has set must not decide what a test sees.
+  delete env.ANTHROPIC_API_KEY;
+  delete env.SAFETY_ALLOW_GIT_COMMIT_PUSH;
+  delete env.HARNESS_UNLISTED_COMMANDS_ACCEPTED;
+  for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+  env.PATH = pathWithoutClaude();
   for (const [key, value] of Object.entries(options.env ?? {})) {
     if (value === null) delete env[key];
     else env[key] = value;
@@ -45,8 +118,9 @@ function childEnv(options: SpawnOptions): NodeJS.ProcessEnv {
 
 // Spawns the real built entry file and settles when it prints the start line or exits.
 function launch(options: SpawnOptions): Promise<{ worker?: Worker; exited?: Exited }> {
+  if (options.settings !== false) writeDefaultSettings(options.home);
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [mainFile], { cwd: workerDir, env: childEnv(options), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [options.entry ?? mainFile], { cwd: workerDir, env: childEnv(options), stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let settled = false;
@@ -66,14 +140,22 @@ function launch(options: SpawnOptions): Promise<{ worker?: Worker; exited?: Exit
       const match = START_LINE.exec(stdout);
       if (match) {
         const port = Number(match[1]);
+        useToken(port, options.home);
         finish({
           worker: {
             url: `http://127.0.0.1:${port}`,
             port,
             home: options.home,
+            pid: child.pid as number,
+            output: () => ({ stdout, stderr }),
             stop: async () => {
               child.kill();
               await exitPromise;
+            },
+            crash: async () => {
+              child.kill('SIGKILL');
+              // Not 'close': a process the worker left behind may still hold its stderr open.
+              if (child.exitCode === null && child.signalCode === null) await new Promise((done) => child.once('exit', done));
             },
           },
         });
@@ -118,11 +200,14 @@ export function request(
   port: number,
   method: string,
   urlPath: string,
-  options: { headers?: Record<string, string>; body?: string } = {},
+  // `token`: null sends none, a string sends that one; by default the token of this port's worker is sent.
+  options: { headers?: Record<string, string>; body?: string; token?: string | null } = {},
 ): Promise<Reply> {
+  const token = options.token === undefined ? tokenFor(port) : options.token;
+  const headers = { ...(token === null || token === undefined ? {} : { authorization: `Bearer ${token}` }), ...options.headers };
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port, method, path: urlPath, headers: options.headers },
+      { host: '127.0.0.1', port, method, path: urlPath, headers },
       (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));

@@ -1,0 +1,50 @@
+# ADR-0009 — The worker starts and owns Claude Code runs
+
+- **Status:** accepted (2026-12-22): built in Feature 6j2VQQh68qrqGjfR
+- **Date:** 2026-12-22
+- **Decided by:** Anudeep Sharma (Feature 6j2VQQh68qrqGjfR plan gate)
+- **Modules:** worker, implement
+- **Refines:** [ADR-0007](0007-local-worker-first-typescript-module.md) (the worker) and [ADR-0006](0006-one-session-per-feature.md) (one session per Feature)
+
+## Context
+
+ADR-0007 made a worker that only reads: it makes no outbound call, edits no project file but a plan copy, and its
+API has no token. Starting builds from the app means the worker starts programs that do edit files and use the
+network. Those promises have to be restated.
+
+## Decision
+
+The worker starts and owns each Claude Code run.
+
+- **A token on every route but `/api/health`:** 32 random bytes in `<home>/token`, mode 0600, created once.
+- **The person's own `claude`, unmodified,** through one adapter per tool (`lib/agents/`), which alone knows that
+  tool's format. Never `--bare`, never with permissions bypassed: `--permission-mode auto --permission-prompts none`.
+- **The network and the files.** The worker opens no outbound connection and its own code still writes only
+  `plan.v<n>.md` in a project. The programs it starts reach the network with the person's logins and write what
+  `/implement` writes.
+- **Logins and keys.** It never reads, stores, logs or sends the Claude login. An API key is used only when the
+  person chooses `"auth": "apiKeyEnv"`, and settings hold the variable's name, never the key.
+- **Consent.** Runs start only in registered projects and for an approved plan. Adding a project answers with a
+  note that its hooks and MCP servers run without Claude Code's trust question. `allowCommitPush` (on) and
+  `acceptUnlistedCommands` (on) cover every project; turning the first off refuses a start, the second makes
+  `/implement` stop at commands no allow rule covers.
+- **One owner per run (ADR-0006).** A start is refused while the worker runs the Feature or a live terminal session
+  holds its claim. When the live claim is the worker's own earlier session, that session is resumed.
+- **No run without an owner.** A normal stop ends the runs. After a crash the next start ends only a leftover
+  process whose command line carries a saved session id, and starts nothing.
+- **One more file may start programs:** `lib/spawn.ts` (`spawn` only, argument arrays), beside `lib/git.ts`.
+
+## Consequences
+
+- A client of the API must send the token.
+- A restart of the worker interrupts builds; the person resumes them.
+- On Windows, reading a leftover's command line uses PowerShell and ending a tree uses `taskkill`.
+
+## Trade-offs considered
+
+| Alternative | Why rejected |
+|---|---|
+| Amend ADR-0007 in place | its 2026-12-15 limits would read as if they always allowed this |
+| `bypassPermissions` | one bad command would run with no check but the hooks |
+| Leave runs going without the worker | nobody could watch or end them, and a second one could start |
+| The API key in `settings.json` | secrets live only in environment variables or the OS store |

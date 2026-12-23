@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startServer } from '../lib/server.js';
-import { spawnWorker, postJson, request, tempHome, cleanup } from './helpers.js';
+import { spawnWorker, postJson, request, tempHome, cleanup, useToken } from './helpers.js';
 import type { Worker } from './helpers.js';
 import { openEvents, waitFor, now, featureState, featureStatePath, tempProject, writeProjectsFile } from './sse.js';
 import type { SseClient, SseFrame } from './sse.js';
@@ -26,6 +26,9 @@ interface IssueData {
 interface BoardData {
   readonly columns: Record<string, readonly { fid: string; stale: boolean }[]>;
 }
+
+// Lets the watcher's own refresh (250 ms after a watcher is armed) pass, so that only a file event can bring a later write.
+const refreshPassed = () => new Promise<void>((r) => setTimeout(r, 600));
 
 // Waits for the stream's headers and its `board` greeting; the greeting is never the change under test.
 async function connect(worker: Worker): Promise<SseClient> {
@@ -60,6 +63,7 @@ test('feature-state.md edit streams a feature event within 1 s (AC1)', async () 
     client = await connect(worker);
     const greeting = client.parser.frames[0]?.data as BoardData;
     assert.ok(greeting.columns['upNext']?.some((c) => c.fid === 'F1'), 'the greeting holds F1 in Up next before the edit');
+    await refreshPassed();
     // The timer starts at the write, on disk, before the worker can have seen it.
     const started = now();
     fs.writeFileSync(featureStatePath(folder), featureState(['story S1: status=running step=code title=First story blockers= attempts=1']));
@@ -94,6 +98,7 @@ test('a tasks/issues edit streams an issue event (AC2)', async () => {
   let client: SseClient | undefined;
   try {
     client = await connect(worker);
+    await refreshPassed();
     const started = now();
     fs.writeFileSync(issueFile, issueText('New title'));
     const frame = await frameOf<IssueData>(client, 'issue', (d) => d.id === '7' && d.card.title === 'New title', started);
@@ -122,6 +127,7 @@ test("a story's phase.md change streams its Feature (AC3)", async () => {
     client = await connect(worker);
     const greeting = client.parser.frames[0]?.data as BoardData;
     assert.equal(greeting.columns['running']?.find((c) => c.fid === 'F1')?.stale, true, 'before the marker the card is stale');
+    await refreshPassed();
     const started = now();
     // feature-state.md is not touched: only the story's marker changes.
     const updated = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
@@ -159,11 +165,19 @@ test('a project added is watched at once and a removed one is not (AC4)', async 
     let started = now();
     fs.writeFileSync(featureStatePath(second), featureState(['story S1: status=running step=code title=First story blockers= attempts=1']));
     // 2000 ms, not WITHIN_MS: the watcher is armed in the POST handler before the 201 and the first event needs no baseline
-    // (a card absent from it is owed), so the only wait is the 150 ms debounce plus one board build; one full-suite run
-    // measured 1130 ms, which is load. Criterion 19.3 says "at once"; the 1 s limits of 19.1, 19.2 and 19.4 stay as they are.
+    // (a card absent from it is owed), so the wait is the 150 ms debounce plus one board build, and 250 ms more when the
+    // file event is lost and the watcher's own refresh brings the change; one full-suite run measured 1130 ms, which is
+    // load. Criterion 19.3 says "at once"; the 1 s limits of 19.1, 19.2 and 19.4 stay as they are.
     const ADD_WITHIN_MS = 2000;
     const frame = await frameOf<FeatureData>(client, 'feature', (d) => d.project === id && d.column === 'running', started, ADD_WITHIN_MS);
     assert.ok(frame.at - started <= ADD_WITHIN_MS, `the added project's event arrived ${frame.at - started} ms after the write`);
+
+    // The refresh can bring that first write by itself. A second one, made after it, needs the added project's watcher.
+    await refreshPassed();
+    started = now();
+    fs.writeFileSync(featureStatePath(second), featureState(['story S1: status=running step=code title=First story blockers= attempts=1']).replace('Live feature', 'Second title'));
+    const next = await frameOf<FeatureData>(client, 'feature', (d) => d.project === id && d.card.title === 'Second title', started);
+    assert.ok(next.at - started <= WITHIN_MS, `the second event arrived ${next.at - started} ms after the write`);
 
     const removed = await request(worker.port, 'DELETE', `/api/projects/${id}`);
     assert.equal(removed.status, 204);
@@ -204,6 +218,7 @@ test('removing a project closes its watcher, not only its events (AC4)', async (
     return watcher;
   }) as unknown as typeof fs.watch);
   const server = await startServer({ home, port: 0 });
+  useToken(server.port, home);
   try {
     const goneTasks = path.join(gone, 'tasks');
     assert.ok(open.has(goneTasks), 'the project is watched before it is removed');
@@ -215,5 +230,86 @@ test('removing a project closes its watcher, not only its events (AC4)', async (
     await server.close();
     spy.mock.restore();
     cleanup(home, path.dirname(keep), path.dirname(gone));
+  }
+});
+
+// fs.watch, wrapped so that from `deafen()` on no file event is delivered: the loss a change made just after a watcher
+// is armed or closed can meet on macOS, made certain. Only what the watcher sends itself can then reach the stream.
+function lossyWatch() {
+  const realWatch = fs.watch;
+  let deaf = false;
+  const spy = mock.method(fs, 'watch', ((target: fs.PathLike, opts: fs.WatchOptions, listener: (event: string, filename: string) => void) =>
+    realWatch(target, opts, (event, filename) => {
+      if (!deaf) listener(event, String(filename));
+    })) as unknown as typeof fs.watch);
+  return { deafen: () => { deaf = true; }, restore: () => spy.mock.restore() };
+}
+
+const oneStory = (status: string) => [`story S1: status=${status} step=code title=First story blockers= attempts=1`];
+
+// Every frame after the greeting that is about a card of `project`.
+const cardFrames = (client: SseClient, project?: string) =>
+  client.parser.frames.filter((f) => f.event !== 'board' && (project === undefined || (f.data as { project?: string }).project === project));
+
+test('changes lost just after a project is added still reach the stream, for it and for one already watched (AC4)', async () => {
+  const home = tempHome();
+  const first = tempProject('proja', oneStory('pending'));
+  const second = tempProject('projb', oneStory('pending'));
+  writeProjectsFile(home, [{ id: 'proja', path: first }]);
+  const lossy = lossyWatch();
+  const server = await startServer({ home, port: 0 });
+  useToken(server.port, home);
+  let client: SseClient | undefined;
+  try {
+    client = await openEvents(server.port);
+    const open = client;
+    await waitFor(() => open.parser.frames[0], 3000, 'the board greeting');
+    lossy.deafen();
+    const added = await postJson(server.port, '/api/projects', { path: second });
+    assert.equal(added.status, 201);
+    const started = now();
+    fs.writeFileSync(featureStatePath(first), featureState(oneStory('running')));
+    fs.writeFileSync(featureStatePath(second), featureState(oneStory('running')));
+    await frameOf<FeatureData>(open, 'feature', (d) => d.project === 'proja' && d.column === 'running', started, 3000);
+    await frameOf<FeatureData>(open, 'feature', (d) => d.project === 'projb' && d.column === 'running', started, 3000);
+  } finally {
+    client?.close();
+    await server.close();
+    lossy.restore();
+    cleanup(home, path.dirname(first), path.dirname(second));
+  }
+});
+
+test('the refresh after a removal sends nothing unchanged, the lost change, and nothing for the removed project (AC4)', async () => {
+  const home = tempHome();
+  const folders = ['proja', 'projb', 'projc'].map((id) => ({ id, path: tempProject(id, oneStory('pending')) }));
+  const [kept, , last] = folders as unknown as [{ path: string }, { path: string }, { path: string }];
+  writeProjectsFile(home, folders);
+  const lossy = lossyWatch();
+  const server = await startServer({ home, port: 0 });
+  useToken(server.port, home);
+  let client: SseClient | undefined;
+  try {
+    client = await openEvents(server.port);
+    const open = client;
+    await waitFor(() => open.parser.frames[0], 3000, 'the board greeting');
+    lossy.deafen();
+    assert.equal((await request(server.port, 'DELETE', '/api/projects/projb')).status, 204);
+    // Timing is the criterion: an absence needs a window, past the refresh and the hub's debounce.
+    await new Promise((r) => setTimeout(r, 1200));
+    assert.deepEqual(cardFrames(open), [], 'a refresh with nothing changed sends no event');
+
+    const started = now();
+    fs.writeFileSync(featureStatePath(kept.path), featureState(oneStory('running')));
+    fs.writeFileSync(featureStatePath(last.path), featureState(oneStory('running')));
+    assert.equal((await request(server.port, 'DELETE', '/api/projects/projc')).status, 204);
+    await frameOf<FeatureData>(open, 'feature', (d) => d.project === 'proja' && d.column === 'running', started, 3000);
+    await new Promise((r) => setTimeout(r, 600));
+    assert.deepEqual(cardFrames(open, 'projc'), [], 'nothing for the removed project');
+  } finally {
+    client?.close();
+    await server.close();
+    lossy.restore();
+    cleanup(home, ...folders.map((f) => path.dirname(f.path)));
   }
 });

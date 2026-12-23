@@ -1,10 +1,21 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { keepFromChildren } from './child-env.js';
 import { stripBom } from './common.js';
 
 export interface Settings {
   readonly port: number;
+}
+
+export interface RunSettings {
+  // The claude to run; absent means the one on PATH.
+  readonly claudePath?: string;
+  readonly auth: 'login' | 'apiKeyEnv';
+  // The name of the environment variable that holds the person's own API key, never the key.
+  readonly apiKeyEnv?: string;
+  readonly allowCommitPush: boolean;
+  readonly acceptUnlistedCommands: boolean;
 }
 
 const DEFAULT_PORT = 4000;
@@ -34,22 +45,57 @@ function parsePort(value: unknown, key: string): number {
   return port;
 }
 
-export function readSettings(home: string, env: NodeJS.ProcessEnv): Settings {
-  const file = path.join(home, 'settings.json');
-  let filePort: number = DEFAULT_PORT;
-  if (fs.existsSync(file)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(stripBom(fs.readFileSync(file, 'utf8')));
-    } catch {
-      throw new Error(`${file} is not valid JSON`);
-    }
-    const value = (parsed as { port?: unknown } | null)?.port;
-    if (value !== undefined) filePort = parsePort(value, '"port" in settings.json');
-  } else {
-    writeFileAtomic(file, JSON.stringify({ port: DEFAULT_PORT }));
+function parseSwitch(value: unknown, key: string): boolean {
+  if (value === undefined) return true;
+  if (typeof value !== 'boolean') throw new Error(`"${key}" in settings.json must be true or false`);
+  return value;
+}
+
+// No message here repeats a value: a key pasted into the wrong field must not reach a log.
+function parseRunSettings(file: Readonly<Record<string, unknown>>): RunSettings {
+  const { claudePath, auth = 'login', apiKeyEnv } = file;
+  if (claudePath !== undefined && (typeof claudePath !== 'string' || claudePath === '')) {
+    throw new Error('"claudePath" in settings.json must be the path of the claude program');
   }
+  if (auth !== 'login' && auth !== 'apiKeyEnv') throw new Error('"auth" in settings.json must be "login" or "apiKeyEnv"');
+  const named = typeof apiKeyEnv === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(apiKeyEnv);
+  if ((apiKeyEnv !== undefined || auth === 'apiKeyEnv') && !named) {
+    throw new Error('"apiKeyEnv" in settings.json must be the name of an environment variable, not the key itself');
+  }
+  if (named) keepFromChildren(apiKeyEnv);
+  return {
+    ...(claudePath === undefined ? {} : { claudePath }),
+    auth,
+    ...(named ? { apiKeyEnv } : {}),
+    allowCommitPush: parseSwitch(file['allowCommitPush'], 'allowCommitPush'),
+    acceptUnlistedCommands: parseSwitch(file['acceptUnlistedCommands'], 'acceptUnlistedCommands'),
+  };
+}
+
+// The settings in the file; a file that is absent is written with the default port.
+function readSettingsFile(home: string): Readonly<Record<string, unknown>> {
+  const file = path.join(home, 'settings.json');
+  if (!fs.existsSync(file)) {
+    writeFileAtomic(file, JSON.stringify({ port: DEFAULT_PORT }));
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(stripBom(fs.readFileSync(file, 'utf8')));
+    return (parsed ?? {}) as Readonly<Record<string, unknown>>;
+  } catch {
+    throw new Error(`${file} is not valid JSON`);
+  }
+}
+
+export function readSettings(home: string, env: NodeJS.ProcessEnv): Settings {
+  const file = readSettingsFile(home);
+  const filePort = file['port'] === undefined ? DEFAULT_PORT : parsePort(file['port'], '"port" in settings.json');
   const fromEnv = env['HARNESS_WORKER_PORT'];
   if (fromEnv !== undefined && fromEnv !== '') return { port: parsePort(fromEnv, 'HARNESS_WORKER_PORT') };
   return { port: filePort };
+}
+
+// What a run needs from the same file; read at each start, so an edit counts without a restart.
+export function readRunSettings(home: string): RunSettings {
+  return parseRunSettings(readSettingsFile(home));
 }

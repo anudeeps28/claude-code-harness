@@ -2,6 +2,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { childEnv } from './child-env.js';
 
 export interface GitRun {
   readonly code: number;
@@ -67,12 +68,17 @@ export function unwrapGitLauncher(candidate: string): string {
 
 // The absolute path of git in `pathValue`, or null. Empty and relative entries are skipped. Private to lib (tests use it).
 export function resolveGit(pathValue: string): string | null {
-  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  const found = findOnPath([process.platform === 'win32' ? 'git.exe' : 'git'], pathValue);
+  return found !== null && process.platform === 'win32' ? unwrapGitLauncher(found) : found;
+}
+
+// The first runnable file of one of `names` in the absolute entries of `pathValue`, or null. Private to lib.
+export function findOnPath(names: readonly string[], pathValue: string): string | null {
   for (const raw of pathValue.split(path.delimiter)) {
     const entry = raw.trim().replace(/^"(.*)"$/, '$1');
     if (entry === '' || !path.isAbsolute(entry)) continue;
-    const candidate = path.join(entry, name);
-    if (isRunnable(candidate)) return process.platform === 'win32' ? unwrapGitLauncher(candidate) : candidate;
+    const found = names.map((name) => path.join(entry, name)).find(isRunnable);
+    if (found !== undefined) return found;
   }
   return null;
 }
@@ -108,7 +114,7 @@ function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
       resolve(result);
     };
     // fsmonitor is a project-config hook that runs a command; it is switched off for every call.
-    const child = execFile(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], { cwd: path.dirname(executable), timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
+    const child = execFile(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], { cwd: path.dirname(executable), env: childEnv(), timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
       if (error === null) result = { code: 0, stdout, overflow: false };
       else {
         const code = (error as { code?: unknown }).code;

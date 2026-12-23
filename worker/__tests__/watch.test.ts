@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { watchProjects } from '../lib/watch.js';
+import { TASKS_ROOT_PATH, watchProjects } from '../lib/watch.js';
 import type { ProjectWatcher, WatchChange } from '../lib/watch.js';
 import type { Project } from '../lib/projects.js';
 import { cleanup, makeFolder, tempDir } from './helpers.js';
@@ -38,25 +38,27 @@ function touch(p: Project, name = 'feature-state.md', text = String(Math.random(
 
 function collector() {
   const changes: { change: WatchChange; at: number }[] = [];
-  return { changes, onChange: (change: WatchChange) => changes.push({ change, at: Date.now() }) };
+  // The changes a file event gave: without the refresh the watcher sends itself, so a wait on these proves the OS watcher.
+  const files = () => changes.filter((c) => c.change.relPath !== TASKS_ROOT_PATH);
+  return { changes, files, onChange: (change: WatchChange) => changes.push({ change, at: Date.now() }) };
 }
 
 test('a removed project stops streaming while a watched one still does (AC4)', async () => {
   const root = tempDir('worker-watch-');
   const a = project(root, 'a');
   const b = project(root, 'b');
-  const { changes, onChange } = collector();
+  const { changes, files, onChange } = collector();
   const watcher = watchProjects([a, b], onChange);
   try {
     await sleep(ARM_MS);
     touch(a);
-    await waitFor(() => changes.find((c) => c.change.project === 'a'), 3000, 'an event for the project before it is removed');
+    await waitFor(() => files().find((c) => c.change.project === 'a'), 3000, 'an event for the project before it is removed');
     watcher.remove('a');
     await sleep(ARM_MS);
     const removedAt = Date.now();
     touch(a);
     touch(b);
-    await waitFor(() => changes.find((c) => c.change.project === 'b' && c.at >= removedAt), 3000, 'the companion event for the still-watched project');
+    await waitFor(() => files().find((c) => c.change.project === 'b' && c.at >= removedAt), 3000, 'the companion event for the still-watched project');
     // Timing is the criterion: a removed project's late event would show within this window.
     await sleep(2000);
     const late = changes.filter((c) => c.change.project === 'a' && c.at >= removedAt);
@@ -95,14 +97,14 @@ test('subscribe and unsubscribe add and remove a listener (AC4)', async () => {
     await sleep(ARM_MS);
     const unsubscribe = watcher.subscribe(extra.onChange);
     touch(p);
-    await waitFor(() => extra.changes[0], 3000, 'an event for the subscribed listener');
-    await waitFor(() => main.changes[0], 3000, 'an event for the first listener');
+    await waitFor(() => extra.files()[0], 3000, 'an event for the subscribed listener');
+    await waitFor(() => main.files()[0], 3000, 'an event for the first listener');
     // Timing is the criterion: the first write's trailing events must have arrived before the unsubscribe.
     await sleep(500);
     unsubscribe();
     const mark = Date.now();
     touch(p);
-    await waitFor(() => main.changes.find((c) => c.at >= mark), 3000, 'an event for the first listener after the unsubscribe');
+    await waitFor(() => main.files().find((c) => c.at >= mark), 3000, 'an event for the first listener after the unsubscribe');
     // Timing is the criterion: an absence needs a window.
     await sleep(500);
     assert.equal(extra.changes.filter((c) => c.at >= mark).length, 0, 'an unsubscribed listener hears nothing more');
@@ -115,12 +117,12 @@ test('subscribe and unsubscribe add and remove a listener (AC4)', async () => {
 test('close leaves no further events (AC4)', async () => {
   const root = tempDir('worker-watch-');
   const p = project(root, 'closing');
-  const { changes, onChange } = collector();
+  const { changes, files, onChange } = collector();
   const watcher = watchProjects([p], onChange);
   try {
     await sleep(ARM_MS);
     touch(p);
-    await waitFor(() => changes[0], 3000, 'an event before close');
+    await waitFor(() => files()[0], 3000, 'an event before close');
     watcher.close();
     const seen = changes.length;
     touch(p);
@@ -136,12 +138,12 @@ test('close leaves no further events (AC4)', async () => {
 test('events resume after tasks/ is deleted and created again (AC4)', async () => {
   const root = tempDir('worker-watch-');
   const p = project(root, 'recreated');
-  const { changes, onChange } = collector();
+  const { changes, files, onChange } = collector();
   const watcher = watchProjects([p], onChange);
   try {
     await sleep(ARM_MS);
     touch(p);
-    await waitFor(() => changes[0], 3000, 'an event before the folder is deleted');
+    await waitFor(() => files()[0], 3000, 'an event before the folder is deleted');
     fs.rmSync(path.join(p.path, 'tasks'), { recursive: true, force: true });
     await sleep(ARM_MS);
     const mark = Date.now();
@@ -245,7 +247,7 @@ test('a watcher that errors again and again is re-armed with a back-off (AC4, N5
 test('a project added after start is watched at once (K2, AC4)', async () => {
   const root = tempDir('worker-watch-');
   const p = project(root, 'added');
-  const { changes, onChange } = collector();
+  const { files, onChange } = collector();
   // Started with no projects, so nothing is armed yet.
   const watcher = watchProjects([], onChange);
   try {
@@ -255,7 +257,7 @@ test('a project added after start is watched at once (K2, AC4)', async () => {
     // Timing is the criterion: the event must arrive within 1000 ms of add(), before any retry tick could arm it.
     await sleep(ARM_MS);
     touch(p);
-    const seen = await waitFor(() => changes[0], 3000, 'an event for the project added after start');
+    const seen = await waitFor(() => files()[0], 3000, 'an event for the project added after start');
     assert.equal(seen.change.project, 'added');
     assert.ok(seen.at - addedAt < 1000, `the event came ${seen.at - addedAt} ms after add(), under 1000 ms`);
   } finally {
@@ -263,3 +265,158 @@ test('a project added after start is watched at once (K2, AC4)', async () => {
     cleanup(root);
   }
 });
+
+// fs.watch, wrapped so that from `deafen()` on no file event is delivered: the loss a change made just after a watcher
+// is armed or closed can meet on macOS, made certain. Only what the watcher sends itself can then reach a listener.
+function lossyWatch() {
+  const realWatch = fs.watch;
+  let deaf = false;
+  const spy = mock.method(fs, 'watch', ((target: fs.PathLike, opts: fs.WatchOptions, listener: (event: string, filename: string) => void) =>
+    realWatch(target, opts, (event, filename) => {
+      if (!deaf) listener(event, String(filename));
+    })) as unknown as typeof fs.watch);
+  return { deafen: () => { deaf = true; }, restore: () => spy.mock.restore() };
+}
+
+const changeFor = (changes: readonly { change: WatchChange; at: number }[], id: string, since: number) =>
+  changes.find((c) => c.change.project === id && c.change.relPath === TASKS_ROOT_PATH && c.at >= since);
+
+test('a change lost just after a project is added still reaches the listeners (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const a = project(root, 'old');
+  const b = project(root, 'new');
+  const lossy = lossyWatch();
+  const { changes, onChange } = collector();
+  const watcher = watchProjects([a], onChange);
+  try {
+    await sleep(ARM_MS * 2);
+    lossy.deafen();
+    watcher.add(b);
+    const writtenAt = Date.now();
+    touch(b);
+    await waitFor(() => changeFor(changes, 'new', writtenAt), 3000, 'a change for the project just added');
+  } finally {
+    watcher.close();
+    lossy.restore();
+    cleanup(root);
+  }
+});
+
+test('a change lost in an already watched project when another is added still reaches the listeners (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const a = project(root, 'old');
+  const b = project(root, 'new');
+  const lossy = lossyWatch();
+  const { changes, onChange } = collector();
+  const watcher = watchProjects([a], onChange);
+  try {
+    await sleep(ARM_MS * 2);
+    lossy.deafen();
+    watcher.add(b);
+    const writtenAt = Date.now();
+    touch(a);
+    await waitFor(() => changeFor(changes, 'old', writtenAt), 3000, 'a change for the project already watched');
+  } finally {
+    watcher.close();
+    lossy.restore();
+    cleanup(root);
+  }
+});
+
+test('a change lost when a project is removed reaches the listeners, with nothing for the removed one (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const a = project(root, 'kept');
+  const b = project(root, 'gone');
+  const lossy = lossyWatch();
+  const { changes, onChange } = collector();
+  const watcher = watchProjects([a, b], onChange);
+  try {
+    await sleep(ARM_MS * 2);
+    lossy.deafen();
+    const removedAt = Date.now();
+    watcher.remove('gone');
+    touch(a);
+    touch(b);
+    await waitFor(() => changeFor(changes, 'kept', removedAt), 3000, 'a change for the project still watched');
+    // Timing is the criterion: an absence needs a window.
+    await sleep(600);
+    assert.deepEqual(changes.filter((c) => c.change.project === 'gone' && c.at >= removedAt), [], 'nothing for the removed project');
+  } finally {
+    watcher.close();
+    lossy.restore();
+    cleanup(root);
+  }
+});
+
+test('close and the removal of the last project leave no timer behind (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const a = project(root, 'a');
+  const b = project(root, 'b');
+  const realSet = globalThis.setTimeout;
+  const realClear = globalThis.clearTimeout;
+  const pending = new Set<unknown>();
+  let made = 0;
+  const set = mock.method(globalThis, 'setTimeout', ((work: () => void, ms: number) => {
+    const timer: NodeJS.Timeout = realSet(() => {
+      pending.delete(timer);
+      work();
+    }, ms);
+    pending.add(timer);
+    made += 1;
+    return timer;
+  }) as unknown as typeof setTimeout);
+  const clear = mock.method(globalThis, 'clearTimeout', ((timer: NodeJS.Timeout) => {
+    pending.delete(timer);
+    realClear(timer);
+  }) as unknown as typeof clearTimeout);
+  try {
+    // Nothing here awaits, so every timer counted is the watcher's own.
+    watchProjects([a, b], () => undefined).close();
+    assert.ok(made > 0, 'arming a watcher starts the refresh timer');
+    assert.equal(pending.size, 0, 'close leaves no timer');
+    const watcher = watchProjects([a], () => undefined);
+    watcher.remove('a');
+    assert.equal(pending.size, 0, 'removing the last project leaves no timer');
+  } finally {
+    set.mock.restore();
+    clear.mock.restore();
+    cleanup(root);
+  }
+});
+
+// fs.watch, wrapped so that the watcher of `flaky` errors at once every time it is armed; any other folder is really watched.
+function alwaysFailing(flaky: Project) {
+  const realWatch = fs.watch;
+  const spy = mock.method(fs, 'watch', ((target: fs.PathLike, ...rest: unknown[]) =>
+    String(target).startsWith(flaky.path)
+      ? failingWatcher()
+      : (realWatch as unknown as (...args: unknown[]) => fs.FSWatcher)(target, ...rest)) as unknown as typeof fs.watch);
+  return { restore: () => spy.mock.restore() };
+}
+
+for (const withHealthy of [false, true]) {
+  const company = withHealthy ? 'beside a healthy project' : 'as the only project';
+  test(`a project whose watcher errors after every arm still gets its changes, ${company} (AC4)`, async () => {
+    const root = tempDir('worker-watch-');
+    const flaky = project(root, 'flaky');
+    const healthy = project(root, 'healthy');
+    const failing = alwaysFailing(flaky);
+    const { changes, onChange } = collector();
+    const watcher = watchWithWarnings(withHealthy ? [flaky, healthy] : [flaky], onChange, { onWarning: () => undefined });
+    try {
+      const writtenAt = Date.now();
+      touch(flaky);
+      await waitFor(() => changeFor(changes, 'flaky', writtenAt), 3000, 'a tasks/ change for the project whose watcher keeps failing');
+      const seen = changes.filter((c) => c.change.project === 'flaky').length;
+      if (withHealthy) watcher.remove('flaky');
+      else watcher.close();
+      // Timing is the criterion: an absence needs a window, and the next re-arm was due 500 ms after the last one.
+      await sleep(1000);
+      assert.equal(changes.filter((c) => c.change.project === 'flaky').length, seen, 'nothing once it is removed or the watcher is closed');
+    } finally {
+      watcher.close();
+      failing.restore();
+      cleanup(root);
+    }
+  });
+}

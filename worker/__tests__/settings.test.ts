@@ -15,10 +15,11 @@ test('harnessHome defaults to ~/.harness (AC2)', () => {
 test('readSettings writes {"port":4000} when absent and the env port wins (AC4)', () => {
   const home = tempHome();
   try {
-    assert.deepEqual(readSettings(home, {}), { port: 4000 });
+    // Only the port is compared: the settings hold the claude settings too.
+    assert.equal(readSettings(home, {}).port, 4000);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')), { port: 4000 });
-    assert.deepEqual(readSettings(home, { HARNESS_WORKER_PORT: '4555' }), { port: 4555 });
-    assert.deepEqual(readSettings(home, { HARNESS_WORKER_PORT: '0' }), { port: 0 });
+    assert.equal(readSettings(home, { HARNESS_WORKER_PORT: '4555' }).port, 4555);
+    assert.equal(readSettings(home, { HARNESS_WORKER_PORT: '0' }).port, 0);
   } finally {
     cleanup(path.dirname(home));
   }

@@ -73,7 +73,7 @@ interface Context {
 }
 
 function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCard {
-  const readOnly = hasRun(facts) && !ctx.runs.has(facts.fid);
+  const readOnly = hasRun(facts) && !ctx.runs.has(`${ctx.project}/${facts.fid}`);
   return {
     project: ctx.project,
     fid: facts.fid,

@@ -4,6 +4,7 @@
 - **Date:** 2026-11-04
 - **Decided by:** Anudeep Sharma (F73 plan gate, answer 3)
 - **Modules:** implement, build-session
+- **Refined by:** [ADR-0009](0009-worker-starts-and-owns-runs.md): the worker can be the session, and refuses a start over a live claim
 - **Refines:** [ADR-0004](0004-work-folder-state-folder.md) (work folder and state folder) and the one-terminal rule in `rules/git-worktrees.md`
 
 ## Context
