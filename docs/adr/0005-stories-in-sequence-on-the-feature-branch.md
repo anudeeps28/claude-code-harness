@@ -3,6 +3,7 @@
 - **Status:** accepted (2026-11-03): built in F72
 - **Amended by F73 #83 (2026-11-04):** there are no waves and no executor in a standalone run either: it builds its one story with the same story loop (`story-builder`, `suite-runner`, `story-reviewer`) as a Feature, so the wave rules' pre-wave checks do not apply to it.
 - **Amended by Feature #6j2VQGR4Wq42V4g2, story #6j2VQwhfrHJfqMm2 (2026-12-22):** nothing is pushed while the stories are built: the branch is pushed once, after the full review and right before the PR. The run never rewrites a commit, not even to take a password out of it.
+- **Amended by Feature #6j2VQGR4Wq42V4g2, story #6j2VQxWmqhjFC5CR (2026-12-22):** just before the PR, `origin`'s base branch is merged into the Feature branch, so the branch also carries a merge commit beside the one commit per story. It is a merge, never a rebase. Every clash is asked, and no PR opens while the branch is behind.
 - **Date:** 2026-11-03
 - **Decided by:** Anudeep Sharma (F72 plan gate)
 - **Modules:** implement, story-builder, suite-runner, story-reviewer, story-pr-agent

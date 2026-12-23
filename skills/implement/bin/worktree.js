@@ -14,6 +14,20 @@
 //       Prove it's scratch copy: a detached worktree at <ref> (no branch). Refuses an existing path.
 //   remove-scratch --home <dir> --path <p>
 //       Removes it only when it is detached and clean: a broken line not put back is refused (exit 1).
+//   catch-up --path <p> --branch <b> --base <base> --feature <fid> --root <home> [--answered]
+//       Fetches origin/<base> and merges it into the branch (--no-ff; never a rebase). Refuses a dirty tree.
+//       `up-to-date`, or `merged <sha>: <n> commits came in`. A merge that brings something in saves
+//       `recheck: due` in feature-state.md first; the run clears it once its checks pass. On a clash: one `clash: <place>` line per spot,
+//       the common ancestor's, the branch's and the base's commit, and the merge is undone (exit 7). With
+//       --answered, when an answered question of the Feature lists every place, the merge is left open (exit 6).
+//       A merge of origin/<base> left open by a stopped run is undone and started again; any other is refused.
+//       New, uncommitted lines in .gitleaksignore (staged too) are set aside for the merge and put back.
+//   catch-up-finish --path <p> --branch <b> --base <base> --feature <fid> --root <home>
+//       Commits the open merge once its clashes are resolved. Refuses a marker left in, any other changed or
+//       staged file, an unresolved submodule and a clashing file left as git left it (stage it to keep it). Scans the merge; lines main already has are not reported (exit 8 a find, 9 a failed scan).
+//   behind --path <p> --branch <b> --base <base>
+//       Fetches and prints `behind: <n>`, counted on <b>; exit 0 only at 0, exit 1 when behind, when the fetch
+//       fails or when there is no <b>, exit 5 when <b> is not the branch checked out.
 //   git -- [-C <dir>] add [-N] -- <paths> | commit -F <file> | restore [--staged] [--worktree]
 //        [--source=HEAD] -- <paths> | push -u origin <branch>
 //       One of those git commands (the story commit and staging, the restore, the push), retried when
@@ -32,13 +46,16 @@
 //   1 a git command failed (git's message printed)
 //   2 usage error, or a git command refused
 //   5 "branch-moved: ..." (contradiction: the run stops)
+//   6 catch-up --answered: the merge is open, ready for the answered clashes to be carried out
+//   7 catch-up: there is a clash without an answer; the merge was undone
 //   8 the scan found a password or key; nothing was committed or pushed
-//   9 the scan before a push failed; nothing was pushed
+//   9 the scan before a push, or of a merge being finished, failed; nothing was pushed or committed
 
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const gitleaks = require('./gitleaks.js');
+const catchUp = require('./catch-up.js');
 
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 
@@ -146,6 +163,9 @@ const NEEDS = {
   'check-branch': ['path', 'expect'],
   scratch: ['home', 'path', 'from'],
   'remove-scratch': ['home', 'path'],
+  'catch-up': ['path', 'branch', 'base', 'feature', 'root'],
+  'catch-up-finish': ['path', 'branch', 'base', 'feature', 'root'],
+  behind: ['path', 'branch', 'base'],
 };
 
 // `git -- <args...>` runs only the run's own fixed shapes, each optionally preceded by `-C <dir>`:
@@ -275,8 +295,10 @@ function main() {
     if (rest[0] !== '--') die(2, 'usage: worktree.js git -- <git arguments...>');
     process.exit(cmdGit(rest.slice(1)));
   }
-  if (!NEEDS[command]) die(2, 'usage: worktree.js feature|check-branch|scratch|remove-scratch|git ... (see the header of this file)');
-  const o = {};
+  if (!NEEDS[command]) die(2, `usage: worktree.js ${Object.keys(NEEDS).join('|')}|git ... (see the header of this file)`);
+  const answered = command === 'catch-up' && rest.includes('--answered');
+  if (answered) rest.splice(rest.indexOf('--answered'), 1);
+  const o = { answered };
   for (let i = 0; i < rest.length; i += 2) {
     if (!rest[i].startsWith('--') || rest[i + 1] === undefined) die(2, `bad argument: ${rest[i]}`);
     o[rest[i].slice(2)] = rest[i + 1];
@@ -287,6 +309,7 @@ function main() {
     feature: cmdFeature,
     'check-branch': (x) => (branchMoved(x.path, x.expect) ? 5 : 0),
     scratch: cmdScratch, 'remove-scratch': cmdRemoveScratch,
+    ...catchUp.commands({ git, out, die, branchMoved, stopOnFind, hideSignIn, printable }),
   };
   process.exit(commands[command](o));
 }

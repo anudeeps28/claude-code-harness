@@ -6,6 +6,7 @@
 //   scanUnpushed(dir, branch)    every commit of the branch that origin does not have
 //   pushRanges(branch, version, hasMerges)   the `git log` options of each scan scanUnpushed runs
 //   read(result)                 {status, error, stderr, report} -> {state, finds, note}
+//   inVersion(find, now, then)   whether the lines a find names in one text stand in another
 //
 // state: clean | found | missing | failed. A scan is clean only on exit 0 AND with no error line: when git
 // gives gitleaks an error it still says "no leaks found" and exits 0.
@@ -22,7 +23,7 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 const ERROR_LINE = /^\s*\d{1,2}:\d{2}\s?(?:AM|PM)\s+(?:ERR|FTL|PNC)\s+(.*)$/;
 const REMERGE = '--diff-merges=remerge';
 const WHY_LIMIT = 200;
-const STDERR_LIMIT = 16 * 1024 * 1024;
+const MAX_OUTPUT = 16 * 1024 * 1024;
 
 const CONTROL = /[\x00-\x1f\x7f]+/g; // eslint-disable-line no-control-regex
 
@@ -39,6 +40,7 @@ function findsIn(report) {
     return list.map((f) => ({
       commit: f.Commit || '', file: f.File, line: f.StartLine, kind: f.RuleID,
       ...(f.Fingerprint ? { ignore: f.Fingerprint } : {}),
+      ...(f.EndLine > f.StartLine ? { end: f.EndLine } : {}),
     }));
   } catch {
     return null;
@@ -72,7 +74,7 @@ function scan(dir, range) {
   try {
     const args = ['git', dir, ...range, '--redact', '--exit-code', String(FOUND_EXIT), '--report-format', 'json',
       '--report-path', report, '--gitleaks-ignore-path', dir, '--no-banner', '--no-color'];
-    const r = spawnSync('gitleaks', args, { cwd: temp, encoding: 'utf8', maxBuffer: STDERR_LIMIT });
+    const r = spawnSync('gitleaks', args, { cwd: temp, encoding: 'utf8', maxBuffer: MAX_OUTPUT });
     let text = '';
     try { text = fs.readFileSync(report, 'utf8'); } catch { /* none written: read() judges that */ }
     return read({ status: r.status, error: r.error, stderr: r.stderr, report: text });
@@ -98,9 +100,34 @@ function pushRanges(branch, gitVersion, hasMerges) {
 const realPaths = (finds, isFile) =>
   finds.map((f) => (f.file.startsWith('b/') && !isFile(f.commit, f.file) ? { ...f, file: f.file.slice(2) } : f));
 
+// True when the lines a find names in `now` stand, together, somewhere in `then`.
+function inVersion(find, now, then) {
+  if (now === null || then === null) return false;
+  const split = (text) => text.split('\n').map((l) => l.replace(/\r$/, ''));
+  const wanted = split(now).slice(find.line - 1, find.end || find.line);
+  const had = split(then);
+  return wanted.length > 0 && had.some((_, i) => wanted.every((line, j) => had[i + j] === line));
+}
+
+// A resolution may take a file over whole from the base branch: what a parent on origin already has is not new.
+function notOnOrigin(finds, git) {
+  const show = (spec) => {
+    const r = git('cat-file', 'blob', spec);
+    return r.status === 0 ? r.stdout : null;
+  };
+  const pushed = (commit) => {
+    const r = git('rev-list', '--max-count=1', commit, '--not', '--remotes=origin', '--');
+    return r.status === 0 && r.stdout.trim() === '';
+  };
+  return finds.filter((f) => {
+    const parents = git('rev-list', '--parents', '--max-count=1', f.commit, '--').stdout.trim().split(' ').slice(2);
+    return !parents.some((p) => pushed(p) && inVersion(f, show(`${f.commit}:${f.file}`), show(`${p}:${f.file}`)));
+  });
+}
+
 // The first scan that is not clean answers for the push.
 function scanUnpushed(dir, branch) {
-  const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8' });
+  const git = (...args) => spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: MAX_OUTPUT });
   const merges = git('rev-list', '--merges', '--max-count=1', branch, '--not', '--remotes=origin', '--');
   // A question git did not answer counts as "there are merges": the scan then says what is wrong.
   const hasMerges = merges.status !== 0 || merges.stdout.trim() !== '';
@@ -108,11 +135,12 @@ function scanUnpushed(dir, branch) {
   let result;
   for (const range of pushRanges(branch, git('--version').stdout, hasMerges)) {
     result = scan(dir, ['--log-opts', range]);
-    if (result.state !== 'clean') {
-      return range.includes(REMERGE) ? { ...result, finds: realPaths(result.finds, isFile) } : result;
-    }
+    if (result.state === 'clean') continue;
+    if (!range.includes(REMERGE) || result.state !== 'found') return result;
+    const finds = notOnOrigin(realPaths(result.finds, isFile), git);
+    return finds.length ? { ...result, finds } : { state: 'clean', finds: [], note: '' };
   }
   return result;
 }
 
-module.exports = { scanStaged, scanUnpushed, pushRanges, read, realPaths };
+module.exports = { scanStaged, scanUnpushed, pushRanges, read, realPaths, inVersion };

@@ -25,7 +25,7 @@ flowchart TB
     code["story-builder: code, then the suite-runner shows them green"]
     rev["story-reviewer x2, fix rounds, story-pr-agent docs freshness, one commit: Story: #sid"]
     panel["Feature panel: seven checks (security + /security-review, architect, acceptance, made-false, complexity, dead code, loosened)"]
-    prove["Prove it (prover), PR gate, gh pr create to main"]
+    prove["Prove it (prover), docs check, merge of origin's base branch, PR gate, gh pr create to main"]
   end
   worker["worker: local process on 127.0.0.1 (worker/), reads tasks/ for the board and Feature detail; writes only plan.v-n.md"]
   app[("Project app, via the Observe section: launch, screenshot, read-only API, read-only DB")]
@@ -52,7 +52,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 
 | Component | Owns | Never does |
 |---|---|---|
-| **Orchestrator** (main session, home folder, Sonnet) | Reads the Feature and its dependency graph. Creates the Feature worktree. Builds the stories one after another in plan order, one commit per story. Runs the Feature panel, Prove it, the closing check (when the Feature completes a coverage table), the PR gate and the PR. Owns the one human stop (the plan gate: plan, coverage, every open question). Writes `tasks/features/<fid>/` and `tasks/stories/<sid>/` and prints progress lines | Edits story code |
+| **Orchestrator** (main session, home folder, Sonnet) | Reads the Feature and its dependency graph. Creates the Feature worktree. Builds the stories one after another in plan order, one commit per story. Runs the Feature panel, Prove it, the closing check (when the Feature completes a coverage table), the merge from the base branch, the PR gate and the PR. Owns the one human stop (the plan gate: plan, coverage, every open question). Writes `tasks/features/<fid>/` and `tasks/stories/<sid>/` and prints progress lines | Edits story code |
 | **Feature worktree** | The Feature branch and every story's code, kept out of the home folder so home stays on main ([git-worktrees.md](rules/git-worktrees.md)) | none |
 | **`story-builder`, `suite-runner`, `story-reviewer`, `story-pr-agent`** | The per-story work: the approved Interface edit (job `interface`, when the story's plan changes an Interface), tests then code, the suite run, the two reviews, and the docs freshness call (`story-pr-agent` in `mode: freshness`, every story, before its commit). The plan is checked first with `module-lines.js check`. Each gets a **work folder** (the Feature worktree) and a **state folder** (home `tasks/`) | Stage, commit or push (the orchestrator commits) |
 | **`tracker-helper`** (Haiku) | Every tracker read and write, so tickets stay out of the main session | Anything but the tracker adapters |
@@ -61,7 +61,9 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 
 **How deep agents go:** main → builder, runner or reviewer is 1 layer below the main session, and none of them starts agents of its own.
 
-**One story at a time.** Only the orchestrator writes the Feature branch, so there are no merge races and no merge step. Each story ends in one commit with the trailer `Story: #<sid>`, made only when its scoped tests are green.
+**One story at a time.** Only the orchestrator writes the Feature branch, so there are no merge races and no merge step per story. Each story ends in one commit with the trailer `Story: #<sid>`, made only when its scoped tests are green.
+
+**Main comes in once, before the PR.** `worktree.js catch-up` merges `origin/<base>` into the Feature branch (a merge commit only when something came in, never a rebase), and the checks run again. Every clash git reports is worked out by `story-understand-agent` (job `clash`) and asked; `story-builder` carries out the answer. The PR gate stays closed while the branch is behind.
 
 **Overlapping stories.** Stories are built in plan order, so an overlap link (same file or module) needs no special handling: the second story starts from a branch that already has the first one's commit. A story that cannot be finished is stuck (§8).
 
@@ -81,6 +83,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 | 8 | Tracker access | **Bash adapters, plus the new `set-status.sh` in all four** (ADO, GitHub, Todoist, local) | Existing pattern, works on every tracker |
 | 9 | Built-in `/security-review` | **Run from the security reviewer agent, working inside the Feature worktree** | It reviews "the current branch", and the main session's folder is home, on main. **Proven (F6 spike, 2026-10-06, Claude Code 2.1.289):** a subagent cannot type a slash command, so it runs `claude -p "/security-review"` as its own headless session with the Feature worktree as the current folder; that reviewed the worktree's branch against `origin/HEAD` and reported the vulnerability planted there. It needs `claude` on the PATH and an `origin/HEAD`. When either is missing, the agent runs the same checklist on `git diff main...feature/<fid>` and reports the built-in as unavailable, never quietly skipped |
 | 10 | One story loop | **A standalone story is built by the same story loop as a Feature's** (`story-builder`, `suite-runner`, `story-reviewer`); the executor, the waves, the plan-lint hook and `/troubleshoot` are retired (F73 #83) | One way to build a story means one set of rules to keep true; the wave machinery only ever served the standalone path and cost more agents for the same result. A failed e2e gate goes to `/debug` and the prover's `diagnose` job. Rejected: *keeping the executor for standalone runs*, which keeps two builders and two sets of lock and restore rules |
+| 11 | Base branch → Feature branch | **One merge of `origin/<base>` just before the PR, every clash asked** | The PR is built and tested against what it will land on. Rejected: *a rebase*, because it rewrites the story commits a resume reads; *resolving clashes unasked*, because that guesses what the other change was for |
 
 **Cloud platform:** none (local only).
 
@@ -218,9 +221,9 @@ Claude Code behaviour this section relies on (Claude Code docs, sub-agents and h
 
 | Layer | Mechanism | Details |
 |---|---|---|
-| Allowed commands | **A narrow allowlist, set up before the run** | `git worktree add/remove` (the Feature worktree), `git commit` by path (and the run's other git writes, all through `worktree.js git --`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>`, takes only named files and the branch checked out in the folder git runs in (never main, master or a ref), and which the safety hook judges as the git command it runs, so a commit or push still asks; when `gitleaks` is installed it first scans what is being committed, or every commit `origin` does not have, and a find stops it; a failed scan stops a push; branch creation and the rework checkout stay plain git), the build and test commands from lessons/notes, `trackers/active/*.sh`, `gh pr create`, the Observe commands. **Never a blanket "allow all Bash"** |
+| Allowed commands | **A narrow allowlist, set up before the run** | `git worktree add/remove` (the Feature worktree), `git commit` by path (the merge from `origin/<base>` through `worktree.js catch-up` and `catch-up-finish`, and the run's other git writes, through `worktree.js git --`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>`, takes only named files and the branch checked out in the folder git runs in (never main, master or a ref), and which the safety hook judges as the git command it runs, so a commit or push still asks; when `gitleaks` is installed it first scans what is being committed, or every commit `origin` does not have, and a find stops it; a failed scan stops a push; branch creation and the rework checkout stay plain git), the build and test commands from lessons/notes, `trackers/active/*.sh`, `gh pr create`, the Observe commands. **Never a blanket "allow all Bash"** |
 | Startup check | Plan commands compared with the allowlist | anything missing is listed **before** the run starts, so you approve once at the start |
-| Always blocked (`safety-check.js`) | Hook on every agent's tool call | force-deleting a branch, hard resets, `git checkout --` and `git clean -f`, recursive deletes, destructive cloud and SQL commands, package publishing. Every `git push` and `git commit` asks. A push through `worktree.js git --` refuses force flags and pushes only the branch checked out in its folder, never main, master or a ref (the hook itself does not block a force-push or a push to main; it asks) |
+| Always blocked (`safety-check.js`) | Hook on every agent's tool call | force-deleting a branch, hard resets, `git checkout --` and `git clean -f`, recursive deletes, destructive cloud and SQL commands, package publishing. Every `git push` and `git commit` asks; the hook does not ask for the merge commit that `catch-up` makes. A push through `worktree.js git --` refuses force flags and pushes only the branch checked out in its folder, never main, master or a ref (the hook itself does not block a force-push or a push to main; it asks) |
 
 ### Data classification
 
@@ -308,13 +311,15 @@ Not applicable beyond the progress lines. Each line carries `feature=` and `stor
 | Usage limit reached | agents return limit errors | `run-paused reason="usage limit"`, resume once the limit resets | no |
 | Tracker unreachable | an adapter error | at startup: stop. During the run: log it and carry on | partly: a failed status write is a `tracker-error` line (F2) |
 | Not enough disk | startup check: free space vs. the Feature worktree's estimated size | stop at startup with the number needed | yes: `disk-check.test.js` |
+| The base branch moved, or clashes with the Feature | `catch-up` before the PR; `pr-gate.js` fetches and counts | merge and re-run the checks; a clash is asked and the run pauses; behind a third time, it asks. A merge left open by a crash is undone and started again | yes: `catch-up.test.js`, `pr-gate.test.js` |
 | Branch moves in the Feature worktree | branch check before every story | stop; never decided automatically | yes: `worktree.test.js` (check-branch) |
 
 **Stuck-story rule (from the grill, Q11):** a stuck story and its dependents are held at `needs-person`. Stories that do not depend on it are still built, in plan order. The run pauses before the Feature-level phases, and there is no PR while a story is stuck.
 
 The two probes that remain (resume after compaction, resume after a crash) were built in F4; the table
 above names where each lives. The other two this section once asked for, a merge conflict and a failing
-test after a merge, were retired with the merge step ([ADR-0003](docs/adr/0003-orchestrator-only-merger.md)).
+test after a merge, were retired with the per-story merge step ([ADR-0003](docs/adr/0003-orchestrator-only-merger.md)); the one
+merge left is the base branch's, above.
 
 ---
 

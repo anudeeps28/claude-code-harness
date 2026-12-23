@@ -7,7 +7,9 @@
 // Usage: node pr-gate.js --feature <fid> [--root <home>] [--tracker-dir <dir>]
 //
 // Reads:
-//   tasks/features/<fid>/feature-state.md      which stories are committed
+//   tasks/features/<fid>/feature-state.md      which stories are committed, the base and the Feature worktree
+//                                              (`worktree.js behind` there: no gate while the Feature branch is
+//                                              behind origin, or while `recheck: due` is set)
 //   tasks/features/<fid>/plan.md               each committed story's criteria, from its "## Story #<sid>" section, as <sid>.<n>
 //                                              (a committed story with no section is refused by name)
 //   tasks/features/<fid>/test-strategy.md      Feature-level and carried-over criteria, as F.<n> (optional)
@@ -125,9 +127,31 @@ function gate(root, fid, trackerDir) {
     }
   }
 
+  const base = state.header.base || 'main';
+  const behind = behindProblem(behindOf(root, state.header, base), base);
+  if (behind) refuse(behind);
+  if (state.header.recheck === 'due') refuse(`the checks after merging ${base} have not passed (recheck: due)`);
+
   for (const f of ['prove-it.md', 'pr-body.md']) for (const l of shape(path.join(dir, f))) { lines.push(l); bad++; }
   lines.push(bad ? `gate: closed, ${bad} to fix` : 'gate: open');
   return { lines, bad };
+}
+
+// Why the gate is closed, given the result {status, stdout} of `worktree.js behind` (null when it could
+// not be run), or null when the branch is known to hold everything on origin's base branch.
+function behindProblem(result, base) {
+  const n = result && (String(result.stdout).match(/^behind: (\d+)\r?$/m) || [])[1];
+  if (n && n !== '0') return `the branch is ${n} behind ${base}`;
+  return n === '0' && result.status === 0 ? null : 'cannot tell whether the branch is behind';
+}
+
+// `worktree.js behind` fetches, so an old origin/<base> here never counts as up to date.
+function behindOf(root, header, base) {
+  const { 'feature-worktree': worktree, 'feature-branch': branch } = header;
+  const dir = worktree && path.resolve(root, worktree);
+  if (!dir || !branch || !fs.existsSync(dir)) return null;
+  const args = [path.join(__dirname, 'worktree.js'), 'behind', '--path', dir, '--branch', branch, '--base', base];
+  return spawnSync(process.execPath, args, { encoding: 'utf8' });
 }
 
 function main() {
@@ -147,4 +171,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { gate, shape, readGate, GATE_LINE };
+module.exports = { gate, shape, readGate, behindProblem, GATE_LINE };

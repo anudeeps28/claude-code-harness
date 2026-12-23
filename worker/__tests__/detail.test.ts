@@ -364,3 +364,44 @@ test('readOnly is false for a run the worker started (workerRuns holds the fid) 
     cleanup(path.dirname(folder));
   }
 });
+
+// The run merges origin's base branch into the Feature branch before the PR; the local main stays old.
+test("detail after a merge of main lists only the Feature's commits and changes", async () => {
+  const folder = featureRepo();
+  const sha1 = git(folder, ['rev-parse', 'feature/F1-x~1']);
+  const sha2 = git(folder, ['rev-parse', 'feature/F1-x']);
+  const root = tempDir('worker-origin-');
+  const bare = path.join(root, 'origin.git');
+  const other = path.join(root, 'other');
+  git(root, ['init', '-q', '--bare', '-b', 'main', bare]);
+  git(folder, ['remote', 'add', 'origin', bare]);
+  git(folder, ['push', '-q', 'origin', 'main']);
+  git(root, ['clone', '-q', bare, other]);
+  fs.writeFileSync(path.join(other, 'incoming.txt'), 'from another feature\n');
+  git(other, ['add', '-A']);
+  git(other, ['commit', '-q', '-m', 'another feature landed']);
+  git(other, ['push', '-q', 'origin', 'main']);
+  git(folder, ['fetch', '-q', 'origin']);
+  git(folder, ['checkout', '-q', 'feature/F1-x']);
+  git(folder, ['merge', '-q', '--no-ff', '-m', 'merge main', 'origin/main']);
+  git(folder, ['checkout', '-q', 'main']);
+  writeState(folder, {}, [
+    `story S1: status=committed title=Add alpha blockers= commit=${sha1} attempts=1`,
+    `story S2: status=committed title=Add beta blockers=S1 commit=${sha2} attempts=1`,
+  ]);
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const detail = await getDetail(worker);
+    const subjects = commitsOf(detail).map((c) => c.subject);
+    assert.ok(subjects.includes(S1_SUBJECT) && subjects.includes(S2_SUBJECT), `the story commits are listed: ${JSON.stringify(subjects)}`);
+    assert.ok(!subjects.includes('another feature landed') && !subjects.includes(MAIN_SUBJECT), `main's commits are not: ${JSON.stringify(subjects)}`);
+    const changes = detail.changes as { files: { path: string }[]; patch: string };
+    assert.deepEqual(changes.files.map((f) => f.path).sort(), ['alpha.txt', 'beta.txt'], "only the Feature's files changed");
+    assert.ok(!changes.patch.includes('from another feature'), "main's text is not in the patch");
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

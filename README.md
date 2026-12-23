@@ -431,6 +431,7 @@ THE FEATURE PANEL
   → Fixes go to `story-builder` (job fix); only the reviewers whose areas changed run again
 
 PROVE IT, THE PR GATE, ONE PR
+  → The base branch is merged in first; each clash is a question for you, and the checks run again
   → Each criterion's proof on the real system; any tool the Feature makes run on a second case
   → In a scratch copy, the line that makes each criterion true is broken once: its test must go red
   → No PR while a criterion is not met, unless a person needs to sign it off or chose to defer it

@@ -2,6 +2,7 @@
 // partly met, or proven by a test that stayed green when its line was broken — unless it needs a
 // person, or is deferred to a tracker item that exists, is open, and is linked from the PR body.
 // Evidence is checked for shape: raw values are refused and never echoed back.
+// The gate also checks the Feature worktree against origin, so every fixture names a small real one.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -9,8 +10,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { BRANCH, git, commit, originRepo, advanceMain } = require('./origin-repo.js');
 
 const SCRIPT = path.join(__dirname, '..', 'bin', 'pr-gate.js');
+const WORKTREE = path.join(__dirname, '..', 'bin', 'worktree.js');
+
+// One up-to-date Feature worktree for every test that does not move main.
+let shared;
+const upToDate = () => (shared = shared || originRepo());
 
 const STRATEGY = (n) => [
   '**Acceptance criteria and their proofs:**',
@@ -25,12 +32,12 @@ const STRATEGY = (n) => [
 
 // Feature 1 with stories 201 (two criteria) and 202 (one), both committed, plus a fake tracker in which
 // #90 is open and #91 is closed.
-function setup({ gate, body = '', stories = 'committed', feature } = {}) {
+function setup({ gate, body = '', stories = 'committed', feature, repo = upToDate() } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
   const fdir = path.join(root, 'tasks', 'features', '1');
   fs.mkdirSync(fdir, { recursive: true });
   fs.writeFileSync(path.join(fdir, 'feature-state.md'), [
-    '# Feature state — 1', '', 'feature: 1', '', '## Stories', '',
+    '# Feature state — 1', '', 'feature: 1', 'base: main', `feature-branch: ${BRANCH}`, `feature-worktree: ${repo.wt}`, '', '## Stories', '',
     `story 201: status=${stories} title=Orders`, 'story 202: status=committed title=Status', '',
   ].join('\n'));
   // Each story's criteria live in its "## Story #<sid>" section of the Feature plan (F73 round 2: there
@@ -216,4 +223,54 @@ test('Gate_CommittedStoryWithNoSectionInTheFeaturePlan_RefusedByName_NoFallback'
   assert.match(r.out, /^refused: story 202 is committed but the Feature plan has no "## Story #202" section$/m);
   assert.doesNotMatch(r.out, /201/, 'companion: the story that has its section is not named');
   assert.doesNotMatch(r.out, /^gate: open$/m);
+});
+
+test('Gate_BehindMain_Closed (AC4)', () => {
+  const repo = originRepo();
+  commit(repo.wt, { 'a.txt': 'a\n' }, 'story one');
+  const s = setup({ gate: ALL_MET, repo });
+  assert.equal(run(s).code, 0, 'companion: up to date, the gate is open');
+
+  advanceMain(repo, { 'b.txt': 'b\n' }); // after the last fetch: origin/main here is old
+
+  const behind = run(s);
+  assert.equal(behind.code, 1, behind.out);
+  assert.match(behind.out, /^refused: the branch is 1 behind main$/m);
+  assert.match(behind.out, /^gate: closed, 1 to fix$/m);
+
+  const caught = spawnSync(process.execPath, [WORKTREE, 'catch-up', '--path', repo.wt, '--branch', BRANCH, '--base', 'main', '--feature', '1', '--root', s.root], { encoding: 'utf8' });
+  assert.equal(caught.status, 0, caught.stdout + caught.stderr);
+  const due = run(s);
+  assert.equal(due.code, 1, due.out);
+  assert.match(due.out, /^refused: the checks after merging main have not passed \(recheck: due\)$/m);
+  const cleared = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'feature-state.js'), 'set', '--root', s.root, '--feature', '1', 'recheck=done'], { encoding: 'utf8' });
+  assert.equal(cleared.status, 0, cleared.stderr);
+  const open = run(s);
+  assert.equal(open.code, 0, open.out);
+  assert.match(open.out, /^gate: open$/m);
+
+  // An origin that cannot be fetched, with an old origin/main that still says 0 behind.
+  git(repo.wt, 'remote', 'set-url', 'origin', path.join(repo.root, 'gone.git'));
+  assert.match(run(s).out, /^refused: cannot tell whether the branch is behind$/m);
+});
+
+test('Gate_CannotTell_Closed (AC4)', () => {
+  const { behindProblem } = require(SCRIPT);
+  const cannot = 'cannot tell whether the branch is behind';
+  assert.equal(behindProblem(null, 'main'), cannot, 'no Feature worktree');
+  assert.equal(behindProblem({ status: 1, stdout: '' }, 'main'), cannot, 'the fetch failed');
+  assert.equal(behindProblem({ status: null, stdout: '' }, 'main'), cannot, 'the command did not run');
+  assert.equal(behindProblem({ status: 0, stdout: '' }, 'main'), cannot, 'no count printed');
+  assert.equal(behindProblem({ status: 0, stdout: 'behind: 0\n' }, 'main'), null, 'companion: 0 behind is no problem');
+});
+
+test('Gate_NoWorktreeOrBranchInTheState_CannotTell (AC4)', () => {
+  for (const key of ['feature-worktree', 'feature-branch']) {
+    const s = setup({ gate: ALL_MET });
+    const file = path.join(s.root, 'tasks', 'features', '1', 'feature-state.md');
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(new RegExp(`^${key}: .*\\n`, 'm'), ''));
+    const r = run(s);
+    assert.equal(r.code, 1, `no ${key}: ${r.out}`);
+    assert.match(r.out, /^refused: cannot tell whether the branch is behind$/m);
+  }
 });

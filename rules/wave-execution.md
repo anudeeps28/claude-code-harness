@@ -103,7 +103,8 @@ empty ownerless one; a lock held by a live owner is waited on.
 
 The loop commits by path, never `git add -A`. Before every commit, `git diff --cached --name-only`
 must hold only that story's paths: anything else in the index (a stuck story's leftovers, someone
-else's staging) is a stop, never committed.
+else's staging) is a stop, never committed. The one exception is the merge from the base branch
+(`worktree.js catch-up` and `catch-up-finish`), which holds what the base branch brought in.
 
 ---
 

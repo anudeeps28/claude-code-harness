@@ -78,6 +78,7 @@ An autonomous run stops and asks the human on any of these, regardless of the se
 - **Scope change** — the work turns out materially larger or different than the approved brief/goal.
 - **Scope narrowing** — a requirement would be read more narrowly than written, done in part, or
   read one of two ways (above).
+- **A clash with the base branch** — two changes meet and git cannot merge them; `/implement` asks every one.
 - **A password scan's find** — whether a find is a real password or key is never self-answered; the run asks
   (a clear find not yet committed is simply taken out, which decides nothing).
 - **3-failed-attempts** — the 3-attempt rule fires (route to `/debug`, which itself runs inherited-
