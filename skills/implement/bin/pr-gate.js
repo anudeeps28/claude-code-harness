@@ -20,7 +20,10 @@
 //   tasks/features/<fid>/red-tests.json        no test broken on main left unsettled; an item it was settled
 //                                              as is linked on the test's own line, as run-report.js prints it
 //   tasks/features/<fid>/progress.log          the latest Feature-level run of each suite (suite-runs.js): one must
-//                                              be recorded. A suite that did not run needs its last `did-not-run`
+//                                              be recorded, and none may be `failed` or `build failed`, unless
+//                                              a failed count is covered by tests of that kind settled as items
+//                                              in red-tests.json (counts only; no names are recorded). A suite
+//                                              that did not run needs its last `did-not-run`
 //                                              question in questions.json answered open-pr, with `reason` as
 //                                              recorded, its line in pr-body.md as run-report.js prints it, and no
 //                                              line about it saying pass, passes or passed. A criterion is not met
@@ -120,26 +123,48 @@ function itemOpen(trackerDir, id) {
   return null;
 }
 
+// The kind of a suite, from its name (`<kind>` or `<kind>-<name>`), or null when the name says none.
+const kindOf = (suite) => [...new Set(PROOF_SUITES.values())]
+  .find((kind) => sameName(suite, kind) || suite.toLowerCase().startsWith(`${kind}-`)) || null;
+
+// What the suites whose latest run is red leave wrong. A failed suite may stay red only when the failed tests of
+// all red suites of its kind are no more than the tests of that level broken on main, settled by a person as an
+// item and not repaired since. The run records hold counts, not test names, so a count is all there is to compare.
+function redSuiteProblems(latest, records) {
+  const red = latest.filter((r) => r.result === 'failed' || r.result === 'build-failed');
+  const settled = (kind) => records.filter((r) => r.level === kind && r.origin === 'main' && r.item && !r.commit).length;
+  const failedOfKind = (kind) => red.filter((r) => r.result === 'failed' && kindOf(r.suite) === kind)
+    .reduce((sum, r) => sum + (r.failed ?? Infinity), 0);
+  const excused = (r) => r.result === 'failed' && kindOf(r.suite) !== null && failedOfKind(kindOf(r.suite)) <= settled(kindOf(r.suite));
+  return red.filter((r) => !excused(r)).map((r) => {
+    const what = r.result === 'build-failed' ? 'build failed' : `${r.failed ?? 'some'} failed`;
+    return `suite ${r.suite} is red: its latest run recorded ${what}; sort each red test (red-tests.js), repair it, then run it again and record it (suite-runs.js record)`;
+  });
+}
+
 // A red test this change did not cause stops the PR until it is repaired, or settled as an item the PR links.
-function redTestProblems(root, fid, body) {
+// A red suite stops it too (redSuiteProblems); with records that cannot be read, none is excused.
+function redProblems(root, fid, latest, body) {
   let records;
-  try { records = readRecords(root, { feature: fid }); } catch (e) { return [e.message]; }
+  try { records = readRecords(root, { feature: fid }); } catch (e) { return [e.message, ...redSuiteProblems(latest, [])]; }
   return [
+    ...redSuiteProblems(latest, records),
     ...openTests(records).map((r) => `red test ${r.test} is ${r.verdict} on main and neither repaired nor settled`),
     ...records.filter((r) => r.item && !listsRedItem(body, r))
       .map((r) => `red test ${r.test} is settled as #${r.item}, but pr-body.md does not link it on the test's own line, as run-report.js prints it`),
   ];
 }
 
-// What the Feature branch leaves wrong: a suite left to CI, a red test, an added story the body does not
+// What the Feature branch leaves wrong: a suite left to CI, a red test or suite, an added story the body does not
 // list, commits of the base branch it does not hold, or checks still owed after a merge.
 function branchProblems(root, fid, state, runs, body) {
   const base = state.header.base || 'main';
   const worktree = state.header['feature-worktree'];
   const branch = { work: worktree && path.resolve(root, worktree), base };
+  const latest = latestPerSuite(runs);
   return [
-    ...ciProblems(latestPerSuite(runs), body, branch),
-    ...redTestProblems(root, fid, body),
+    ...ciProblems(latest, body, branch),
+    ...redProblems(root, fid, latest, body),
     ...state.stories.filter((s) => s.added !== undefined && !listsAddedStory(body, s))
       .map((s) => `story ${s.id} was added to repair ${s.added}, but pr-body.md does not list #${s.id} with that test, as run-report.js prints it`),
     behindProblem(behindOf(root, state.header, base), base),

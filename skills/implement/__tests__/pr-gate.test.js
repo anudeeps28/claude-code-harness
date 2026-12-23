@@ -339,6 +339,93 @@ test('Gate_OpenRedTestOrUnlinkedItem_Closed (AC5)', () => {
   assert.match(corrupt.out, /^refused: .*red-tests\.json/m);
 });
 
+// A Feature whose gate is open but for what the test records: suite runs, and red tests settled as item #90.
+function redFeature() {
+  const s = setup({ gate: ALL_MET });
+  const script = (name, ...args) => {
+    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', name), ...args], { encoding: 'utf8' });
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    return r.stdout;
+  };
+  const feature = ['--root', s.root, '--feature', '1'];
+  const record = (suite, ...result) => script('suite-runs.js', 'record', ...feature, '--suite', suite, '--seconds', '1', ...result);
+  const failed = (suite, n) => record(suite, '--passed', '0', '--failed', String(n), '--skipped', '0');
+  const passed = (suite) => record(suite, '--passed', '3', '--failed', '0', '--skipped', '0');
+  const red = (command, ...args) => script('red-tests.js', command, ...feature, ...args);
+  // A test broken on main that the person chose to keep as item #90, linked in the PR body.
+  const settleAsItem = (name, level) => {
+    red('record', '--test', name, '--level', level, '--failure', 'assertion', '--alone', 'fail', '--main', 'fail', '--own', 'no');
+    const option = (id, recommended) => ({ id, label: id, means: 'm', pros: ['p'], cons: ['c'], pickIf: 'p', skipIf: 's', recommended });
+    const entry = path.join(s.root, `${name}.json`);
+    fs.writeFileSync(entry, JSON.stringify({ id: `q-${name}`, text: `\`${name}\` is broken on main. What now?`, options: [option('item', true), option('fix', false)] }));
+    script('questions.js', 'add', ...feature, entry);
+    script('questions.js', 'answer', ...feature, '--question', `q-${name}`, '--option', 'item');
+    red('settle', '--test', name, '--item', '90', '--answered', `q-${name}`);
+    fs.writeFileSync(path.join(s.root, 'tasks', 'features', '1', 'pr-body.md'), script('run-report.js', ...feature));
+  };
+  return { ...s, record, failed, passed, red, settleAsItem };
+}
+
+const assertClosedOn = (s, line) => {
+  const r = run(s);
+  assert.strictEqual(r.code, 1, r.out);
+  assert.match(r.out, line);
+  assert.doesNotMatch(r.out, /^gate: open$/m);
+};
+const assertOpen = (s) => {
+  const r = run(s);
+  assert.strictEqual(r.code, 0, r.out);
+  assert.match(r.out, /^gate: open$/m);
+};
+
+test('Gate_LatestRunOfASuiteIsRed_Closed (#6j2VR4rpGGvvPPgR)', () => {
+  const s = redFeature();
+  s.failed('e2e', 2);
+  assertClosedOn(s, /^refused: suite e2e is red: its latest run recorded 2 failed.*sort.*repair.*run it again/m);
+  s.passed('E2E');
+  assertOpen(s);
+
+  for (const suite of ['lint', 'build']) {
+    s.record(suite, '--build-failed');
+    assertClosedOn(s, new RegExp(`^refused: suite ${suite} is red: its latest run recorded build failed.*repair.*run it again`, 'm'));
+    s.passed(suite);
+  }
+  s.record('integration', '--no-tests');
+  assertOpen(s);
+});
+
+test('Gate_RedOnlyByTestsAPersonSettledAsItems_Opens (#6j2VR4rpGGvvPPgR)', () => {
+  const s = redFeature();
+  s.settleAsItem('Old_Rounding', 'unit');
+  s.failed('unit', 1);
+  assertOpen(s);
+
+  s.failed('unit', 2);
+  assertClosedOn(s, /^refused: suite unit is red: its latest run recorded 2 failed/m);
+  s.record('unit', '--build-failed');
+  assertClosedOn(s, /^refused: suite unit is red: its latest run recorded build failed/m);
+
+  // One settled test cannot be the failure of two suites of its kind.
+  s.failed('unit', 1);
+  s.failed('unit-api', 1);
+  assertClosedOn(s, /^refused: suite unit-api is red/m);
+  s.passed('unit-api');
+  assertOpen(s);
+
+  // A unit test says nothing about a suite of another kind.
+  s.failed('e2e', 1);
+  assertClosedOn(s, /^refused: suite e2e is red/m);
+});
+
+test('Gate_SettledTestThatWasLaterRepaired_DoesNotExcuseARedSuite (#6j2VR4rpGGvvPPgR)', () => {
+  const s = redFeature();
+  s.settleAsItem('Old_Rounding', 'unit');
+  s.failed('unit', 1);
+  assertOpen(s);
+  s.red('settle', '--test', 'Old_Rounding', '--commit', 'abc1234');
+  assertClosedOn(s, /^refused: suite unit is red/m);
+});
+
 // Story #6jFMG2cWmqMpqv92.
 test('Gate_AddedStoryNotInThePr_Closed (AC4)', () => {
   const s = setup({ gate: [...ALL_MET, '- 204.1: met; broke: red'] });

@@ -2208,6 +2208,7 @@ reason are fixed before the PR, not listed.
 
 It stays closed while a test broken on the base branch is neither repaired nor settled, or `pr-body.md` does
 not link the item it was settled as on that test's line (**Red tests this run did not cause**).
+It stays closed too while a suite's latest recorded run failed or did not build, except a failed count no larger than the tests of that kind settled as items and not repaired since.
 
 It also stays closed when no suite run is recorded for the Feature, when a suite that did not run has no
 `open-pr` answer for the recorded reason or no line in `pr-body.md`, when a line about it says pass, and when a
