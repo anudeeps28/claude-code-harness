@@ -652,6 +652,10 @@ shared sink `tasks/stories/<id>/decisions-log.md` (create it if absent) — inhe
 to the **same** file — and surface it verbatim in the PR body under **"Decisions made on your
 behalf"** (Phase 3). Because it is rendered verbatim into the PR (public on a public repo), each line
 is human-readable rationale only — never a secret, a token, or personal or health data.
+Log lines, and any other text that may name a password find, are added with the Edit or Write tool, never with
+`echo`: the safety hook refuses an `echo` that mentions a password, and the line would be lost (name the kind
+and place, never the value of a find). A person's answer to a `pause-<n>` question is logged there too, as
+`- [pause-<n>] <question in a few words> → <chosen option> (the person's answer)`, with no `#<sid>:` in front.
 
 **Propagation to sub-skills (inherited).** The full autonomous convention — the self-answer rule,
 pause-anyway triggers, decisions-log sink, and inheritance mechanism — is centralized in
@@ -2087,7 +2091,7 @@ With other mapped items still open, skip this: `/sync-tracker` runs the audit wh
    agents and tokens per story, and in total), **"Tests"** (each suite's latest result; keep its lines
    exactly as printed, the gate reads them), **"Stories added to this Feature"** when there are any (the gate
    stays closed while an added story's line, as printed here under that heading, is not in the body), **"Red tests this change did not cause"** when there are any (add each item's `#<id>` and any module a repair touched that the plan does not list), and **"Decisions made on your behalf"**, from the Feature's
-   one `tasks/features/<fid>/decisions-log.md`, each line prefixed `#<sid>:`; the lines `approve` wrote at the gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers, so render them under their own heading **"Your answers at the plan gate"**, not under "Decisions made on your behalf". Then a **Review**
+   one `tasks/features/<fid>/decisions-log.md`, each line prefixed `#<sid>:`; the lines `approve` wrote at the gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers, so render them under their own heading **"Your answers at the plan gate"**, not under "Decisions made on your behalf"; the lines starting `- [pause-<n>] ` are their answers during the run, rendered the same way under **"Your answers during the run"**, after the plan gate's, left out when there are none. Then a **Review**
    section: one line per panel reviewer with its finding count, the findings fixed, any not fixed with
    the reason, follow-up Features by id, and every person's choice; a **Prove it** section: per
    criterion its status and break result, shape only; **"Costs money or changes operations"** from the
@@ -2670,7 +2674,7 @@ Spawn a **`story-pr-agent`** (foreground, model: `sonnet`) with:
 - Docs: the freshness check is done (step 6b ran per story), so the brief says so and does not set `mode: freshness`. Anything it still finds the session commits as one `docs:` commit, staged by path, with `git diff --cached --name-only` holding only those paths, as in the Feature PR.
 - Test report: what `node "<skill-dir>/bin/run-report.js" --story <id> --root "<home>"` prints, as `Test report:` (left out when it prints nothing), with any module a repair touched that the plan does not list. Before this call `red-tests.js open --story <id>` must exit 0 (this run has no PR gate), and each item's `#<id>` goes in the PR body
 - Pack: [`enterprise` or `solo`] — its Step 6 updates the sprint file's Master Status Table only on `enterprise`
-- Decisions log (every run past its plan gate; empty only under `--step`): the contents of `tasks/stories/<id>/decisions-log.md` (the shared sink that `/implement` **and** every inherited sub-skill appended to) — the PR body MUST include a **"Decisions made on your behalf"** section rendering this list verbatim, so the reviewer sees every reversible call made without them. The lines `feature-state.js approve` wrote at the plan gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers: render them under their own heading **"Your answers at the plan gate"**, never under "Decisions made on your behalf".
+- Decisions log (every run past its plan gate; empty only under `--step`): the contents of `tasks/stories/<id>/decisions-log.md` (the shared sink that `/implement` **and** every inherited sub-skill appended to) — the PR body MUST include a **"Decisions made on your behalf"** section rendering this list verbatim, so the reviewer sees every reversible call made without them. The lines `feature-state.js approve` wrote at the plan gate (each starting `- [plan-gate] `, ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)") are the person's own answers: render them under their own heading **"Your answers at the plan gate"**, never under "Decisions made on your behalf". The lines starting `- [pause-<n>] ` are their answers during the run: render them under **"Your answers during the run"**, after the plan gate's, left out when there are none.
 
 Output the PR preparation report.
 

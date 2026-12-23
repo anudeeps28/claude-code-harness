@@ -231,6 +231,23 @@ test('Skill_FindIsTakenOutOrAsked_NeverRuledOnByTheRun (AC8)', () => {
   assert.ok(neverSelfAnswered(AUTONOMOUS), 'autonomous-mode.md says a find is never self-answered');
 });
 
+// ── the decisions log: how a line about a find is written ────────────
+
+test('Skill_LogLinesAboutAFind_ByEditNeverEcho_AndPauseAnswersLogged', () => {
+  const paragraph = (t) => flat((t.match(/^\*\*Decisions log\.\*\*[\s\S]*?(?=\n\n)/m) || [''])[0]);
+  const byEdit = (t) => /log lines, and any other text that may name a password find, are added with the Edit or Write tool,? (and )?never with `echo`[^.]*safety hook refuses an `echo` that mentions a password[^.]*line would be lost/i.test(paragraph(t));
+  const noValue = (t) => /never the value of a find/i.test(paragraph(t));
+  const answer = (t) => /person's answer to a `pause-<n>` question is logged there too, as `- \[pause-<n>\] <question in a few words> → <chosen option> \(the person's answer\)`/i.test(paragraph(t));
+  const good = "**Decisions log.** Log lines, and any other text that may name a password find, are added with the Edit or Write tool, never with `echo`: the safety hook refuses an `echo` that mentions a password, and the line would be lost. Write the kind and place, never the value of a find. A person's answer to a `pause-<n>` question is logged there too, as `- [pause-<n>] <question in a few words> → <chosen option> (the person's answer)`.\n\n";
+  assert.ok(byEdit(good) && noValue(good) && answer(good), 'companion: the checks can pass');
+  assert.ok(!byEdit(good.replace('never with `echo`', 'or with `echo`')), 'planted echo allowed is rejected');
+  assert.ok(!noValue(good.replace('never the value of a find', 'and the value of a find')), 'planted value is rejected');
+  assert.ok(!answer(good.replace('is logged there too', 'is not logged')), 'planted unlogged answer is rejected');
+  assert.ok(byEdit(SKILL), 'SKILL.md, Decisions log: Edit or Write, never echo');
+  assert.ok(noValue(SKILL), 'SKILL.md, Decisions log: never a value');
+  assert.ok(answer(SKILL), 'SKILL.md, Decisions log: pause answers');
+});
+
 // ── AC6: a branch that switches its own scan off ─────────────────────
 
 test('Skill_SwitchedOffPlace_ExemptedOnlyOnThePersonsAnswer (AC6)', () => {

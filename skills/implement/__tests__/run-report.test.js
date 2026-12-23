@@ -159,6 +159,36 @@ test('RunReport_MarkerMidLine_StaysUnderDecisions (C4)', () => {
   assert.match(out, /^## Decisions made on your behalf\n\n- #201: Quote the \[plan-gate\] marker\?/m);
 });
 
+test('RunReport_PauseAnswers_OwnSectionAfterThePlanGates', () => {
+  const { dir, f } = setupCommitted();
+  fs.writeFileSync(path.join(f, 'decisions-log.md'), [
+    "- [pause-2] Real key? → made up (the person's answer)",
+    "- [plan-gate] Which store? → Postgres (the person's answer at the plan gate)",
+    '- #201: Page size? → 20 (reversible; the default elsewhere)',
+    '',
+  ].join('\n'));
+  const out = run(dir).out;
+  assert.match(out, /^## Your answers at the plan gate\n\n- \[plan-gate\] Which store\?.*\n\n## Your answers during the run\n\n- \[pause-2\] Real key\? → made up.*\n\n## Decisions made on your behalf\n/m);
+  const decisions = out.slice(out.indexOf('## Decisions made on your behalf'));
+  assert.match(decisions, /^- #201: Page size\?/m, 'companion: a real decision stays under Decisions');
+  assert.doesNotMatch(decisions, /Real key/);
+});
+
+test('RunReport_PauseMarkerNotAtTheExactStart_StaysUnderDecisions', () => {
+  const { dir, f } = setupCommitted();
+  const lines = [
+    '#201: [pause-1] Retry? → yes',
+    'Quote the [pause-1] marker? → yes (reversible; it is only text)',
+    '[pause-x] Odd id? → yes',
+    '[pause-3]No space? → yes',
+  ];
+  fs.writeFileSync(path.join(f, 'decisions-log.md'), lines.map((l) => `- ${l}\n`).join(''));
+  const out = run(dir).out;
+  assert.doesNotMatch(out, /^## Your answers during the run$/m, 'left out when there are none');
+  const decisions = out.slice(out.indexOf('## Decisions made on your behalf'));
+  for (const line of lines) assert.ok(decisions.includes(`- ${line}\n`), line);
+});
+
 test('RunReport_NoState_Fails', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-empty-'));
   assert.equal(run(dir).code, 1);

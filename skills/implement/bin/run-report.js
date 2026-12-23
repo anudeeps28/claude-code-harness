@@ -3,7 +3,8 @@
 // ARCHITECTURE.md §7). Reads tasks/features/<fid>/feature-state.md and the Feature's one
 // tasks/features/<fid>/decisions-log.md (primary); each story's own tasks/stories/<sid>/decisions-log.md
 // is a fallback for single-story runs and older Feature runs. Prints Markdown for the PR body: the run table,
-// "Your answers at the plan gate" (the lines approve.js marked) and "Decisions made on your behalf" (every other line).
+// "Your answers at the plan gate" (the lines approve.js marked), "Your answers during the run" (the lines starting
+// "[pause-<n>] ") and "Decisions made on your behalf" (every other line).
 //
 // Usage: node run-report.js --feature <fid> [--root <home folder>]
 //        node run-report.js --story <id> [--root <home folder>]   only a standalone run's test and red-test sections
@@ -17,7 +18,7 @@
 // Per story it shows time taken (started → finished), attempts, findings, and the measured agent
 // count, tokens and agents per model the orchestrator recorded from each agent's result (agents=,
 // tokens=, models=sonnet:7,opus:2). A story with no measurement shows "not measured" rather than a
-// guess. Decisions and the person's plan-gate answers come from the Feature's own decisions-log.md, then any per-story logs.
+// guess. Decisions and the person's answers come from the Feature's own decisions-log.md, then any per-story logs.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -61,6 +62,8 @@ function logLines(file) {
 const TESTS_HEADING = '## Tests';
 const RED_HEADING = '## Red tests this change did not cause';
 const ADDED_HEADING = '## Stories added to this Feature';
+// A decisions-log line that is the person's answer to a `pause-<n>` question.
+const PAUSE_ANSWER = /^\[pause-\d+\] /;
 const redStart = (r) => `- ${r.test}: `;
 const addedStart = (s) => `- #${s.id} `;
 const repairsPart = (s) => `: repairs ${s.added};`;
@@ -195,21 +198,27 @@ function report() {
 
   const decisions = [];
   const answers = [];
+  const pauseAnswers = [];
   // The Feature's own log first (since F72 the main session builds every story and writes here, each
   // line already prefixed "#<sid>:" when it is a story's), shown as written.
-  // The lines `approve` wrote at the plan gate are the person's own answers: their own section.
-  const isAnswer = (text) => text.startsWith(PLAN_GATE_MARKER);
-  for (const text of logLines(path.join(root, 'tasks', 'features', fid, 'decisions-log.md'))) (isAnswer(text) ? answers : decisions).push(`- ${text}`);
+  // The person's own answers have their own sections: the lines `approve` wrote at the plan gate, and
+  // the "[pause-<n>] " lines for the questions answered during the run.
+  const sectionOf = (text) => {
+    if (text.startsWith(PLAN_GATE_MARKER)) return answers;
+    return PAUSE_ANSWER.test(text) ? pauseAnswers : decisions;
+  };
+  for (const text of logLines(path.join(root, 'tasks', 'features', fid, 'decisions-log.md'))) sectionOf(text).push(`- ${text}`);
   // Then any per-story logs (older runs, and /implement's single-story runs).
   for (const s of state.stories) {
     for (const text of logLines(path.join(root, 'tasks', 'stories', s.id, 'decisions-log.md'))) {
       const line = text.startsWith(`#${s.id}:`) ? `- ${text}` : `- #${s.id}: ${text}`;
-      (isAnswer(text) ? answers : decisions).push(line);
+      sectionOf(text).push(line);
     }
   }
   const red = redTestLines(readRecords(root, { feature: fid }));
   if (red.length) lines.push('', ...red);
   if (answers.length) lines.push('', '## Your answers at the plan gate', '', ...answers);
+  if (pauseAnswers.length) lines.push('', '## Your answers during the run', '', ...pauseAnswers);
   lines.push('', '## Decisions made on your behalf', '', ...(decisions.length ? decisions : ['None.']));
   process.stdout.write(lines.join('\n') + '\n');
 }
