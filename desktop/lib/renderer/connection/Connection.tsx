@@ -63,15 +63,21 @@ function Message({ shown, reason, error, log }: MessageProps) {
   );
 }
 
-export function Connection({ state, reason, error, worker, log, children }: ConnectionProps) {
-  const check = useWorkerCheck(state === 'ready' ? worker : undefined);
-  const shown = shownState(state, check);
+// Whether the screen may be shown, by what Electron says and the page's own check of the worker.
+export function useShownState({ state, worker }: ConnectionProps): ConnectionState {
+  return shownState(state, useWorkerCheck(state === 'ready' ? worker : undefined));
+}
+
+export type ConnectionViewProps = Omit<ConnectionProps, 'worker'> & { readonly shown: ConnectionState };
+
+export function ConnectionView({ shown, state, reason, error, log, children }: ConnectionViewProps) {
   // What Electron said about an earlier loss is not repeated while it says "ready".
   const said = state === 'ready' || reason === undefined ? {} : { reason };
   return (
     <>
       {shown === 'ready'
-        ? <p className="connection-word connection-connected">Connected</p>
+        // Not in the design, so it is told to a screen reader only.
+        ? <p className="connection-word sr-only">Connected</p>
         : (
           <Message
             shown={shown}

@@ -19,11 +19,6 @@
   color: var(--muted);
 }
 
-/* "Connected" is a quiet line above the screen. */
-.connection-connected {
-  font-size: var(--fs-sm);
-}
-
 .connection-box code,
 .connection-error {
   font-family: var(--font-mono);

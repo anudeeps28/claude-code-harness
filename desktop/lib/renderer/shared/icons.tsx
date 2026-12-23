@@ -40,6 +40,10 @@ export const MoonIcon = () => (
   </Icon>
 );
 
+export const LinkIcon = () => (
+  <Icon size={12} box={12}><path d="M2 6h7M6.5 3l3 3-3 3" {...line} strokeLinejoin="round" strokeWidth="1.5" /></Icon>
+);
+
 export const GearIcon = () => (
   <Icon size={14} box={16}>
     <circle cx="8" cy="8" r="2.2" stroke="currentColor" strokeWidth="1.4" />

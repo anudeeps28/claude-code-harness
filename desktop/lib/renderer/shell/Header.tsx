@@ -11,6 +11,8 @@ export interface HeaderProps {
   readonly searchKey: string;
   readonly theme: Theme;
   readonly home: HomeScreen;
+  // How many Features need you, over all projects; absent while there is no board.
+  readonly needCount?: number;
   readonly onHome: () => void;
   readonly onScreen: (screen: HomeScreen) => void;
   readonly onToggleTheme: () => void;
@@ -18,7 +20,16 @@ export interface HeaderProps {
 
 const SCREENS: readonly (readonly [HomeScreen, string])[] = [['board', 'Board'], ['focus', 'Focus']];
 
-export function Header({ searchKey, theme, home, onHome, onScreen, onToggleTheme }: HeaderProps) {
+function NeedPill({ count, onClick }: { readonly count: number; readonly onClick: () => void }) {
+  return (
+    <Button className={count > 0 ? 'need-pill need-pill-on' : 'need-pill'} onClick={onClick}>
+      <span className={count > 0 ? 'dot dot-needs ask' : 'dot dot-done'} aria-hidden="true" />
+      {count > 0 ? `${count} need you` : 'All clear'}
+    </Button>
+  );
+}
+
+export function Header({ searchKey, theme, home, needCount, onHome, onScreen, onToggleTheme }: HeaderProps) {
   return (
     <header className="header">
       <Button className="home" aria-label="Harness home" onClick={onHome}>
@@ -36,6 +47,7 @@ export function Header({ searchKey, theme, home, onHome, onScreen, onToggleTheme
       </div>
       <div className="header-end">
         <NotYet className="new-feature"><PlusIcon />New feature</NotYet>
+        {needCount !== undefined && <NeedPill count={needCount} onClick={() => onScreen('board')} />}
         <Button
           className="theme"
           aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}

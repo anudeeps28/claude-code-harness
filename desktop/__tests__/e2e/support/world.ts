@@ -22,6 +22,137 @@ export function writeProject(home: string, id: string): string {
   return project;
 }
 
+const git = (folder: string, ...args: string[]): string => {
+  const options = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'maintenance.auto=false',
+    '-c', 'gc.auto=0', '-c', 'core.fsmonitor=false'];
+  const run = spawnSync('git', ['-C', folder, ...options, ...args], { encoding: 'utf8' });
+  if (run.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${run.stderr}`);
+  return run.stdout.trim();
+};
+
+interface Feature {
+  readonly title: string;
+  readonly approved?: boolean;
+  readonly gateShown?: boolean;
+  readonly phase?: string;
+  // "status" or "status:step" per story.
+  readonly stories?: readonly string[];
+  readonly minutesAgo?: number;
+  readonly commit?: string;
+  readonly log?: readonly string[];
+  readonly question?: string;
+  readonly checks?: number;
+  readonly plan?: boolean;
+}
+
+function writeFile(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
+
+// A Feature folder in the shapes the /implement scripts write.
+export function writeFeature(project: string, fid: string, f: Feature): void {
+  const dir = path.join(project, 'tasks', 'features', fid);
+  const ts = new Date(Date.now() - (f.minutesAgo ?? 1) * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const phase = f.phase ?? (f.approved === false ? 'planning' : 'coding');
+  const stories = (f.stories ?? ['pending', 'pending']).map((story, i) => {
+    const [status, step] = story.split(':');
+    const commit = status === 'committed' ? ` commit=${f.commit ?? 'aaaaaaa'}` : '';
+    return `story s${i + 1}0: status=${status}${step ? ` step=${step}` : ''} title=Story title ${i + 1} blockers=${commit} attempts=0`;
+  });
+  writeFile(path.join(dir, 'feature-state.md'), [
+    `# Feature state — ${fid}`, '', `feature: ${fid}`, `title: ${f.title}`, 'run-mode: autonomous',
+    `plan-approved: ${f.approved === false ? 'no' : 'yes'}`, 'base: main', `feature-branch: feature/${fid}-work`,
+    `phase: ${phase}`, `updated: ${ts}`, ...(f.gateShown === false ? [] : ['gate-shown: yes']),
+    '', '## Stories', '', ...stories, '',
+  ].join('\n'));
+  writeFile(path.join(dir, 'phase.md'),
+    `schemaVersion: 1\nphase: ${phase}\nrole: builder\nupdated: ${ts}\nskill: implement\ndetail: sample\nfeature: ${fid}\n`);
+  const lines = [`event=phase phase=${phase} detail="sample"`, ...(f.log ?? [])];
+  writeFile(path.join(dir, 'progress.log'), lines.map((l) => `[harness] ts=${ts} feature=${fid} ${l}\n`).join(''));
+  if (f.question) {
+    const option = (id: string, label: string, recommended: boolean) =>
+      ({ id, label, recommended, means: 'm', pros: ['p'], cons: ['c'], pickIf: 'a', skipIf: 'b' });
+    writeFile(path.join(dir, 'questions.json'), JSON.stringify([{
+      id: 'pause-1', text: f.question, answer: null, options: [option('nav', 'Top nav', true), option('set', 'Settings', false)],
+    }]));
+  }
+  if (f.checks) {
+    writeFile(path.join(dir, 'review', 'status.log'), ['security', 'architecture', 'acceptance'].slice(0, f.checks)
+      .map((check) => `check=${check} findings=0 result=clean updated=${ts}\n`).join(''));
+  }
+  if (f.plan) {
+    writeFile(path.join(dir, 'plan.md'),
+      '# Plan\n\n## Coverage\n\n| Id | Requirement | Mapped to |\n|---|---|---|\n| R1 | A requirement | #s10 AC1 |\n');
+  }
+}
+
+function writeIssue(project: string, id: string, title: string, blockedBy = ''): void {
+  writeFile(path.join(project, 'tasks', 'issues', `${id}.md`), [
+    '---', `id: ${id}`, `title: ${title}`, 'state: open', 'labels: []', 'type: Feature', 'parent: null',
+    'assignee: null', `blocked_by: [${blockedBy}]`, 'created: 2026-12-01T09:00:00Z', 'closed: null',
+    'close_reason: null', '---', '', 'Body.', '',
+  ].join('\n'));
+}
+
+export const HOSTILE_TITLE = '<img src=x onerror=window.sample=1>';
+
+const atCode = ['committed', 'running:code', 'pending'];
+
+// Every state the files can show, in three projects listed in the home's projects.json: "alpha" (all that is
+// open), "shipping" (a real repository with one branch in a PR and one merged) and "queue" (one Feature that
+// waits on another, and a third with the same title).
+export function writeBoardWorld(home: string): void {
+  const root = path.join(home, 'fixtures');
+  const [alpha, shipping, queue] = ['alpha', 'shipping', 'queue'].map((id) => path.join(root, id)) as [string, string, string];
+  writeFeature(alpha, 'writing', { title: 'Writing feature', approved: false, gateShown: false });
+  writeFeature(alpha, 'gate', { title: 'Gate feature', approved: false, question: 'Which way?', plan: true });
+  writeFeature(alpha, 'ready', { title: HOSTILE_TITLE });
+  writeFeature(alpha, 'building', { title: 'Building feature', stories: atCode });
+  writeFeature(alpha, 'quiet', { title: 'Quiet feature', stories: atCode, minutesAgo: 42.5 });
+  writeFeature(alpha, 'question', {
+    title: 'Asking feature', stories: atCode, question: 'Where should the switcher live?', minutesAgo: 4,
+    log: ['story=s20 event=run-paused phase=coding detail="pause-1: where the switcher lives"'],
+  });
+  writeFeature(alpha, 'stuck', {
+    title: 'Stuck feature', stories: ['committed', 'stuck:tests', 'held'],
+    log: ['story=s20 event=story-stuck phase=coding detail="SAMPLE_KEY is missing from .env.test"'],
+  });
+  const done = ['committed', 'committed'];
+  writeFeature(alpha, 'panel', { title: 'Panel feature', stories: done, phase: 'reviewing', checks: 3 });
+  writeFeature(alpha, 'proving', { title: 'Proving feature', stories: done, phase: 'testing', checks: 3 });
+
+  fs.mkdirSync(shipping, { recursive: true });
+  git(shipping, 'init', '-q', '-b', 'main');
+  writeFile(path.join(shipping, 'base.txt'), 'base\n');
+  git(shipping, 'add', 'base.txt');
+  git(shipping, 'commit', '-q', '-m', 'base');
+  const branch = (name: string): string => {
+    git(shipping, 'checkout', '-q', '-b', `feature/${name}-work`, 'main');
+    writeFile(path.join(shipping, `${name}.txt`), 'work\n');
+    git(shipping, 'add', `${name}.txt`);
+    git(shipping, 'commit', '-q', '-m', name);
+    const sha = git(shipping, 'rev-parse', 'HEAD');
+    git(shipping, 'checkout', '-q', 'main');
+    return sha;
+  };
+  const shipped = (fid: string, title: string, commit: string) => writeFeature(shipping, fid, {
+    title, stories: done, commit, phase: 'shipping', log: ['event=pr-opened phase=shipping detail="PR #102"'],
+  });
+  const merged = branch('merged');
+  git(shipping, 'merge', '-q', '--no-ff', '-m', 'merge', 'feature/merged-work');
+  shipped('merged', 'Merged feature', merged);
+  shipped('inpr', 'Shipped feature', branch('inpr'));
+
+  writeFeature(queue, 'base', { title: 'Base feature', stories: atCode });
+  writeIssue(queue, 'waits', 'Waiting feature', 'base');
+  writeIssue(queue, 'twin', 'Base feature');
+
+  fs.writeFileSync(path.join(home, 'projects.json'), JSON.stringify({
+    projects: [{ id: 'alpha', path: alpha }, { id: 'shipping', path: shipping }, { id: 'queue', path: queue }],
+  }));
+}
+
 // A port nothing listens on: taken from the system, then released.
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {

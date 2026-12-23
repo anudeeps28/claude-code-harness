@@ -528,3 +528,26 @@ test('the project refresh sends a tracker-only Feature as an issue event and a f
     cleanup(path.dirname(folder));
   }
 });
+
+test('refreshes of several projects at once are one board build, and no change is dropped (AC5)', async () => {
+  const folders = ['one', 'two', 'three'].map((id) => ({ id, path: tempProject(id, [PENDING_S1]) }));
+  let builds = 0;
+  const build = boardOf(folders);
+  const hub = createEventHub({ board: () => { builds += 1; return build(); }, debounceMs: 20 });
+  const c = client();
+  try {
+    await hub.addClient(c.stream);
+    for (const { path: folder } of folders) fs.writeFileSync(featureStatePath(folder), featureState([RUNNING]));
+    builds = 0;
+    for (const { id } of folders) hub.notify({ project: id, relPath: 'tasks/' });
+    await waitFor(() => (featureFrames(c.parser).length === 3 ? true : undefined), 2000, 'a feature event per project');
+    // Timing is the criterion: a further build would start within a debounce or two.
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(featureFrames(c.parser).map((f) => (f.data as { project: string }).project).sort(), ['one', 'three', 'two']);
+    assert.equal(builds, 1);
+  } finally {
+    hub.close();
+    c.stream.destroy();
+    cleanup(...folders.map((f) => path.dirname(f.path)));
+  }
+});

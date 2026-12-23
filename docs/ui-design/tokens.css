@@ -71,6 +71,9 @@
   --text: #2A2826; --text2: #433F3A; --muted: #625D56; --dim: #6A655E;
 }
 
+/* text on the amber button, the same in every look */
+:root { --amberInk: #1A1206; }
+
 /* ---------- type ---------- */
 :root {
   --font-ui: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;

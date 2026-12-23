@@ -1,5 +1,9 @@
 // The project rail: the projects, then the other places of the app.
+import type { Board, Summary } from '../../worker-client/index.js';
+import { chosenIn } from '../board/columns.js';
+import { dotOf } from '../board/dots.js';
 import { Button } from '../shared/Button.js';
+import { Dot } from '../shared/Dot.js';
 import { GearIcon, PlusIcon } from '../shared/icons.js';
 import { NotYet } from '../shared/NotYet.js';
 import type { HomeScreen } from './Header.js';
@@ -9,20 +13,50 @@ export interface RailProps {
   // The rail's title, in the system's own words.
   readonly title: string;
   readonly home: HomeScreen;
+  // The chosen project's id; null is all of them.
+  readonly scope: string | null;
+  // Absent while there is no board: then there are no dots, counts or projects.
+  readonly board?: Board;
+  readonly onScope: (id: string | null) => void;
   readonly onHome: () => void;
 }
 
 const HOME_NAMES: Record<HomeScreen, string> = { board: 'Board', focus: 'Focus' };
 
-export function Rail({ title, home, onHome }: RailProps) {
+interface ProjectRowProps {
+  readonly name: string;
+  readonly summary: Summary | undefined;
+  readonly chosen: boolean;
+  readonly onClick: () => void;
+}
+
+function ProjectRow({ name, summary, chosen, onClick }: ProjectRowProps) {
+  return (
+    <Button className="project" aria-current={chosen ? 'true' : undefined} onClick={onClick}>
+      {summary === undefined
+        ? <span className="project-light" aria-hidden="true" />
+        : <Dot {...dotOf(summary.dot)} />}
+      <span className="project-name">{name}</span>
+      {summary !== undefined && <span className="project-count num">{summary.open}</span>}
+    </Button>
+  );
+}
+
+export function Rail({ title, home, scope, board, onScope, onHome }: RailProps) {
+  const chosen = board === undefined ? null : chosenIn(board, scope).id;
   return (
     <nav className="rail" aria-label="Projects">
       <div className="rail-title">{title}</div>
-      {/* The only project choice there is so far, so it is the chosen one. */}
-      <Button className="project" aria-current="true" onClick={onHome}>
-        <span className="project-light" aria-hidden="true" />
-        <span className="project-name">All projects</span>
-      </Button>
+      <ProjectRow name="All projects" summary={board?.all} chosen={chosen === null} onClick={() => onScope(null)} />
+      {board?.projects.map((project) => (
+        <ProjectRow
+          key={project.id}
+          name={project.id}
+          summary={project}
+          chosen={chosen === project.id}
+          onClick={() => onScope(project.id)}
+        />
+      ))}
       <NotYet className="new-project"><PlusIcon />New project</NotYet>
       <div className="rail-end">
         <div className="places">

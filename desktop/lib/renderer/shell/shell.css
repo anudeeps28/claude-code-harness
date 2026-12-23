@@ -100,6 +100,24 @@
   background: var(--surface);
 }
 
+.header .need-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text2);
+  font-weight: 500;
+}
+
+.header .need-pill-on {
+  background: var(--amberBg);
+  color: var(--amberText);
+}
+
 .theme {
   width: 34px;
   display: grid;
@@ -160,6 +178,13 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.project-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--muted);
 }
 
 .new-project {

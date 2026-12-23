@@ -1,0 +1,341 @@
+/* The Board screen, with the prototype's sizes. */
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.title-row h1 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.title-row p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.needs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.needs h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.needs-empty {
+  padding: 16px;
+  border: 1px dashed var(--line2);
+  border-radius: 12px;
+  color: var(--muted);
+}
+
+.needs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 10px;
+}
+
+.needs-grid:empty {
+  display: none;
+}
+
+.need {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--amberLine);
+  border-radius: 12px;
+  background: var(--amberSoft);
+  overflow-wrap: anywhere;
+}
+
+.density-compact .need {
+  padding: 12px;
+}
+
+.need-stuck {
+  border-color: var(--redLine);
+  background: var(--redBg);
+}
+
+.need-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+
+.need-kind {
+  font-weight: 600;
+  color: var(--amberText);
+}
+
+.need-stuck .need-kind {
+  color: var(--redText);
+}
+
+.need-project {
+  color: var(--dim);
+}
+
+.need .need-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  font-size: var(--fs-md);
+  text-align: left;
+}
+
+.need-ask {
+  line-height: 1.5;
+  font-weight: 500;
+}
+
+.need-body {
+  margin: 0;
+  line-height: 1.5;
+  font-size: 13px;
+  color: var(--text2);
+}
+
+.need-actions,
+.need-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.need .need-button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.need .primary {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--invText);
+  font-weight: 600;
+}
+
+.need .primary-amber {
+  border-color: var(--amber);
+  background: var(--amber);
+  color: var(--amberInk);
+  font-weight: 600;
+}
+
+/* Switched off until the screens and answers of later stories. */
+.need button:disabled {
+  cursor: not-allowed;
+}
+
+.need .need-button:disabled {
+  opacity: 0.6;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 180px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--sunk);
+}
+
+.column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+
+.column-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.column-title .dot {
+  width: 7px;
+  height: 7px;
+}
+
+.column-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.column-hint {
+  padding: 0 4px 4px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--dim);
+}
+
+.column-empty {
+  padding: 14px 4px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.board-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.density-compact .board-card {
+  gap: 6px;
+  padding: 9px 10px;
+}
+
+.board-card:hover {
+  background: var(--raised);
+}
+
+.board-card-ask {
+  border-color: var(--amberLine);
+}
+
+.board-card-stuck {
+  border-color: var(--redLine);
+}
+
+.board-card.is-linked {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.board-card-merged {
+  opacity: 0.75;
+}
+
+.board-card.is-faded {
+  opacity: 0.55;
+}
+
+.board-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.board-card-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.board-card-project {
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+
+.bar {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+}
+
+.bar-seg {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--raised);
+}
+
+.bar-seg[data-bar='done'] {
+  background: var(--done);
+}
+
+.bar-seg[data-bar='inProgress'] {
+  background: var(--blue);
+}
+
+.bar-seg[data-bar='question'] {
+  background: var(--amber);
+}
+
+.bar-seg[data-bar='stuck'] {
+  background: var(--red);
+}
+
+.board-card-line,
+.board-card-asked {
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.board-card-ask .board-card-line {
+  color: var(--amberText);
+}
+
+.board-card-stuck .board-card-line {
+  color: var(--redText);
+}
+
+.board-card-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--blueText);
+}
+
+.board-card-link svg {
+  flex: none;
+}

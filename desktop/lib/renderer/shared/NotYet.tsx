@@ -2,7 +2,7 @@
 import { type ButtonHTMLAttributes, useId } from 'react';
 import { Button } from './Button.js';
 
-const NOT_YET = 'Not available yet';
+export const NOT_YET = 'Not available yet';
 
 export function NotYet(props: ButtonHTMLAttributes<HTMLButtonElement>) {
   const id = useId();

@@ -1,5 +1,6 @@
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startServer } from '../lib/server.js';
@@ -28,7 +29,7 @@ interface BoardData {
 }
 
 // Waits for the stream's headers and its `board` greeting; the greeting is never the change under test.
-async function connect(worker: Worker): Promise<SseClient> {
+async function connect(worker: { readonly port: number }): Promise<SseClient> {
   const client = await openEvents(worker.port);
   assert.equal(client.status, 200, 'GET /api/events must answer 200');
   assert.match(client.contentType, /^text\/event-stream/);
@@ -37,6 +38,13 @@ async function connect(worker: Worker): Promise<SseClient> {
   assert.equal(client.parser.frames[0]?.event, 'board', 'the first frame must be the board greeting');
   return client;
 }
+
+// A server with none of the watcher's refreshes, so that only what the OS watch reports can stream.
+const watchingServer = (home: string) => startServer({ home, port: 0, catchUpMs: [] });
+
+// Timing is the criterion: the OS watch needs a moment to be live, and with no refresh a write before that is lost.
+const ARM_MS = 300;
+const armed = () => new Promise<void>((r) => setTimeout(r, ARM_MS));
 
 function frameOf<T>(client: SseClient, event: string, match: (data: T) => boolean, after: number, ms = WITHIN_MS): Promise<SseFrame> {
   return waitFor(
@@ -54,10 +62,11 @@ test('feature-state.md edit streams a feature event within 1 s (AC1)', async () 
   const home = tempHome();
   const folder = tempProject('proj', ['story S1: status=pending title=First story blockers= attempts=0']);
   writeProjectsFile(home, [{ id: 'proj', path: folder }]);
-  const worker = await spawnWorker({ home });
+  const worker = await watchingServer(home);
   let client: SseClient | undefined;
   try {
     client = await connect(worker);
+    await armed();
     const greeting = client.parser.frames[0]?.data as BoardData;
     assert.ok(greeting.columns['upNext']?.some((c) => c.fid === 'F1'), 'the greeting holds F1 in Up next before the edit');
     // The timer starts at the write, on disk, before the worker can have seen it.
@@ -78,7 +87,7 @@ test('feature-state.md edit streams a feature event within 1 s (AC1)', async () 
     );
   } finally {
     client?.close();
-    await worker.stop();
+    await worker.close();
     cleanup(home, path.dirname(folder));
   }
 });
@@ -90,10 +99,11 @@ test('a tasks/issues edit streams an issue event (AC2)', async () => {
   const issueFile = path.join(folder, 'tasks', 'issues', '7.md');
   fs.writeFileSync(issueFile, issueText('Old title'));
   writeProjectsFile(home, [{ id: 'proj', path: folder }]);
-  const worker = await spawnWorker({ home });
+  const worker = await watchingServer(home);
   let client: SseClient | undefined;
   try {
     client = await connect(worker);
+    await armed();
     const started = now();
     fs.writeFileSync(issueFile, issueText('New title'));
     const frame = await frameOf<IssueData>(client, 'issue', (d) => d.id === '7' && d.card.title === 'New title', started);
@@ -105,7 +115,7 @@ test('a tasks/issues edit streams an issue event (AC2)', async () => {
     assert.ok(!client.parser.frames.some((f) => f.event === 'feature' && f.at >= started), 'an issue edit is not a feature event');
   } finally {
     client?.close();
-    await worker.stop();
+    await worker.close();
     cleanup(home, path.dirname(folder));
   }
 });
@@ -116,10 +126,11 @@ test("a story's phase.md change streams its Feature (AC3)", async () => {
   const folder = tempProject('proj', ['story S1: status=running step=code title=First story blockers= attempts=1']);
   fs.mkdirSync(path.join(folder, 'tasks', 'stories', 'S1'), { recursive: true });
   writeProjectsFile(home, [{ id: 'proj', path: folder }]);
-  const worker = await spawnWorker({ home });
+  const worker = await watchingServer(home);
   let client: SseClient | undefined;
   try {
     client = await connect(worker);
+    await armed();
     const greeting = client.parser.frames[0]?.data as BoardData;
     assert.equal(greeting.columns['running']?.find((c) => c.fid === 'F1')?.stale, true, 'before the marker the card is stale');
     const started = now();
@@ -137,7 +148,31 @@ test("a story's phase.md change streams its Feature (AC3)", async () => {
     assert.ok(frame.at - started <= WITHIN_MS, `the feature event arrived ${frame.at - started} ms after the write`);
   } finally {
     client?.close();
-    await worker.stop();
+    await worker.close();
+    cleanup(home, path.dirname(folder));
+  }
+});
+
+test('a change the OS watch never reports still streams, after a project is added (AC4)', async () => {
+  const home = tempHome();
+  const folder = tempProject('proj', ['story S1: status=pending title=First story blockers= attempts=0']);
+  writeProjectsFile(home, []);
+  const silent = Object.assign(new EventEmitter(), { close: () => undefined }) as unknown as fs.FSWatcher;
+  const spy = mock.method(fs, 'watch', () => silent);
+  const server = await startServer({ home, port: 0 });
+  let client: SseClient | undefined;
+  try {
+    client = await openEvents(server.port);
+    await waitFor(() => client?.parser.frames.find((f) => f.event === 'board'), 3000, 'the board greeting');
+    assert.equal((await postJson(server.port, '/api/projects', { path: folder })).status, 201);
+    const started = now();
+    fs.writeFileSync(featureStatePath(folder), featureState(['story S1: status=running step=code title=First story blockers= attempts=1']));
+    assert.ok(spy.mock.callCount() > 0, 'companion: the silent watch is the one in use');
+    await frameOf<FeatureData>(client, 'feature', (d) => d.fid === 'F1' && d.column === 'running', started, 3000);
+  } finally {
+    client?.close();
+    spy.mock.restore();
+    await server.close();
     cleanup(home, path.dirname(folder));
   }
 });
@@ -158,9 +193,9 @@ test('a project added is watched at once and a removed one is not (AC4)', async 
     // Edited straight after the reply: the watcher must already be in place.
     let started = now();
     fs.writeFileSync(featureStatePath(second), featureState(['story S1: status=running step=code title=First story blockers= attempts=1']));
-    // 2000 ms, not WITHIN_MS: the watcher is armed in the POST handler before the 201 and the first event needs no baseline
-    // (a card absent from it is owed), so the only wait is the 150 ms debounce plus one board build; one full-suite run
-    // measured 1130 ms, which is load. Criterion 19.3 says "at once"; the 1 s limits of 19.1, 19.2 and 19.4 stay as they are.
+    // 2000 ms, not WITHIN_MS: the watch is armed in the POST handler before the 201, but the OS may not be live yet and
+    // then the change is found by the refresh that follows arming, plus the 150 ms debounce and one board build; one
+    // full-suite run measured 1130 ms, which is load. Criterion 19.3 says "at once"; the 1 s limits of 19.1, 19.2 and 19.4 stay as they are.
     const ADD_WITHIN_MS = 2000;
     const frame = await frameOf<FeatureData>(client, 'feature', (d) => d.project === id && d.column === 'running', started, ADD_WITHIN_MS);
     assert.ok(frame.at - started <= ADD_WITHIN_MS, `the added project's event arrived ${frame.at - started} ms after the write`);

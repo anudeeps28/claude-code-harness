@@ -12,6 +12,8 @@ import { launchOptions } from './launch-options.js';
 
 // How long the window may take to say Connected.
 const CONNECTED_LIMIT_MS = 20_000;
+// How long the board may take to arrive once the window is connected.
+const BOARD_LIMIT_MS = 10_000;
 const FIRST_ANSWER_LIMIT_MS = 5_000;
 
 // Says at once why there is no picture to take, before a window is opened.
@@ -31,6 +33,16 @@ function waitUntilConnected(page: Page): Promise<string | undefined> {
     .then(() => undefined, async () => {
       const shown = (await page.locator('body').innerText()).replace(/\s+/g, ' ').trim();
       return `the window did not say Connected within ${CONNECTED_LIMIT_MS / 1_000} s, it shows: ${shown}`;
+    });
+}
+
+// Resolves once the columns are on the screen; else with what is missing, and with why when the window says.
+function waitForBoard(page: Page): Promise<string | undefined> {
+  return page.locator('main section[aria-label="Board"]').waitFor({ state: 'visible', timeout: BOARD_LIMIT_MS })
+    .then(() => undefined, async () => {
+      const said = await page.locator('main [data-board-problem]').allInnerTexts();
+      const missing = `the window did not show the board within ${BOARD_LIMIT_MS / 1_000} s`;
+      return [missing, ...said].join(', it shows: ').replace(/\s+/g, ' ');
     });
 }
 
@@ -57,12 +69,12 @@ async function takePicture(userData: string): Promise<Buffer> {
   const app = await _electron.launch({ args: [...args, `--${NEVER_START_SWITCH}`], cwd, env });
   try {
     const page = await app.firstWindow();
-    const notConnected = await waitUntilConnected(page);
+    const missing = await waitUntilConnected(page) ?? await waitForBoard(page);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const picture = await page.screenshot();
     // A page that drew nothing never says Connected either, and being blank is then the reason.
     if (await isBlank(app, picture)) throw new Error('the picture of the window is blank');
-    if (notConnected !== undefined) throw new Error(notConnected);
+    if (missing !== undefined) throw new Error(missing);
     return picture;
   } finally {
     await app.close();

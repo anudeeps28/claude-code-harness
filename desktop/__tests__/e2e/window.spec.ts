@@ -7,7 +7,7 @@ import {
   expectPermissionsRefused, onlyPage, startTargets,
 } from './support/locked.js';
 import { readPng } from './support/png.js';
-import { program, slowWorker, workerSlowForWindow } from './support/standins.js';
+import { program, slowWorker, workerSlowForWindow, workerWithoutBoard } from './support/standins.js';
 import {
   desktopDir, freePort, isListening, removeDir, runScreenshot, runScreenshotIn, startWorker, tempDir,
   writeBlankApp, writeProject,
@@ -157,6 +157,23 @@ test('the screenshot command exits 1 with the reason when the window never conne
     const run = await runScreenshot(['--out', out], env);
     expect(run.code, run.output).toBe(1);
     expect(run.output, 'the reason').toMatch(/^screenshot failed: the window did not say Connected within \d+ s/m);
+    expect(fs.readdirSync(out)).toEqual([]);
+  } finally {
+    await worker.close();
+    removeDir(home);
+    removeDir(out);
+  }
+});
+
+test('the screenshot command exits 1 with the reason when the board cannot be read (AC3)', async () => {
+  const home = tempDir('harness-home-');
+  const out = tempDir('harness-shot-');
+  const worker = await workerWithoutBoard();
+  try {
+    const env = { HARNESS_HOME: home, HARNESS_WORKER_PORT: String(worker.port) };
+    const run = await runScreenshot(['--out', out], env);
+    expect(run.code, run.output).toBe(1);
+    expect(run.output, 'the reason').toMatch(/^screenshot failed: the window did not show the board within \d+ s.*The board cannot be read/m);
     expect(fs.readdirSync(out)).toEqual([]);
   } finally {
     await worker.close();

@@ -3,9 +3,14 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, test } from 'vitest';
-import { Connection, type ConnectionProps } from '../../lib/renderer/connection/Connection.js';
+import { type ConnectionProps, ConnectionView, useShownState } from '../../lib/renderer/connection/Connection.js';
 
 afterEach(cleanup);
+
+// The two parts as the app puts them together.
+function Connection(props: ConnectionProps) {
+  return <ConnectionView {...props} shown={useShownState(props)} />;
+}
 
 const tidy = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
 

@@ -56,7 +56,8 @@ function keyOf(target: Target): string {
   if (target.kind === 'feature') return `feature:${target.project}/${target.fid}`;
   if (target.kind === 'story') return `story:${target.project}/${target.sid}`;
   if (target.kind === 'issue') return `issue:${target.project}/${target.id}`;
-  return `project:${target.project}`;
+  // One key for every project's refresh: a flush sends every card that differs, so one board build serves them all.
+  return 'project';
 }
 
 // Debounces the changes: one timer per target key, the last change wins, and the first write is never held past MAX_WAIT_MS.

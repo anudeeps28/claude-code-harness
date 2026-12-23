@@ -24,14 +24,38 @@ export async function program(
   return { port: (server.address() as AddressInfo).port, asked, close };
 }
 
+// A board with nothing on it, in the shape of worker/README.md's Interface.
+const NONE = { needsYou: 0, upNext: 0, running: 0, inPr: 0, merged: 0 };
+const EMPTY_BOARD = JSON.stringify({
+  projects: [], all: { dot: 'done', open: 0, counts: NONE }, slots: { inUse: 0, total: 5 },
+  columns: { needsYou: [], upNext: [], running: [], inPr: [], merged: [] }, completed: [], counts: NONE, warnings: [],
+});
+
+const AS_THE_APP_IS_ANSWERED =
+  { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness', vary: 'Origin' };
+
+// A worker that answers for its health and has no board.
+export async function workerWithoutBoard() {
+  const server = http.createServer((req, res) => {
+    const healthy = req.url === '/api/health';
+    res.writeHead(healthy ? 200 : 404, AS_THE_APP_IS_ANSWERED)
+      .end(healthy ? '{"ok":true,"version":"0.1.0"}' : '{"error":"sample: no board here"}');
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const close = async () => {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  };
+  return { port: (server.address() as AddressInfo).port, close };
+}
+
 // A worker as the screenshot command and Electron see it, which answers the window's own requests only after
 // `delayMs`, or never. The window's requests are the ones a browser sends.
 export async function workerSlowForWindow(delayMs: number | 'never') {
   let answeredAt: number | undefined;
   const server = http.createServer((req, res) => {
-    const answer = () => res.writeHead(200,
-      { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness', vary: 'Origin' })
-      .end('{"ok":true,"version":"0.1.0"}');
+    const answer = () => res.writeHead(200, AS_THE_APP_IS_ANSWERED)
+      .end(req.url === '/api/board' ? EMPTY_BOARD : '{"ok":true,"version":"0.1.0"}');
     if (!req.headers['user-agent']?.includes('Mozilla')) answer();
     else if (delayMs !== 'never') setTimeout(() => { answeredAt ??= Date.now(); answer(); }, delayMs);
   });
@@ -85,9 +109,10 @@ const fail = (line) => process.stderr.write(
 const listen = () => {
   const server = http.createServer((req, res) => {
     if (frozen) return;
-    res.writeHead(req.url === '/api/health' ? 200 : 404,
+    const body = { '/api/health': '{"ok":true,"version":"0.1.0"}', '/api/board': '${EMPTY_BOARD}' }[req.url];
+    res.writeHead(body ? 200 : 404,
       { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness', vary: 'Origin' });
-    res.end(req.url === '/api/health' ? '{"ok":true,"version":"0.1.0"}' : '{"error":"stand-in"}');
+    res.end(body ?? '{"error":"stand-in"}');
   });
   server.listen(Number(process.env.HARNESS_WORKER_PORT), '127.0.0.1', () => {
     console.log('worker listening on http://127.0.0.1:' + server.address().port);
@@ -114,6 +139,9 @@ export interface AppCopy {
   readonly addWorker: () => void;
   // Puts the built worker beside the app, inside a file that makes it end with an error when asked to.
   readonly addCrashingWorker: () => void;
+  // Puts the built worker beside the app, inside a file that ends it when the test says "stop-now" and holds
+  // back the next one while the test says "hold".
+  readonly addHeldWorker: () => void;
   readonly remove: () => void;
 }
 
@@ -132,17 +160,19 @@ export function copyApp(withWorker: boolean): AppCopy {
     fs.writeFileSync(path.join(root, 'worker', 'package.json'), '{"type":"module","version":"0.1.0"}');
     fs.writeFileSync(path.join(lib, 'main.js'), STAND_IN);
   };
-  const addCrashingWorker = () => {
+  const addAround = (wrapper: string) => {
     const built = path.join(repoRoot, 'worker', 'dist', 'lib');
     if (!fs.existsSync(path.join(built, 'main.js'))) throw new Error('the worker is not built');
     const lib = path.join(root, 'worker', 'dist', 'lib');
     fs.cpSync(built, lib, { recursive: true });
     fs.copyFileSync(path.join(repoRoot, 'worker', 'package.json'), path.join(root, 'worker', 'package.json'));
     fs.renameSync(path.join(lib, 'main.js'), path.join(lib, 'real-main.js'));
-    fs.writeFileSync(path.join(lib, 'main.js'), CRASHING);
+    fs.writeFileSync(path.join(lib, 'main.js'), wrapper);
   };
+  const addCrashingWorker = () => addAround(CRASHING);
+  const addHeldWorker = () => addAround(HELD);
   if (withWorker) addWorker();
-  return { appDir, addWorker, addCrashingWorker, remove: () => removeDir(root) };
+  return { appDir, addWorker, addCrashingWorker, addHeldWorker, remove: () => removeDir(root) };
 }
 
 // Makes the worker under it end with the error that <HARNESS_HOME>/crash.json describes, once that file is
@@ -169,6 +199,19 @@ setInterval(() => {
   error.output = crash.hanging;
   throw error;
 }, 50).unref();
+await import('./real-main.js');
+`;
+
+const HELD = `
+import fs from 'node:fs';
+import path from 'node:path';
+const file = (name) => path.join(process.env.HARNESS_HOME, 'standin', name);
+setInterval(() => {
+  if (!fs.existsSync(file('stop-now'))) return;
+  fs.rmSync(file('stop-now'));
+  process.exit(1);
+}, 100).unref();
+while (fs.existsSync(file('hold'))) await new Promise((done) => setTimeout(done, 100));
 await import('./real-main.js');
 `;
 

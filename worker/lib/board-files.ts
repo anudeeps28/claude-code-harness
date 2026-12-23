@@ -11,6 +11,7 @@ import type { PhaseMarker } from './readers/phase-marker.js';
 import { readProgressLog } from './readers/progress-log.js';
 import type { ProgressLine } from './readers/progress-log.js';
 import { readQuestions } from './readers/questions.js';
+import { readReviewStatus } from './readers/review-status.js';
 import type { Question } from './readers/questions.js';
 
 export interface Read<T> {
@@ -28,6 +29,10 @@ export interface FeatureFacts {
   // Times (ms) of the other signs of life `feature-state.js live` counts: the test-lock heartbeat and the claim.
   readonly signals: readonly number[];
   readonly openQuestions: readonly Question[];
+  // plan.md, read only while the Feature waits at the plan gate; null otherwise.
+  readonly plan: string | null;
+  // Checks of the Feature panel that have reported.
+  readonly checksDone: number;
 }
 
 const EMPTY_STATE: FeatureState = { header: {}, stories: [], warnings: [] };
@@ -93,6 +98,10 @@ function storyMarkers(projectDir: string, projectId: string, fid: string, state:
   return { value: reads.flatMap((r) => r.value), warnings: reads.flatMap((r) => r.warnings) };
 }
 
+export function atPlanGate(state: FeatureState): boolean {
+  return state.header['gate-shown'] === 'yes' && state.header['plan-approved'] !== 'yes';
+}
+
 function openQuestionsOf(dir: string, label: string): Read<readonly Question[]> {
   const read = readText(path.join(dir, 'questions.json'), rel(label, 'questions.json'));
   if (read.value === null) return { value: [], warnings: read.warnings };
@@ -116,6 +125,8 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
   const questions = openQuestionsOf(dir, label);
   const beat = heartbeatTime(dir, rel(label, 'heartbeat'));
   const claim = claimTime(dir, rel(label, 'claim.md'));
+  const plan = atPlanGate(state) ? readText(path.join(dir, 'plan.md'), rel(label, 'plan.md')) : { value: null, warnings: [] };
+  const review = readReviewStatus(dir, label);
   return {
     value: {
       fid,
@@ -125,6 +136,8 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
       markers: [...own.value, ...stories.value],
       signals: [...beat.value, ...claim.value],
       openQuestions: questions.value,
+      plan: plan.value,
+      checksDone: review.done,
     },
     warnings: [
       ...state.warnings.map((w) => `${rel(label, 'feature-state.md')}: ${w}`),
@@ -134,6 +147,8 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
       ...questions.warnings,
       ...beat.warnings,
       ...claim.warnings,
+      ...plan.warnings,
+      ...review.warnings,
     ],
   };
 }

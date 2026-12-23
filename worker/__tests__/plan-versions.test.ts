@@ -4,13 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { tempHome } from './helpers.js';
-import { waitFor } from './sse.js';
+import type { Worker } from './helpers.js';
+import { startServer } from '../lib/server.js';
+import { waitFor, writeProjectsFile } from './sse.js';
 import { syncPlanVersions } from '../lib/plan-versions.js';
 import { PLAN_TEXT, planProject, startOn, getDetail, featureDir, versionFiles, cleanAll } from './detail-helpers.js';
 
 const PLAN_EDIT_1 = `${PLAN_TEXT}\nAdded after the gate.\n`;
 const PLAN_EDIT_2 = `${PLAN_EDIT_1}\nAdded again.\n`;
 // Timing itself is the criterion where the worker must stay quiet: how long a no-op is watched before it is called a no-op.
+const ARM_MS = 300;
 const QUIET_MS = 800;
 
 const planPath = (folder: string) => path.join(featureDir(folder), 'plan.md');
@@ -42,10 +45,31 @@ async function untilFile(file: string, what: string, expected: string): Promise<
   await waitFor(read, 2000, what);
 }
 
+// The server in this process with none of the watcher's refreshes, so that only what the OS watch reports is copied.
+// Git is kept from a developer's own ignore rules, as for a spawned worker.
+async function watchingServer(folder: string, home: string): Promise<Worker> {
+  writeProjectsFile(home, [{ id: 'proj', path: folder }]);
+  const before = { ...process.env };
+  process.env['GIT_CONFIG_GLOBAL'] = path.join(home, 'no-git-config');
+  fs.writeFileSync(process.env['GIT_CONFIG_GLOBAL'], '');
+  process.env['GIT_CONFIG_NOSYSTEM'] = '1';
+  const server = await startServer({ home, port: 0, catchUpMs: [] });
+  // Timing is the criterion: the OS watch needs a moment to be live, and with no refresh a write before that is lost.
+  await pause(ARM_MS);
+  const stop = async () => {
+    await server.close();
+    for (const name of ['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM']) {
+      if (before[name] === undefined) delete process.env[name];
+      else process.env[name] = before[name];
+    }
+  };
+  return { port: server.port, stop } as Worker;
+}
+
 test('a plan change after the gate writes plan.v2.md and detail reports version 2 (AC2)', async () => {
   const folder = planProject({ ignored: true, gate: true, copies: { 'plan.v1.md': PLAN_TEXT } });
   const home = tempHome();
-  const { worker } = await startOn(folder, home);
+  const worker = await watchingServer(folder, home);
   try {
     // The edit is made on disk, under the running worker; the test never calls syncPlanVersions.
     fs.writeFileSync(planPath(folder), PLAN_EDIT_1);
@@ -72,7 +96,7 @@ test('no copy before the gate; a copy on start for edits made while off (AC3)', 
   // 1. No gate: edits write nothing. The gate shown afterwards writes v1, which proves the worker was watching all along.
   const early = planProject({ ignored: true, gate: false });
   const earlyHome = tempHome();
-  const first = await startOn(early, earlyHome);
+  const first = await watchingServer(early, earlyHome);
   try {
     fs.writeFileSync(planPath(early), PLAN_EDIT_1);
     await pause(QUIET_MS);
@@ -84,7 +108,7 @@ test('no copy before the gate; a copy on start for edits made while off (AC3)', 
     await untilFile(versionPath(early, 1), 'plan.v1.md once the gate is shown', PLAN_EDIT_2);
     assert.ok(bytesOf(versionPath(early, 1)).equals(Buffer.from(PLAN_EDIT_2)), 'v1 is a copy of the plan as it was when the gate was first seen');
   } finally {
-    await first.worker.stop();
+    await first.stop();
     cleanAll(early, earlyHome);
   }
 

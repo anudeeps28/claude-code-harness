@@ -163,4 +163,5 @@ F13 6j2VQj7wVmmf5Mq2 · F14 6j2VQmJ8Qxv2MRP2
 | OC5 | Still to settle while building: the exact stdin message format; reported "Agent SDK credit" billing change (unconfirmed). | story 26 (#6j2VRcwVggGWRcHR) AC6 | |
 | OC6 | Naming: the product must not use "Claude Code" or Anthropic names/logos in its name; "runs Claude Code" in plain text is fine. | story 21 (#6j2VRR7FwxjhFjq2) AC5 | |
 | ST1 | **Language:** worker and app in TypeScript; app screens in React + Vite; plain CSS from `tokens.css`, no component library. `worker/` and `app/` live in this repo (to be made private) with their own `package.json`; the installer never copies them. | story 17 (#6j2VRJ8QCj68Wp8R) AC7; story #6jFMj3PRR29Vw2G2 AC4, built as `desktop/` by the owner's answer | |
+| ST2 | Kept while planning is unfinished (board card gets a **Discard** button; discard deletes it at once); | story 48 (#6j2VjmcFP248wJrR) AC2, Feature F11 | |
 | ST6 | **App settings:** `~/.harness/settings.json`, owned by the worker, beside `projects.json`. | story 17 (#6j2VRJ8QCj68Wp8R) AC4 | |

@@ -32,9 +32,9 @@ process.on('uncaughtException', die);
 process.on('unhandledRejection', die);
 
 async function main(): Promise<void> {
-  const { port } = readSettings(home, process.env);
+  const { port, slots } = readSettings(home, process.env);
   try {
-    const server = await startServer({ home, port });
+    const server = await startServer({ home, port, slots });
     let stopping = false;
     const stop = () => {
       if (stopping) return;

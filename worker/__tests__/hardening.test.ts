@@ -59,7 +59,7 @@ test('readSettings: a BOM is stripped and bad JSON is named plainly (finding 3, 
   const bom = homeWith('settings.json', `${BOM}{"port": 4555}`);
   const bad = homeWith('settings.json', '{nope');
   try {
-    assert.deepEqual(readSettings(bom, {}), { port: 4555 });
+    assert.deepEqual(readSettings(bom, {}), { port: 4555, slots: 5 });
     const file = path.join(bad, 'settings.json');
     assert.throws(() => readSettings(bad, {}), (error: unknown) => (error as Error).message === `${file} is not valid JSON`);
   } finally {

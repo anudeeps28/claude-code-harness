@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
 import { buildBoard } from './board.js';
+import type { BoardOptions } from './board-types.js';
 import { ID_PATTERN } from './common.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject } from './projects.js';
@@ -17,6 +18,8 @@ import { watchProjects } from './watch.js';
 import type { ProjectWatcher } from './watch.js';
 
 interface Live {
+  // How many Features may build at once.
+  readonly slots: number | undefined;
   readonly hub: EventHub;
   readonly watcher: ProjectWatcher;
 }
@@ -60,17 +63,20 @@ function letAppRead(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('vary', 'Origin');
 }
 
+// No run registry yet: every run is read-only ("started in a terminal").
+function boardOptions(slots: number | undefined): BoardOptions {
+  return { now: new Date(), workerRuns: new Set(), ...(slots === undefined ? {} : { slots }) };
+}
+
 // ?project=<id> is checked against the id pattern before it is compared to the registered projects.
-async function sendBoard(res: ServerResponse, home: string, query: URLSearchParams): Promise<void> {
-  let projects = readProjects(home);
+async function sendBoard(res: ServerResponse, home: string, slots: number | undefined, query: URLSearchParams): Promise<void> {
+  const projects = readProjects(home);
   const id = query.get('project');
   if (id !== null) {
     if (!ID_PATTERN.test(id)) throw new HttpError(400, 'project must be a project id');
-    projects = projects.filter((p) => p.id === id);
-    if (projects.length === 0) throw new HttpError(404, `unknown project: ${id}`);
+    if (!projects.some((p) => p.id === id)) throw new HttpError(404, `unknown project: ${id}`);
   }
-  // No run registry yet: every run is read-only ("started in a terminal").
-  sendJson(res, 200, await buildBoard(projects, { now: new Date(), workerRuns: new Set() }));
+  sendJson(res, 200, await buildBoard(projects, { ...boardOptions(slots), ...(id === null ? {} : { only: id }) }));
 }
 
 // GET /api/features/<project>/<fid>. The ids come from the raw request path (a URL parser would drop `..`) and are
@@ -164,7 +170,7 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
   } else if (rawPath.startsWith(FEATURE_PREFIX)) {
     if (allows(request, 'GET')) await sendFeature(res, home, rawPath);
   } else if (pathname === '/api/board') {
-    if (allows(request, 'GET')) await sendBoard(res, home, new URL(request.target, 'http://127.0.0.1').searchParams);
+    if (allows(request, 'GET')) await sendBoard(res, home, live.slots, new URL(request.target, 'http://127.0.0.1').searchParams);
   } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
     removeRoute(request, live);
   } else {
@@ -181,15 +187,23 @@ function sendFailure(res: ServerResponse, error: unknown): void {
   }
 }
 
+interface ServerOptions {
+  readonly home: string;
+  readonly slots?: number;
+  // The watcher's, for tests; see WatchOptions.
+  readonly catchUpMs?: readonly number[];
+}
+
 // Starts the watcher and the plan-version sync; returns what a caller needs to stop them.
-function startLive(options: { home: string }, hub: EventHub): { readonly live: Live; readonly teardown: () => void } {
+function startLive(options: ServerOptions, hub: EventHub): { readonly live: Live; readonly teardown: () => void } {
   let initial: readonly Project[] = [];
   try {
     initial = readProjects(options.home);
   } catch (error) {
     console.warn(`watch: projects cannot be read: ${(error as Error).message}`);
   }
-  const watcher = watchProjects(initial, (change) => hub.notify(change));
+  const watching = options.catchUpMs === undefined ? {} : { catchUpMs: options.catchUpMs };
+  const watcher = watchProjects(initial, (change) => hub.notify(change), watching);
   // Plan versions (S20): one pass over every Feature now (edits made while the worker was off), then on each change.
   const stopPlanSync = hookPlanSync(watcher, () => {
     try {
@@ -200,7 +214,7 @@ function startLive(options: { home: string }, hub: EventHub): { readonly live: L
   });
   for (const project of initial) void syncProject(project);
   return {
-    live: { hub, watcher },
+    live: { hub, watcher, slots: options.slots },
     teardown: () => {
       stopPlanSync();
       watcher.close();
@@ -209,9 +223,9 @@ function startLive(options: { home: string }, hub: EventHub): { readonly live: L
   };
 }
 
-export function startServer(options: { home: string; port: number }): Promise<RunningServer> {
+export function startServer(options: ServerOptions & { port: number }): Promise<RunningServer> {
   const version = packageVersion();
-  const hub = createEventHub({ board: () => buildBoard(readProjects(options.home), { now: new Date(), workerRuns: new Set() }) });
+  const hub = createEventHub({ board: () => buildBoard(readProjects(options.home), boardOptions(options.slots)) });
   const { live, teardown } = startLive(options, hub);
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
