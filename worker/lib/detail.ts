@@ -27,6 +27,8 @@ export interface FeatureDetail {
   readonly plan: { readonly version: number; readonly text: string };
   readonly changes: BranchChanges['changes'];
   readonly readOnly: boolean;
+  // null unless this worker owns the run and its counts are known.
+  readonly contextUsed: { readonly percent: number; readonly tokens: number; readonly window: number } | null;
   readonly warnings: readonly string[];
 }
 
@@ -101,8 +103,16 @@ async function changesOf(cwd: string, base: string, branch: string): Promise<Bra
   return branchChanges(cwd, base, branch);
 }
 
+const percentOf = ({ tokens, window }: { tokens: number; window: number }): FeatureDetail['contextUsed'] =>
+  ({ percent: Math.round((tokens / window) * 100), tokens, window });
+
 // `fid` must already be checked against the id pattern. 404 when the Feature has no folder.
-export async function featureDetail(project: Project, fid: string, workerRuns: ReadonlySet<string> = new Set()): Promise<FeatureDetail> {
+export async function featureDetail(
+  project: Project,
+  fid: string,
+  workerRuns: ReadonlySet<string> = new Set(),
+  context: { readonly tokens: number; readonly window: number } | null = null,
+): Promise<FeatureDetail> {
   const folder = checkedFolder(project.path, 'features', fid);
   if (folder.dir === null) throw new HttpError(404, `unknown feature: ${fid}`);
   const dir = folder.dir;
@@ -130,6 +140,7 @@ export async function featureDetail(project: Project, fid: string, workerRuns: R
     plan: { version: numbers[numbers.length - 1] ?? 0, text: plan.text },
     changes: changes.changes,
     readOnly: facts !== null && hasRun(facts) && !workerRuns.has(`${project.id}/${fid}`),
+    contextUsed: context !== null && workerRuns.has(`${project.id}/${fid}`) ? percentOf(context) : null,
     warnings: [
       ...loaded.warnings,
       ...(changes.reason === undefined ? [] : [changes.reason]),

@@ -35,7 +35,7 @@ export interface StubRun {
   readonly argv: readonly string[];
   readonly cwd: string;
   // `keyHash` is the sha256 of the ANTHROPIC_API_KEY the program received, or null when it received none.
-  readonly env: { readonly safetyAllow: string | null; readonly unlistedAccepted: string | null; readonly keyHash: string | null };
+  readonly env: { readonly safetyAllow: string | null; readonly unlistedAccepted: string | null; readonly sessionStateEvents: string | null; readonly keyHash: string | null };
   readonly grandchildPid: number | null;
   // At the moment the program started: the commit checked out in its working folder, and the other runs still alive.
   readonly head: string | null;

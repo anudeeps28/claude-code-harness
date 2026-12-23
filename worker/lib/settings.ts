@@ -18,6 +18,8 @@ export interface RunSettings {
   readonly acceptUnlistedCommands: boolean;
   // How many builds the worker has going at once.
   readonly slots: number;
+  // How long a run may go without a new step before it shows as stuck.
+  readonly watchdogMinutes: number;
 }
 
 export type HistoryDays = 30 | 90 | 365 | 'forever';
@@ -25,11 +27,20 @@ export type HistoryDays = 30 | 90 | 365 | 'forever';
 const DEFAULT_PORT = 4000;
 export const DEFAULT_SLOTS = 5;
 const MAX_SLOTS = 5;
+const DEFAULT_WATCHDOG_MINUTES = 30;
 
 function parseSlots(value: unknown): number {
   if (value === undefined) return DEFAULT_SLOTS;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_SLOTS) {
     throw new Error(`"slots" in settings.json must be a whole number from 1 to ${MAX_SLOTS}`);
+  }
+  return value;
+}
+
+function parseWatchdog(value: unknown): number {
+  if (value === undefined) return DEFAULT_WATCHDOG_MINUTES;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+    throw new Error('"watchdogMinutes" in settings.json must be a whole number from 1');
   }
   return value;
 }
@@ -84,6 +95,7 @@ function parseRunSettings(file: Readonly<Record<string, unknown>>): RunSettings 
     allowCommitPush: parseSwitch(file['allowCommitPush'], 'allowCommitPush'),
     acceptUnlistedCommands: parseSwitch(file['acceptUnlistedCommands'], 'acceptUnlistedCommands'),
     slots: parseSlots(file['slots']),
+    watchdogMinutes: parseWatchdog(file['watchdogMinutes']),
   };
 }
 

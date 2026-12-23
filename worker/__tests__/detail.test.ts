@@ -5,6 +5,12 @@ import path from 'node:path';
 import { git, makeFolder, tempDir, tempHome, request, cleanup } from './helpers.js';
 import { startOn, getDetail, featureDir, cleanAll } from './detail-helpers.js';
 import type { Detail } from './detail-helpers.js';
+import { runEvents, runProject, startRig } from './run-helpers.js';
+import type { Rig } from './run-helpers.js';
+import { built, cardSaying, eventually, queue, STOPPED } from './queue-helpers.js';
+import { RUNNING_S1 } from './sse.js';
+import { isAlive, recordedLines } from './stub.js';
+import { emit, INIT, MODEL, result, said, sessionState, STAY, subAgentSaid } from './turn-helpers.js';
 import { featureDetail } from '../lib/detail.js';
 
 const S1_SUBJECT = 'Story S1: add alpha';
@@ -135,7 +141,7 @@ interface Commit {
   readonly story?: string;
 }
 
-const INTERFACE_KEYS = ['base', 'branch', 'changes', 'commits', 'fid', 'plan', 'readOnly', 'started', 'stories', 'title', 'warnings'];
+const INTERFACE_KEYS = ['base', 'branch', 'changes', 'commits', 'contextUsed', 'fid', 'plan', 'readOnly', 'started', 'stories', 'title', 'warnings'];
 
 function stateText(header: Readonly<Record<string, string>>, stories: readonly string[]): string {
   const base: Record<string, string> = { feature: 'F1', title: 'Detail feature', 'plan-approved': 'yes', base: 'main', 'feature-branch': 'feature/F1-x', phase: 'coding', 'gate-shown': 'yes' };
@@ -198,8 +204,9 @@ test('the detail has exactly the Interface keys; a deleted branch gives changes 
   const { worker } = await startOn(folder, home);
   try {
     const live = await getDetail(worker);
-    assert.deepEqual(Object.keys(live).sort(), INTERFACE_KEYS, 'the keys are the 11 of the Interface');
+    assert.deepEqual(Object.keys(live).sort(), INTERFACE_KEYS, 'the keys are the 12 of the Interface');
     assert.ok(live.changes !== null, 'the branch exists: changes are there');
+    assert.equal(live.contextUsed, null, 'a Feature with no run of this worker has no context count');
 
     git(folder, ['branch', '-D', 'feature/F1-x']);
     const gone = await getDetail(worker);
@@ -362,5 +369,83 @@ test('readOnly is false for a run the worker started (workerRuns holds the fid) 
     assert.equal((await featureDetail(project, 'F1', new Set(['proj/F1']))).readOnly, false, 'a run the worker started is not read-only');
   } finally {
     cleanup(path.dirname(folder));
+  }
+});
+
+// ── Context used (story 6j2VjCQ6VxJ3M6gR) ───────────────────────────────────
+
+const running = () => ({ proj: runProject('proj', { F1: { story: RUNNING_S1 } }) });
+
+const contextOf = async (rig: Rig): Promise<unknown> => (await getDetail(rig.worker)).contextUsed;
+
+// Waits until the context count of F1 holds `tokens`; returns it.
+const contextWith = (rig: Rig, tokens: number): Promise<unknown> =>
+  eventually(async () => {
+    const now = (await contextOf(rig)) as { tokens?: number } | null | undefined;
+    return now?.tokens === tokens ? now : undefined;
+  }, `the detail counts ${tokens} tokens`);
+
+// Input and both cache counts make the context; output does not.
+const usage = (input: number, written: number, read: number) => ({
+  input_tokens: input, cache_creation_input_tokens: written, cache_read_input_tokens: read, output_tokens: 700,
+});
+
+test('AC3 context used is the latest count of the orchestrator over its window, and null until both are known', async () => {
+  const windows = { [MODEL]: { contextWindow: 200000 }, 'claude-helper-1': { contextWindow: 1000000 } };
+  const script = [
+    { claim: true },
+    { gate: 'open' },
+    ...emit(INIT, sessionState('running'), said('one', usage(10000, 40000, 100000))),
+    { gate: 'two' },
+    ...emit(said('two', usage(2000, 22000, 100000)), subAgentSaid('sub', usage(5000, 75000, 100000)), result('two', windows), sessionState('idle')),
+    { gate: 'three' },
+    ...emit(INIT, sessionState('running'), said('three', usage(3000, 7000, 120000))),
+    STAY,
+  ];
+  const rig = await startRig({ stub: { script }, projects: running() });
+  let next: Awaited<ReturnType<Rig['again']>> | undefined;
+  try {
+    await queue(rig, 'proj', 'F1');
+    await eventually(() => (rig.stub.runs().length === 1 ? true : undefined), 'F1 is built');
+    const stream = await rig.stream('proj', 'F1');
+    rig.stub.signal('open');
+    await eventually(() => runEvents(stream).find((e) => e['text'] === 'one'), 'the first message has arrived');
+    assert.equal(await contextOf(rig), null, 'the window is not known yet');
+
+    rig.stub.signal('two');
+    assert.deepEqual(await contextWith(rig, 124000), { percent: 62, tokens: 124000, window: 200000 });
+
+    // Before the next turn has ended.
+    rig.stub.signal('three');
+    assert.deepEqual(await contextWith(rig, 130000), { percent: 65, tokens: 130000, window: 200000 });
+    stream.close();
+
+    // The program has gone: the last counts stay, until the worker restarts.
+    const run = await built(rig, 'F1');
+    process.kill(run.pid, 'SIGKILL');
+    await eventually(() => (isAlive(run.pid) ? undefined : true), 'the program is gone');
+    await cardSaying(rig.worker.port, 'proj', 'F1', STOPPED);
+    assert.deepEqual(await contextOf(rig), { percent: 65, tokens: 130000, window: 200000 });
+    await rig.worker.stop();
+    next = await rig.again();
+    assert.equal((await getDetail(next)).contextUsed, null);
+  } finally {
+    await next?.stop();
+    await rig.dispose();
+  }
+});
+
+test('AC3 context used from the recorded counts of a real run, a sub-agent with larger counts left out', async () => {
+  const recorded = recordedLines();
+  const larger = subAgentSaid('sub', usage(5000, 200000, 300000));
+  const lines = [...recorded.slice(0, -1), larger, recorded[recorded.length - 1], sessionState('idle')];
+  const rig = await startRig({ stub: { lines, script: [STAY] }, projects: running() });
+  try {
+    await queue(rig, 'proj', 'F1');
+    // Read by hand from fixtures/claude-stream.jsonl: the orchestrator's last message is 2 + 178 + 21142 tokens, and
+    // its model's window is 1000000.
+    assert.deepEqual(await contextWith(rig, 21322), { percent: 2, tokens: 21322, window: 1000000 });
+  } finally {
+    await rig.dispose();
   }
 });

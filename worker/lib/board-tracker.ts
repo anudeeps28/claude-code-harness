@@ -29,7 +29,7 @@ function queuedCard(project: Project, placed: Placed, items: readonly TrackerIte
   const parked = position === null ? view.controls.get(key) : undefined;
   const waiting = parked?.status ?? queuedStatus(project, fid, items, view.reasons.get(key), view.resumes.has(key));
   const status = withOpen(placed, waiting, view.queuedAt.get(key));
-  return { ...withCard(placed, { position, status, dot: 'hollow', stale: false, control: parked?.control ?? null }), column: 'upNext' };
+  return { ...withCard(placed, { position, status, dot: 'hollow', stale: false, control: parked?.control ?? null, lastMessage: null }), column: 'upNext' };
 }
 
 function waitingCard(project: Project, placed: Placed, items: readonly TrackerItem[], view: UpNextView): Placed {
@@ -67,6 +67,7 @@ function fromItem(project: Project, item: TrackerItem, items: readonly TrackerIt
     stale: false,
     position: null,
     control: null,
+    lastMessage: null,
   };
   return { column: 'upNext', card };
 }

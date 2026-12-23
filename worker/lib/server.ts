@@ -84,7 +84,7 @@ async function sendBoard(res: ServerResponse, home: string, query: URLSearchPara
     projects = projects.filter((p) => p.id === id);
     if (projects.length === 0) throw new HttpError(404, `unknown project: ${id}`);
   }
-  sendJson(res, 200, await buildBoard(projects, { now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view() }));
+  sendJson(res, 200, await buildBoard(projects, { now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views() }));
 }
 
 // GET /api/features/<project>/<fid>. The ids come from the raw request path (a URL parser would drop `..`) and are
@@ -97,7 +97,8 @@ async function sendFeature(res: ServerResponse, home: string, rawPath: string, r
   }
   const project = readProjects(home).find((p) => p.id === projectId);
   if (project === undefined) throw new HttpError(404, `unknown project: ${projectId}`);
-  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project])));
+  const context = runs.contextUsed(project.id, fid as string);
+  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context));
 }
 
 async function openStream(res: ServerResponse, hub: EventHub): Promise<void> {
@@ -182,7 +183,7 @@ async function featureRoutes(request: Request, live: Live): Promise<void> {
 }
 
 async function cardOf({ runs, scheduler }: Live, project: Project, fid: string): Promise<BoardCard | undefined> {
-  const board = await buildBoard([project], { now: new Date(), workerRuns: runs.ownedKeys([project]), upNext: scheduler.view() });
+  const board = await buildBoard([project], { now: new Date(), workerRuns: runs.ownedKeys([project]), upNext: scheduler.view(), live: runs.views() });
   return [...Object.values(board.columns).flat(), ...board.completed].find((card) => card.fid === fid);
 }
 
@@ -239,7 +240,7 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
   const hub: EventHub = createEventHub({
     board: () => {
       const projects = readProjects(home);
-      return buildBoard(projects, { now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view() });
+      return buildBoard(projects, { now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views() });
     },
   });
   const streams = createRunStreams();
@@ -257,6 +258,7 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
     ended: () => scheduler.runEnded(),
     subscribe: (listener) => watcher.subscribe(listener),
     ...(timings.waits === undefined ? {} : { waits: timings.waits }),
+    ...(timings.watchdogMs === undefined ? {} : { watchdogMs: timings.watchdogMs }),
   });
   const scheduler = createScheduler({ home, runs, changed, ...(timings.tickMs === undefined ? {} : { tickMs: timings.tickMs }) });
   const watcher = watchProjects(initial, (change) => {
@@ -319,6 +321,8 @@ export interface Timings {
   readonly tickMs?: number;
   // How long a run's input stays open after its last turn.
   readonly waits?: Waits;
+  // How long a run may go without a new step, instead of the setting `watchdogMinutes`.
+  readonly watchdogMs?: number;
 }
 
 export function startServer(options: { home: string; port: number; timings?: Timings }): Promise<RunningServer> {

@@ -6,6 +6,7 @@ import { isBranchName } from './git.js';
 import { mergedAt } from './readers/git.js';
 import { lastRunEvent } from './readers/progress-log.js';
 import type { TrackerItem } from './readers/tracker-local.js';
+import type { LiveView } from './watchdog.js';
 
 export type Column = 'needsYou' | 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
 export interface Placed {
@@ -85,6 +86,8 @@ interface Context {
   readonly controls: ReadonlyMap<string, CardControl>;
   // The Feature's local task file, when it has one.
   readonly task: TrackerItem | undefined;
+  // What the worker's own run of each Feature shows beyond the files, by `<project>/<fid>`.
+  readonly live?: ReadonlyMap<string, LiveView> | undefined;
 }
 
 function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCard {
@@ -101,6 +104,7 @@ function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCar
     stale: options.stale ?? false,
     position: null,
     control: null,
+    lastMessage: null,
   };
 }
 
@@ -148,15 +152,33 @@ const stopped = (facts: FeatureFacts, ctx: Context): Placed => ({ column: 'needs
 const holding = (placed: Placed): Placed => ({ ...placed, card: { ...placed.card, status: `${placed.card.status} · ${HOLDS}` } });
 
 // Running needs an approved plan and a story that has left pending; planning activity alone never makes a Feature Running.
-function started(facts: FeatureFacts, ctx: Context): Placed | null {
+// `ownRun`: the worker's run of it is on, and its watchdog says when that is quiet for too long (lib/watchdog.ts).
+function started(facts: FeatureFacts, ctx: Context, ownRun: boolean): Placed | null {
   if (facts.state.header['plan-approved'] !== 'yes' || !hasRun(facts)) return null;
   const running = facts.state.stories.find((s) => s.status === 'running');
   const activity = lastActivity(facts);
   const quiet = activity === null ? Infinity : ctx.now - activity;
-  const stale = quiet >= STALE_AFTER;
+  const stale = !ownRun && quiet >= STALE_AFTER;
   const quietFor = activity === null ? 'No new step recorded' : `No new step for ${Math.floor(quiet / MINUTE)} min`;
   const status = stale ? quietFor : `Building · ${running?.title ?? 'between stories'}`;
   return { column: 'running', card: card(facts, ctx, { status, dot: 'live', stale }) };
+}
+
+const LIVE_WORDS = {
+  limit: 'Waiting for the usage limit to reset',
+  retry: 'Retrying a request',
+  command: 'A command is still running',
+} as const;
+
+// A run of the worker's that waits for the person, is stuck, or is busy with something that says why it is quiet.
+function fromRun(facts: FeatureFacts, ctx: Context, view: Exclude<LiveView, { kind: 'busy' }>): Placed {
+  if (view.kind !== 'waiting' && view.kind !== 'stuck') {
+    return { column: 'running', card: card(facts, ctx, { status: LIVE_WORDS[view.kind], dot: 'live' }) };
+  }
+  const status = view.kind === 'waiting' ? 'Waiting on you' : `No new step for ${view.minutes} min`;
+  const shown = card(facts, ctx, { status, dot: view.kind === 'waiting' ? 'ask' : 'stuck' });
+  const lastMessage = view.kind === 'waiting' ? view.lastMessage : null;
+  return { column: 'needsYou', card: { ...shown, lastMessage }, open: { status, since: lastActivity(facts) ?? 0 } };
 }
 
 function waiting(facts: FeatureFacts, ctx: Context): Placed {
@@ -185,5 +207,8 @@ export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> 
   // A parked build is in Up next, which is put together with the other entries (lib/board-tracker.ts).
   if (control !== undefined && control.control !== 'parked') return controlled(facts, ctx, said, control);
   if (said !== null) return holds ? holding(said) : said;
-  return holds ? stopped(facts, ctx) : (started(facts, ctx) ?? waiting(facts, ctx));
+  if (holds) return stopped(facts, ctx);
+  const view = ctx.live?.get(key);
+  if (view !== undefined && view.kind !== 'busy') return fromRun(facts, ctx, view);
+  return started(facts, ctx, view !== undefined) ?? waiting(facts, ctx);
 }

@@ -1,8 +1,10 @@
 # How the worker talks to `claude`
 
 The worker runs the person's own installed `claude`, unmodified, 2.1.302 or later. Only `lib/agents/claude.ts`
-knows what is on this page. Checked against a real run of 2.1.347 on 2026-12-22 (the message line, a slash
-command in it, resume, and the process's command line).
+knows what is on this page, except where the program is found, which `lib/agents/claude-program.ts` knows.
+Checked against a real run of 2.1.347 on 2026-12-22 (the message line, a slash
+command in it, resume, and the process's command line). The lines about session state, retries and the usage limit
+were added on 2026-12-23; see "What was seen" below.
 
 ## The command
 
@@ -20,7 +22,9 @@ One message is one line of JSON, ended by a newline. `<text>` is the message, es
     {"type":"user","message":{"role":"user","content":"<text>"},"parent_tool_use_id":null}
 
 A build sends one message, `/implement --resume <fid>`. The program stays up while its input is open and exits
-once it is closed, so the worker decides when the run is over.
+once it is closed, so the worker decides when the run is over. It asks for this only when the Feature's files hold an
+open question, a plan gate, a stuck story, a PR or a finish. A run whose turn ended with none of those keeps its input open and
+waits for the person.
 
 ## When the input is closed
 
@@ -31,8 +35,8 @@ to 5 seconds and the input closed at the first `result` line: "Background tasks 
 turn ... stopping them", and the agent's work was never done.
 
 The line `system` / `background_tasks_changed` holds the whole list of live tasks in `tasks`, each with a
-`task_type`. Each turn starts with a `system` / `init` line and ends with a `result` line. After a `result` line the
-worker closes the input:
+`task_id` and a `task_type`. A sub-agent's `task_id` is the `agent_id` of its lines. Each turn starts with a `system` / `init` line and ends with a `result` line. After a `result` line the
+worker, once it wants the run to end, closes the input:
 
 - at once when the list is empty;
 - not while it holds a `local_agent` or `local_workflow` task;
@@ -51,13 +55,53 @@ One JSON object per line. Lines and fields not listed here are ignored.
 | `assistant`, content block `tool_use` | `tool-call` |
 | `user`, content block `tool_result` | `tool-result` |
 | `system` / `permission_denied` | `denied` |
-| `system` / `background_tasks_changed` | no event; decides when the input is closed |
+| `system` / `background_tasks_changed` | no event; decides when the input is closed and when the run waits, and which sub-agents are live |
+| `system` / `task_updated`, `system` / `task_notification` | no event; a task's end: `patch.status` or `status`, with its `task_id` |
+| `system` / `session_state_changed` | no event; `state` is `running`, `idle` or `requires_action` |
+| `system` / `api_retry` | no event; a retry is under way for at least `retry_delay_ms` |
+| `rate_limit_event` | no event; `rate_limit_info.status` `rejected` is the usage limit |
 | `result` | `usage` (when the context window is known) and `turn-ended` |
 | the program's exit | `ended` |
 
 A sub-agent's line has a `parent_tool_use_id`; its `subagent_type` names the agent and `agent_id` its id. A line
 without one is the orchestrator's. `usage.tokens` is the orchestrator's last message: input, cache writes, cache
 reads and output together; `usage.window` is its model's `contextWindow` from the `result` line.
+
+## Waiting, retries and the usage limit
+
+A turn is over, and the run waits, when its `result` line has come and the state is `idle` (in either order; a state
+may be repeated), with no `local_agent` or `local_workflow` task listed. A shell command is listed as `local_bash`;
+only that type excuses a quiet run from being stuck.
+
+An `Agent` call runs its sub-agent beside the orchestrator, also without `run_in_background`. Seen with 2.1.347 on
+2026-12-23, in this order: the `Agent` `tool_use`; `background_tasks_changed` with the sub-agent's task;
+`system` / `task_started` with its `task_id`, the call's `tool_use_id` and `is_backgrounded: true`; at once a
+`tool_result` for the call ("Async agent launched successfully..."); a `result`, with no `idle` after it; the
+sub-agent's own lines, with `parent_tool_use_id` and `agent_id`, a shell command of its own as a `local_bash` task
+with `parent_task_id`; then `task_updated` and `task_notification` with `status: completed` and a list without the
+task; a last `result`, then `idle`.
+
+So a sub-agent is gone once its listed task has left the list, or `task_updated` or `task_notification` has told its
+end. The result of its `Agent` call ends it only when it was never listed. A command a gone sub-agent left unanswered
+excuses nothing.
+
+When only other tasks are left after a turn, the run counts as waiting after the same 30 minutes as above, or
+1 minute after the list has emptied. A program that has never told its state is not taken for waiting: its input is
+closed at the end of its turn.
+
+A `rate_limit_event` with status `allowed` comes with every normal turn and changes nothing. With `rejected`,
+`resetsAt` is when the limit resets, in Unix seconds, and may be missing. A turn the limit ended has a `result` with
+`subtype` `success`, `is_error` true and `api_error_status` 429. `api_retry` carries `retry_delay_ms` and `error`
+(`rate_limit` among them).
+
+The context used is the orchestrator's latest `assistant` message: `input_tokens`, `cache_creation_input_tokens` and
+`cache_read_input_tokens`, over its model's `contextWindow` from a `result` line.
+
+### What was seen
+
+Added on 2026-12-23. Seen in a real run of 2.1.347: `session_state_changed`, `rate_limit_event` with `allowed`,
+`result`, and the sub-agent and task lines above. From Claude Code's official documentation only, not seen in a run: `rejected` and its `resetsAt`, the
+`result` of a turn the limit ended, and `api_retry`.
 
 A `question` event does not come from `claude`: it is a new entry in the Feature's `questions.json` while the run
 is on.
@@ -67,7 +111,9 @@ is on.
 The worker passes its own environment on to every program it starts, without `ANTHROPIC_API_KEY` and the
 variable `apiKeyEnv` names. `claude` alone gets a key, as `ANTHROPIC_API_KEY`, only with
 `"auth": "apiKeyEnv"`, from the variable `apiKeyEnv` names. It sets `SAFETY_ALLOW_GIT_COMMIT_PUSH=1`, and
-`HARNESS_UNLISTED_COMMANDS_ACCEPTED=1` unless `acceptUnlistedCommands` is off.
+`HARNESS_UNLISTED_COMMANDS_ACCEPTED=1` unless `acceptUnlistedCommands` is off. It also sets
+`CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1` for every run: without it the program never says that it is idle. None of
+these is inherited from the worker's own environment.
 
 ## Ending a run
 

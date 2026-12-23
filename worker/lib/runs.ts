@@ -1,4 +1,5 @@
 // The runs the worker owns: it starts them, pauses and ends them, and after a crash ends what was left.
+import type { AgentStatus } from './agents/adapter.js';
 import type { Waits } from './agents/claude.js';
 import { claimedSince, readClaim } from './claim.js';
 import type { Action } from './controls.js';
@@ -14,6 +15,7 @@ import { buildState, controlRun } from './run-control.js';
 import type { ControlContext } from './run-control.js';
 import { readRuns, runKey, updateRun } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
+import type { LiveView } from './watchdog.js';
 
 export interface RunsOptions extends LiveOptions {
   // How long a run's input stays open after its last turn; only a test sets it.
@@ -41,6 +43,10 @@ export interface Runs {
   control(project: Project, fid: string, action: Action): Promise<void>;
   // `<project>/<fid>` of every Feature of `projects` whose run the worker owns.
   ownedKeys(projects: readonly Project[]): ReadonlySet<string>;
+  // What the worker's runs show beyond their files, by `<project>/<fid>`.
+  views(): ReadonlyMap<string, LiveView>;
+  // The latest token counts of the Feature's run, also of one that has ended since this worker started.
+  contextUsed(project: string, fid: string): AgentStatus['context'];
   // Whether a run of the Feature is starting or saved as running, by this worker or another on the same home.
   active(project: string, fid: string): boolean;
   // Ends the processes a crashed worker left behind. Starts nothing.
@@ -58,6 +64,8 @@ function stillOwn(project: Project, entry: RunEntry): boolean {
 // The runs this worker has going, and whether it is stopping.
 interface Registry {
   live: ReadonlyMap<string, LiveRun>;
+  // The token counts of each run that has ended.
+  counted: ReadonlyMap<string, AgentStatus['context']>;
   readonly starting: Set<string>;
   closing: boolean;
   cleaned: Promise<unknown>;
@@ -120,6 +128,7 @@ async function begin(options: RunsOptions, registry: Registry, wanted: Begin): P
   if (registry.closing) throw new HttpError(409, 'the worker is stopping');
   const key = runKey(project.id, fid);
   const forget = (): void => {
+    registry.counted = new Map([...registry.counted, [key, registry.live.get(key)?.context() ?? null]]);
     registry.live = new Map([...registry.live].filter(([other]) => other !== key));
     options.changed(project.id, fid);
   };
@@ -182,6 +191,18 @@ function finishParks(home: string): void {
   }
 }
 
+function views(registry: Registry): ReadonlyMap<string, LiveView> {
+  return new Map([...registry.live].flatMap(([key, run]) => {
+    const view = run.view();
+    return view === null ? [] : [[key, view] as const];
+  }));
+}
+
+function contextUsed(registry: Registry, key: string): AgentStatus['context'] {
+  const run = registry.live.get(key);
+  return run === undefined ? (registry.counted.get(key) ?? null) : run.context();
+}
+
 function cleanUp(home: string, registry: Registry): Promise<void> {
   const leftovers = readRuns(home).filter((r) => r.state === 'running' && !registry.live.has(runKey(r.project, r.fid)));
   registry.cleaned = Promise.all(leftovers.map((entry) => endLeftover(home, entry)))
@@ -205,7 +226,7 @@ function contextOf(options: RunsOptions, registry: Registry): ControlContext {
 }
 
 export function createRuns(options: RunsOptions): Runs {
-  const registry: Registry = { live: new Map(), starting: new Set(), closing: false, cleaned: Promise.resolve() };
+  const registry: Registry = { live: new Map(), counted: new Map(), starting: new Set(), closing: false, cleaned: Promise.resolve() };
   const context = contextOf(options, registry);
   return {
     start: (project, fid, from) => start(options, registry, { project, fid, ...(from === undefined ? {} : { from }) }),
@@ -215,6 +236,8 @@ export function createRuns(options: RunsOptions): Runs {
       await controlRun(context, project, fid, action);
     },
     ownedKeys: (projects) => ownedKeys(options.home, registry, projects),
+    views: () => views(registry),
+    contextUsed: (project, fid) => contextUsed(registry, runKey(project, fid)),
     active: (project, fid) => active(options.home, registry, project, fid),
     cleanUp: () => cleanUp(options.home, registry),
     stopAll: async () => {

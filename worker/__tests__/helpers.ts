@@ -108,6 +108,7 @@ function childEnv(options: SpawnOptions): NodeJS.ProcessEnv {
   delete env.ANTHROPIC_API_KEY;
   delete env.SAFETY_ALLOW_GIT_COMMIT_PUSH;
   delete env.HARNESS_UNLISTED_COMMANDS_ACCEPTED;
+  delete env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS;
   for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
   env.PATH = pathWithoutClaude();
   for (const [key, value] of Object.entries(options.env ?? {})) {

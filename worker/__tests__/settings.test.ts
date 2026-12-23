@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { harnessHome, readHistoryDays, readSettings } from '../lib/settings.js';
+import { harnessHome, readHistoryDays, readRunSettings, readSettings } from '../lib/settings.js';
 import { tempHome, cleanup } from './helpers.js';
 
 test('harnessHome defaults to ~/.harness (AC2)', () => {
@@ -51,6 +51,26 @@ test('historyDays is 30, 90 (default), 365 or "forever", and anything else is re
     for (const value of [0, 7, '90', 'never', null]) {
       write({ historyDays: value });
       assert.throws(() => readHistoryDays(home), /historyDays/, `${JSON.stringify(value)} is refused`);
+    }
+  } finally {
+    cleanup(path.dirname(home));
+  }
+});
+
+test('watchdogMinutes is a whole number from 1, 30 by default, and anything else is refused by name (AC2)', () => {
+  const home = tempHome();
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    const write = (settings: object) => fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify(settings));
+    write({});
+    assert.equal(readRunSettings(home).watchdogMinutes, 30);
+    for (const value of [1, 5, 240]) {
+      write({ watchdogMinutes: value });
+      assert.equal(readRunSettings(home).watchdogMinutes, value);
+    }
+    for (const value of [0, -1, 0.05, '30', null]) {
+      write({ watchdogMinutes: value });
+      assert.throws(() => readRunSettings(home).watchdogMinutes, /watchdogMinutes/, `${JSON.stringify(value)} is refused`);
     }
   } finally {
     cleanup(path.dirname(home));

@@ -68,6 +68,7 @@ function run() {
     env: {
       safetyAllow: env.SAFETY_ALLOW_GIT_COMMIT_PUSH ?? null,
       unlistedAccepted: env.HARNESS_UNLISTED_COMMANDS_ACCEPTED ?? null,
+      sessionStateEvents: env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS ?? null,
       // Only a hash: the key itself is never written down.
       keyHash: env.ANTHROPIC_API_KEY === undefined ? null : createHash('sha256').update(env.ANTHROPIC_API_KEY).digest('hex'),
     },
@@ -159,8 +160,11 @@ async function gate(name) {
   while (!fs.existsSync(at(name))) await new Promise((resolve) => setTimeout(resolve, 10));
 }
 
+// As the real program: the session state is told only when it is asked for.
+const told = (line) => line?.subtype !== 'session_state_changed' || process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS === '1';
+
 function emit(lines) {
-  for (const line of lines ?? []) process.stdout.write(`${typeof line === 'string' ? line : JSON.stringify(line)}\n`);
+  for (const line of (lines ?? []).filter(told)) process.stdout.write(`${typeof line === 'string' ? line : JSON.stringify(line)}\n`);
 }
 
 // `lines`, then (with `hold`) a wait for the file `release`, then `tail`. With `go`, nothing before the file `go`.

@@ -67,6 +67,7 @@ export interface Detail {
   readonly plan: { readonly version: number; readonly text: string };
   readonly changes: unknown;
   readonly readOnly: boolean;
+  readonly contextUsed?: unknown;
   readonly warnings: readonly string[];
 }
 

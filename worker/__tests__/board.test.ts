@@ -293,3 +293,13 @@ test('AC9 finished without a PR stays until its task is closed', async () => {
     cleanup(path.dirname(folder));
   }
 });
+
+// Story 6j2VjCQ6VxJ3M6gR: the watchdog is for the worker's own runs.
+test('AC5 terminal builds unchanged: a quiet one stays in Running, marked stale', async () => {
+  const board = await buildBoard([{ id: 'stale', path: path.join(fixturesDir, 'stale') }], { now: new Date(T0 + 45 * MINUTE), workerRuns: none });
+  const card = board.columns.running[0];
+  assert.ok(card, 'the quiet terminal build is in Running');
+  assert.deepEqual([card.fid, card.dot, card.stale, card.readOnly], ['fstale', 'live', true, true]);
+  assert.match(card.status, /^No new step for \d+ min$/);
+  assert.deepEqual(board.columns.needsYou, []);
+});

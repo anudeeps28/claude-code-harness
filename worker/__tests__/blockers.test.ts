@@ -36,8 +36,9 @@ test('AC3 waits for the merge, starts after it, never on a failed lookup', async
       assert.equal(reply.status, 202, reply.text);
     };
     // A new worker asks the code platform again: an answer is kept for 5 minutes.
-    const restart = async () => {
+    const restart = async (whileOff: () => void = () => undefined) => {
       await (worker ?? rig.worker).stop();
+      whileOff();
       worker = await rig.again();
       port = worker.port;
     };
@@ -51,8 +52,9 @@ test('AC3 waits for the merge, starts after it, never on a failed lookup', async
     assert.ok(lookup.calls().includes('feature/B1-live'), `the blocker's branch was looked up: ${lookup.calls().join(', ')}`);
 
     lookup.fail(false);
-    await restart();
-    const askedBefore = lookup.calls().length;
+    // Counted while no worker is on: the new one asks as soon as it starts, maybe before this test runs on.
+    let askedBefore = 0;
+    await restart(() => (askedBefore = lookup.calls().length));
     await post(port, 'S2');
     await built(rig, 'S2');
     await cardSaying(port, 'proj', 'F1', WAITS);
