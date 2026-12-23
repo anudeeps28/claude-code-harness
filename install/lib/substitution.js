@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { walk } = require('../../hooks/lib/walk.js');
-const { DEFAULT_REPO_URL } = require('./source.js');
+const { DEFAULT_REPO_URL, hideUserInfo } = require('./source.js');
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -169,7 +169,8 @@ function subsFromManifest(manifest, target) {
   // workflow points the user at it). On the fetch-on-demand channels there is no
   // persistent clone, so fall back to the legacy pointer (pre-migration manifests)
   // and finally the repo URL, which still tells the user where to clone from.
-  const harnessRepoPath = update.localPath || answers.harnessRepoPath || update.repoUrl || DEFAULT_REPO_URL;
+  // It is written into a skill, so a URL goes without its user info.
+  const harnessRepoPath = update.localPath || answers.harnessRepoPath || hideUserInfo(update.repoUrl || DEFAULT_REPO_URL);
   const hooksUnix = mode === 'global'
     ? `${os.homedir().replace(/\\/g, '/')}/.claude/hooks`
     : toUnixPath(path.join(target, 'hooks'));

@@ -2,7 +2,7 @@
 
 The installer (`install/install.js`) handles all of this automatically. Use this doc only if you need to change values after install, or if the installer didn't fill something in.
 
-> **Tip:** You rarely need to edit by hand. Every value below can be passed to the installer as a flag (e.g. `--name`, `--project-name`, `--org`), which works with `--yes` for a fully non-interactive install. Run `node install/install.js --help` for the full list, or just re-run the installer — it prints the exact command needed to fill any remaining placeholders.
+> **Tip:** You rarely need to edit by hand. Every value below can be passed to the installer as a flag (e.g. `--name`, `--project-name`, `--org`), which works with `--yes` for a fully non-interactive install. Run `node install/install.js --help` for the full list. The installer names the flags of any values left as placeholders; for missing Azure DevOps values it also prints the `--update` command that sets them. Running the installer again for any other value needs every flag you used before as well.
 
 ---
 
@@ -99,7 +99,7 @@ The **Flag** column is what to pass to the installer (paired with `--yes` for no
 | `YOUR_PROJECT_ROOT` | _(auto)_ | Absolute path to your project — derived from `--project` | Both |
 | `YOUR_ADO_PROJECT` | `--ado-project` | Your ADO project name | Both (ADO tracker or Azure Repos) |
 | `YOUR_ADO_REPO` | `--ado-repo` | Your ADO repository name | Both (Azure Repos) |
-| `YOUR_ADO_ORG_PATH` | `--ado-org-path` | Sprint IterationPath prefix (e.g. `MyProject`). Like the two above, it cannot hold `"`, `$` or a backtick, or end with a backslash | Both (ADO tracker) |
+| `YOUR_ADO_ORG_PATH` | `--ado-org-path` | Sprint IterationPath prefix (e.g. `MyProject`). Like the two above, it cannot hold `"`, `$`, a backtick, a line break or `YOUR_`, or end with a backslash | Both (ADO tracker) |
 | `YOUR_TODOIST_PROJECT` | `--todoist-project` | Your Todoist project name | Todoist tracker |
 | `YOUR_ORG` | `--org` | Org / company short name (used in skill prompts as "the X codebase") | Enterprise |
 | `YOUR_LEAD_DEV` | `--lead-dev` | Lead developer name (for blockers) | Enterprise |

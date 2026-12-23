@@ -7,6 +7,11 @@ const { walk } = require('../../hooks/lib/walk.js');
 
 const IS_WINDOWS = process.platform === 'win32';
 
+// A linked file is replaced, never written through.
+function unlinkIfLink(dest) {
+  if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(dest);
+}
+
 function copyDirsWithLog(srcRoot, destRoot, label, skipSet = null) {
   const installed = [];
   if (!fs.existsSync(srcRoot)) return installed;
@@ -19,7 +24,9 @@ function copyDirsWithLog(srcRoot, destRoot, label, skipSet = null) {
     const destPath = path.join(destRoot, entry.name);
     const existed = fs.existsSync(destPath);
     console.log(`    ${existed ? 'Updating:  ' : 'Installing:'} ${label}/${entry.name}`);
-    fs.cpSync(path.join(srcRoot, entry.name), destPath, { recursive: true, force: true });
+    const srcPath = path.join(srcRoot, entry.name);
+    for (const f of walk(srcPath, { match: () => true })) unlinkIfLink(path.join(destPath, path.relative(srcPath, f)));
+    fs.cpSync(srcPath, destPath, { recursive: true, force: true });
     const files = walk(destPath, { match: () => true });
     for (const f of files) installed.push(`${label}/${path.relative(destRoot, f).split(path.sep).join('/')}`);
   }
@@ -40,6 +47,7 @@ function copyFilesWithLog(srcRoot, destRoot, nameRegex, label, filesOnly = false
     const destPath = path.join(destRoot, entry.name);
     const existed = fs.existsSync(destPath);
     console.log(`    ${existed ? 'Updating:  ' : 'Installing:'} ${label}/${entry.name}`);
+    unlinkIfLink(destPath);
     fs.copyFileSync(path.join(srcRoot, entry.name), destPath);
     installed.push(`${label}/${entry.name}`);
   }
@@ -52,8 +60,7 @@ function copyGlob(srcDir, destDir, regex, label) {
   for (const name of fs.readdirSync(srcDir)) {
     if (!regex.test(name)) continue;
     const dest = path.join(destDir, name);
-    // A linked file is replaced, never written through.
-    if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(dest);
+    unlinkIfLink(dest);
     fs.copyFileSync(path.join(srcDir, name), dest);
     if (label) installed.push(`${label}/${name}`);
   }

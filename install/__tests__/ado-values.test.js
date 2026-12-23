@@ -276,6 +276,15 @@ test('AC16 scripts that disagree: both are named, neither is kept, and the flag 
   assert.match(updateCommand(out), /--ado-project "\.\.\."/);
 });
 
+test('AC16 --switch-tracker does not say the disagreeing values were dropped: the PR scripts keep theirs', () => {
+  const { project } = install(choose('solo', 'ado', 'azure-repos'));
+  type(project, ISSUES, 'ADO_PROJECT', 'ADO_PROJECT="Boards"');
+  type(project, PRS, 'ADO_PROJECT', 'ADO_PROJECT="Code"');
+  const out = ok(['--switch-tracker', 'local', '--project', project]);
+  assert.match(out, /disagree on --ado-project.*None was recorded/);
+  assert.strictEqual(assigned(script(project, PRS), 'ADO_PROJECT'), 'Code');
+});
+
 test('AC17 --switch-tracker keeps the values typed into the scripts it removes', () => {
   const { project } = install(choose('solo', 'ado', 'none'));
   type(project, ISSUES, 'ADO_PROJECT', 'ADO_PROJECT="Typed Project"');

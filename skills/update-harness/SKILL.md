@@ -140,6 +140,13 @@ node "<sourceDir>/install/install.js" --update --project "<projectDir>" --source
 # or --global for global installs
 ```
 
+If the output says the ADO scripts will say "not configured", ask the user for each named value and run
+the same command again with those `--ado-*` flags now, while `<sourceDir>` still exists.
+
+If it says the code platform of this install is not recorded, ask the user which it is (github,
+azure-repos or none), set `codePlatform` in `.harness-manifest.json` to their answer and run the same
+command again.
+
 Narrate each step as it happens:
 1. Snapshot created at `~/.claude/.harness-backups/<timestamp>/`
 2. Files copied/updated
@@ -217,5 +224,11 @@ Narrate the process:
 You installed the harness before manifests were added.
 I'll create one — future updates fetch the latest source automatically, no local clone needed.
 ```
+
+A backfilled manifest records no names, and an update fills the skills and agents again. Before the
+update, ask the user for their name and the project name (enterprise: also the org, lead developer,
+infra, DevOps and QA people) and add `--name`, `--project-name`, `--org`, `--lead-dev`,
+`--infra-person`, `--devops-person` and `--qa-person` to the Step 6 command. A name not given goes back
+to its `YOUR_` placeholder; tell the user so before they confirm.
 
 After backfill, proceed with the normal update flow (Step 3 onwards). Then clean up the temp source.

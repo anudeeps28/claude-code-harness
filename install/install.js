@@ -22,7 +22,7 @@ const {
   runSwitchTracker: runSwitchTrackerImpl, backfillManifest: backfillManifestImpl,
   HARNESS_HOOK_SCRIPTS, ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS, removeRetired, removeRenamed, withoutRenamedOld, warnRetiredElsewhere,
 } = require('./lib/updater.js');
-const { DEFAULT_REPO_URL } = require('./lib/source.js');
+const { DEFAULT_REPO_URL, hideUserInfo } = require('./lib/source.js');
 
 // Build the fetch-on-demand update config from CLI flags. Default: latest from
 // GitHub. --pin <ver> pins a version; --local <path> points at a local clone
@@ -169,8 +169,21 @@ function runUpdate(target) {
   // --pin / --latest / --local / --repo-url during update re-point the channel.
   const hasChannelFlag = cli.localPath || cli.pinnedVersion || cli.repoUrl || cli.channelLatest;
   const channelOverride = hasChannelFlag ? buildUpdateConfig(cli) : null;
-  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride, adoValues: givenAdoValues() });
+  // The names too: an update fills skills and agents again from the recorded answers.
+  const names = Object.fromEntries(NAME_ANSWERS.filter((v) => cli[v.key]).map((v) => [v.key, cli[v.key]]));
+  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride, givenAnswers: { ...names, ...givenAdoValues() } });
 }
+
+// The name and team answers, by key; `team` ones are enterprise only.
+const NAME_ANSWERS = [
+  { key: 'userName', flag: '--name' },
+  { key: 'projectName', flag: '--project-name' },
+  { key: 'orgName', flag: '--org', team: true },
+  { key: 'leadDev', flag: '--lead-dev', team: true },
+  { key: 'infraPerson', flag: '--infra-person', team: true },
+  { key: 'devopsPerson', flag: '--devops-person', team: true },
+  { key: 'qaPerson', flag: '--qa-person', team: true },
+];
 
 // The ADO values given by flag, by answers key.
 function givenAdoValues() {
@@ -208,12 +221,17 @@ function backfillManifest(target, opts = {}) { return backfillManifestImpl(targe
 function runBackfill(target, installMode) {
   if (fs.existsSync(path.join(target, '.harness-manifest.json'))) {
     console.log('  .harness-manifest.json is already there: nothing to backfill.');
+  } else if (!['skills', 'agents', 'hooks'].some((d) => fs.existsSync(path.join(target, d)))) {
+    console.error(`  Error: no harness install found here (${target}).`);
+    process.exit(1);
   } else if (dryRun) {
     console.log('  Dry run: --backfill would write .harness-manifest.json. Nothing was written.');
   } else {
     const { detected } = backfillManifest(target, { installMode, update: buildUpdateConfig(cli) });
     console.log(`  Wrote .harness-manifest.json (pack: ${detected.workflowPack}, tracker: ${detected.tracker || 'unknown'}, code platform: ${detected.codePlatform || 'unknown'})`);
     if (!detected.tracker) console.log('  trackers/active/ does not show one tracker. Set it with --switch-tracker <github|ado|todoist|local>.');
+    const flags = NAME_ANSWERS.filter((v) => !v.team || detected.workflowPack === 'enterprise').map((v) => v.flag);
+    console.log(`  Names are not recorded, and --update fills the skills and agents again: give it ${flags.join(' ')}, or they go back to YOUR_ placeholders.`);
   }
 }
 
@@ -616,7 +634,7 @@ async function main() {
     orgName, leadDev, infraPerson, devopsPerson, qaPerson,
     // YOUR_HARNESS_REPO_PATH is only meaningful for a local clone (improve-harness).
     // On latest/pinned channels there is no clone, so fall back to the repo URL.
-    harnessRepoPath: update.localPath || update.repoUrl,
+    harnessRepoPath: update.localPath || hideUserInfo(update.repoUrl),
     todoistProject, workRoot, isGlobal: mode === 'global',
     prdMode,
   });

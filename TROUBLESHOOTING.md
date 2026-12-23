@@ -22,16 +22,13 @@ If empty, re-run the installer. If files are present, check that each skill dire
 
 ### I need to change my ADO project name / repo after install
 
-Re-run the installer — it will detect the existing installation and offer to upgrade. Or find-and-replace manually:
+From the harness folder, run `--update` with the new value:
 
 ```bash
-# Mac/Linux
-grep -rn "OLD_PROJECT_NAME" .claude/ --include="*.sh" --include="*.md"
-sed -i 's/OLD_PROJECT_NAME/NEW_PROJECT_NAME/g' .claude/trackers/active/*.sh
-
-# Windows (PowerShell)
-Get-ChildItem .claude -Recurse -Include *.sh,*.md | Select-String "OLD_PROJECT_NAME"
+node install/install.js --update --project <project folder> --ado-project "..." --ado-repo "..."
 ```
+
+Give only the flags that change (`--ado-org-path` is the third). A global install takes `--global` in place of `--project <project folder>`. Do not edit the scripts instead: the next update writes the recorded value over a value typed into them.
 
 ### settings.json was overwritten — how do I rebuild it
 

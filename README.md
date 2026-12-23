@@ -286,7 +286,7 @@ node claude-code-harness/install/install.js --yes --project /my/app \
   --name "Alex" --project-name "my-app"
 ```
 
-`--help` lists every flag (`--pack`, `--tracker`, `--prd-mode`, ADO/Todoist/team fields, etc.). Any values you omit stay as placeholders, and the installer prints the exact command to fill them in later.
+`--help` lists every flag (`--pack`, `--tracker`, `--prd-mode`, ADO/Todoist/team fields, etc.). Any values you omit stay as placeholders, and the installer names their flags; for Azure DevOps values it also prints the `--update` command that sets them.
 
 ---
 

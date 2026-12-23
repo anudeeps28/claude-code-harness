@@ -100,8 +100,13 @@ function resolveSource(update, opts = {}) {
   const what = cfg.channel === 'pinned'
     ? `version "${cfg.pinnedVersion}"`
     : 'the latest version';
-  throw new Error(`Could not fetch ${what} from ${cfg.repoUrl}.\n`
-    + `  ${lastErr || 'Check your network connection and the repo URL.'}`);
+  throw new Error(hideUserInfo(`Could not fetch ${what} from ${cfg.repoUrl}.\n`
+    + `  ${lastErr || 'Check your network connection and the repo URL.'}`));
+}
+
+// The text with the user-info part of every URL removed: it can hold a token.
+function hideUserInfo(text) {
+  return String(text).replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"]*@/gi, '$1');
 }
 
 // Migrate a legacy manifest (with answers.harnessRepoPath and no `update` block)
@@ -144,5 +149,6 @@ module.exports = {
   normalizeUpdateConfig,
   pinnedRefCandidates,
   resolveSource,
+  hideUserInfo,
   migrateUpdateConfig,
 };
