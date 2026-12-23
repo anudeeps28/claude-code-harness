@@ -14,7 +14,7 @@ import { entryOf, readRuns } from './runs-file.js';
 import { ID_PATTERN } from './common.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.js';
-import { keepMergedAnswersFor } from './merged-prs.js';
+import { dropWaitingLookups, keepMergedAnswersFor } from './merged-prs.js';
 import { queueRoute } from './queue-routes.js';
 import { featureOf, runRoute } from './run-routes.js';
 import { createScheduler } from './scheduler.js';
@@ -303,6 +303,8 @@ async function closeServer(server: http.Server, live: Live, teardown: () => void
   // First, so that the ends of the runs start nothing. It is closed at once, so ending the scripts that are on,
   // which it may be waiting for, starts nothing either.
   const scheduled = live.scheduler.stop();
+  // Before the scripts are ended, so that no waiting lookup takes the turn of one of them.
+  dropWaitingLookups();
   await endTrees();
   await scheduled;
   await live.runs.stopAll();
@@ -314,6 +316,7 @@ async function closeServer(server: http.Server, live: Live, teardown: () => void
     server.closeAllConnections();
   });
   // A request that was still being answered may have started a lookup since.
+  dropWaitingLookups();
   await endTrees();
 }
 

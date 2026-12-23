@@ -9,12 +9,12 @@ import { HttpError } from './http-json.js';
 import { maskText } from './mask.js';
 import type { Project } from './projects.js';
 import type { Prepared } from './run-checks.js';
-import { reachedOf, savedRun, settleEnded } from './run-end.js';
+import { savedRun, settleEnded, settlePlan } from './run-end.js';
 import { watchQuestions } from './run-questions.js';
 import { createRunWatch } from './run-watch.js';
 import { gateReached } from './slots.js';
 import type { RunWatch } from './run-watch.js';
-import { readSavedRuns, startRunIfUnchanged, updateRun } from './runs-file.js';
+import { readSavedRuns, startRunIfUnchanged, updateRun, usableRuns } from './runs-file.js';
 import type { RunEntry, SavedRuns } from './runs-file.js';
 import type { Steps } from './steps.js';
 import { watchStep } from './step-watch.js';
@@ -53,7 +53,7 @@ export interface Launch {
   // The id of the Up next entry this start is from.
   readonly queued: string | undefined;
   // Whether the saved runs still leave a slot, asked as the run is saved.
-  readonly room: ((saved: SavedRuns) => boolean) | undefined;
+  readonly room: (saved: SavedRuns) => boolean;
   // Set for a planning run, with the typed answers there are as it starts.
   readonly planning?: { readonly asked: Readonly<Record<string, string>> } | undefined;
   // Takes the run out of the worker's list.
@@ -122,69 +122,99 @@ function endedByItself(options: LiveOptions, launch: Launch, entry: RunEntry, re
   options.ended();
 }
 
-// The ending of a run, for a control or of a program that has ended by itself: one try at a time, and saved only when
-// nothing of the run is left, so that nothing of it is on when Park or Resume is pressed. A try that fails is made
-// again, until the run is settled or the worker stops.
-function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: RunEntry) {
-  const { project, fid, forget } = launch;
+// What a try asks for: to be made again after a while, or to be forgotten so that a later call tries anew. With
+// neither, it was the last one.
+type Tried = 'again' | 'drop' | undefined;
+
+// One try at a time, and one that fails is made again, until `halt`.
+function oneAtATime(retryMs: number, attempt: () => Promise<Tried>, failedWith: (error: unknown) => void) {
   let current: Promise<void> | null = null;
   let timer: NodeJS.Timeout | undefined;
   let failed = false;
   let halting = false;
-  // The program ended with no control pressed and no ending asked for.
-  let byItself = false;
-  const again = (): void => {
+  const after = (tried: Tried): void => {
+    if (tried === undefined) return;
     current = null;
+    if (tried === 'drop') return;
     failed = true;
     clearTimeout(timer);
-    if (!halting) timer = setTimeout(() => void end(), options.retryMs ?? RETRY_MS).unref();
+    if (!halting) timer = setTimeout(() => void run(), retryMs).unref();
   };
-  const stays = (why: string): void => {
-    const now = savedRun(options.home, entry);
-    if (now?.state !== 'running') return void (current = null);
-    if (now.left !== why) {
-      console.warn(`runs: ${why}`);
-      updateRun(options.home, entry, { left: why });
-      options.changed(project.id, fid);
-    }
-    again();
-  };
-  const attempt = async (): Promise<void> => {
-    const why = await agent.end().catch((error: unknown) => (error as Error).message);
-    if (why !== null) return stays(why);
-    // A control may have been pressed meanwhile.
-    if (byItself && !pending(options.home, entry)) {
-      const reached = await reachedOf(options.home, project, entry);
-      // Also one pressed while the approval was looked at.
-      if (!pending(options.home, entry)) return endedByItself(options, launch, entry, reached);
-    }
-    await settleEnded(options.home, project, entry);
-    forget();
-    options.ended();
-  };
-  const end = (): Promise<void> => {
+  const run = (): Promise<void> => {
     clearTimeout(timer);
-    current ??= attempt().catch((error: unknown) => {
-      console.error(`runs: the run of ${fid} could not be ended: ${(error as Error).message}`);
-      again();
+    current ??= attempt().then(after, (error: unknown) => {
+      failedWith(error);
+      after('again');
     });
     return current;
   };
   return {
-    end,
+    run,
     failed: () => failed,
-    endedByItself: () => byItself,
-    // The program has ended.
-    exited: (): void => {
-      if (current === null && !failed) byItself = !pending(options.home, entry);
-    },
-    // For a stop of the worker: what is still not settled is tried once more, and nothing is tried after it.
+    idle: () => current === null && !failed,
+    // Waits for the try that is on; none is made by itself after it.
     halt: async (): Promise<void> => {
       halting = true;
       clearTimeout(timer);
       await current;
+    },
+  };
+}
+
+// Saves why processes of the run are still there, for its card; 'drop' when the run is not saved as running.
+function saveLeft(options: LiveOptions, { project, fid }: Launch, entry: RunEntry, why: string): Tried {
+  const now = savedRun(options.home, entry);
+  if (now?.state !== 'running') return 'drop';
+  if (now.left !== why) {
+    console.warn(`runs: ${why}`);
+    updateRun(options.home, entry, { left: why });
+    options.changed(project.id, fid);
+  }
+  return 'again';
+}
+
+// Saves what became of a run that has no process left, and lets it go.
+async function saveEnded(options: LiveOptions, launch: Launch, entry: RunEntry, byItself: boolean): Promise<void> {
+  // A control may have been pressed meanwhile.
+  if (byItself && !pending(options.home, entry)) {
+    const reached = await settlePlan(options.home, launch.project, entry);
+    // Also one pressed while the approval was looked at.
+    if (!pending(options.home, entry)) return endedByItself(options, launch, entry, reached);
+  }
+  await settleEnded(options.home, launch.project, entry);
+  launch.forget();
+  options.ended();
+}
+
+// The ending of a run, for a control or of a program that has ended by itself: saved only when nothing of the run is
+// left, so that nothing of it is on when Park or Resume is pressed. It is tried until the run is settled or the worker
+// stops.
+function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: RunEntry) {
+  // The program ended with no control pressed and no ending asked for.
+  let byItself = false;
+  const attempt = async (): Promise<Tried> => {
+    const why = await agent.end().catch((error: unknown) => (error as Error).message);
+    // While runs.json cannot be used nothing can be saved, so this throws and the ending is tried again.
+    usableRuns(options.home);
+    if (why !== null) return saveLeft(options, launch, entry, why);
+    await saveEnded(options, launch, entry, byItself);
+    return undefined;
+  };
+  const tries = oneAtATime(options.retryMs ?? RETRY_MS, attempt, (error) =>
+    console.error(`runs: the run of ${launch.fid} could not be ended: ${(error as Error).message}`));
+  return {
+    end: tries.run,
+    failed: tries.failed,
+    endedByItself: () => byItself,
+    // The program has ended.
+    exited: (): void => {
+      if (tries.idle()) byItself = !pending(options.home, entry);
+    },
+    // For a stop of the worker: what is still not settled is tried once more, and nothing is tried after it.
+    halt: async (): Promise<void> => {
+      await tries.halt();
       // While runs.json cannot be used, nothing can be saved, and the program is ended all the same.
-      if (readSavedRuns(options.home).problem !== undefined || savedRun(options.home, entry)?.state === 'running') await end();
+      if (readSavedRuns(options.home).problem !== undefined || savedRun(options.home, entry)?.state === 'running') await tries.run();
     },
   };
 }

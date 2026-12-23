@@ -18,7 +18,7 @@ The worker starts and owns each Claude Code run.
 
 - **A token on every route but `/api/health`:** 32 random bytes in `<home>/token`, mode 0600, created once.
   The token guards against other users of the machine and against web pages. It does not guard against programs the
-  person runs as themselves, a run included: such a program can read the file.
+  person runs as themselves, a run included: such a program can read the file, or approve a plan with the project's own scripts.
 - **The person's own `claude`, unmodified,** through one adapter per tool (`lib/agents/`), which alone knows that
   tool's format. Never `--bare`, never with permissions bypassed: `--permission-mode auto --permission-prompts none`.
 - **The network and the files.** The worker opens no outbound connection and its own code still writes only

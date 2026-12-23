@@ -1,5 +1,6 @@
 // What a run that the worker ended is saved as, once every process of it has been seen gone.
 import { loadFeature } from './board-files.js';
+import { claimedSince, readClaim } from './claim.js';
 import { gitLocks } from './git-locks.js';
 import { unapprove } from './implement-scripts.js';
 import type { Project } from './projects.js';
@@ -24,20 +25,28 @@ function parked(home: string, entry: RunEntry): boolean {
   }
 }
 
+// Whether another session has claimed the Feature since the run started, as a terminal's /implement always does.
+function takenOver(project: Project, entry: RunEntry): boolean {
+  const claim = readClaim(project.path, entry.fid);
+  return claim !== null && claimedSince(claim, entry);
+}
+
 // Only a person approves. The worker takes no approval while a planning run is on, so one that is there as it ends was
-// made by the run itself, or in a terminal meanwhile, and is taken back before the run is saved as ended. It throws when
-// that cannot be done: the run then stays saved as running, and nothing of the Feature is approved or started.
+// made by the run itself, or in a terminal meanwhile, and is taken back before the run is saved as ended; the approval of
+// a Feature that has been taken over since stays. It throws when that cannot be done: the run then stays saved as
+// running, and nothing of the Feature is approved or started.
 async function takeBackApproval(home: string, project: Project, entry: RunEntry): Promise<void> {
   const { value, warnings } = loadFeature(project.path, project.id, entry.fid);
   if (value === null && warnings.length > 0) throw new Error(`the files of ${entry.fid} cannot be read`);
-  if (value?.state.header['plan-approved'] !== 'yes') return;
+  if (value?.state.header['plan-approved'] !== 'yes' || takenOver(project, entry)) return;
   // Saved first, so that the card says it also after a crash in between.
   updateRun(home, entry, { unapproved: true });
   await unapprove(project, entry.fid);
 }
 
-// What is added to the saved entry of a planning run that ends with its gate shown.
-export async function reachedOf(home: string, project: Project | undefined, entry: RunEntry): Promise<Partial<RunEntry>> {
+// Settles the plan of a planning run that has ended: an approval made during it is taken back, and it throws when that
+// fails. It gives what is added to the saved entry of a planning run that ends with its gate shown.
+export async function settlePlan(home: string, project: Project | undefined, entry: RunEntry): Promise<Partial<RunEntry>> {
   if (entry.kind !== 'plan' || project === undefined) return {};
   await takeBackApproval(home, project, entry);
   return gateReached(project, entry.fid) ? { reached: true } : {};
@@ -47,7 +56,7 @@ export async function reachedOf(home: string, project: Project | undefined, entr
 // else paused: also one that a stop or a crash of the worker ended.
 export async function settleEnded(home: string, project: Project | undefined, of: RunEntry): Promise<void> {
   if (savedRun(home, of)?.state !== 'running') return;
-  const reached = await reachedOf(home, project, of);
+  const reached = await settlePlan(home, project, of);
   const over = reached.reached === true || (project !== undefined && of.kind !== 'plan' && nothingLeft(project, of.fid));
   const locks = over || project === undefined ? [] : await gitLocks(project, of.fid);
   // Read after the wait: a control may have been pressed meanwhile.

@@ -8,7 +8,7 @@ import { positionsOf, readQueue } from './queue.js';
 import type { QueueEntry } from './queue.js';
 import { readTrackerItems } from './readers/tracker-local.js';
 import type { TrackerItem } from './readers/tracker-local.js';
-import { readRuns, readSavedRuns, runKey, unknownKeys } from './runs-file.js';
+import { readRuns, readSavedRuns, runKey, unknownKeys, unknownWarnings } from './runs-file.js';
 import { DEFAULT_SLOTS, readRunSettings, withoutHome } from './settings.js';
 import { slotHolders } from './slots.js';
 
@@ -114,7 +114,7 @@ export function upNextView(home: string, said: Said): UpNextView {
       ...runs.filter((r) => r.kind === 'plan' && holders.has(runKey(r.project, r.fid))).map((r) => runKey(r.project, r.fid)),
     ]),
     unapproved: new Set(runs.filter((r) => r.unapproved === true).map((r) => runKey(r.project, r.fid))),
-    warnings: [...warnings, ...[problem, saved.problem].filter((why) => why !== undefined)],
+    warnings: [...warnings, ...[problem, saved.problem].filter((why) => why !== undefined), ...unknownWarnings(saved)],
   };
 }
 

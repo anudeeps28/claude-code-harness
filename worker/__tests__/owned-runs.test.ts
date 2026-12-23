@@ -7,6 +7,7 @@ import path from 'node:path';
 import { readProjectsFile, request } from './helpers.js';
 import type { Reply } from './helpers.js';
 import { building, control, gone, HOLDING, running } from './control-helpers.js';
+import { post } from './gate-helpers.js';
 import { board, cardOf, eventually, queue, runOf } from './queue-helpers.js';
 import { startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
@@ -25,7 +26,10 @@ for (const [name, text] of [['not JSON', '{ "runs": [ '], ['not the agreed shape
       const [first] = await running(rig, 'F1');
       fs.writeFileSync(runsFile(rig), text);
 
-      assert.match(await warnings(rig), /runs\.json/);
+      assert.match(await warnings(rig), /runs\.json.*stop the worker before you delete it/);
+      const approve = await post(rig.worker.port, 'F1', 'approve');
+      assert.equal(approve.status, 500, `an approval is refused for the same reason: ${approve.text}`);
+      assert.match(errorOf(approve), /runs\.json/);
       const start = await rig.start('proj', 'F2');
       assert.equal(start.status, 500, `a start is refused: ${start.text}`);
       assert.match(errorOf(start), /runs\.json/);
@@ -56,6 +60,7 @@ test('an entry of runs.json this version does not know is kept unchanged and hol
     await running(rig, 'F1');
     assert.deepEqual(entries(rig).find((e) => e['fid'] === 'F9'), STRANGE, 'kept through a save');
     assert.equal(entries(rig).length, 2);
+    assert.match(await warnings(rig), /proj\/F9: runs\.json .*does not understand.*holds a slot/);
     assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 2, total: 2 });
 
     await queue(rig, 'proj', 'F2');

@@ -4,11 +4,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanup, git, request } from './helpers.js';
+import { createRuns } from '../lib/runs.js';
+import { cleanup, git, request, tempHome } from './helpers.js';
 import type { Worker } from './helpers.js';
 import { claimFeature, runProject, startRig, taskFile, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { addOrigin, built, cardSaying, eventually, queue, queueFile, runOf } from './queue-helpers.js';
+import { writeProjectsFile } from './sse.js';
+import { makeStub } from './stub.js';
 
 const slashed = (file: string): string => file.split(path.sep).join('/');
 
@@ -145,6 +148,27 @@ test('AC1 a project removed by another worker on the same home during the fetch 
     );
   } finally {
     await second?.stop();
+  }
+});
+
+// Between the last check and the save only another worker can remove it, so this is held still in this process.
+test('AC1 a project that has left the list by the time its run is saved gets no run', async () => {
+  const shop = runProject('shop');
+  const stub = makeStub({});
+  const home = tempHome();
+  writeProjectsFile(home, [{ id: 'shop', path: shop }]);
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ claudePath: stub.path }));
+  const nothing = (): void => undefined;
+  const runs = createRuns({ home, publish: nothing, recorder: () => nothing, changed: nothing, ended: nothing, subscribe: () => nothing });
+  try {
+    const started = runs.start({ id: 'shop', path: shop }, 'F1', { room: () => true, prepare: async () => writeProjectsFile(home, []) });
+    await assert.rejects(started, /its project has been removed/);
+    assert.equal(fs.existsSync(path.join(home, 'runs.json')), false, 'no run was saved');
+    assert.equal(stub.runs().length, 0, 'no program was started');
+  } finally {
+    await runs.stopAll();
+    stub.dispose();
+    cleanup(path.dirname(home), path.dirname(shop));
   }
 });
 

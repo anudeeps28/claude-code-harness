@@ -72,8 +72,9 @@ A sub-agent's line has a `parent_tool_use_id`; its `subagent_type` names the age
 without one is the orchestrator's. `usage.tokens` is the orchestrator's last message: input, cache writes, cache
 reads and output together; `usage.window` is its model's `contextWindow` from the `result` line.
 
-On the live stream only the `turn-ended` text and the `ended` reason are masked. Live text, partial or whole, thinking,
-tool calls and tool results are sent as they are.
+Of the live stream's `event: run` events only the `turn-ended` text and the `ended` reason are masked; its `event: step`
+records are masked as in `steps.jsonl`. Live text, partial or whole, thinking, tool calls and tool results are sent as
+they are.
 
 ## Waiting, retries and the usage limit
 

@@ -198,13 +198,18 @@ export function lookupStandIn(project: string) {
     'here="$(dirname "$0")"',
     'echo "$1" >> "$here/calls.log"',
     'if [ -f "$here/fail" ]; then echo \'{"error": "the lookup failed"}\' >&2; exit 1; fi',
+    'if [ -f "$here/slow" ]; then sleep 1; fi',
     'name="$(echo "$1" | tr / _)"',
-    'if [ -f "$here/merged-$name" ]; then echo \'[{"number":7,"headSha":"abc1234","mergedAt":"2026-12-10T10:00:00Z"}]\'; else echo \'[]\'; fi',
+    'pr=\'[{"number":7,"headSha":"%s","mergedAt":"2026-12-10T10:00:00Z"}]\\n\'',
+    'if [ -f "$here/merged-$name" ]; then printf "$pr" "$(cat "$here/merged-$name")"; else echo \'[]\'; fi',
   ]);
   return {
     calls: (): readonly string[] => linesOf(marker('calls.log')),
     fail: (on: boolean): void => (on ? fs.writeFileSync(marker('fail'), '') : fs.rmSync(marker('fail'), { force: true })),
-    merged: (branch: string): void => fs.writeFileSync(mergedMarker(branch), ''),
+    // Every answer takes a second.
+    slow: (): void => fs.writeFileSync(marker('slow'), ''),
+    // `headSha` is the PR's last commit: it matters only where the worker compares it with the Feature's own.
+    merged: (branch: string, headSha = 'abc1234'): void => fs.writeFileSync(mergedMarker(branch), headSha),
   };
 }
 

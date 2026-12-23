@@ -15,7 +15,7 @@ import { questionsOf } from './run-questions.js';
 import { actionPath, featureOf } from './run-routes.js';
 import type { RunRouteRequest } from './run-routes.js';
 import type { Runs } from './runs.js';
-import { entryOf, readRuns, runKey, updateRun } from './runs-file.js';
+import { entryOf, readRuns, runKey, updateRun, usableRuns } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
 import type { Scheduler } from './scheduler.js';
 import { featureOver } from './slots.js';
@@ -112,8 +112,10 @@ async function approve(target: Target): Promise<number> {
   if (readQueue(home).items.some((e) => runKey(e.project, e.fid) === runKey(project.id, fid))) throw refuse(`${fid} is already in Up next`);
   if (headerOf(target)['plan-approved'] !== 'yes') await writeApproval(target);
   else {
-    // Approved and never built: the approval was written and the queue was not.
-    if (featureOver(project, fid) || workedOn(project, fid)) throw refuse(`${fid} is already approved and has been built`);
+    // Approved and never built: the approval was written and the queue was not. What a planning run that approved itself
+    // went on to build does not count, while that run is still the saved one.
+    const built = workedOn(project, fid) && savedOf(target)?.unapproved !== true;
+    if (featureOver(project, fid) || built) throw refuse(`${fid} is already approved and has been built`);
   }
   return scheduler.add(project, fid);
 }
@@ -179,6 +181,8 @@ export function createGateRoutes(context: GateContext, bodyLimit: number) {
     const target: Target = { ...context, project: projectOf(context, projectId, fid), fid };
     const given = action === 'answers' ? answerOf(await readJsonBody(req, bodyLimit)) : null;
     const reply = await inTurn(runKey(projectId, fid), async () => {
+      // All but an answer start or approve something, and while runs.json cannot be used, that reason is the one to give.
+      if (given === null) usableRuns(context.home);
       await refuseTerminal(target);
       if (given !== null) return { status: 200, body: await answer(target, given) };
       return { status: 202, body: { position: await QUEUED[action as keyof typeof QUEUED](target) } };

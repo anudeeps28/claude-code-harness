@@ -3,7 +3,7 @@ import type { FeatureFacts } from './board-files.js';
 import type { Bar, BoardCard, BoardStory, Dot } from './board-types.js';
 import type { CardControl } from './control-view.js';
 import { isBranchName } from './git.js';
-import { isLookupBranch, peekMerged } from './merged-prs.js';
+import { platformMerge } from './platform-merge.js';
 import { atGate } from './readers/feature-state.js';
 import { mergedAt } from './readers/git.js';
 import { lastRunEvent } from './readers/progress-log.js';
@@ -28,7 +28,7 @@ const READ_ONLY_REASON = 'started in a terminal';
 export const NOT_QUEUED = 'Approved · not in Up next';
 const NO_PR = 'Finished, no PR';
 const WRITING = 'Writing its plan · plan gate next';
-const UNAPPROVED = 'Plan gate · approve it again: an approval made during the planning run does not count';
+const UNAPPROVED = 'Plan gate · approve it again: an approval made during the planning run does not count; check the answers first, as that run may have given them';
 const HOLDS = 'holds a slot';
 const STOPPED = `Stopped before it finished · ${HOLDS} · start it again`;
 
@@ -125,14 +125,6 @@ function finishedWithoutPr(facts: FeatureFacts, ctx: Context): Placed | null {
   return { column: 'needsYou', card: card(facts, ctx, { status: `${NO_PR} · ${next}`, dot: 'ask' }) };
 }
 
-// Merged by the code platform's word, as far as it is known now; a lookup is started when nothing fresh is kept.
-function platformMerge(facts: FeatureFacts, ctx: Context): { readonly at: number | null } | null {
-  const branch = facts.state.header['feature-branch'] ?? '';
-  if (!isLookupBranch(branch)) return null;
-  const answer = peekMerged({ id: ctx.project, path: ctx.dir }, branch);
-  return answer?.state === 'merged' ? { at: answer.at ?? null } : null;
-}
-
 async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null> {
   const opened = facts.log.find((l) => l.event === 'pr-opened');
   if (opened === undefined) return null;
@@ -142,7 +134,7 @@ async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null
   const usable = await isBranchName(ctx.dir, base);
   const local = head === '' || !usable ? null : await mergedAt(ctx.dir, head, base);
   // A squash merge leaves the commit off the base: the code platform's answer counts too.
-  const merge = local ?? platformMerge(facts, ctx);
+  const merge = local ?? (await platformMerge(facts, { id: ctx.project, path: ctx.dir }));
   if (merge === null) {
     const inPr = card(facts, ctx, { status: opened.detail.startsWith('PR') ? opened.detail : 'PR open', dot: 'pr' });
     const warnings = usable ? [] : [`${ctx.project}: tasks/features/${facts.fid}: base "${base}" is not a valid branch name, so the merge was not checked`];

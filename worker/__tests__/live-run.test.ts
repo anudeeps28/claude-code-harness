@@ -76,7 +76,7 @@ function fake(over: Partial<Launch> = {}, start?: () => never): Fake {
       seen: undefined,
       ownerStart: undefined,
       queued: undefined,
-      room: undefined,
+      room: () => true,
       forget: () => void (made.forgot += 1),
       ...over,
     },
@@ -266,6 +266,29 @@ for (const [name, control, wanted] of PRESSES) {
       }
     });
   }
+}
+
+for (const [what, control] of [['that ended by itself', undefined], ['that was paused', 'pausing']] as const) {
+  test(`the end of a run ${what} while runs.json cannot be used is saved once the file is put right`, async () => {
+    const made = fake();
+    const file = path.join(made.home, 'runs.json');
+    try {
+      const live = launchRun(made.options, made.launch);
+      if (control !== undefined) updateRun(made.home, made.saved() as RunEntry, { control });
+      const good = fs.readFileSync(file, 'utf8');
+      fs.writeFileSync(file, '{ "runs": [ ');
+      if (control === undefined) made.exit();
+      else void live.end();
+      await eventually(() => (made.ends >= 3 ? true : undefined), 'it is tried again and again');
+      assert.equal(made.forgot, 0, 'the run is not let go');
+      fs.writeFileSync(file, good);
+      await eventually(() => (made.saved()?.state === 'ended' ? true : undefined), 'the end is saved');
+      assert.deepEqual(state(made), ['ended', control === undefined ? undefined : 'paused', undefined]);
+      await eventually(() => (made.forgot === 1 ? true : undefined), 'the run is let go');
+    } finally {
+      made.dispose();
+    }
+  });
 }
 
 test('AC5 never two endings at once', async () => {

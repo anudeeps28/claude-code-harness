@@ -56,7 +56,8 @@ export const runKey = (project: string, fid: string): string => `${project}/${fi
 export const entryOf = (runs: readonly RunEntry[], of: Pick<RunEntry, 'project' | 'fid'>): RunEntry | undefined =>
   runs.find((r) => runKey(r.project, r.fid) === runKey(of.project, of.fid));
 
-// A process is ended on the strength of these two fields, so an entry without both in full is ignored.
+// A process is ended on the strength of `run` and `pid`, so an entry without both in full is not understood: it is kept
+// as it is, holds a slot, and nothing is ended for it.
 function isEntry(value: unknown): value is RunEntry {
   const entry = value as Partial<RunEntry> | null;
   return (
@@ -107,7 +108,7 @@ function unknownOf(entry: unknown, index: number): Unknown {
 }
 
 const unusable = (why: string): SavedRuns => {
-  const problem = `runs.json in the worker home ${why}; it was left as it is, and nothing is started or saved until it is put right`;
+  const problem = `runs.json in the worker home ${why}; it was left as it is, and nothing is started or saved until it is put right; stop the worker before you delete it`;
   return { runs: [], unknown: [], problem };
 };
 
@@ -130,6 +131,14 @@ export const readRuns = (home: string): readonly RunEntry[] => readSavedRuns(hom
 
 export const unknownKeys = (saved: SavedRuns): readonly string[] => saved.unknown.map((u) => runKey(u.project, u.fid));
 
+// For the board: one warning for each entry this version does not understand.
+export const unknownWarnings = (saved: SavedRuns): readonly string[] =>
+  saved.unknown.map(({ project, fid }) => {
+    const entry = 'runs.json in the worker home holds an entry';
+    const what = 'that this version of the worker does not understand; it holds a slot';
+    return project === '' ? `${entry} that names no Feature and ${what}` : `${project}/${fid}: ${entry} for it ${what}`;
+  });
+
 // The file as it may be written over; an HttpError while it cannot be used.
 export function usableRuns(home: string): SavedRuns {
   const saved = readSavedRuns(home);
@@ -137,11 +146,15 @@ export function usableRuns(home: string): SavedRuns {
   return saved;
 }
 
-// Throws when nothing of the Feature may be started: the file cannot be used, or its entry is not understood.
-export function refuseUnknownRun(home: string, project: string, fid: string): void {
-  if (unknownKeys(usableRuns(home)).includes(runKey(project, fid))) {
+function refuseIfUnknown(saved: SavedRuns, project: string, fid: string): void {
+  if (unknownKeys(saved).includes(runKey(project, fid))) {
     throw new HttpError(409, `a run is already on: runs.json in the worker home holds a run of ${fid} that this version of the worker does not understand`);
   }
+}
+
+// Throws when nothing of the Feature may be started: the file cannot be used, or its entry is not understood.
+export function refuseUnknownRun(home: string, project: string, fid: string): void {
+  refuseIfUnknown(usableRuns(home), project, fid);
 }
 
 function replace(home: string, entry: RunEntry): void {
@@ -166,8 +179,8 @@ export function startRunIfUnchanged(
   start: () => RunEntry,
 ): RunEntry | null {
   return underRunsLock(home, () => {
-    refuseUnknownRun(home, of.project, of.fid);
     const saved = usableRuns(home);
+    refuseIfUnknown(saved, of.project, of.fid);
     const current = entryOf(saved.runs, of);
     const same = current?.run === seen?.run && current?.pid === seen?.pid && current?.state === seen?.state;
     if (!same || !allowed(saved)) return null;

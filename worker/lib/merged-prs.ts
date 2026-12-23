@@ -1,17 +1,25 @@
-// Whether a branch has a merged PR, as the project's get-merged-pr.sh says. An answer, a failed one too, is kept in memory
-// for 5 minutes, and anything but the agreed JSON is a failure.
+// Whether a branch has a merged PR, as the project's get-merged-pr.sh says, and anything but the agreed JSON is a failure.
+// A "merged" answer is kept in memory as long as the worker runs, any other for 5 minutes. Only a few lookups run at once.
 import { findPlatformScript, runShellScript } from './harness-scripts.js';
 import type { Project } from './projects.js';
 
+export interface MergedPr {
+  // The last commit of the PR.
+  readonly headSha: string;
+  // When it was merged (ms), when the script's date can be read.
+  readonly at?: number;
+}
+
 export interface Answer {
   readonly state: 'merged' | 'open' | 'failed';
-  // When the last of them was merged (ms), when it is merged and the script's date can be read.
-  readonly at?: number;
+  // The merged PRs, when it is merged.
+  readonly prs?: readonly MergedPr[];
   // Why it failed, in words for the card.
   readonly why?: string;
 }
 
 export const KEPT_MS = 5 * 60 * 1000;
+const AT_ONCE = 4;
 const SCRIPT = 'get-merged-pr.sh';
 
 let keptMs = KEPT_MS;
@@ -22,10 +30,13 @@ export function keepMergedAnswersFor(ms: number): void {
 }
 
 interface Kept {
-  // When the lookup was started.
+  readonly running: boolean;
+  // When the answer came.
   readonly at: number;
   readonly answer: Promise<Answer>;
   readonly settled?: Answer;
+  // The merged PRs did not include the one that was looked for, so they are asked again in time.
+  readonly doubted?: boolean;
 }
 
 let kept: ReadonlyMap<string, Kept> = new Map();
@@ -44,15 +55,17 @@ function isPr(value: unknown): boolean {
   return Number.isInteger(pr?.number) && typeof pr?.headSha === 'string' && typeof pr.mergedAt === 'string';
 }
 
-function merged(prs: readonly { readonly mergedAt: string }[]): Answer {
-  const times = prs.map((pr) => Date.parse(pr.mergedAt)).filter((at) => !Number.isNaN(at));
-  return { state: 'merged', ...(times.length === 0 ? {} : { at: Math.max(...times) }) };
+function mergedPr({ headSha, mergedAt }: { readonly headSha: string; readonly mergedAt: string }): MergedPr {
+  const at = Date.parse(mergedAt);
+  return { headSha, ...(Number.isNaN(at) ? {} : { at }) };
 }
 
 function parse(text: string): Answer {
   try {
     const list: unknown = JSON.parse(text);
-    if (Array.isArray(list) && list.every(isPr)) return list.length > 0 ? merged(list as readonly { mergedAt: string }[]) : { state: 'open' };
+    if (Array.isArray(list) && list.every(isPr)) {
+      return list.length > 0 ? { state: 'merged', prs: list.map(mergedPr) } : { state: 'open' };
+    }
   } catch {
     // Falls through: not the agreed JSON.
   }
@@ -68,19 +81,63 @@ async function lookUp(project: Project, branch: string): Promise<Answer> {
   return { state: 'failed', why: 'the merge check failed' };
 }
 
+let lookingUp = 0;
+// Each is told whether to run: false when it is dropped.
+let waiting: readonly ((run: boolean) => void)[] = [];
+
+async function inTurn(work: () => Promise<Answer>): Promise<Answer> {
+  if (lookingUp < AT_ONCE) lookingUp += 1;
+  else if (!(await new Promise<boolean>((resolve) => (waiting = [...waiting, resolve])))) {
+    return { state: 'failed', why: 'the worker is stopping' };
+  }
+  try {
+    return await work();
+  } finally {
+    // The turn goes to the next one that waits.
+    const [next, ...rest] = waiting;
+    waiting = rest;
+    if (next === undefined) lookingUp -= 1;
+    else next(true);
+  }
+}
+
+// For a stop of the worker: a lookup that has not begun never does.
+export function dropWaitingLookups(): void {
+  const dropped = waiting;
+  waiting = [];
+  for (const drop of dropped) {
+    drop(false);
+  }
+}
+
+const keyOf = (project: Project, branch: string): string => `${project.path}\n${branch}`;
+
+const isFresh = ({ running, settled, doubted, at }: Kept): boolean =>
+  running || (settled?.state === 'merged' && doubted !== true) || Date.now() - at < keptMs;
+
 function entryFor(project: Project, branch: string): Kept {
-  const key = `${project.path}\n${branch}`;
+  const key = keyOf(project, branch);
   const found = kept.get(key);
-  if (found !== undefined && Date.now() - found.at < keptMs) return found;
-  const at = Date.now();
-  const answer = lookUp(project, branch).catch((error: unknown): Answer => ({ state: 'failed', why: (error as Error).message }));
-  const entry: Kept = { at, answer, ...(found?.settled === undefined ? {} : { settled: found.settled }) };
+  if (found !== undefined && isFresh(found)) return found;
+  const before = found?.settled;
+  const answer = inTurn(() => lookUp(project, branch))
+    .catch((error: unknown): Answer => ({ state: 'failed', why: (error as Error).message }))
+    // A failed lookup never takes back a "merged" that is known.
+    .then((said) => (said.state === 'failed' && before?.state === 'merged' ? before : said));
+  const entry: Kept = { running: true, at: Date.now(), answer, ...(before === undefined ? {} : { settled: before }) };
   kept = new Map([...kept, [key, entry]]);
   void answer.then((settled) => {
-    kept = new Map([...kept, [key, { at, answer, settled }]]);
-    if (found?.settled?.state !== settled.state) for (const listener of listeners) listener(project.id);
+    kept = new Map([...kept, [key, { running: false, at: Date.now(), answer, settled }]]);
+    if (JSON.stringify(before) !== JSON.stringify(settled)) for (const listener of listeners) listener(project.id);
   });
   return entry;
+}
+
+// For a "merged" answer that does not hold the PR that was looked for: it is kept no longer than any other.
+export function doubtMerged(project: Project, branch: string): void {
+  const key = keyOf(project, branch);
+  const found = kept.get(key);
+  if (found !== undefined) kept = new Map([...kept, [key, { ...found, doubted: true }]]);
 }
 
 // A name that starts with `-` would be read as an option by the program it is given to.
