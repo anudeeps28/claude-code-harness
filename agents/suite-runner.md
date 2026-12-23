@@ -76,7 +76,7 @@ Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, 
 - Per command: its exit code, its duration in seconds (wall clock), the runner's own summary line word for
   word, and `passed / failed / skipped` counts, or `no tests`, `did not run: <reason>` or `build failed`.
 - Each test skipped because of this machine: `did not run: <test>: <reason>`.
-- A suite that crashed after it started is counted with at least 1 failed.
+- A suite that crashed after it started is counted with at least 1 failed, and its command's line says `crashed`.
 - Per failing test: its full name and its first error line. One that only ran out of time is `timeout` with
   the limit it hit. When the brief says it is a **baseline**,
   list every failing test, however many; otherwise at most about twenty.

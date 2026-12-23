@@ -21,7 +21,7 @@ argument-hint: Level (1=build+unit, 2=build+unit+integration, 3=Level2+dev serve
 
 You verify locally at the requested level. If no level is given, default to **Level 2**. `e2e` is a distinct capability (not a numeric level) — the goal gate `/implement` runs before its PR.
 
-**A suite this machine cannot run.** At every level and in the e2e gate, a command that is set but whose tool is missing on this machine (or a service it needs is not there) is reported as `DID NOT RUN: <reason>`, naming what is missing. A suite that started and then crashed did run, and is FAIL. This skill reports and never starts or installs anything to get such a suite running (Level 2's own setup command aside); the caller does the fixing.
+**A suite this machine cannot run.** At every level and in the e2e gate, a command that is set but whose tool is missing on this machine (or a service it needs is not there) is reported as `DID NOT RUN: <reason>`, naming what is missing. A suite that started and then crashed did run, is FAIL with at least 1 failed, and its line says `crashed`. This skill reports and never starts or installs anything to get such a suite running (Level 2's own setup command aside); the caller does the fixing.
 
 **First:** Read `YOUR_PROJECT_ROOT/tasks/lessons.md` to find the project's test configuration. If `lessons.md` does not exist, read `YOUR_PROJECT_ROOT/tasks/notes.md` instead — solo projects store the same test commands there under the "Test Commands" section. All commands come from one of these two files — nothing is hardcoded.
 

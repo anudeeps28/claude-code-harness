@@ -50,6 +50,15 @@ test('Reports_CommandSetButToolMissingIsDidNotRun (AC1, AC4)', () => {
   assert.ok(startsNothing(BODY), '/local-test reports, /implement fixes');
 });
 
+// The session records such a run with `suite-runs.js record --crashed`, so the report has to say it.
+test('Reports_ACrashedSuiteIsFailAndItsLineSaysCrashed (AC5)', () => {
+  const says = (t) => flat(t).split(/(?<=[.!?])\s+/).some((s) => /started and then crashed[^.]*\bis FAIL\b[^.]*\bits line says `crashed`/i.test(s));
+  assert.ok(says('A suite that started and then crashed did run, is FAIL, and its line says `crashed`.'));
+  assert.ok(!says('A suite that started and then crashed did run, and is FAIL.'), 'planted unmarked FAIL must be rejected');
+  assert.ok(!says('A suite that started and then crashed is DID NOT RUN, and its line says `crashed`.'), 'planted did not run must be rejected');
+  assert.ok(says(BODY), '/local-test, below its Interface');
+});
+
 test('Reports_AMissingUnitOrIntegrationCommandIsSaidAndNotRed (AC4)', () => {
   const rule = (t) => t.split('\n').find((l) => /missing unit or integration command/i.test(l)) || '';
   const said = (t) => /reported as COMMAND NOT DECLARED\b/.test(rule(t)) && /never (a )?PASS\b[^.]*never a skip/i.test(rule(t))

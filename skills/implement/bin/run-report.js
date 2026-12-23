@@ -83,7 +83,7 @@ function suiteReportLine(run) {
 function outcomeText(run) {
   if (run.result === 'no-tests') return run.skipped ? `no tests, ${run.skipped} skipped` : 'no tests';
   if (run.passed === undefined) return run.result.replace(/-/g, ' ');
-  return `${run.passed} passed, ${run.failed} failed, ${run.skipped} skipped`;
+  return `${run.passed} passed, ${run.failed} failed, ${run.skipped} skipped${run.crashed ? ', then crashed' : ''}`;
 }
 
 // One line per suite with more skips than names on file. `bySuite` is suite → its named lines.

@@ -105,6 +105,29 @@ test('SuiteRuns_LineReachesProgressLog (AC3)', (t) => {
 });
 
 // Story #6j2VR4rpGGvvPPgR.
+test('SuiteRuns_ACrashedSuiteIsRecordedAndReportedAsCrashed (AC5)', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'suite-crash-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const node = (script, ...args) => spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', script), ...args, '--root', root, '--story', '42'], { encoding: 'utf8' });
+  const record = (...args) => node('suite-runs.js', 'record', '--suite', 'e2e', '--seconds', '4', ...args);
+
+  const ok = record('--passed', '3', '--failed', '1', '--skipped', '0', '--crashed');
+  assert.strictEqual(ok.status, 0, ok.stderr);
+  assert.deepStrictEqual(readSuiteRuns(root, { story: '42' }), [
+    { suite: 'e2e', seconds: 4, result: 'failed', passed: 3, failed: 1, skipped: 0, crashed: true },
+  ]);
+  const report = node('run-report.js');
+  assert.match(report.stdout, /^- e2e: 3 passed, 1 failed, 0 skipped, then crashed \(4s\)$/m, report.stderr);
+
+  // A crash is a failure: it is refused on any result that is not one, and nothing is recorded.
+  for (const args of [['--passed', '3', '--failed', '0', '--skipped', '0', '--crashed'], ['--build-failed', '--crashed'], ['--no-tests', '--crashed']]) {
+    const bad = record(...args);
+    assert.strictEqual(bad.status, 2, args.join(' '));
+    assert.match(bad.stderr, /--crashed.*--failed/, args.join(' '));
+  }
+  assert.strictEqual(readSuiteRuns(root, { story: '42' }).length, 1);
+});
+
 test('SuiteLine_ReasonIsCheckedAsItIsStored (AC3)', () => {
   const reasonOf = (line) => line.split('did not run: ')[1];
   // Cut in the middle of "password", which would leave the word "pass" in the log.

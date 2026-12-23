@@ -506,12 +506,13 @@ control characters, replaces `"` and cuts the detail to 200 characters, the same
 node "<skill-dir>/bin/suite-runs.js" record (--feature <fid> [--story <sid>] | --story <id>) --root "<home>" \
   --suite <name> --seconds <n> \
   (--passed <p> --failed <f> --skipped <s> | --no-tests | --build-failed | --did-not-run <reason> | --ci <check name>) \
-  [--skipped-here <file>]
+  [--crashed] [--skipped-here <file>]
 ```
 
 Name the unit, integration and end-to-end suites `unit`, `integration` and `e2e`, and a second suite of a kind
 `<kind>-<name>` (`e2e-mobile`): the PR gate matches a criterion's proof to its suite by these names, in any case.
-A suite that started and then crashed is recorded with `--failed` at least 1. `--did-not-run` takes the agent's
+A suite that started and then crashed is recorded with `--failed` at least 1 and `--crashed`, so the PR gate never
+excuses it. `--did-not-run` takes the agent's
 reason, which cannot hold the word pass, passes or passed. `--skipped-here` is a temp file under the system temp
 directory with one `<test>: <reason>` per line, from the agent's `did not run: <test>: <reason>` lines; give it with
 every run that has any. A run without it keeps that suite's list in `skipped-here.md` when it skipped tests, and
@@ -2208,7 +2209,7 @@ reason are fixed before the PR, not listed.
 
 It stays closed while a test broken on the base branch is neither repaired nor settled, or `pr-body.md` does
 not link the item it was settled as on that test's line (**Red tests this run did not cause**).
-It stays closed too while a suite's latest recorded run failed or did not build, except a failed count no larger than the tests of that kind settled as items and not repaired since.
+It stays closed too while a suite's latest recorded run failed or did not build, except a failed count (never a crashed run's) no larger than the tests of that kind settled as items and not repaired since; slow tests do not count, and with no integration suite recorded the integration ones count toward `unit`.
 
 It also stays closed when no suite run is recorded for the Feature, when a suite that did not run has no
 `open-pr` answer for the recorded reason or no line in `pr-body.md`, when a line about it says pass, and when a

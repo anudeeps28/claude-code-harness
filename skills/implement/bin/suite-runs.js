@@ -7,8 +7,10 @@
 //          --suite <name> --seconds <n>
 //          (--passed <p> --failed <f> --skipped <s> | --no-tests | --build-failed | --did-not-run <reason>
 //           | --ci <check name>)
-//          [--skipped-here <file>]
+//          [--crashed] [--skipped-here <file>]
 //
+// --crashed says the suite started and then crashed, so an unknown number of tests never ran. It goes with the
+// counts, --failed at least 1, and pr-gate.js never excuses such a run.
 // --ci says the suite was not run here and the project's CI runs it, under that check name (ci-checks.js).
 // A did-not-run reason is stored on one line, `"` as `'`, cut at 100 characters, and the stored text cannot
 // hold the word pass, passes or passed (pr-gate.js refuses such a line). Suite names match in any case.
@@ -31,7 +33,7 @@ const MAX_REASON = 100;
 const PASS_WORD = /\bpass(es|ed)?\b/i;
 const COUNTS = ['passed', 'failed', 'skipped'];
 const VALUES = ['feature', 'story', 'root', 'suite', 'seconds', 'ci', 'did-not-run', 'skipped-here', ...COUNTS];
-const SWITCHES = { '--no-tests': 'noTests', '--build-failed': 'buildFailed' };
+const SWITCHES = { '--no-tests': 'noTests', '--build-failed': 'buildFailed', '--crashed': 'crashed' };
 
 class UsageError extends Error {}
 
@@ -51,6 +53,7 @@ function resultText(run) {
   const given = COUNTS.filter((k) => run[k] !== undefined);
   const kinds = [given.length > 0, Boolean(run.noTests), Boolean(run.buildFailed), run.didNotRun !== undefined, run.ci !== undefined];
   if (kinds.filter(Boolean).length !== 1) throw new UsageError('give one result: the three counts, no tests, a failed build, did not run or left to CI');
+  if (run.crashed && !(Number(run.failed) > 0)) throw new UsageError('--crashed goes with the three counts, --failed at least 1');
   if (run.noTests) return 'no tests';
   if (run.buildFailed) return 'build failed';
   if (run.ci !== undefined) {
@@ -66,7 +69,7 @@ function resultText(run) {
   if (!COUNTS.every((k) => /^\d+$/.test(String(run[k])))) throw new UsageError('give --passed, --failed and --skipped as whole numbers');
   const [passed, failed, skipped] = COUNTS.map((k) => Number(run[k]));
   const result = failed ? 'failed' : passed ? 'passed' : 'no tests';
-  return `${result}; ${passed} passed, ${failed} failed, ${skipped} skipped`;
+  return `${result}; ${passed} passed, ${failed} failed, ${skipped} skipped${run.crashed ? '; crashed' : ''}`;
 }
 
 // The detail of one progress line: "<suite>; <n>s; <result>".
@@ -77,19 +80,19 @@ function suiteLine(run) {
   return `${suite}; ${Number(run.seconds)}s; ${resultText(run)}`;
 }
 
-const LINE = /^([^;]+); (\d+(?:\.\d+)?)s; (?:(passed|failed|no tests)(?:; (\d+) passed, (\d+) failed, (\d+) skipped)?|(build failed)|did not run(?:: (.*))?|ci: (.*))$/;
+const LINE = /^([^;]+); (\d+(?:\.\d+)?)s; (?:(passed|failed|no tests)(?:; (\d+) passed, (\d+) failed, (\d+) skipped(; crashed)?)?|(build failed)|did not run(?:: (.*))?|ci: (.*))$/;
 
 function parseDetail(detail) {
   const m = detail.match(LINE);
   if (!m) return null;
-  const [, suite, seconds, counted, passed, failed, skipped, broken, reason, check] = m;
+  const [, suite, seconds, counted, passed, failed, skipped, crashed, broken, reason, check] = m;
   const run = { suite, seconds: Number(seconds) };
   if (broken) return { ...run, result: 'build-failed' };
   if (check !== undefined) return { ...run, result: 'ci', check };
   if (!counted) return { ...run, result: 'did-not-run', reason: reason || '' };
   const result = counted === 'no tests' ? 'no-tests' : counted;
   if (passed === undefined) return { ...run, result };
-  return { ...run, result, passed: Number(passed), failed: Number(failed), skipped: Number(skipped) };
+  return { ...run, result, passed: Number(passed), failed: Number(failed), skipped: Number(skipped), ...(crashed && { crashed: true }) };
 }
 
 const logFile = (root, scope) => path.join(stateFolder(root, scope), 'progress.log');

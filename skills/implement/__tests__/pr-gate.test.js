@@ -353,8 +353,8 @@ function redFeature() {
   const passed = (suite) => record(suite, '--passed', '3', '--failed', '0', '--skipped', '0');
   const red = (command, ...args) => script('red-tests.js', command, ...feature, ...args);
   // A test broken on main that the person chose to keep as item #90, linked in the PR body.
-  const settleAsItem = (name, level) => {
-    red('record', '--test', name, '--level', level, '--failure', 'assertion', '--alone', 'fail', '--main', 'fail', '--own', 'no');
+  const settleAsItem = (name, level, failure = 'assertion') => {
+    red('record', '--test', name, '--level', level, '--failure', failure, '--alone', 'fail', '--main', 'fail', '--own', 'no');
     const option = (id, recommended) => ({ id, label: id, means: 'm', pros: ['p'], cons: ['c'], pickIf: 'p', skipIf: 's', recommended });
     const entry = path.join(s.root, `${name}.json`);
     fs.writeFileSync(entry, JSON.stringify({ id: `q-${name}`, text: `\`${name}\` is broken on main. What now?`, options: [option('item', true), option('fix', false)] }));
@@ -424,6 +424,44 @@ test('Gate_SettledTestThatWasLaterRepaired_DoesNotExcuseARedSuite (#6j2VR4rpGGvv
   assertOpen(s);
   s.red('settle', '--test', 'Old_Rounding', '--commit', 'abc1234');
   assertClosedOn(s, /^refused: suite unit is red/m);
+});
+
+test('Gate_SettledSlowTest_DoesNotExcuseAFailedOne (#6j2VR4rpGGvvPPgR)', () => {
+  const s = redFeature();
+  s.settleAsItem('Old_Slow', 'unit', 'slow');
+  s.failed('unit', 1);
+  assertClosedOn(s, /^refused: suite unit is red: its latest run recorded 1 failed/m);
+  // Companion: a settled test that does fail still excuses its one failure.
+  s.settleAsItem('Old_Rounding', 'unit');
+  assertOpen(s);
+});
+
+test('Gate_SettledIntegrationTestWithNoIntegrationSuite_CountsTowardUnit (#6j2VR4rpGGvvPPgR)', () => {
+  const s = redFeature();
+  s.settleAsItem('Old_Export', 'integration');
+  s.failed('unit', 1);
+  assertOpen(s);
+
+  // Each settled test is counted once, not once for each red unit suite.
+  s.failed('unit-api', 1);
+  assertClosedOn(s, /^refused: suite unit-api is red/m);
+  s.passed('unit-api');
+  s.failed('unit', 2);
+  assertClosedOn(s, /^refused: suite unit is red: its latest run recorded 2 failed/m);
+
+  // With an integration suite on record, the integration test belongs to that suite.
+  s.failed('unit', 1);
+  s.passed('integration');
+  assertClosedOn(s, /^refused: suite unit is red/m);
+});
+
+test('Gate_CrashedSuite_NeverExcused (#6j2VR4rpGGvvPPgR.5)', () => {
+  const s = redFeature();
+  s.settleAsItem('Old_Rounding', 'unit');
+  s.record('unit', '--passed', '3', '--failed', '1', '--skipped', '0', '--crashed');
+  assertClosedOn(s, /^refused: suite unit is red: its latest run recorded 1 failed and crashed/m);
+  s.failed('unit', 1);
+  assertOpen(s);
 });
 
 // Story #6jFMG2cWmqMpqv92.
