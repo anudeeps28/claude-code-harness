@@ -1,28 +1,21 @@
-// The runs the worker owns: it starts them, reports their events, ends them, and after a crash ends what was left.
-import type { AgentRun } from './agents/adapter.js';
-import type { AgentEvent, RunEvent } from './agents/events.js';
+// The runs the worker owns: it starts them, pauses and ends them, and after a crash ends what was left.
 import type { Waits } from './agents/claude.js';
 import { claimedSince, readClaim } from './claim.js';
+import type { Action } from './controls.js';
 import { HttpError } from './http-json.js';
 import { endLeftover, ownStart } from './leftovers.js';
+import { endQuietly, launchRun } from './live-run.js';
+import type { LiveOptions, LiveRun } from './live-run.js';
 import type { Project } from './projects.js';
-import { prepareRun, recheck } from './run-checks.js';
+import { readQueue } from './queue.js';
+import { clearHangs, prepareRun, recheck, takeClaim } from './run-checks.js';
 import type { Prepared } from './run-checks.js';
-import { watchQuestions } from './run-questions.js';
-import { markEnded, readRuns, runKey, saveRunIfUnchanged } from './runs-file.js';
+import { buildState, controlRun } from './run-control.js';
+import type { ControlContext } from './run-control.js';
+import { readRuns, runKey, updateRun } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
-import { featureOver } from './slots.js';
-import type { Steps } from './steps.js';
 
-export interface RunsOptions {
-  readonly home: string;
-  readonly publish: (event: RunEvent) => void;
-  // Given every published event of one run, for its step history.
-  readonly recorder: Steps['forRun'];
-  // A run of this Feature started or ended.
-  readonly changed: (project: string, fid: string) => void;
-  // A run ended; told after `changed`.
-  readonly ended: () => void;
+export interface RunsOptions extends LiveOptions {
   // How long a run's input stays open after its last turn; only a test sets it.
   readonly waits?: Waits;
 }
@@ -42,8 +35,10 @@ export interface StartFrom {
 export interface Runs {
   // The new run's id; an HttpError when it cannot start.
   start(project: Project, fid: string, from?: StartFrom): Promise<string>;
-  // Throws what start would refuse with now; starts nothing.
+  // Throws what a start from the API would refuse with now; starts nothing.
   check(project: Project, fid: string): Promise<void>;
+  // Pause, Stop now, Park or Resume; an HttpError when it does not fit.
+  control(project: Project, fid: string, action: Action): Promise<void>;
   // `<project>/<fid>` of every Feature of `projects` whose run the worker owns.
   ownedKeys(projects: readonly Project[]): ReadonlySet<string>;
   // Whether a run of the Feature is starting or saved as running, by this worker or another on the same home.
@@ -60,113 +55,67 @@ function stillOwn(project: Project, entry: RunEntry): boolean {
   return claim !== null && !claimedSince(claim, entry);
 }
 
-const endQuietly = (agent: AgentRun): Promise<void> =>
-  agent.end().catch((error: unknown) => console.error(`runs: a run could not be ended: ${(error as Error).message}`));
-
-interface Launch {
-  readonly project: Project;
-  readonly fid: string;
-  readonly prepared: Prepared;
-  // The Feature's saved entry as it was read, before this start.
-  readonly seen: RunEntry | undefined;
-  readonly ownerStart: string | undefined;
-  readonly from: StartFrom | undefined;
-  readonly onEnded: () => void;
-}
-
-// Names the run of each of its events, sends it on and records its steps.
-function stamperOf(options: RunsOptions, project: Project, fid: string, { adapter, request }: Prepared): (event: AgentEvent) => void {
-  const record = options.recorder(project, fid, adapter.effectOf);
-  return (event) => {
-    const stamped = { ...event, ts: new Date().toISOString(), project: project.id, fid, run: request.sessionId };
-    options.publish(stamped);
-    record(stamped);
-  };
-}
-
-// Starts the program, saves the run and sends it its one message.
-function launch(options: RunsOptions, { project, fid, prepared, seen, ownerStart, from, onEnded }: Launch): AgentRun {
-  const { adapter, request } = prepared;
-  // Set for a program another worker was faster than: it is no run, so nothing of it is reported or saved.
-  let refused = false;
-  const stamp = stamperOf(options, project, fid, prepared);
-  const questions = watchQuestions(project.path, fid, (text) => stamp({ kind: 'question', text, agent: 'orchestrator' }));
-  const entry = (pid: number, state: RunEntry['state']): RunEntry =>
-    ({
-      project: project.id, fid, run: request.sessionId, pid, owner: process.pid, state,
-      ...(ownerStart === undefined ? {} : { ownerStart }),
-      ...(from?.queued === undefined ? {} : { queued: from.queued }),
-      ...(prepared.claimBefore === undefined ? {} : { claimBefore: prepared.claimBefore }),
-    });
-  const onEvent = (event: AgentEvent): void => {
-    if (refused) return;
-    if (event.kind === 'ended') {
-      questions.poll();
-      questions.stop();
-    }
-    stamp(event);
-    // One message per run: the adapter ends the program once no background work is left, and waits less for a leftover
-    // shell when the Feature has its PR or its work is finished, as the slot is held until the program has gone.
-    if (event.kind === 'turn-ended') agent.finish(featureOver(project, fid));
-    if (event.kind !== 'ended') return;
-    try {
-      markEnded(options.home, entry(agent.pid, 'ended'));
-    } catch (error) {
-      // The next start checks the saved entry against the process, so a stale 'running' ends nothing of another's.
-      console.error(`runs: the end of the run of ${fid} was not saved: ${(error as Error).message}`);
-    }
-    onEnded();
-  };
-  let agent: AgentRun;
-  try {
-    agent = adapter.start(request, onEvent);
-  } catch (error) {
-    questions.stop();
-    throw error;
-  }
-  try {
-    if (!saveRunIfUnchanged(options.home, entry(agent.pid, 'running'), seen, from?.room)) {
-      throw new HttpError(409, `a run is already on: another worker on this home has just started ${fid} or taken the last slot`);
-    }
-  } catch (error) {
-    // A run that is not saved could not be cleaned up after a crash.
-    refused = true;
-    questions.stop();
-    endQuietly(agent);
-    throw error;
-  }
-  agent.send(`/implement --resume ${fid}`);
-  return agent;
-}
-
 // The runs this worker has going, and whether it is stopping.
 interface Registry {
-  live: ReadonlyMap<string, AgentRun>;
+  live: ReadonlyMap<string, LiveRun>;
   readonly starting: Set<string>;
   closing: boolean;
   cleaned: Promise<unknown>;
 }
 
+interface Begin {
+  readonly project: Project;
+  readonly fid: string;
+  readonly from?: StartFrom;
+  // The person pressed Resume.
+  readonly resume?: boolean;
+}
+
+const readSaved = (home: string, project: Project, fid: string): RunEntry | undefined =>
+  readRuns(home).find((r) => r.project === project.id && r.fid === fid);
+
 // The Feature's saved entry, once no run of it is left: a leftover is ended first, or the start is refused.
 async function savedEntry(home: string, project: Project, fid: string): Promise<RunEntry | undefined> {
-  const read = (): RunEntry | undefined => readRuns(home).find((r) => r.project === project.id && r.fid === fid);
-  const saved = read();
+  const saved = readSaved(home, project, fid);
   if (saved?.state !== 'running') return saved;
   const why = await endLeftover(home, saved);
-  const now = read();
+  const now = readSaved(home, project, fid);
   if (now?.state !== 'running') return now;
   throw new HttpError(409, `a run is already on: the run of ${fid} is still saved as running (${why ?? 'another worker has just started it'})`);
 }
 
-async function begin(options: RunsOptions, registry: Registry, project: Project, fid: string, from: StartFrom | undefined): Promise<string> {
-  await registry.cleaned;
+// Everything up to the start of the program: nothing is started when it throws.
+async function prepare(options: RunsOptions, { project, fid, from, resume }: Begin) {
   const saved = await savedEntry(options.home, project, fid);
   if (from?.queued !== undefined && saved?.queued === from.queued) throw new HttpError(409, `${fid} has already been started`);
   await from?.precheck();
-  const prepared = await prepareRun(options.home, project, fid, saved, options.waits);
+  // A build that a control ended, or that is resumed, goes on in a new session that takes its claim.
+  const held = saved?.control !== undefined;
+  const prepared = await prepareRun(options.home, project, fid, saved, { waits: options.waits, resumes: resume === true || held });
   const ownerStart = await ownStart();
   await from?.prepare();
-  // Nothing below waits: what is checked here still holds when the program starts.
+  // A deliberate pause is no hang.
+  if (held) await clearHangs(project, fid);
+  return { saved, prepared, ownerStart };
+}
+
+// Takes the claim of the worker's ended run for the new one, before the new one is told to do anything.
+async function handOver(options: RunsOptions, { project, fid }: Begin, prepared: Prepared, live: LiveRun): Promise<void> {
+  try {
+    await takeClaim(project, fid, prepared.request.sessionId, prepared.claimBefore);
+  } catch (error) {
+    const entry = readSaved(options.home, project, fid);
+    if (entry !== undefined) updateRun(options.home, entry, { control: 'pausing' });
+    await live.end();
+    throw error;
+  }
+}
+
+async function begin(options: RunsOptions, registry: Registry, wanted: Begin): Promise<string> {
+  const { project, fid, from } = wanted;
+  await registry.cleaned;
+  const { saved, prepared, ownerStart } = await prepare(options, wanted);
+  // Nothing below waits until the program is on: what is checked here still holds when it starts.
   recheck(options.home, project, fid, prepared);
   if (registry.closing) throw new HttpError(409, 'the worker is stopping');
   const key = runKey(project.id, fid);
@@ -174,13 +123,11 @@ async function begin(options: RunsOptions, registry: Registry, project: Project,
     registry.live = new Map([...registry.live].filter(([other]) => other !== key));
     options.changed(project.id, fid);
   };
-  const onEnded = (): void => {
-    forget();
-    options.ended();
-  };
-  const agent = launch(options, { project, fid, prepared, seen: saved, ownerStart, from, onEnded });
-  registry.live = new Map([...registry.live, [key, agent]]);
+  const live = launchRun(options, { project, fid, prepared, seen: saved, ownerStart, queued: from?.queued, room: from?.room, forget });
+  registry.live = new Map([...registry.live, [key, live]]);
   options.changed(project.id, fid);
+  if (prepared.takeOver === true) await handOver(options, wanted, prepared, live);
+  live.agent.send(`/implement --resume ${fid}`);
   return prepared.request.sessionId;
 }
 
@@ -189,12 +136,12 @@ function refuseBusy(registry: Registry, key: string, fid: string): void {
   if (registry.live.has(key) || registry.starting.has(key)) throw new HttpError(409, `a run is already on: this worker is running ${fid}`);
 }
 
-async function start(options: RunsOptions, registry: Registry, project: Project, fid: string, from?: StartFrom): Promise<string> {
-  const key = runKey(project.id, fid);
-  refuseBusy(registry, key, fid);
+async function start(options: RunsOptions, registry: Registry, wanted: Begin): Promise<string> {
+  const key = runKey(wanted.project.id, wanted.fid);
+  refuseBusy(registry, key, wanted.fid);
   registry.starting.add(key);
   try {
-    return await begin(options, registry, project, fid, from);
+    return await begin(options, registry, wanted);
   } finally {
     registry.starting.delete(key);
   }
@@ -203,7 +150,12 @@ async function start(options: RunsOptions, registry: Registry, project: Project,
 async function check(options: RunsOptions, registry: Registry, project: Project, fid: string): Promise<void> {
   refuseBusy(registry, runKey(project.id, fid), fid);
   await registry.cleaned;
-  await prepareRun(options.home, project, fid, await savedEntry(options.home, project, fid));
+  const saved = await savedEntry(options.home, project, fid);
+  // Only Resume carries a paused build on, also one that has become paused only now, as its leftover was ended.
+  if (saved !== undefined && buildState(options.home, project, fid, saved) === 'paused') {
+    throw new HttpError(409, `${fid} is paused: press Resume to carry it on`);
+  }
+  await prepareRun(options.home, project, fid, saved, { waits: options.waits, resumes: saved?.control !== undefined });
 }
 
 function ownedKeys(home: string, registry: Registry, projects: readonly Project[]): ReadonlySet<string> {
@@ -220,25 +172,54 @@ function active(home: string, registry: Registry, project: string, fid: string):
   return readRuns(home).some((r) => r.state === 'running' && runKey(r.project, r.fid) === key);
 }
 
+// A crash between writing a parked entry and saving its run as parked leaves the run holding a slot.
+function finishParks(home: string): void {
+  const parked = new Set(readQueue(home).items.filter((e) => e.parked === true).map((e) => runKey(e.project, e.fid)));
+  for (const entry of readRuns(home)) {
+    if (entry.state === 'ended' && entry.control !== 'parked' && parked.has(runKey(entry.project, entry.fid))) {
+      updateRun(home, entry, { control: 'parked' });
+    }
+  }
+}
+
 function cleanUp(home: string, registry: Registry): Promise<void> {
   const leftovers = readRuns(home).filter((r) => r.state === 'running' && !registry.live.has(runKey(r.project, r.fid)));
-  registry.cleaned = Promise.all(leftovers.map((entry) => endLeftover(home, entry))).catch((error: unknown) =>
-    console.warn(`runs: a leftover run could not be ended: ${(error as Error).message}`),
-  );
+  registry.cleaned = Promise.all(leftovers.map((entry) => endLeftover(home, entry)))
+    .then(() => finishParks(home))
+    .catch((error: unknown) => console.warn(`runs: a leftover run could not be ended: ${(error as Error).message}`));
   return registry.cleaned.then(() => undefined);
+}
+
+function contextOf(options: RunsOptions, registry: Registry): ControlContext {
+  return {
+    options,
+    live: (key) => registry.live.get(key),
+    starting: (key) => registry.starting.has(key),
+    saved: (project, fid) => readSaved(options.home, project, fid),
+    settled: async (project, fid) => {
+      await registry.cleaned;
+      return savedEntry(options.home, project, fid);
+    },
+    restart: (project, fid) => start(options, registry, { project, fid, resume: true }),
+  };
 }
 
 export function createRuns(options: RunsOptions): Runs {
   const registry: Registry = { live: new Map(), starting: new Set(), closing: false, cleaned: Promise.resolve() };
+  const context = contextOf(options, registry);
   return {
-    start: (project, fid, from) => start(options, registry, project, fid, from),
+    start: (project, fid, from) => start(options, registry, { project, fid, ...(from === undefined ? {} : { from }) }),
     check: (project, fid) => check(options, registry, project, fid),
+    control: async (project, fid, action) => {
+      if (registry.closing) throw new HttpError(409, 'the worker is stopping');
+      await controlRun(context, project, fid, action);
+    },
     ownedKeys: (projects) => ownedKeys(options.home, registry, projects),
     active: (project, fid) => active(options.home, registry, project, fid),
     cleanUp: () => cleanUp(options.home, registry),
     stopAll: async () => {
       registry.closing = true;
-      await Promise.all([...registry.live.values()].map(endQuietly));
+      await Promise.all([...registry.live.values()].map((run) => run.halt().catch(() => endQuietly(run.agent))));
     },
   };
 }

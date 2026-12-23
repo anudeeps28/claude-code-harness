@@ -1,0 +1,263 @@
+// One run the worker has going: its events, its end, and the ending of it that Pause, Stop now and Park ask for.
+import type { AgentRun } from './agents/adapter.js';
+import type { AgentEvent, RunEvent } from './agents/events.js';
+import { loadFeature } from './board-files.js';
+import { controlOf } from './controls.js';
+import { HttpError } from './http-json.js';
+import type { Project } from './projects.js';
+import type { Prepared } from './run-checks.js';
+import { savedRun, settleEnded } from './run-end.js';
+import { watchQuestions } from './run-questions.js';
+import { startRunIfUnchanged, updateRun } from './runs-file.js';
+import type { RunEntry } from './runs-file.js';
+import { featureOver } from './slots.js';
+import type { Steps } from './steps.js';
+import { watchStep } from './step-watch.js';
+import type { WatchListener } from './watch.js';
+
+const RETRY_MS = 15_000;
+
+export interface LiveOptions {
+  readonly home: string;
+  readonly publish: (event: RunEvent) => void;
+  // Given every published event of one run, for its step history.
+  readonly recorder: Steps['forRun'];
+  // The card of this Feature may have changed.
+  readonly changed: (project: string, fid: string) => void;
+  // A run ended or gave up its slot; told after `changed`.
+  readonly ended: () => void;
+  // Tells of every change under a project's tasks/.
+  readonly subscribe: (listener: WatchListener) => () => void;
+  // How long until a run that could not be settled is tried again; only a test sets it.
+  readonly retryMs?: number;
+}
+
+export interface Launch {
+  readonly project: Project;
+  readonly fid: string;
+  readonly prepared: Prepared;
+  // The Feature's saved entry as it was read, before this start.
+  readonly seen: RunEntry | undefined;
+  readonly ownerStart: string | undefined;
+  // The id of the Up next entry this start is from.
+  readonly queued: string | undefined;
+  // Whether the saved runs still leave a slot, asked as the run is saved.
+  readonly room: ((runs: readonly RunEntry[]) => boolean) | undefined;
+  // Takes the run out of the worker's list.
+  readonly forget: () => void;
+}
+
+export interface LiveRun {
+  readonly agent: AgentRun;
+  // Its turn is over and a question of the Feature is open: nothing more comes until the person answers.
+  waiting(): boolean;
+  // Ends the run at the next step-finished line.
+  watch(): void;
+  // Ends every process of the run now and saves what became of it.
+  end(): Promise<void>;
+  // As `end`, for a stop of the worker: what it ends is saved as a control before it is ended.
+  halt(): Promise<void>;
+  // The program has ended: by a control, or by itself.
+  exited(): void;
+}
+
+export const endQuietly = (agent: AgentRun): Promise<unknown> =>
+  agent.end().catch((error: unknown) => console.error(`runs: a run could not be ended: ${(error as Error).message}`));
+
+// Names the run of each of its events, sends it on and records its steps.
+function stamperOf(options: LiveOptions, project: Project, fid: string, { adapter, request }: Prepared): (event: AgentEvent) => void {
+  const record = options.recorder(project, fid, adapter.effectOf);
+  return (event) => {
+    const stamped = { ...event, ts: new Date().toISOString(), project: project.id, fid, run: request.sessionId };
+    options.publish(stamped);
+    record(stamped);
+  };
+}
+
+function entryOf({ project, fid, prepared, ownerStart, queued }: Launch, pid: number): RunEntry {
+  return {
+    project: project.id, fid, run: prepared.request.sessionId, pid, owner: process.pid, state: 'running',
+    ...(ownerStart === undefined ? {} : { ownerStart }),
+    ...(queued === undefined ? {} : { queued }),
+    ...(prepared.claimBefore === undefined ? {} : { claimBefore: prepared.claimBefore }),
+    ...(prepared.takeOver === true ? { ownClaim: true } : {}),
+  };
+}
+
+// Whether a Pause or a Park of this run waits for its processes to be gone.
+function pending(home: string, entry: RunEntry): boolean {
+  return controlOf(savedRun(home, entry), false, false) !== null;
+}
+
+// An end that nobody asked for.
+function endedByItself(options: LiveOptions, launch: Launch, entry: RunEntry): void {
+  try {
+    updateRun(options.home, entry, { state: 'ended', left: undefined });
+  } catch (error) {
+    // The next start checks the saved entry against the process, so a stale 'running' ends nothing of another's.
+    console.error(`runs: the end of the run of ${launch.fid} was not saved: ${(error as Error).message}`);
+  }
+  launch.forget();
+  options.ended();
+}
+
+// The ending of a run, for a control or of a program that has ended by itself: one try at a time, and saved only when
+// nothing of the run is left, so that nothing of it is on when Park or Resume is pressed. A try that fails is made
+// again, until the run is settled or the worker stops.
+function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: RunEntry) {
+  const { project, fid, forget } = launch;
+  let current: Promise<void> | null = null;
+  let timer: NodeJS.Timeout | undefined;
+  let failed = false;
+  let halting = false;
+  // The program ended with no control pressed and no ending asked for.
+  let byItself = false;
+  const again = (): void => {
+    current = null;
+    failed = true;
+    clearTimeout(timer);
+    if (!halting) timer = setTimeout(() => void end(), options.retryMs ?? RETRY_MS).unref();
+  };
+  const stays = (why: string): void => {
+    const now = savedRun(options.home, entry);
+    if (now?.state !== 'running') return void (current = null);
+    if (now.left !== why) {
+      console.warn(`runs: ${why}`);
+      updateRun(options.home, entry, { left: why });
+      options.changed(project.id, fid);
+    }
+    again();
+  };
+  const attempt = async (): Promise<void> => {
+    const why = await agent.end().catch((error: unknown) => (error as Error).message);
+    if (why !== null) return stays(why);
+    // A control may have been pressed meanwhile.
+    if (byItself && !pending(options.home, entry)) return endedByItself(options, launch, entry);
+    await settleEnded(options.home, project, entry);
+    forget();
+    options.ended();
+  };
+  const end = (): Promise<void> => {
+    clearTimeout(timer);
+    current ??= attempt().catch((error: unknown) => {
+      console.error(`runs: the run of ${fid} could not be ended: ${(error as Error).message}`);
+      again();
+    });
+    return current;
+  };
+  return {
+    end,
+    failed: () => failed,
+    endedByItself: () => byItself,
+    // The program has ended.
+    exited: (): void => {
+      if (current === null && !failed) byItself = !pending(options.home, entry);
+    },
+    // For a stop of the worker: what is still not settled is tried once more, and nothing is tried after it.
+    halt: async (): Promise<void> => {
+      halting = true;
+      clearTimeout(timer);
+      await current;
+      if (savedRun(options.home, entry)?.state === 'running') await end();
+    },
+  };
+}
+
+// Starts the program and saves its run, in one hold of runs.json: a start that another worker was faster than starts no
+// program. A run that cannot be saved could not be cleaned up after a crash, so its program is ended and refused.
+function started(options: LiveOptions, launch: Launch, start: () => AgentRun, refuse: () => void): { agent: AgentRun; entry: RunEntry } {
+  const of = { project: launch.project.id, fid: launch.fid };
+  let agent: AgentRun | undefined;
+  try {
+    const entry = startRunIfUnchanged(options.home, of, launch.seen, launch.room, () => {
+      agent = start();
+      return entryOf(launch, agent.pid);
+    });
+    if (entry === null) {
+      throw new HttpError(409, `a run is already on: another worker on this home has just started ${launch.fid} or taken the last slot`);
+    }
+    return { agent: agent as unknown as AgentRun, entry };
+  } catch (error) {
+    refuse();
+    if (agent !== undefined) void endQuietly(agent);
+    throw error;
+  }
+}
+
+// The run as Pause, Stop now, Park and a stop of the worker see it.
+function handleOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: RunEntry, waiting: () => boolean): LiveRun {
+  const { project, fid } = launch;
+  let unwatch: (() => void) | undefined;
+  // The program has ended: no step-finished line comes any more.
+  let gone = false;
+  const ending = endingOf(options, launch, agent, entry);
+  const unwatched = (work: () => Promise<void>): Promise<void> => {
+    unwatch?.();
+    // Also a watch that was asked for while the run was ending.
+    return work().finally(() => {
+      unwatch?.();
+      unwatch = undefined;
+    });
+  };
+  const end = (): Promise<void> => unwatched(ending.end);
+  // A watch that is on is kept: a new one would not see a step that was saved since it began. A run whose ending has
+  // failed is already half ended, so it waits for no step.
+  const watch = (): void => {
+    if (gone || ending.failed()) return void end();
+    unwatch ??= watchStep({ projectDir: project.path, projectId: project.id, fid, subscribe: options.subscribe, onStep: () => void end() });
+  };
+  const exited = (): void => {
+    gone = true;
+    ending.exited();
+    void end();
+  };
+  const halt = (): Promise<void> => {
+    // One that ended by itself is not paused by the stop.
+    try {
+      if (!ending.endedByItself() && !pending(options.home, entry)) updateRun(options.home, entry, { control: 'pausing' });
+    } catch (error) {
+      console.error(`runs: the pause of ${fid} was not saved: ${(error as Error).message}`);
+    }
+    return unwatched(ending.halt);
+  };
+  return { agent, waiting, watch, end, halt, exited };
+}
+
+// Starts the program and saves the run. The caller sends it its message.
+export function launchRun(options: LiveOptions, launch: Launch): LiveRun {
+  const { project, fid, prepared } = launch;
+  // Set for a start that is refused. A program of it that could not be saved is no run, so nothing of it is reported or saved.
+  let refused = false;
+  let turnOver = false;
+  // Set below, before the program's first event can arrive.
+  let run: { readonly entry: RunEntry; readonly handle: LiveRun };
+  const stamp = stamperOf(options, project, fid, prepared);
+  const questions = watchQuestions(project.path, fid, (text) => stamp({ kind: 'question', text, agent: 'orchestrator' }));
+  const open = (): number => loadFeature(project.path, project.id, fid).value?.openQuestions.length ?? 0;
+  const waiting = (): boolean => turnOver && open() > 0;
+  // One message per run: the adapter ends the program once no background work is left, and waits less for a leftover
+  // shell when the Feature has its PR or its work is finished, as the slot is held until the program has gone.
+  const turnEnded = (): void => {
+    turnOver = true;
+    run.handle.agent.finish(featureOver(project, fid));
+    if (pending(options.home, run.entry) && waiting()) void run.handle.end();
+  };
+  const onEvent = (event: AgentEvent): void => {
+    if (refused) return;
+    if (event.kind === 'ended') {
+      questions.poll();
+      questions.stop();
+    }
+    stamp(event);
+    if (event.kind === 'turn-ended') turnEnded();
+    else if (event.kind === 'text' || event.kind === 'thinking' || event.kind === 'tool-call') turnOver = false;
+    else if (event.kind === 'ended') run.handle.exited();
+  };
+  const refuse = (): void => {
+    refused = true;
+    questions.stop();
+  };
+  const { agent, entry } = started(options, launch, () => prepared.adapter.start(prepared.request, onEvent), refuse);
+  run = { entry, handle: handleOf(options, launch, agent, entry, waiting) };
+  return run.handle;
+}

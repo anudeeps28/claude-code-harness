@@ -8,6 +8,7 @@
 // Writes <root>/tasks/stories/<story-id>/progress.log (root defaults to the current directory).
 // In a Feature run (--feature, F4 #47) the line carries feature=<fid> and story=<sid>, and goes to
 // <root>/tasks/features/<fid>/progress.log; a story id of "-" marks a Feature-level line.
+// feature-state.js requires this file (writeLine) and writes its own lines in its own process.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -39,6 +40,25 @@ function fail(message) {
   process.exit(1);
 }
 
+const validId = (v) => Boolean(v) && ID_RE.test(v) && !v.includes('..');
+
+// Appends one line and returns it. `ts` defaults to now. Throws on a bad value or a log that cannot be written.
+function writeLine({ root, feature = null, id, event, phase, detail = '', ts }) {
+  if (feature !== null && !validId(feature)) throw new Error(`invalid feature id: ${JSON.stringify(feature)}`);
+  const featureLevel = feature !== null && id === '-';
+  if (!featureLevel && !validId(id)) throw new Error(`invalid story id: ${JSON.stringify(id)}`);
+  if (!EVENTS.has(event)) throw new Error(`unknown event: ${JSON.stringify(event)} (one of ${[...EVENTS].join(', ')})`);
+  if (!PHASES.has(phase)) throw new Error(`unknown phase: ${JSON.stringify(phase)} (one of ${[...PHASES].join(', ')})`);
+
+  const when = ts || new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const who = feature === null ? `story=${id}` : `feature=${feature}${featureLevel ? '' : ` story=${id}`}`;
+  const line = `[harness] ts=${when} ${who} event=${event} phase=${phase} detail="${cleanDetail(detail)}"`;
+  const dir = feature === null ? path.join(root, 'tasks', 'stories', id) : path.join(root, 'tasks', 'features', feature);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, 'progress.log'), line + '\n');
+  return line;
+}
+
 function main() {
   const argv = process.argv.slice(2);
   let root = process.cwd();
@@ -49,20 +69,13 @@ function main() {
     else break;
   }
   const [id, event, phase, ...rest] = argv;
-  const validId = (v) => v && ID_RE.test(v) && !v.includes('..');
-  if (feature !== null && !validId(feature)) fail(`invalid feature id: ${JSON.stringify(feature)}`);
-  const featureLevel = feature !== null && id === '-';
-  if (!featureLevel && !validId(id)) fail(`invalid story id: ${JSON.stringify(id)}`);
-  if (!EVENTS.has(event)) fail(`unknown event: ${JSON.stringify(event)} (one of ${[...EVENTS].join(', ')})`);
-  if (!PHASES.has(phase)) fail(`unknown phase: ${JSON.stringify(phase)} (one of ${[...PHASES].join(', ')})`);
-
-  const ts = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
-  const who = feature === null ? `story=${id}` : `feature=${feature}${featureLevel ? '' : ` story=${id}`}`;
-  const line = `[harness] ts=${ts} ${who} event=${event} phase=${phase} detail="${cleanDetail(rest.join(' '))}"`;
-  const dir = feature === null ? path.join(root, 'tasks', 'stories', id) : path.join(root, 'tasks', 'features', feature);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.appendFileSync(path.join(dir, 'progress.log'), line + '\n');
-  process.stdout.write(line + '\n');
+  try {
+    process.stdout.write(writeLine({ root, feature, id, event, phase, detail: rest.join(' ') }) + '\n');
+  } catch (error) {
+    fail(error.message);
+  }
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { writeLine };

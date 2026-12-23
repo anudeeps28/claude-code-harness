@@ -18,6 +18,14 @@ export interface StubConfig {
   readonly hold?: boolean;
   readonly stayAlive?: boolean;
   readonly grandchild?: boolean;
+  // A child of the program that has a child of its own (see `deepPids`).
+  readonly deep?: boolean;
+  // Each child leads a process group of its own, as the real claude's shell commands do.
+  readonly detached?: boolean;
+  // The program and its children ignore SIGTERM.
+  readonly stubborn?: boolean;
+  // Keeps what progress.log held when the program was asked to end (see `atEnd`).
+  readonly witness?: boolean;
 }
 
 export interface StubRun {
@@ -42,6 +50,12 @@ export interface Stub {
   stdin(pid: number): string;
   // Whether that run's stdin has been closed.
   inputClosed(pid: number): boolean;
+  // What that run's claim of its Feature printed (script step {claim: true}); '' until it has claimed.
+  claimOutput(pid: number): string;
+  // With `deep`: that run's child and that child's child; none until both have started.
+  deepPids(pid: number): readonly number[];
+  // With `witness`: what progress.log held when that run was asked to end; '' when it was not asked.
+  atEnd(pid: number): string;
   go(): void;
   release(): void;
   // Lets a script step {gate: name} go on.
@@ -85,6 +99,14 @@ export function makeStub(config: StubConfig = {}): Stub {
       .readdirSync(dir)
       .filter((name) => /^run-\d+\.json$/.test(name))
       .map((name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as StubRun);
+  const textOf = (name: string): string => {
+    try {
+      return fs.readFileSync(path.join(dir, name), 'utf8');
+    } catch {
+      return '';
+    }
+  };
+  const deepPids = (pid: number): readonly number[] => JSON.parse(textOf(`deep-${pid}.json`) || '[]') as number[];
   return {
     dir,
     path: program,
@@ -97,6 +119,9 @@ export function makeStub(config: StubConfig = {}): Stub {
       }
     },
     inputClosed: (pid) => fs.existsSync(path.join(dir, `closed-${pid}`)),
+    claimOutput: (pid) => textOf(`claim-${pid}.txt`),
+    deepPids,
+    atEnd: (pid) => textOf(`term-${pid}.txt`),
     go: () => fs.writeFileSync(path.join(dir, 'go'), ''),
     release: () => fs.writeFileSync(path.join(dir, 'release'), ''),
     signal: (name) => fs.writeFileSync(path.join(dir, name), ''),
@@ -104,6 +129,7 @@ export function makeStub(config: StubConfig = {}): Stub {
       for (const run of runs()) {
         killQuietly(run.pid);
         if (run.grandchildPid !== null) killQuietly(run.grandchildPid);
+        for (const pid of deepPids(run.pid)) killQuietly(pid);
       }
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },

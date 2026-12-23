@@ -17,8 +17,8 @@ export interface AgentRun {
   // No more messages: the program ends once its work, background work included, is over. Called at each turn's end.
   // `over`: nothing is left to build, so a shell that is still running is not waited for long.
   finish(over?: boolean): void;
-  // Ends the program and its child processes.
-  end(): Promise<void>;
+  // Ends the program and its child processes, also those left after it has gone; says why when one is still there.
+  end(): Promise<string | null>;
 }
 
 // What a tool call does to the files of the work folder.

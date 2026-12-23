@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { childEnv } from '../child-env.js';
 import { findOnPath } from '../git.js';
-import { endTree, runScript, startProcess } from '../spawn.js';
-import type { Child } from '../spawn.js';
+import { hasExited, runScript, startProcess, trackTree } from '../spawn.js';
+import type { Child, Tree } from '../spawn.js';
 import type { AgentAdapter, AgentRun, RunRequest, ToolEffect } from './adapter.js';
 import type { AgentEvent, EventKind } from './events.js';
 
@@ -296,13 +296,11 @@ async function settlesWithin(done: Promise<void>, ms: number): Promise<boolean> 
   return settled;
 }
 
-async function endRun(pid: number, outcome: Outcome): Promise<void> {
-  if (!outcome.exited()) {
-    outcome.stop();
-    const failed = await endTree(pid);
-    if (failed !== null) console.warn(`claude (process ${pid}) could not be ended: ${failed}`);
-  }
-  if (!(await settlesWithin(outcome.done, END_WAIT_MS))) console.warn(`claude (process ${pid}) has not exited; it is not waited for`);
+async function endRun(pid: number, outcome: Outcome, tree: Tree): Promise<string | null> {
+  if (!outcome.exited()) outcome.stop();
+  const failed = await tree.end();
+  if (failed !== null) return `claude (process ${pid}) could not be ended: ${failed}`;
+  return (await settlesWithin(outcome.done, END_WAIT_MS)) ? null : `claude (process ${pid}) has not exited`;
 }
 
 interface Outcome {
@@ -351,6 +349,7 @@ function start(claudePath: string, waits: Waits, request: RunRequest, onEvent: (
     child.on('error', (error) => console.warn(`claude could not be started: ${error.message}`));
     throw new Error('claude could not be started');
   }
+  const tree = trackTree(pid, () => hasExited(child));
   const translate = createTranslator();
   const input = createInput(child.stdin, waits);
   readLines(child, (text) => {
@@ -366,7 +365,7 @@ function start(claudePath: string, waits: Waits, request: RunRequest, onEvent: (
     pid,
     send: (text) => void child.stdin?.write(inputLine(text)),
     finish: input.finish,
-    end: () => endRun(pid, outcome),
+    end: () => endRun(pid, outcome, tree),
   };
 }
 

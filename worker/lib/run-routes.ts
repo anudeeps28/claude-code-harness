@@ -20,7 +20,8 @@ export interface RunRouteRequest {
 
 const METHODS: Readonly<Record<string, string>> = { start: 'POST', stream: 'GET', steps: 'GET' };
 
-function featureOf(home: string, projectId: string, fid: string): Project {
+// The registered project of a path that names it and one of its Features; a 400 or a 404 otherwise.
+export function featureOf(home: string, projectId: string, fid: string): Project {
   if (!ID_PATTERN.test(projectId) || !ID_PATTERN.test(fid)) throw new HttpError(400, 'the path must name a project id and a feature id');
   const project = readProjects(home).find((p) => p.id === projectId);
   if (project === undefined) throw new HttpError(404, `unknown project: ${projectId}`);

@@ -5,6 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { claimFeature, runProject, startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
+import { request } from './helpers.js';
+import { accepted, gone as allGone, HOLDING, messageOf, newRun, PAUSED, pids, running, until } from './control-helpers.js';
 import { board, built, cardOf, cardSaying, eventually, finish, finishingScript, queue, READY, runOf, STOPPED } from './queue-helpers.js';
 import { featureState, PENDING_S1 } from './sse.js';
 import { isAlive } from './stub.js';
@@ -24,6 +26,7 @@ test('AC2 a run that ended with no PR and wrote nothing is in Needs you and says
     await gone(first.pid);
     const card = await cardSaying(rig.worker.port, 'proj', 'F1', STOPPED);
     assert.equal(card.column, 'needsYou');
+    assert.equal((card as { control?: unknown }).control, null, 'it ended by itself: it is not paused');
     assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 1, total: 5 });
 
     // A terminal session takes it over: it is no longer the worker's.
@@ -35,21 +38,41 @@ test('AC2 a run that ended with no PR and wrote nothing is in Needs you and says
   }
 });
 
-test('AC2 a run that a worker restart ended is in Needs you and says it holds a slot', async () => {
-  const rig = await startRig({ stub: { hold: true }, projects: { proj: runProject('proj', features('F1')) } });
-  let next: Awaited<ReturnType<Rig['again']>> | undefined;
-  try {
-    await queue(rig, 'proj', 'F1');
-    await built(rig, 'F1');
-    await rig.worker.stop();
-    next = await rig.again();
-    const card = await cardSaying(next.port, 'proj', 'F1', STOPPED);
-    assert.equal(card.column, 'needsYou');
-  } finally {
-    await next?.stop();
-    await rig.dispose();
-  }
-});
+// A stop of the worker ends its runs; after a crash the next start ends the leftover. Either way the run is Paused.
+for (const how of ['stop', 'crash'] as const) {
+  test(`AC8 a run that a worker ${how} ended is Paused, keeps its slot and only Resume carries it on`, async () => {
+    const rig = await startRig({ stub: HOLDING, projects: { proj: runProject('proj', features('F1', 'F2')) } });
+    let next: Awaited<ReturnType<Rig['again']>> | undefined;
+    try {
+      const [first] = await running(rig, 'F1');
+      assert.ok(first);
+      await (how === 'stop' ? rig.worker.stop() : rig.worker.crash());
+      next = await rig.again();
+      const port = next.port;
+      const paused = await until(port, 'F1', 'paused', PAUSED);
+      assert.equal(paused.column, 'running');
+      await gone(first.pid);
+      assert.deepEqual((await board(port)).slots, { inUse: 1, total: 5 });
+
+      // A later build starts, so Up next has been looked through: the paused one was not started by itself.
+      const later = await request(port, 'POST', '/api/features/proj/F2/start');
+      assert.equal(later.status, 202, later.text);
+      await newRun(rig, 'F2');
+      assert.equal(rig.stub.runs().length, 2);
+      const start = await request(port, 'POST', '/api/features/proj/F1/start');
+      assert.equal(start.status, 409, `only Resume carries it on: ${start.text}`);
+
+      const seen = pids(rig);
+      await accepted(port, 'F1', 'resume');
+      const again = await newRun(rig, 'F1', seen);
+      assert.equal(messageOf(rig, again), '/implement --resume F1');
+      assert.equal(rig.stub.claimOutput(again.pid).trim(), 'free');
+    } finally {
+      await next?.stop();
+      await rig.dispose();
+    }
+  });
+}
 
 const featureFile = (project: string, fid: string, name: string) => path.join(project, 'tasks', 'features', fid, name);
 

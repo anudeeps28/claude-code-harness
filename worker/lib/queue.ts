@@ -21,6 +21,8 @@ export interface QueueEntry extends QueueKey {
   readonly at?: number;
   // Stays in the list without a number and is never started.
   readonly parked?: boolean;
+  // A parked build that the person resumed.
+  readonly resume?: boolean;
   // Was finished, or had its PR open, already when it was added: the person asked for it all the same.
   readonly over?: boolean;
 }
@@ -81,6 +83,24 @@ export function addToQueue(home: string, added: QueueKey & { readonly over?: boo
     return [...current, { project: added.project, fid: added.fid, id: randomUUID(), by: process.pid, at: Date.now(), ...over }];
   });
   return positionsOf(items).get(keyOf(added)) as number;
+}
+
+const newEntry = ({ project, fid }: QueueKey) => ({ project, fid, id: randomUUID(), by: process.pid, at: Date.now() });
+
+// Marks the Feature parked in the list; one that is not listed is added.
+export function parkInQueue(home: string, key: QueueKey): void {
+  change(home, (current) => {
+    if (current.some((e) => keyOf(e) === keyOf(key) && e.parked === true)) return current;
+    return [...current.filter((e) => keyOf(e) !== keyOf(key)), { ...newEntry(key), parked: true }];
+  });
+}
+
+// Puts a parked Feature last, as an entry that waits for its start.
+export function unparkInQueue(home: string, key: QueueKey, over: boolean): void {
+  change(home, (current) => [
+    ...current.filter((e) => keyOf(e) !== keyOf(key)),
+    { ...newEntry(key), resume: true, ...(over ? { over: true } : {}) },
+  ]);
 }
 
 export function removeFromQueue(home: string, entry: QueueEntry): void {

@@ -11,6 +11,7 @@
 //          Orders the stories by dependency, rejects a cycle or a blocker outside the Feature, and
 //          writes the state. Closed stories are "skipped". Prints the order. Refuses to overwrite.
 //   set    --feature <fid> [--story <sid>] key=value ...     update a story, or the header (refuses plan-approved=yes: use approve)
+//          A story whose saved step= changes gets one `step` line in progress.log, naming the step that finished.
 //   next   --feature <fid>   the stories are built one after another (F72 #78): prints
 //          "running <sid>" while one runs; otherwise "story <sid>" for the first pending story whose
 //          blockers are all committed or skipped; or "done" (every story committed or skipped), or
@@ -27,7 +28,8 @@
 //   resume --feature <fid> [--feature-worktree <p>]   prints what --resume does with each story. A
 //          commit on the Feature branch with the line "Story: #<sid>" means "skip <sid>: committed <sha>"
 //          (and the state is brought up to date); a running one with no commit is "restart <sid>: from
-//          step <step>"; a committed one whose commit is gone is "redo <sid>: ..."; then next or
+//          step <step>"; a committed one whose commit is gone is "redo <sid>: ..."; a committed one with no
+//          `story-committed` line gets it now (at its finished= time) and "logged <sid>: ..."; then next or
 //          done. When plan-approved is still no in phase planning and gate-shown is yes, a first line:
 //          "answer-first: <n> unanswered; ..." and one "unanswered: <qid> "<text>"" line per open question
 //          (nothing is approved); a questions.json that is not valid prints "answer-first: questions.json is not
@@ -77,6 +79,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const questions = require('./questions');
 const approve = require('./approve');
+const progress = require('./progress');
 
 const HANG_MINUTES = 30;      // rules/phase-markers.md freshness
 
@@ -229,6 +232,44 @@ function load(root, fid) {
   return state;
 }
 
+// The phase each step runs in; a step not named here (done, or one an older run saved) reads as coding.
+const STEP_PHASES = { red: 'testing', green: 'testing', review: 'reviewing', commit: 'shipping' };
+
+// One progress line of a story, written by this process (progress.js owns the format), so that whoever ends the run
+// cannot come between the state and its line. The state is saved by then: a log that cannot be written is said and
+// does not fail the command. Returns whether it was written.
+function logLine(root, fid, sid, line) {
+  try {
+    out(progress.writeLine({ root, feature: fid, id: sid, ...line }));
+    return true;
+  } catch (error) {
+    process.stderr.write(`warn: the ${line.event} line of #${sid} was not logged: ${clean(error.message)}\n`);
+    return false;
+  }
+}
+
+const logStep = (root, fid, sid, step) =>
+  logLine(root, fid, sid, { event: 'step', phase: STEP_PHASES[step] || 'coding', detail: `step ${step} finished` });
+
+const LOG_TIME = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)?Z$/;
+
+// A run that was ended between saving a story's commit and logging it left no `story-committed` line, and `sequence`
+// would call the next story an overlap. Writes the line for each committed story that has none since it started.
+function logMissingCommits(root, fid, stories) {
+  const file = path.join(root, 'tasks', 'features', fid, 'progress.log');
+  const lines = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r/g, '').split('\n') : [];
+  const last = new Map(); // story id -> the later of its started and committed events
+  for (const line of lines) {
+    const found = line.match(/ story=(\S+) event=(story-started|story-committed) /);
+    if (found) last.set(found[1], found[2]);
+  }
+  for (const s of stories.filter((x) => x.status === 'committed' && last.get(x.id) !== 'story-committed')) {
+    const finished = (s.finished || '').match(LOG_TIME);
+    const line = { event: 'story-committed', phase: 'shipping', detail: `committed ${(s.commit || '').slice(0, 7)}`, ...(finished ? { ts: `${finished[1]}Z` } : {}) };
+    if (logLine(root, fid, s.id, line)) out(`logged ${s.id}: story-committed was missing; move its card to done`);
+  }
+}
+
 function cmdSet(root, opts, pairs) {
   const state = load(root, opts.feature);
   let target = state.header;
@@ -236,6 +277,7 @@ function cmdSet(root, opts, pairs) {
     target = state.stories.find((s) => s.id === opts.story);
     if (!target) return fail(1, `no story #${opts.story} in Feature #${opts.feature}`);
   }
+  const before = opts.story ? target.step : undefined;
   for (const pair of pairs) {
     const m = pair.match(/^([a-z-]+)=([\s\S]*)$/);
     if (!m) return fail(2, `expected key=value, got ${JSON.stringify(pair)}`);
@@ -250,6 +292,8 @@ function cmdSet(root, opts, pairs) {
     target[m[1]] = clean(m[2]);
   }
   writeState(root, opts.feature, state);
+  // A story that is done again starts from `done`: no step of it has finished.
+  if (before && before !== 'done' && target.step !== before) logStep(root, opts.feature, opts.story, before);
   return 0;
 }
 
@@ -355,6 +399,7 @@ function cmdResume(root, opts) {
     }
   }
   if (changed) writeState(root, opts.feature, state);
+  logMissingCommits(root, opts.feature, stories);
   return cmdNext(root, opts);
 }
 

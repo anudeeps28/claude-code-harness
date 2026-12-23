@@ -1,5 +1,7 @@
 // What the board and GET /api/queue show of Up next, read from the files each time.
 import { unstartable, waitingNow } from './blockers.js';
+import { controlsOf } from './control-view.js';
+import type { CardControl } from './control-view.js';
 import { readProjects } from './projects.js';
 import type { Project } from './projects.js';
 import { positionsOf, readQueue } from './queue.js';
@@ -11,7 +13,7 @@ import { DEFAULT_SLOTS, readRunSettings, withoutHome } from './settings.js';
 import { slotHolders } from './slots.js';
 
 export const READY = 'Ready · starts at the next free slot';
-const PARKED = 'Parked';
+const RESUMES = 'Resumes at the next free slot';
 
 export interface QueueItem {
   readonly project: string;
@@ -40,6 +42,10 @@ export interface UpNextView {
   readonly starting: ReadonlySet<string>;
   // Features that hold a slot although their run has ended.
   readonly stopped: ReadonlySet<string>;
+  // Builds that are pausing, paused or parked.
+  readonly controls: ReadonlyMap<string, CardControl>;
+  // Entries that are resumed builds.
+  readonly resumes: ReadonlySet<string>;
   readonly warnings: readonly string[];
 }
 
@@ -51,13 +57,14 @@ export const EMPTY_UP_NEXT: UpNextView = {
   notes: new Map(),
   starting: new Set(),
   stopped: new Set(),
+  controls: new Map(),
+  resumes: new Set(),
   warnings: [],
 };
 
 // The status of a waiting entry: what holds it now, else why its last start failed, else that it is ready.
-export function queuedStatus(project: Project, fid: string, items: readonly TrackerItem[], said: string | undefined, parked: boolean): string {
-  if (parked) return PARKED;
-  return unstartable(fid, items) ?? waitingNow(project, fid, items) ?? said ?? READY;
+export function queuedStatus(project: Project, fid: string, items: readonly TrackerItem[], said: string | undefined, resumes: boolean): string {
+  return unstartable(fid, items) ?? waitingNow(project, fid, items) ?? said ?? (resumes ? RESUMES : READY);
 }
 
 function totalOf(home: string): { total: number; warnings: readonly string[] } {
@@ -72,7 +79,8 @@ export function upNextView(home: string, said: Said): UpNextView {
   const { items, problem } = readQueue(home);
   const positions = positionsOf(items);
   const runs = readRuns(home);
-  const holders = slotHolders(readProjects(home), runs);
+  const projects = readProjects(home);
+  const holders = slotHolders(projects, runs);
   const starting = new Set(runs.filter((r) => r.state === 'running').map((r) => runKey(r.project, r.fid)));
   const { total, warnings } = totalOf(home);
   return {
@@ -83,6 +91,8 @@ export function upNextView(home: string, said: Said): UpNextView {
     notes: said.notes,
     starting,
     stopped: new Set([...holders].filter((key) => !starting.has(key))),
+    controls: controlsOf(projects, runs, items, holders),
+    resumes: new Set(items.filter((e) => e.resume === true).map((e) => runKey(e.project, e.fid))),
     warnings: [...warnings, ...(problem === undefined ? [] : [problem])],
   };
 }
@@ -91,13 +101,15 @@ export function queueView(home: string, said: Said): readonly QueueItem[] {
   const { items } = readQueue(home);
   const projects = readProjects(home);
   const positions = positionsOf(items);
+  const parked = controlsOf(projects, readRuns(home), items, new Set());
   const itemOf = (entry: QueueEntry): QueueItem => {
     const { project: id, fid } = entry;
     const key = runKey(id, fid);
     const project = projects.find((p) => p.id === id);
-    const reason = project === undefined
-      ? 'Its project is no longer listed'
-      : queuedStatus(project, fid, readTrackerItems(project.path), said.reasons.get(key), entry.parked === true);
+    const waiting = (folder: Project): string =>
+      (entry.parked === true ? parked.get(key)?.status : undefined) ??
+      queuedStatus(folder, fid, readTrackerItems(folder.path), said.reasons.get(key), entry.resume === true);
+    const reason = project === undefined ? 'Its project is no longer listed' : waiting(project);
     return { project: id, fid, position: positions.get(key) ?? null, reason };
   };
   return items.map(itemOf);

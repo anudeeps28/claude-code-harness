@@ -14,17 +14,22 @@ export function featureOver(project: Project, fid: string): boolean {
   return last === 'pr-opened' || last === 'run-finished';
 }
 
+// Whether the Feature is over, or has had its PR opened, also when the run was carried on after it.
+export function nothingLeft(project: Project, fid: string): boolean {
+  const log = loadFeature(project.path, project.id, fid).value?.log ?? [];
+  return featureOver(project, fid) || log.some((line) => line.event === 'pr-opened');
+}
+
 function holdsSlot(projects: readonly Project[], entry: RunEntry): boolean {
   if (entry.state === 'running') return true;
+  if (entry.control === 'parked') return false;
   const project = projects.find((p) => p.id === entry.project);
   if (project === undefined) return false;
-  const facts = loadFeature(project.path, project.id, entry.fid).value;
-  if (facts === null) return false;
+  if (loadFeature(project.path, project.id, entry.fid).value === null) return false;
   // A Feature that another session has claimed since is no longer the worker's.
   const claim = readClaim(project.path, entry.fid);
   if (claim !== null && claimedSince(claim, entry)) return false;
-  // A PR once opened frees the slot, also when the run was carried on after it.
-  return !featureOver(project, entry.fid) && !facts.log.some((line) => line.event === 'pr-opened');
+  return !nothingLeft(project, entry.fid);
 }
 
 // `<project>/<fid>` of every Feature that holds a slot.

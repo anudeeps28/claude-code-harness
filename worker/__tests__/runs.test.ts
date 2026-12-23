@@ -8,6 +8,7 @@ import { cleanup, defaultStub, pathWithoutClaude, request, spawnWorker, tempHome
 import { claimFeature, runEvents, runProject, startRig } from './run-helpers.js';
 import { requireHook } from './hooks.js';
 import { saveRun } from '../lib/runs-file.js';
+import { DONE } from './step-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { waitFor, writeProjectsFile } from './sse.js';
 import { isAlive, killQuietly } from './stub.js';
@@ -203,6 +204,8 @@ test('two starts at once for one Feature give one run and one 409', async () => 
   try {
     const replies = await Promise.all([rig.start('proj', 'F1'), rig.start('proj', 'F1')]);
     assert.deepEqual(replies.map((r) => r.status).sort(), [202, 409], replies.map((r) => r.text).join(' '));
+    await waitFor(() => (rig.stub.runs().length > 0 ? true : undefined), 20000, 'a run is started');
+    // An absence: time for a second one to start.
     await settle();
     assert.equal(rig.stub.runs().length, 1);
   } finally {
@@ -212,10 +215,12 @@ test('two starts at once for one Feature give one run and one 409', async () => 
 
 test('a live claim of the worker\'s own earlier session is carried on with --resume', async () => {
   const project = runProject('proj');
-  const rig = await startRig({ projects: { proj: project } });
+  // The run ends by itself: one that a stop of the worker ended would be Paused, and only Resume carries that on.
+  const rig = await startRig({ stub: { script: [DONE] }, projects: { proj: project } });
   let next: Awaited<ReturnType<Rig['again']>> | undefined;
   try {
     const { run } = await rig.started('proj', 'F1');
+    await waitFor(() => (savedRuns(rig).some((r) => r.state === 'ended') ? true : undefined), 20000, 'the run has ended and is saved so');
     await rig.worker.stop();
     claimFeature(project, run);
     next = await rig.again();

@@ -26,9 +26,10 @@ function withOpen({ open }: Placed, waiting: string, queuedAt: number | undefine
 function queuedCard(project: Project, placed: Placed, items: readonly TrackerItem[], view: UpNextView, position: number | null): Placed {
   const { fid } = placed.card;
   const key = runKey(project.id, fid);
-  const waiting = queuedStatus(project, fid, items, view.reasons.get(key), position === null);
+  const parked = position === null ? view.controls.get(key) : undefined;
+  const waiting = parked?.status ?? queuedStatus(project, fid, items, view.reasons.get(key), view.resumes.has(key));
   const status = withOpen(placed, waiting, view.queuedAt.get(key));
-  return { ...withCard(placed, { position, status, dot: 'hollow', stale: false }), column: 'upNext' };
+  return { ...withCard(placed, { position, status, dot: 'hollow', stale: false, control: parked?.control ?? null }), column: 'upNext' };
 }
 
 function waitingCard(project: Project, placed: Placed, items: readonly TrackerItem[], view: UpNextView): Placed {
@@ -48,7 +49,7 @@ function reworded(project: Project, placed: Placed, items: readonly TrackerItem[
   const position = view.queued.get(key);
   if (position !== undefined) return queuedCard(project, placed, items, view, position);
   if (placed.column === 'upNext') return waitingCard(project, placed, items, view);
-  const note = placed.column === 'running' && view.starting.has(key) ? view.notes.get(key) : undefined;
+  const note = placed.column === 'running' && placed.card.control === null && view.starting.has(key) ? view.notes.get(key) : undefined;
   return note === undefined ? placed : withCard(placed, { status: `${placed.card.status} · ${note}` });
 }
 
@@ -65,6 +66,7 @@ function fromItem(project: Project, item: TrackerItem, items: readonly TrackerIt
     readOnlyReason: null,
     stale: false,
     position: null,
+    control: null,
   };
   return { column: 'upNext', card };
 }

@@ -37,6 +37,11 @@ The worker starts and owns each Claude Code run.
 **Amendment (2026-12-23, story 6j2VRfxPc5RRR6W2):** the worker's own code also appends
 `tasks/features/<fid>/steps.jsonl`, and deletes step, proof and side-chat files past `historyDays`.
 
+**Amendment (2026-12-23, story 6j2Vj97wM9MgP5PR):** on Resume the worker takes over a Feature's claim
+(`feature-state.js claim --take-over`), only from a run it started itself and saw end, never from another session.
+For a build that is paused, parked or stopped, this replaces "that session is resumed" under **One owner per run**:
+Resume starts a new session with `/implement --resume <fid>`.
+
 ## Consequences
 
 - A client of the API must send the token.

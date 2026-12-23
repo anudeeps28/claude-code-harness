@@ -54,9 +54,11 @@ const named = (text) => text.split('$FID').join(fid);
 function run() {
   const env = process.env;
   const atStart = { head: head(), alive: othersAlive() };
-  const grandchild = config.grandchild
-    ? spawn(process.execPath, ['-e', `setInterval(() => {}, 1000); setTimeout(() => process.exit(0), ${LIFETIME_MS});`], { stdio: 'ignore' })
-    : null;
+  if (config.stubborn) process.on('SIGTERM', () => {});
+  if (config.witness) witness();
+  const grandchild = config.grandchild ? spawn(process.execPath, ['-e', stay()], childOptions()) : null;
+  // With `deep`, a child that starts a child of its own; their ids are written to deep-<pid>.json.
+  if (config.deep) deep();
   const record = {
     pid: process.pid,
     ppid: process.ppid,
@@ -107,6 +109,52 @@ function run() {
   });
 }
 
+// What a child of the stub runs: it stays. With `stubborn` it ignores SIGTERM.
+function stay() {
+  const ignore = config.stubborn ? "process.on('SIGTERM', () => {});" : '';
+  return `${ignore}setInterval(() => {}, 1000); setTimeout(() => process.exit(0), ${LIFETIME_MS});`;
+}
+
+// With `detached`, each child leads a process group of its own, as the real claude starts every shell command.
+function childOptions() {
+  return { stdio: 'ignore', detached: config.detached === true, windowsHide: true };
+}
+
+function deep() {
+  const middle = `const fs = require('node:fs');
+const c = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(stay())}], ${JSON.stringify(childOptions())});
+fs.writeFileSync(process.argv[1] + '.tmp', JSON.stringify([process.pid, c.pid]));
+fs.renameSync(process.argv[1] + '.tmp', process.argv[1]);
+${stay()}`;
+  spawn(process.execPath, ['-e', middle, at(`deep-${process.pid}.json`)], childOptions());
+}
+
+// With `witness`, what the progress log held when the program was asked to end is kept in term-<pid>.txt. Windows ends
+// a program without asking.
+function witness() {
+  process.on('SIGTERM', () => {
+    const log = path.resolve('tasks', 'features', fid, 'progress.log');
+    fs.writeFileSync(at(`term-${process.pid}.txt`), fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
+    process.exit(0);
+  });
+}
+
+const featureState = () => path.resolve('.claude', 'skills', 'implement', 'bin', 'feature-state.js');
+
+// What /implement does first: claims the Feature for this run's session with the project's own feature-state.js.
+// What it printed (free, or busy) is kept in claim-<pid>.txt.
+function claim() {
+  const session = args[args.indexOf(args.includes('--resume') ? '--resume' : '--session-id') + 1];
+  let said;
+  try {
+    said = execFileSync(process.execPath, [featureState(), 'claim', '--feature', fid, '--session', session, '--root', '.'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (error) {
+    said = `${error.stdout}${error.stderr}`;
+  }
+  fs.writeFileSync(at(`claim-${process.pid}.tmp`), said);
+  fs.renameSync(at(`claim-${process.pid}.tmp`), at(`claim-${process.pid}.txt`));
+}
+
 async function gate(name) {
   while (!fs.existsSync(at(name))) await new Promise((resolve) => setTimeout(resolve, 10));
 }
@@ -130,6 +178,9 @@ async function script_() {
 // and {append: file, text} adds to a file; in both, `$FID` is the Feature this run was told to build.
 async function play(steps) {
   for (const step of steps ?? []) {
+    if (step.claim !== undefined) claim();
+    // {state: [args]} runs the project's feature-state.js as a child, as /implement does.
+    if (step.state !== undefined) execFileSync(process.execPath, [featureState(), ...step.state.map(named), '--root', '.'], { stdio: 'ignore' });
     if (step.emit !== undefined) emit([step.emit]);
     if (step.pause !== undefined) await new Promise((resolve) => setTimeout(resolve, step.pause));
     if (step.write !== undefined) {

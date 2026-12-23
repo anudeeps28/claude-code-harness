@@ -1,7 +1,8 @@
 // The saved runs a worker finds on its home: those of another live worker, and those a dead one left behind.
-import { markEnded } from './runs-file.js';
+import { readProjects } from './projects.js';
+import { settleEnded } from './run-end.js';
 import type { RunEntry } from './runs-file.js';
-import { commandLineOf, endTree, startOf } from './spawn.js';
+import { commandLineOf, endTree, groupLeft, startOf } from './spawn.js';
 
 // What this worker saves with its runs, so that another can tell it from a later process with the same id. A run saved
 // without it stays refused while any process has this one's id, so a failed read is tried once more.
@@ -37,7 +38,10 @@ export async function endLeftover(home: string, entry: RunEntry): Promise<string
   if (found.state === 'read' && found.line.includes(entry.run)) {
     const failed = await endTree(entry.pid);
     if (failed !== null) return stays(`the leftover run of ${entry.fid} could not be ended: ${failed}`);
+  } else if (found.state === 'gone' && groupLeft(entry.pid)) {
+    // Its program has gone and what it started has not: with no command line to know them by, they are not ended.
+    return stays(`processes of group ${entry.pid} are still there, so the run of ${entry.fid} stays saved as running`);
   }
-  markEnded(home, entry);
+  await settleEnded(home, readProjects(home).find((p) => p.id === entry.project), entry);
   return null;
 }

@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url';
 import type { Waits } from './agents/claude.js';
 import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
 import { buildBoard } from './board.js';
+import type { BoardCard } from './board-types.js';
+import { controlRoute } from './control-routes.js';
 import { ID_PATTERN } from './common.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.js';
@@ -173,8 +175,15 @@ function removeRoute(request: Request, live: Live): void {
 async function featureRoutes(request: Request, live: Live): Promise<void> {
   const { res, home, method, rawPath, target } = request;
   const query = new URL(target, 'http://127.0.0.1').searchParams;
-  if (await runRoute({ res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query }, live.scheduler, live.streams)) return;
+  const asked = { res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query };
+  if (await runRoute(asked, live.scheduler, live.streams)) return;
+  if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(live, project, fid) })) return;
   if (allows(request, 'GET')) await sendFeature(res, home, rawPath, live.runs);
+}
+
+async function cardOf({ runs, scheduler }: Live, project: Project, fid: string): Promise<BoardCard | undefined> {
+  const board = await buildBoard([project], { now: new Date(), workerRuns: runs.ownedKeys([project]), upNext: scheduler.view() });
+  return [...Object.values(board.columns).flat(), ...board.completed].find((card) => card.fid === fid);
 }
 
 interface Server {
@@ -246,6 +255,7 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
     },
     // A run that ended may have freed a slot.
     ended: () => scheduler.runEnded(),
+    subscribe: (listener) => watcher.subscribe(listener),
     ...(timings.waits === undefined ? {} : { waits: timings.waits }),
   });
   const scheduler = createScheduler({ home, runs, changed, ...(timings.tickMs === undefined ? {} : { tickMs: timings.tickMs }) });

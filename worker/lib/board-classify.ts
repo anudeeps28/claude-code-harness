@@ -1,6 +1,7 @@
 // Decides a Feature's column, status word, dot and story bars from its facts (DESIGN.md section 2).
 import type { FeatureFacts } from './board-files.js';
 import type { Bar, BoardCard, BoardStory, Dot } from './board-types.js';
+import type { CardControl } from './control-view.js';
 import { isBranchName } from './git.js';
 import { mergedAt } from './readers/git.js';
 import { lastRunEvent } from './readers/progress-log.js';
@@ -80,6 +81,8 @@ interface Context {
   readonly runs: ReadonlySet<string>;
   // `<project>/<fid>` of each Feature that holds a slot although its run has ended.
   readonly stopped: ReadonlySet<string>;
+  // Builds that are pausing, paused or parked, by `<project>/<fid>`.
+  readonly controls: ReadonlyMap<string, CardControl>;
   // The Feature's local task file, when it has one.
   readonly task: TrackerItem | undefined;
 }
@@ -97,6 +100,7 @@ function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCar
     readOnlyReason: readOnly ? READ_ONLY_REASON : null,
     stale: options.stale ?? false,
     position: null,
+    control: null,
   };
 }
 
@@ -160,11 +164,26 @@ function waiting(facts: FeatureFacts, ctx: Context): Placed {
   return { column: 'upNext', card: card(facts, ctx, { status: approved ? NOT_QUEUED : 'Planning', dot: 'hollow' }) };
 }
 
+// A build that is pausing or paused keeps its place in Running; what asks for the person keeps its own card and says
+// both. A PR or a merge is shown as it is.
+function controlled(facts: FeatureFacts, ctx: Context, said: Placed | null, { control, status }: CardControl): Placed {
+  if (said === null) {
+    const dot = control === 'pausing' ? 'live' : 'hollow';
+    return { column: 'running', card: { ...card(facts, ctx, { status, dot }), control } };
+  }
+  if (said.column !== 'needsYou') return said;
+  return { ...said, card: { ...said.card, status: `${said.card.status} · ${status}`, control } };
+}
+
 export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> {
   if (!facts.hasState) return waiting(facts, ctx);
   // What the files say comes first; an ended run that still holds a slot is added to it, or is the card by itself.
-  const holds = ctx.stopped.has(`${ctx.project}/${facts.fid}`);
+  const key = `${ctx.project}/${facts.fid}`;
+  const holds = ctx.stopped.has(key);
   const said = (await shipped(facts, ctx)) ?? finishedWithoutPr(facts, ctx) ?? needsYou(facts, ctx);
+  const control = ctx.controls.get(key);
+  // A parked build is in Up next, which is put together with the other entries (lib/board-tracker.ts).
+  if (control !== undefined && control.control !== 'parked') return controlled(facts, ctx, said, control);
   if (said !== null) return holds ? holding(said) : said;
   return holds ? stopped(facts, ctx) : (started(facts, ctx) ?? waiting(facts, ctx));
 }

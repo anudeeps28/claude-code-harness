@@ -44,6 +44,7 @@ test('a terminal-started run shows as running, read-only (AC2)', async () => {
     assert.equal(card?.readOnly, true);
     assert.equal(card?.readOnlyReason, 'started in a terminal');
     assert.equal(card?.stale, false);
+    assert.equal((card as { control?: unknown } | undefined)?.control, null, 'AC7 nothing was pressed on it');
     assert.deepEqual(card?.stories.map((s) => s.bar), ['inProgress', 'empty']);
 
     // The same files, with the worker holding the run: not read-only.

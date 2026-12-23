@@ -24,6 +24,8 @@ export interface BoardCard {
   readonly stale: boolean;
   // The number in Up next, from 1; null for a card that has none.
   readonly position: number | null;
+  // null for a card no control has touched.
+  readonly control: 'pausing' | 'paused' | 'parked' | null;
 }
 
 export interface Board {

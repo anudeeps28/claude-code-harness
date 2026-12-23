@@ -180,8 +180,13 @@ async function passOnce(options: SchedulerOptions, state: State): Promise<void> 
     const project = readProjects(options.home).find((p) => p.id === entry.project);
     // An entry may have left, or been parked, while the one before it was started.
     const current = readQueue(options.home).items.find((e) => e.project === entry.project && e.fid === entry.fid);
-    if (project === undefined || current === undefined || current.parked === true) continue;
+    if (project === undefined || current === undefined) continue;
     try {
+      // Parking is only for unfinished builds, so one that is over now was built in a terminal and leaves the list.
+      if (current.parked === true) {
+        if (featureOver(project, current.fid)) leave(options, state, current);
+        continue;
+      }
       await consider(options, state, project, current, order);
     } catch (error) {
       failed(options, state, current, error);

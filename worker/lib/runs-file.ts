@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ID_PATTERN, stripBom } from './common.js';
+import { SAVED_CONTROLS } from './controls.js';
+import type { SavedControl } from './controls.js';
 import { withLock } from './lock.js';
 import { writeFileAtomic } from './settings.js';
 
@@ -19,7 +21,17 @@ export interface RunEntry {
   readonly queued?: string;
   // The Feature's claim as it stood when the run was started.
   readonly claimBefore?: string;
+  // That claim was one of an ended run of the worker's, which this run takes over.
+  readonly ownClaim?: boolean;
   readonly state: 'running' | 'ended';
+  // What Pause, Stop now, Park, or a stop or crash of the worker made of the run.
+  readonly control?: SavedControl | undefined;
+  // What a pausing run was finishing when the button was pressed.
+  readonly finishing?: string | undefined;
+  // Why a process of a pausing run is still there.
+  readonly left?: string | undefined;
+  // The git lock files that stood when the run was ended.
+  readonly locks?: readonly string[] | undefined;
 }
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,7 +49,12 @@ function isEntry(value: unknown): value is RunEntry {
     (entry.owner === undefined || Number.isInteger(entry.owner)) &&
     (entry.ownerStart === undefined || typeof entry.ownerStart === 'string') &&
     (entry.queued === undefined || typeof entry.queued === 'string') &&
-    (entry.claimBefore === undefined || typeof entry.claimBefore === 'string')
+    (entry.claimBefore === undefined || typeof entry.claimBefore === 'string') &&
+    (entry.ownClaim === undefined || typeof entry.ownClaim === 'boolean') &&
+    (entry.control === undefined || SAVED_CONTROLS.includes(entry.control)) &&
+    (entry.finishing === undefined || typeof entry.finishing === 'string') &&
+    (entry.left === undefined || typeof entry.left === 'string') &&
+    (entry.locks === undefined || (Array.isArray(entry.locks) && entry.locks.every((lock) => typeof lock === 'string')))
   );
 }
 
@@ -55,7 +72,7 @@ export function readRuns(home: string): readonly RunEntry[] {
   }
 }
 
-const entryOf = (home: string, of: RunEntry): RunEntry | undefined =>
+const entryOf = (home: string, of: Pick<RunEntry, 'project' | 'fid'>): RunEntry | undefined =>
   readRuns(home).find((r) => runKey(r.project, r.fid) === runKey(of.project, of.fid));
 
 function replace(home: string, entry: RunEntry): void {
@@ -68,27 +85,31 @@ export function saveRun(home: string, entry: RunEntry): void {
   withLock(fileOf(home), () => replace(home, entry));
 }
 
-// Saves `entry` only if the Feature's saved entry is still `seen` and `allowed` agrees to the saved runs; says whether
-// it did. Both are checked under the lock, so two workers cannot both take the last slot.
-export function saveRunIfUnchanged(
+// Calls `start` and saves the entry it gives, only if the saved entry of the Feature `of` is still `seen` and `allowed`
+// agrees to the saved runs; else `start` is not called and the answer is null. All in one hold of the lock, so two
+// workers cannot both start a program for the last slot. `start` must not take this lock.
+export function startRunIfUnchanged(
   home: string,
-  entry: RunEntry,
+  of: Pick<RunEntry, 'project' | 'fid'>,
   seen: RunEntry | undefined,
   allowed: (runs: readonly RunEntry[]) => boolean = () => true,
-): boolean {
+  start: () => RunEntry,
+): RunEntry | null {
   return withLock(fileOf(home), () => {
-    const current = entryOf(home, entry);
+    const current = entryOf(home, of);
     const same = current?.run === seen?.run && current?.pid === seen?.pid && current?.state === seen?.state;
-    if (!same || !allowed(readRuns(home))) return false;
+    if (!same || !allowed(readRuns(home))) return null;
+    const entry = start();
     replace(home, entry);
-    return true;
+    return entry;
   });
 }
 
-// Saves `entry` as ended, unless another run of the Feature has been saved since it was read.
-export function markEnded(home: string, entry: RunEntry): void {
+// Changes the saved entry of the run `of`, unless another run of the Feature has been saved since it was read. A
+// field given as undefined is removed.
+export function updateRun(home: string, of: RunEntry, changes: Partial<RunEntry>): void {
   withLock(fileOf(home), () => {
-    const current = entryOf(home, entry);
-    if (current?.run === entry.run && current.pid === entry.pid) replace(home, { ...current, state: 'ended' });
+    const current = entryOf(home, of);
+    if (current?.run === of.run && current.pid === of.pid) replace(home, { ...current, ...changes });
   });
 }

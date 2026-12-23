@@ -261,6 +261,7 @@ A fixed single line, printed in the terminal and appended to `tasks/features/<fi
 | `run-started` / `run-paused` / `run-finished` | start, any stop, end |
 | `phase` | every Feature-level phase change: planning, coding, reviewing, proving, shipping |
 | `story-started` / `story-committed` / `story-stuck` | each story's lifecycle |
+| `step` | a story step finished; in a Feature `feature-state.js set` writes it when the saved `step=` changes. The worker's Pause waits for it (or `phase`, `review-done`, `story-committed`) |
 | `interface-written` | the approved Interface edit is written (job `interface`), before the story's tests |
 | `review-done` | each panel reviewer, with its finding count |
 | `proof` | each criterion: met / not met / needs-person |

@@ -9,12 +9,15 @@ import type { Worker } from './helpers.js';
 import { runEvents, startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { requireHook } from './hooks.js';
+import { eventually } from './queue-helpers.js';
 import { waitFor } from './sse.js';
 import { isAlive, killQuietly } from './stub.js';
 import type { StubRun } from './stub.js';
 
 const HELD = { hold: true, stayAlive: true, grandchild: true } as const;
 const START = '/api/features/proj/F1/start';
+// A leftover ended when a worker starts is shown as Paused, and only Resume carries it on.
+const RESUME = '/api/features/proj/F1/resume';
 
 interface Saved {
   readonly fid: string;
@@ -34,16 +37,21 @@ const dead = (pids: readonly number[], what: string) =>
 const another = (rig: Rig, extra: { env?: Record<string, string>; entry?: string } = {}) =>
   spawnWorker({ home: rig.home, ...extra, env: { HOME: rig.userHome, USERPROFILE: rig.userHome, ...extra.env } });
 
-test('AC11 a start on a worker that was already up ends what a crashed worker left running before it starts', async () => {
+test('AC11 a start on a worker that was already up ends what a crashed worker left; only Resume carries it on', async () => {
   const rig = await startRig({ stub: HELD });
   let second: Worker | undefined;
   try {
     second = await another(rig);
     const first = (await rig.started('proj', 'F1')).record;
     await rig.worker.crash();
-    const reply = await request(second.port, 'POST', START);
-    assert.equal(reply.status, 202, reply.text);
+    const start = await request(second.port, 'POST', START);
+    assert.equal(start.status, 409, start.text);
+    assert.match(start.text, /paused: press Resume/);
     await dead(tree(first), 'the leftover of the crashed worker');
+    await settle();
+    assert.equal(rig.stub.runs().length, 1, 'the start carried nothing on');
+    const reply = await request(second.port, 'POST', RESUME);
+    assert.equal(reply.status, 202, reply.text);
     const next = await waitFor(() => rig.stub.runs().find((r) => r.pid !== first.pid), 10000, 'the new run');
     assert.deepEqual(saved(rig.home).map((r) => [r.pid, r.state]), [[next.pid, 'running']]);
   } finally {
@@ -90,7 +98,7 @@ test('AC11 a dead worker\'s process id reused by another main.js does not keep i
     fs.writeFileSync(runsFile(rig.home), reused);
 
     second = await another(rig);
-    const reply = await request(second.port, 'POST', START);
+    const reply = await request(second.port, 'POST', RESUME);
     assert.equal(reply.status, 202, reply.text);
     await dead(tree(first), 'the leftover of the dead worker');
     assert.ok(isAlive(bystander.pid as number), 'the unrelated process is left alone');
@@ -124,7 +132,7 @@ test('AC11 one failed read of its own start time does not leave a dead worker\'s
     fs.writeFileSync(runsFile(rig.home), reused);
 
     second = await another(rig);
-    const reply = await request(second.port, 'POST', START);
+    const reply = await request(second.port, 'POST', RESUME);
     assert.equal(reply.status, 202, reply.text);
     await dead(tree(run), 'the leftover of the dead worker');
     assert.ok(isAlive(bystander.pid as number), 'the unrelated process is left alone');
@@ -201,6 +209,19 @@ function age(target: string): void {
   fs.utimesSync(target, old, old);
 }
 
+// The lock a waiter has ready beside the real one, with its time, which each try renews; '' when there is none.
+function waiting(home: string): string {
+  const name = fs.readdirSync(home).find((n) => n.startsWith('runs.json.lock.'));
+  if (name === undefined) return '';
+  try {
+    const [holder = ''] = fs.readdirSync(path.join(home, name));
+    return `${name} ${fs.statSync(path.join(home, name, holder)).mtimeMs}`;
+  } catch {
+    // Moved into place, or removed, in the meantime.
+    return '';
+  }
+}
+
 test('AC11 two waiters that both find a crashed holder\'s lock stale lose no run', async () => {
   const home = tempHome();
   const signals = tempDir('worker-signals-');
@@ -220,7 +241,10 @@ test('AC11 two waiters that both find a crashed holder\'s lock stale lose no run
     await late.paused();
     const holder = save('holder', 'write');
     await holder.paused();
+    const before = waiting(home);
+    assert.match(before, /^runs\.json\.lock\./, 'the late waiter has its own lock ready');
     late.go();
+    await waitFor(() => (waiting(home) !== before ? true : undefined), 10000, 'the late waiter tries again');
     // An absence: time for the late waiter to take the holder's lock from it.
     await Promise.race([late.exited, settle()]);
     holder.go();
@@ -240,10 +264,12 @@ test('AC11 two workers that start one Feature at the same instant give one run a
     second = await another(rig);
     const replies = await Promise.all([rig.start('proj', 'F1'), request(second.port, 'POST', START)]);
     assert.deepEqual(replies.map((r) => r.status).sort(), [202, 409], replies.map((r) => r.text).join(' '));
+    const told = () => rig.stub.runs().filter((r) => rig.stub.stdin(r.pid) !== '');
+    await waitFor(() => (told().length > 0 ? true : undefined), 20000, 'a program is sent the message');
+    // An absence: time for a second one to be sent it.
     await settle();
-    const told = rig.stub.runs().filter((r) => rig.stub.stdin(r.pid) !== '');
-    assert.equal(told.length, 1, 'only one program is sent the message');
-    const pid = (told[0] as StubRun).pid;
+    assert.equal(told().length, 1, 'only one program is sent the message');
+    const pid = (told()[0] as StubRun).pid;
     assert.ok(isAlive(pid), 'the winner still runs');
     assert.deepEqual(saved(rig.home).map((r) => [r.pid, r.state]), [[pid, 'running']]);
   } finally {
@@ -256,13 +282,16 @@ test('AC11 the end of a run does not mark another run\'s entry as ended', async 
   const rig = await startRig({ stub: { hold: true, tail: [{ type: 'result', subtype: 'success', result: 'done' }] } });
   try {
     await rig.started('proj', 'F1');
-    const [own] = saved(rig.home) as [Saved];
-    const other = { ...own, run: '11111111-2222-4333-8444-555555555555', pid: 999999 };
+    assert.equal(saved(rig.home).length, 1, 'the run is saved');
+    // Owned by this process, which is there: the worker takes it for another worker's and leaves it alone.
+    const other = { project: 'proj', fid: 'F1', run: '11111111-2222-4333-8444-555555555555', pid: 999999, owner: process.pid, state: 'running' };
     fs.writeFileSync(runsFile(rig.home), JSON.stringify({ runs: [other] }));
     const client = await rig.stream('proj', 'F1');
     try {
       rig.stub.release();
       await waitFor(() => (runEvents(client).some((e) => e.kind === 'ended') ? true : undefined), 10000, 'the run ends');
+      // The worker saves the end after it tells of it. Once it no longer counts the run as its own, it has.
+      await eventually(async () => (/this worker is running/.test((await rig.start('proj', 'F1')).text) ? undefined : true), 'the end of the run is dealt with');
       await settle();
       assert.deepEqual(saved(rig.home), [other]);
     } finally {
