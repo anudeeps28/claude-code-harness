@@ -97,9 +97,9 @@ The **Flag** column is what to pass to the installer (paired with `--yes` for no
 | `YOUR_NAME` | `--name` | Your first name (e.g. `Alex`) | Both |
 | `YOUR_PROJECT_NAME` | `--project-name` | Human-readable project name (e.g. `my-api`) | Both |
 | `YOUR_PROJECT_ROOT` | _(auto)_ | Absolute path to your project — derived from `--project` | Both |
-| `YOUR_ADO_PROJECT` | `--ado-project` | Your ADO project name | Enterprise (ADO only) |
-| `YOUR_ADO_REPO` | `--ado-repo` | Your ADO repository name | Enterprise (ADO only) |
-| `YOUR_ADO_ORG_PATH` | `--ado-org-path` | Sprint IterationPath prefix (e.g. `MyProject`) | Enterprise (ADO only) |
+| `YOUR_ADO_PROJECT` | `--ado-project` | Your ADO project name | Both (ADO tracker or Azure Repos) |
+| `YOUR_ADO_REPO` | `--ado-repo` | Your ADO repository name | Both (Azure Repos) |
+| `YOUR_ADO_ORG_PATH` | `--ado-org-path` | Sprint IterationPath prefix (e.g. `MyProject`). Like the two above, it cannot hold `"`, `$` or a backtick, or end with a backslash | Both (ADO tracker) |
 | `YOUR_TODOIST_PROJECT` | `--todoist-project` | Your Todoist project name | Todoist tracker |
 | `YOUR_ORG` | `--org` | Org / company short name (used in skill prompts as "the X codebase") | Enterprise |
 | `YOUR_LEAD_DEV` | `--lead-dev` | Lead developer name (for blockers) | Enterprise |

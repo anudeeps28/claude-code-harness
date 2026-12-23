@@ -774,6 +774,37 @@ test('verifyInstall is a real gate: passes on a good install, fails on each corr
   }
 });
 
+test('AC4 the placeholder scan passes the adapters\' YOUR_ADO_* guard and still reports an unfilled value', () => {
+  // A stand-in az, so the installer's "is it installed" check passes on a machine without Azure's CLI.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-az-'));
+  fs.writeFileSync(path.join(bin, 'az'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'az.cmd'), '@exit /b 0\r\n');
+  const key = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  const env = { ...process.env, [key]: `${bin}${path.delimiter}${process.env[key]}` };
+  const adapterReports = (values) => {
+    const dir = makeTempProject();
+    const lines = [];
+    const log = console.log;
+    try {
+      runInstallJs(['--yes', '--project', dir, '--pack', 'enterprise', '--tracker', 'ado',
+        '--code-platform', 'azure-repos', ...values, ...LOCAL], { env });
+      const claudeDir = path.join(dir, '.claude');
+      // The adapter folders only: the scan stops after 20 hits, and skills would use them up.
+      console.log = (line) => lines.push(String(line));
+      verifyInstall(claudeDir, ['trackers', 'code-platform'].map((d) => path.join(claudeDir, d)), 'enterprise');
+    } finally {
+      console.log = log;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    return lines.filter((l) => l.includes('[PLACEHOLDER]'));
+  };
+  try {
+    assert.deepStrictEqual(adapterReports(['--ado-project', 'Demo', '--ado-repo', 'demo', '--ado-org-path', 'Demo\\Team']), []);
+    const unfilled = adapterReports([]);
+    assert.ok(unfilled.some((l) => l.includes('ADO_PROJECT="YOUR_ADO_PROJECT"')), `no unfilled value reported: ${unfilled}`);
+  } finally { fs.rmSync(bin, { recursive: true, force: true }); }
+});
+
 test('install.js --yes --project writes a valid .harness-manifest.json', () => {
   const dir = makeTempProject();
   try {

@@ -141,6 +141,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). This project adh
 
 ### Fixed
 
+- **The Azure DevOps and Azure Repos scripts work after an install.** 19 of them said "not configured" on every configured install, because the installer replaced the placeholder inside their own guard too. The ADO values are now also taken in either pack, for the `ado` tracker (project, org path) or the `azure-repos` code platform (project, repo); before, only an enterprise `ado` install got them. A value holding `"`, `$`, a backtick or a line break, or ending in a backslash, is refused: `$( )` or backticks would have run as a command in every script. **To repair an existing install**, run `--update`; if it names missing values, run the command it prints (`--update` now takes `--ado-project`, `--ado-repo` and `--ado-org-path`). Values typed into the scripts by hand are kept.
+- **Other installer paths around those values.** `--switch-tracker` fills the recorded values into the new scripts, and refuses a linked (dogfood) `trackers/active/` instead of rewriting the source through it. The printed "fill them in later" command repeats every choice already made, so re-running it no longer resets them.
+
 - **A hook's refusal now shows its reason.** `deny` also writes `<hook name>: refused: <reason>` to stderr, which is what Claude Code shows; before, a refused command said only "No stderr output" and was retried reworded. No rule changed.
 - **The harness now runs in apps whose `package.json` says `"type": "module"`.** Found by a live run: in such an app Node reads every `.js` below it as an ES module, so every harness hook, skill script and tracker helper (all CommonJS) crashed on `require`, the hooks silently and `/implement` before it could start. Install and `--update` now write `.claude/package.json` with `"type": "commonjs"`, the nearest one to every harness script; an existing file keeps its other keys.
 

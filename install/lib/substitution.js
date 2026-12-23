@@ -20,6 +20,33 @@ function toWinPath(p) {
   return p.replace(/\//g, '\\');
 }
 
+// The ADO values: the answers key, the flag, the variable in the scripts, and the question asked.
+const ADO_VALUES = [
+  { key: 'adoProject', flag: '--ado-project', name: 'ADO_PROJECT', question: 'ADO project name                       ' },
+  { key: 'adoRepo', flag: '--ado-repo', name: 'ADO_REPO', question: 'ADO repo name                          ' },
+  { key: 'adoOrgPath', flag: '--ado-org-path', name: 'ADO_ORG_PATH', question: 'ADO org path (sprint IterationPath)    ' },
+];
+
+// The answers keys of the values that the scripts installed by these choices read: the ado tracker's
+// scripts and the azure-repos code platform's.
+function adoValuesUsed(tracker, codePlatform) {
+  return new Set([
+    ...(tracker === 'ado' ? ['adoProject', 'adoOrgPath'] : []),
+    ...(codePlatform === 'azure-repos' ? ['adoProject', 'adoRepo'] : []),
+  ]);
+}
+
+// An ADO value is written inside a double-quoted bash assignment. These would end the string, or run or
+// expand inside it. Returns why the value is refused, or null.
+function adoValueProblem(value) {
+  return /["$`\r\n]|\\$/.test(value)
+    ? 'cannot hold a ", a $, a backtick or a line break, or end with a backslash: it is written into a quoted line of the ADO scripts'
+    : null;
+}
+
+// A recorded answer as it may be written into a script: the placeholder when it is missing or refused.
+const adoValueOr = (value, placeholder) => (value && !adoValueProblem(value) ? value : placeholder);
+
 function buildSubstitutions(opts) {
   const subs = [
     ['YOUR_PROJECT_ROOT/.claude/hooks', opts.hooksUnix],
@@ -150,9 +177,9 @@ function subsFromManifest(manifest, target) {
     hooksUnix, hooksWin, projectRootBash,
     projectName: answers.projectName || 'YOUR_PROJECT_NAME',
     userName: answers.userName || 'YOUR_NAME',
-    adoProject: answers.adoProject || 'YOUR_ADO_PROJECT',
-    adoRepo: answers.adoRepo || 'YOUR_ADO_REPO',
-    adoOrgPath: answers.adoOrgPath || 'YOUR_ADO_ORG_PATH',
+    adoProject: adoValueOr(answers.adoProject, 'YOUR_ADO_PROJECT'),
+    adoRepo: adoValueOr(answers.adoRepo, 'YOUR_ADO_REPO'),
+    adoOrgPath: adoValueOr(answers.adoOrgPath, 'YOUR_ADO_ORG_PATH'),
     orgName: answers.orgName || 'YOUR_ORG',
     leadDev: answers.leadDev || 'YOUR_LEAD_DEV',
     infraPerson: answers.infraPerson || 'YOUR_INFRA_PERSON',
@@ -169,4 +196,5 @@ function subsFromManifest(manifest, target) {
 module.exports = {
   toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile, substituteText,
   buildSettings, buildManifest, subsFromManifest,
+  ADO_VALUES, adoValuesUsed, adoValueProblem,
 };

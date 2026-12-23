@@ -14,6 +14,7 @@ const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chm
 const {
   toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile,
   buildSettings, buildManifest, subsFromManifest,
+  ADO_VALUES, adoValuesUsed, adoValueProblem,
 } = require('./lib/substitution.js');
 const {
   isHarnessHook, reconcileSettings, verifyInstall, reportUnfilled, printDryRun,
@@ -133,7 +134,8 @@ for (let i = 0; i < args.length; i++) {
     --pack <solo|enterprise>            workflow pack (default: solo)
     --tracker <local|github|ado|todoist>  issue tracker (default: local with --yes, else asked)
     --prd-mode <file|tracker|both-file-canonical|both-tracker-canonical>
-    --ado-project / --ado-repo / --ado-org-path   ADO fields (enterprise + ado)
+    --ado-project / --ado-repo / --ado-org-path   ADO fields, either pack. ado tracker: project, org path;
+                                        azure-repos code platform: project, repo
     --todoist-project <str>             Todoist project (todoist tracker)
     --org / --lead-dev / --infra-person / --devops-person / --qa-person   team (enterprise)
     --work-root <path>                  work folder (global installs)
@@ -167,7 +169,33 @@ function runUpdate(target) {
   // --pin / --latest / --local / --repo-url during update re-point the channel.
   const hasChannelFlag = cli.localPath || cli.pinnedVersion || cli.repoUrl || cli.channelLatest;
   const channelOverride = hasChannelFlag ? buildUpdateConfig(cli) : null;
-  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride });
+  const adoValues = Object.fromEntries(ADO_VALUES.filter((v) => cli[v.key]).map((v) => {
+    refuseUnsafeAdoValue(v.flag, cli[v.key]);
+    return [v.key, cli[v.key]];
+  }));
+  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride, adoValues });
+}
+
+// Exits on a value that cannot be written into an ADO script.
+function refuseUnsafeAdoValue(flag, value) {
+  const problem = adoValueProblem(value);
+  if (!problem) return;
+  console.error(`\n  Error: ${flag} ${problem} (got: ${value})`);
+  process.exit(1);
+}
+
+// The ADO values of a new install, by answers key. Asked only when an installed script reads the value; a
+// value given by flag is always kept, so a later --switch-tracker has it.
+async function askAdoValues(used, promptValue) {
+  const values = {};
+  for (const { key, flag, name, question } of ADO_VALUES) {
+    const placeholder = `YOUR_${name}`;
+    values[key] = cli[key] || used.has(key)
+      ? await promptValue(cli[key], `    ${question}: `, placeholder)
+      : placeholder;
+    refuseUnsafeAdoValue(flag, values[key]);
+  }
+  return values;
 }
 function runSwitchTracker(target, tracker) { return runSwitchTrackerImpl(target, tracker); }
 function backfillManifest(target, opts = {}) { return backfillManifestImpl(target, opts); }
@@ -477,14 +505,7 @@ async function main() {
   const userName    = await promptValue(cli.userName,    '    Your name                              : ', 'YOUR_NAME');
   const projectName = await promptValue(cli.projectName, '    Project name (human-readable)           : ', 'YOUR_PROJECT_NAME');
 
-  let adoProject = 'YOUR_ADO_PROJECT';
-  let adoRepo = 'YOUR_ADO_REPO';
-  let adoOrgPath = 'YOUR_ADO_ORG_PATH';
-  if (workflowPack === 'enterprise' && tracker === 'ado') {
-    adoProject = await promptValue(cli.adoProject, '    ADO project name                       : ', adoProject);
-    adoRepo    = await promptValue(cli.adoRepo,    '    ADO repo name                          : ', adoRepo);
-    adoOrgPath = await promptValue(cli.adoOrgPath, '    ADO org path (sprint IterationPath)    : ', adoOrgPath);
-  }
+  const { adoProject, adoRepo, adoOrgPath } = await askAdoValues(adoValuesUsed(tracker, codePlatform), promptValue);
 
   let todoistProject = 'YOUR_TODOIST_PROJECT';
   if (tracker === 'todoist') {
@@ -537,7 +558,7 @@ async function main() {
 
   // ── Dry run ────────────────────────────────────────────────────────────────
   if (dryRun) {
-    printDryRun({ mode, target, workflowPack, tracker, userName, projectName, adoProject, adoRepo, adoOrgPath, workRoot, projectDir }, REPO_DIR);
+    printDryRun({ mode, target, workflowPack, tracker, codePlatform, userName, projectName, adoProject, adoRepo, adoOrgPath, workRoot, projectDir }, REPO_DIR);
     if (rl) rl.close();
     return;
   }
@@ -832,8 +853,7 @@ async function main() {
     console.log('  To disable later, comment that line out. See the rule file for details.\n');
   }
 
-  reportUnfilled({ mode, projectDir, userName, projectName, tracker, workflowPack,
-    adoProject, adoRepo, adoOrgPath, orgName, leadDev, infraPerson, devopsPerson, qaPerson });
+  reportUnfilled(manifest, projectDir);
 
   if (rl) rl.close();
 }

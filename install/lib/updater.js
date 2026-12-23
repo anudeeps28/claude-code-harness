@@ -9,7 +9,7 @@ const { walk } = require('../../hooks/lib/walk.js');
 const { copyDirsWithLog, copyFilesWithLog, copyGlob, chmodExecutables, ensureCommonJs, seedSelfCheck } = require('./copy.js');
 const {
   toUnixPath, substituteInTree, substituteText, buildSettings,
-  buildManifest, subsFromManifest,
+  buildManifest, subsFromManifest, ADO_VALUES, adoValuesUsed, adoValueProblem,
 } = require('./substitution.js');
 const {
   DEFAULT_REPO_URL, normalizeUpdateConfig, resolveSource, migrateUpdateConfig,
@@ -322,7 +322,8 @@ function reconcileSettings(existingSettings, newHarnessSettings) {
 
 // Placeholder tokens that are intentional runtime sentinels (compared against as
 // literals in code), not unfilled template values — excluded from the scan below.
-const SENTINEL_PLACEHOLDERS = ['YOUR_TODOIST_PROJECT'];
+// `YOUR_ADO_*` is the pattern the ADO and Azure Repos guards compare with.
+const SENTINEL_PLACEHOLDERS = ['YOUR_TODOIST_PROJECT', 'YOUR_ADO_*'];
 
 // Returns null if `rel` (relative to `target`) is a present, non-empty regular file;
 // otherwise a short reason string ('missing', 'empty', 'not a file') for the caller to
@@ -496,45 +497,103 @@ function verifyInstall(target, sedDirs, workflowPack = 'enterprise') {
   return fail;
 }
 
-// Maps each personalization placeholder to the CLI flag that fills it, so the
-// installer can print an exact re-run command instead of a dead-end warning.
-const PLACEHOLDER_FLAGS = {
-  YOUR_NAME: '--name',
-  YOUR_PROJECT_NAME: '--project-name',
-  YOUR_ADO_PROJECT: '--ado-project',
-  YOUR_ADO_REPO: '--ado-repo',
-  YOUR_ADO_ORG_PATH: '--ado-org-path',
-  YOUR_ORG: '--org',
-  YOUR_LEAD_DEV: '--lead-dev',
-  YOUR_INFRA_PERSON: '--infra-person',
-  YOUR_DEVOPS_PERSON: '--devops-person',
-  YOUR_QA_PERSON: '--qa-person',
+// The answers a re-run has to repeat, by flag.
+const ANSWER_FLAGS = {
+  userName: '--name', projectName: '--project-name', adoProject: '--ado-project', adoRepo: '--ado-repo',
+  adoOrgPath: '--ado-org-path', todoistProject: '--todoist-project', workRoot: '--work-root',
+};
+const TEAM_FLAGS = {
+  orgName: '--org', leadDev: '--lead-dev', infraPerson: '--infra-person', devopsPerson: '--devops-person',
+  qaPerson: '--qa-person',
 };
 
-function reportUnfilled(opts) {
-  const unfilled = [];
-  if (opts.userName === 'YOUR_NAME') unfilled.push('YOUR_NAME');
-  if (opts.projectName === 'YOUR_PROJECT_NAME') unfilled.push('YOUR_PROJECT_NAME');
-  if (opts.tracker === 'ado') {
-    if (opts.adoProject === 'YOUR_ADO_PROJECT') unfilled.push('YOUR_ADO_PROJECT');
-    if (opts.adoRepo === 'YOUR_ADO_REPO') unfilled.push('YOUR_ADO_REPO');
-    if (opts.adoOrgPath === 'YOUR_ADO_ORG_PATH') unfilled.push('YOUR_ADO_ORG_PATH');
-  }
-  if (opts.workflowPack === 'enterprise') {
-    if (opts.orgName === 'YOUR_ORG') unfilled.push('YOUR_ORG');
-    if (opts.leadDev === 'YOUR_LEAD_DEV') unfilled.push('YOUR_LEAD_DEV');
-    if (opts.infraPerson === 'YOUR_INFRA_PERSON') unfilled.push('YOUR_INFRA_PERSON');
-    if (opts.devopsPerson === 'YOUR_DEVOPS_PERSON') unfilled.push('YOUR_DEVOPS_PERSON');
-    if (opts.qaPerson === 'YOUR_QA_PERSON') unfilled.push('YOUR_QA_PERSON');
-  }
-  if (!unfilled.length) return;
+// A value in double quotes, or in single quotes when bash would read something in it.
+const shellQuote = (value) => (/["$`]|\\$/.test(value) ? `'${value.replace(/'/g, "'\\''")}'` : `"${value}"`);
 
-  console.log(`  Note: Some values were left at their defaults: ${unfilled.join(' ')}`);
-  const targetFlag = opts.mode === 'global' ? '--global' : `--project ${opts.projectDir || '<path>'}`;
-  const flagArgs = unfilled.map((p) => `${PLACEHOLDER_FLAGS[p]} "..."`).join(' ');
+// A re-run of the installer starts from nothing, so the command repeats every choice and every answer
+// already given, and adds the missing ones as "...".
+function rerunCommand(manifest, projectDir, missing) {
+  const { installMode, workflowPack, tracker, trackerMirror, codePlatform, prdMode, answers = {}, update = {} } = manifest;
+  const flags = { ...ANSWER_FLAGS, ...(workflowPack === 'enterprise' ? TEAM_FLAGS : {}) };
+  const given = Object.entries(flags)
+    .filter(([key]) => answers[key] && !answers[key].includes('YOUR_'))
+    .map(([key, flag]) => `${flag} ${shellQuote(answers[key])}`);
+  const channel = (update.localPath && `--local ${shellQuote(update.localPath)}`)
+    || (update.pinnedVersion && `--pin ${shellQuote(update.pinnedVersion)}`);
+  return [
+    'node install/install.js --yes',
+    installMode === 'global' ? '--global' : `--project ${shellQuote(projectDir)}`,
+    `--pack ${workflowPack}`,
+    tracker && `--tracker ${tracker}`,
+    trackerMirror && '--tracker-mirror true',
+    `--code-platform ${codePlatform || 'none'}`,
+    `--prd-mode ${prdMode || 'file'}`,
+    channel,
+    update.repoUrl && update.repoUrl !== DEFAULT_REPO_URL && `--repo-url ${shellQuote(update.repoUrl)}`,
+    ...given,
+    ...missing.map((flag) => `${flag} "..."`),
+  ].filter(Boolean).join(' ');
+}
+
+// The flags of the values this install uses and was not given.
+function unfilledFlags({ workflowPack, tracker, codePlatform, answers = {} }) {
+  const used = adoValuesUsed(tracker, codePlatform);
+  const flags = {
+    userName: '--name',
+    projectName: '--project-name',
+    ...Object.fromEntries(ADO_VALUES.filter((v) => used.has(v.key)).map((v) => [v.key, v.flag])),
+    ...(workflowPack === 'enterprise' ? TEAM_FLAGS : {}),
+  };
+  return Object.entries(flags)
+    .filter(([key]) => !answers[key] || answers[key].startsWith('YOUR_'))
+    .map(([, flag]) => flag);
+}
+
+function reportUnfilled(manifest, projectDir) {
+  const missing = unfilledFlags(manifest);
+  if (!missing.length) return;
+
+  console.log(`  Note: Some values were left at their defaults: ${missing.join(' ')}`);
   console.log('  Fill them in non-interactively by re-running with:');
-  console.log(`    node install/install.js --yes ${targetFlag} ${flagArgs}`);
+  console.log(`    ${rerunCommand(manifest, projectDir, missing)}`);
   console.log('  Or edit the files manually — see CONFIGURE.md.\n');
+}
+
+// Says which ADO values the installed scripts use and lack, with the one command that sets them.
+function noteMissingAdoValues(manifest, target) {
+  const missing = unfilledFlags(manifest).filter((flag) => flag.startsWith('--ado-'));
+  if (!missing.length) return;
+  const where = manifest.installMode === 'global' ? '--global' : `--project ${shellQuote(path.dirname(target))}`;
+  console.log(`  Note: the ADO scripts will say "not configured" until ${missing.join(' ')} are set. Run:`);
+  console.log(`    node install/install.js --update ${where} ${missing.map((flag) => `${flag} "..."`).join(' ')}`);
+}
+
+// ADO values a person typed into the installed scripts, for an install that never recorded them (the
+// installer used to ignore the flags in some packs). Returns the answers with them added, so they are
+// kept when the scripts are replaced. A recorded value wins.
+function answersWithScriptValues(answers = {}, target) {
+  const found = {};
+  for (const dir of ['trackers/active', 'code-platform/active']) {
+    const abs = path.join(target, ...dir.split('/'));
+    if (!fs.existsSync(abs)) continue;
+    for (const file of fs.readdirSync(abs).filter((f) => f.endsWith('.sh')).sort()) {
+      const text = fs.readFileSync(path.join(abs, file), 'utf8');
+      for (const { key, name } of ADO_VALUES) {
+        const value = new RegExp(`^${name}="(.*)"\\r?$`, 'm').exec(text)?.[1];
+        const recorded = answers[key] && !answers[key].startsWith('YOUR_');
+        if (!recorded && !found[key] && value && !value.startsWith('YOUR_') && !adoValueProblem(value)) found[key] = value;
+      }
+    }
+  }
+  return { ...answers, ...found };
+}
+
+// Says which recorded values are refused, so they are not written into the scripts.
+function warnRefusedValues(answers = {}) {
+  for (const { key, flag } of ADO_VALUES) {
+    const problem = answers[key] && adoValueProblem(answers[key]);
+    if (problem) console.log(`  [WARN] The recorded value of ${flag} ${problem}. It was left out of the scripts.`);
+  }
 }
 
 function printDryRun(ctx, repoDir) {
@@ -545,11 +604,10 @@ function printDryRun(ctx, repoDir) {
   console.log(`  Tracker:       ${ctx.tracker}`);
   console.log(`  User:          ${ctx.userName}`);
   console.log(`  Project name:  ${ctx.projectName}`);
-  if (ctx.tracker === 'ado') {
-    console.log(`  ADO project:   ${ctx.adoProject}`);
-    console.log(`  ADO repo:      ${ctx.adoRepo}`);
-    console.log(`  ADO org path:  ${ctx.adoOrgPath}`);
-  }
+  const used = adoValuesUsed(ctx.tracker, ctx.codePlatform);
+  if (used.has('adoProject')) console.log(`  ADO project:   ${ctx.adoProject}`);
+  if (used.has('adoRepo')) console.log(`  ADO repo:      ${ctx.adoRepo}`);
+  if (used.has('adoOrgPath')) console.log(`  ADO org path:  ${ctx.adoOrgPath}`);
   if (ctx.mode === 'global') console.log(`  Work root:     ${ctx.workRoot}`);
   console.log('');
   const count = (p, m = () => true) => {
@@ -724,7 +782,7 @@ function handleModeCrossing(manifest, target, nonInteractive) {
   } catch { /* non-critical — skip if git not available */ }
 }
 
-function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = null } = {}) {
+function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = null, adoValues = {} } = {}) {
   const manifestPath = path.join(target, '.harness-manifest.json');
   if (!fs.existsSync(manifestPath)) {
     console.error('  Error: No .harness-manifest.json found at ' + target);
@@ -832,6 +890,9 @@ function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = n
   }
   removeRetired(target);
   ensureCommonJs(target);
+  // Before any adapter script is replaced: the values typed into them. Values given now beat both.
+  m.answers = { ...answersWithScriptValues(m.answers, target), ...adoValues };
+  warnRefusedValues(m.answers);
   removeRenamed(target, src.dir, subsFromManifest(m, target));
   warnRetiredElsewhere(target);
   installedFiles.push(...unlessLinked('trackers/active', () => {
@@ -968,11 +1029,56 @@ function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = n
 
     console.log(`\n  Updated: ${m.harnessVersion} → ${newVersion}`);
     console.log(`  Restore: cp -r "${snapshotDir}/"* "${target}/"`);
+    noteMissingAdoValues(updatedManifest, target);
 
     if (!updatedManifest.tracker) {
       console.log('');
       console.log('  ⚠ Tracker not configured for this project.');
       console.log('  Set it with: node install/install.js --switch-tracker <github|todoist|ado> --project ' + path.dirname(target));
+    }
+  } finally {
+    src.cleanup();
+  }
+}
+
+// Replaces trackers/active/ (and refreshes trackers/lib/) with the adapter from the harness source.
+function copyTrackerAdapter(target, tracker, m) {
+  // A linked trackers/active is the source: removing and writing its files would change the source.
+  const linked = linkedDirs(target);
+  const activeDir = path.join(target, 'trackers', 'active');
+  if (linked.has('trackers/active')) {
+    console.error(`  Error: ${activeDir} is a link into the harness source, so it was left as it is. Remove the link (the link only, not what it points to), then switch again.`);
+    process.exit(1);
+  }
+
+  // Adapter scripts come from the harness source, fetched on demand.
+  const src = resolveSource(normalizeUpdateConfig(m.update));
+  try {
+    const trackerSrcDir = path.join(src.dir, 'trackers', tracker);
+    if (!fs.existsSync(trackerSrcDir)) {
+      console.error(`  Error: Tracker adapter source not found at ${trackerSrcDir}`);
+      process.exit(1);
+    }
+
+    fs.mkdirSync(activeDir, { recursive: true });
+    // Before the old scripts go: the values typed into them.
+    m.answers = answersWithScriptValues(m.answers, target);
+    for (const f of fs.readdirSync(activeDir)) {
+      if (f.endsWith('.sh')) fs.rmSync(path.join(activeDir, f), { force: true });
+    }
+
+    copyGlob(trackerSrcDir, activeDir, /\.sh$/, 'trackers/active');
+    chmodExecutables(activeDir);
+    console.log(`  Copied ${tracker} adapter scripts to trackers/active/`);
+    // The new scripts get the recorded values.
+    warnRefusedValues(m.answers);
+    substituteInTree(activeDir, subsFromManifest(m, target));
+
+    const libSrc = path.join(src.dir, 'trackers', 'lib');
+    if (fs.existsSync(libSrc) && !linked.has('trackers/lib')) {
+      const libDest = path.join(target, 'trackers', 'lib');
+      fs.mkdirSync(libDest, { recursive: true });
+      copyGlob(libSrc, libDest, /\.sh$/);
     }
   } finally {
     src.cleanup();
@@ -1002,36 +1108,7 @@ function runSwitchTracker(target, tracker) {
   const { manifest: m } = migrateUpdateConfig(manifest);
   const oldTracker = m.tracker || '(none)';
 
-  if (tracker !== 'none') {
-    // Adapter scripts come from the harness source, fetched on demand.
-    const src = resolveSource(normalizeUpdateConfig(m.update));
-    try {
-      const trackerSrcDir = path.join(src.dir, 'trackers', tracker);
-      if (!fs.existsSync(trackerSrcDir)) {
-        console.error(`  Error: Tracker adapter source not found at ${trackerSrcDir}`);
-        process.exit(1);
-      }
-
-      const activeDir = path.join(target, 'trackers', 'active');
-      fs.mkdirSync(activeDir, { recursive: true });
-      for (const f of fs.readdirSync(activeDir)) {
-        if (f.endsWith('.sh')) fs.rmSync(path.join(activeDir, f), { force: true });
-      }
-
-      copyGlob(trackerSrcDir, activeDir, /\.sh$/, 'trackers/active');
-      chmodExecutables(activeDir);
-      console.log(`  Copied ${tracker} adapter scripts to trackers/active/`);
-
-      const libSrc = path.join(src.dir, 'trackers', 'lib');
-      if (fs.existsSync(libSrc)) {
-        const libDest = path.join(target, 'trackers', 'lib');
-        fs.mkdirSync(libDest, { recursive: true });
-        copyGlob(libSrc, libDest, /\.sh$/);
-      }
-    } finally {
-      src.cleanup();
-    }
-  }
+  if (tracker !== 'none') copyTrackerAdapter(target, tracker, m);
 
   m.tracker = tracker === 'none' ? null : tracker;
   // Switching to local clears mirror; switching to external preserves it
@@ -1040,6 +1117,7 @@ function runSwitchTracker(target, tracker) {
   fs.writeFileSync(manifestPath, JSON.stringify(m, null, 2) + '\n', 'utf8');
 
   console.log(`  Tracker switched: ${oldTracker} → ${tracker}`);
+  noteMissingAdoValues(m, target);
 
   // D25: mode-switch reuses archive flow — archive old todo.md for assisted conversion
   const projectRoot = path.dirname(target);
