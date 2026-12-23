@@ -13,6 +13,13 @@
 //     script comment) can still be written (#23).
 
 const { readStdinJson, deny, ask, ok, runHook } = require('./lib/hook-io');
+const { blockedPush } = require('./lib/push-check');
+
+// A push to main/master and a force push are never allowed: not a prompt, and no setting lifts it.
+const BLOCKED_PUSHES = {
+  main: { id: 'git-push-main', reason: 'git push to main/master — always blocked: push a work branch (git push -u origin <branch>) and open a PR' },
+  force: { id: 'git-push-force', reason: 'git force push — always blocked: add new commits and push the work branch normally; if history must be rewritten, a person runs that push themselves' },
+};
 
 // ── Bash command rules ────────────────────────────────────────────────
 // action: 'ask' routes the command to the user's approval prompt (oversight —
@@ -161,6 +168,9 @@ runHook('safety-check', async () => {
 
   if (toolName === 'Bash') {
     const command = toolInput.command || '';
+    // Before the allowlist, so that nothing on the same line can carry a blocked push through.
+    const push = blockedPush(command, input.cwd || null);
+    if (push) deny(BLOCKED_PUSHES[push].reason, BLOCKED_PUSHES[push].id);
     if (RM_ACR_ALLOWLIST.test(command)) return ok();
     checkRules(BASH_RULES, judgedAs(command), [command]);
     return ok();

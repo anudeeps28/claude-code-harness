@@ -1,18 +1,23 @@
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawnSync, execFileSync } = require('node:child_process');
 
 const HOOK = path.join(__dirname, '..', 'safety-check.js');
 
-function runHook(toolName, toolInput, extraEnv = {}) {
+// A git hook running the suite sets these; they would point git at the wrong repository.
+for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) delete process.env[name];
+
+function runHook(toolName, toolInput, extraEnv = {}, cwd = undefined) {
   const env = { ...process.env, CLAUDE_HARNESS_WORK_ROOT: '' }; // suppress metric writes
   delete env.SAFETY_ALLOW_GIT_COMMIT_PUSH; // the developer's own setting must not leak into tests
   const result = spawnSync(
     process.execPath,
     [HOOK],
     {
-      input: JSON.stringify({ tool_name: toolName, tool_input: toolInput }),
+      input: JSON.stringify({ tool_name: toolName, tool_input: toolInput, cwd }),
       encoding: 'utf8',
       env: { ...env, ...extraEnv },
     }
@@ -98,7 +103,7 @@ for (const { name, cmd, expectReason } of BASH_DENY_CASES) {
 
 const BASH_ASK_CASES = [
   { name: 'git commit', cmd: 'git commit -m "x"', expectReason: /git commit/ },
-  { name: 'git push', cmd: 'git push origin main', expectReason: /git push/ },
+  { name: 'git push', cmd: 'git push origin feature/x', expectReason: /git push/ },
 ];
 
 for (const { name, cmd, expectReason } of BASH_ASK_CASES) {
@@ -135,7 +140,9 @@ for (const { name, direct, wrapped, expected } of [
   { name: 'commit', direct: 'git commit -F msg.txt', wrapped: 'commit -F msg.txt', expected: /^ask:git commit/ },
   { name: 'commit_with_C', direct: 'git -C "/wt" commit -F msg.txt', wrapped: '-C "/wt" commit -F msg.txt', expected: /^ask:git commit/ },
   { name: 'push', direct: 'git push -u origin feature/x', wrapped: 'push -u origin feature/x', expected: /^ask:git push/ },
-  { name: 'push_force', direct: 'git push --force origin feature/x', wrapped: 'push --force origin feature/x', expected: /^ask:git push/ },
+  { name: 'push_force', direct: 'git push --force origin feature/x', wrapped: 'push --force origin feature/x', expected: /^deny:git force push/ },
+  { name: 'push_main', direct: 'git push origin main', wrapped: 'push origin main', expected: /^deny:git push to main/ },
+  { name: 'push_main_with_C', direct: 'git -C "/wt" push origin HEAD:main', wrapped: '-C "/wt" push origin HEAD:main', expected: /^deny:git push to main/ },
   { name: 'checkout_dashes', direct: 'git checkout -- a.txt', wrapped: 'checkout -- a.txt', expected: /^deny:git checkout --/ },
   { name: 'reset_hard', direct: 'git reset --hard', wrapped: 'reset --hard', expected: /^deny:git reset --hard/ },
   { name: 'restore_worktree', direct: 'git restore --worktree -- a.txt', wrapped: 'restore --worktree -- a.txt', expected: /^allow$/ },
@@ -171,13 +178,18 @@ for (const [name, cmd, reason] of [
 }
 
 // Round 5: the same dropped option value must not hide a commit or push from the ask rules either.
+// A force push or a push to main hidden the same way is denied.
 for (const [name, cmd, reason] of [
-  ['C_subshell_push', 'git -C "$(git push --force origin main)" status', /^ask:git push/],
+  ['C_subshell_push', 'git -C "$(git push origin feature/x)" status', /^ask:git push/],
   ['C_subshell_commit', 'git -C "$(git commit -am x)" status', /^ask:git commit/],
-  ['c_alias_push_double', 'git -c "alias.st=!git push --force origin main" st', /^ask:git push/],
-  ['c_alias_push_single', "git -c 'alias.p=!git push -f origin main' p", /^ask:git push/],
+  ['c_alias_push_double', 'git -c "alias.st=!git push origin feature/x" st', /^ask:git push/],
+  ['c_alias_push_single', "git -c 'alias.p=!git push origin feature/x' p", /^ask:git push/],
+  ['C_subshell_force_push', 'git -C "$(git push --force origin main)" status', /^deny:git force push/],
+  ['C_bare_subshell_push_main', 'git -C $(git push origin main) status', /^deny:git push to main/],
+  ['c_alias_force_push_double', 'git -c "alias.st=!git push --force origin main" st', /^deny:git force push/],
+  ['c_alias_force_push_single', "git -c 'alias.p=!git push -f origin main' p", /^deny:git force push/],
 ]) {
-  test(`Bash_GitGlobalOptionHidesAskedCommand_${name}_Asks`, () => {
+  test(`Bash_GitGlobalOptionHidesAskedCommand_${name}_Judged`, () => {
     assert.match(decisionOf(bash(cmd)), reason);
   });
 }
@@ -214,6 +226,175 @@ test('Bash_GitCommitAndRmRf_OptOutSet_StillDenied', () => {
   const r = runHook('Bash', { command: 'git commit -m x && rm -rf /tmp/foo' }, { SAFETY_ALLOW_GIT_COMMIT_PUSH: '1' });
   assert.equal(r.exitCode, 2, `expected exit 2 (deny), got ${r.exitCode}: ${r.stdout}`);
   assert.match(r.json.reason, /rm -rf/);
+});
+
+// ── A push to main/master and a force push are always denied ─────────
+
+const PUSH_MAIN = /^deny:git push to main/;
+const PUSH_FORCE = /^deny:git force push/;
+
+for (const [expected, commands] of [
+  [PUSH_MAIN, [
+    'git push origin main',
+    'git push origin master',
+    'git push -u origin main',
+    'git push origin HEAD:main',
+    'git push origin feature/x:main',
+    'git push origin HEAD:refs/heads/main',
+    'git push origin refs/heads/main',
+    'git push origin "main"',
+    "git push 'origin' 'HEAD:main'",
+    'git push origin --delete main',
+    'git push origin :main',
+    'git push origin feature/x main feature/y',
+    'git push --all origin',
+    'git push --branches origin',
+    'git push -o ci.skip origin main',
+    'git -C /some/dir push origin main',
+    'git -c push.default=current push origin main',
+    'git --no-pager push origin main',
+    'cd /some/dir && git push origin main',
+    'git status; git push origin main',
+    'npm test | git push origin main',
+    'git push origin main 2>&1 | tail -5',
+    'git push origin main>push.log',
+    'git push origin \\\n  main',
+    'bash -c "git push origin main"',
+    'out=$(git push origin main)',
+    'git -C $(pwd) push origin main',
+    'rm -rf /temp/acr-build/x && git push origin main',
+  ]],
+  [PUSH_FORCE, [
+    'git push --force origin feature/x',
+    'git push origin feature/x --force',
+    'git push -f origin feature/x',
+    'git push -fu origin feature/x',
+    'git push -uf origin feature/x',
+    'git push --force-with-lease origin feature/x',
+    'git push --force-with-lease=feature/x:abc123 origin feature/x',
+    'git push origin +feature/x',
+    'git push origin +HEAD:feature/x',
+    'git push --mirror origin',
+    'git push -f',
+    'git -C /some/dir push -f origin feature/x',
+    'git add a && git push --force origin feature/x',
+    'git push origin feature/x; git push -f origin feature/x',
+  ]],
+]) {
+  for (const cmd of commands) {
+    test(`Bash_AlwaysBlockedPush_${cmd}_Denied`, () => {
+      assert.match(decisionOf(bash(cmd)), expected);
+    });
+    test(`Bash_AlwaysBlockedPush_${cmd}_OptOutSet_StillDenied`, () => {
+      assert.match(decisionOf(runHook('Bash', { command: cmd }, { SAFETY_ALLOW_GIT_COMMIT_PUSH: '1' })), expected);
+    });
+  }
+}
+
+const WORK_PUSHES = [
+  'git push -u origin feature/x',
+  'git push origin feature/main-menu',
+  'git push origin main-fix',
+  'git push origin main:feature/x',
+  'git push origin fix-force',
+  'git push origin feature/x && ls -f',
+  'git push origin feature/x; git checkout main',
+  'git push origin feature/x # not main, no --force',
+  'git push origin feature/x > main',
+  'git push origin feature/x --follow-tags',
+  'git push -o f=main origin feature/x',
+  'git push --tags',
+  'git push origin tag main',
+];
+
+for (const cmd of WORK_PUSHES) {
+  test(`Bash_WorkPush_${cmd}_AsksAndPassesWithOptOut`, () => {
+    assert.match(decisionOf(bash(cmd)), /^ask:git push/);
+    const r = runHook('Bash', { command: cmd }, { SAFETY_ALLOW_GIT_COMMIT_PUSH: '1' });
+    assert.equal(decisionOf(r), 'allow');
+  });
+}
+
+test('Bash_StashPushDashF_Allowed', () => {
+  assert.equal(decisionOf(bash('git stash push -f x')), 'allow');
+});
+
+// A push that names no branch is judged by the branch of the folder it runs in.
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'safety-check-'));
+test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+
+function makeRepo(name, branch) {
+  const dir = path.join(TMP, name);
+  fs.mkdirSync(dir);
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore' });
+  git('init');
+  git('symbolic-ref', 'HEAD', `refs/heads/${branch}`); // whatever init.defaultBranch says
+  return { dir, git };
+}
+
+const onMain = makeRepo('on main', 'main').dir;
+const onMaster = makeRepo('on-master', 'master').dir;
+const onFeature = makeRepo('on-feature', 'feature/x').dir;
+const detached = makeRepo('detached', 'main');
+detached.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false',
+  '-c', 'core.hooksPath=no-hooks', 'commit', '--allow-empty', '-m', 'x');
+detached.git('checkout', '--detach');
+const notRepo = path.join(TMP, 'not-a-repo');
+fs.mkdirSync(notRepo);
+
+// Forward slashes, as a shell command would carry the path.
+const slash = (p) => p.split(path.sep).join('/');
+const inDir = (cwd, command, env = {}) => decisionOf(runHook('Bash', { command }, env, cwd));
+
+for (const [name, cwd, cmd] of [
+  ['bare', onMain, 'git push'],
+  ['remote_only', onMain, 'git push origin'],
+  ['head', onMain, 'git push origin HEAD'],
+  ['u_head', onMain, 'git push -u origin HEAD'],
+  ['at', onMain, 'git push origin @'],
+  ['follow_tags', onMain, 'git push --follow-tags'],
+  ['master', onMaster, 'git push'],
+  ['after_commit', onMain, 'git commit -m x && git push'],
+  ['cd_first', onFeature, `cd "${slash(onMain)}" && git push`],
+  ['cd_relative', onFeature, 'cd "../on main" && git push'],
+  ['dash_C', onFeature, `git -C "${slash(onMain)}" push`],
+  ['dash_C_relative', TMP, 'git -C on-master push origin HEAD'],
+  ['wrapper', onMain, `${WRAP}push`],
+  ['wrapper_dash_C', onFeature, `${WRAP}-C "${slash(onMain)}" push -u origin HEAD`],
+  ['bash_c', onMain, 'bash -c "git push"'],
+  ['subshell', onMain, 'git -C "$(git push)" status'],
+]) {
+  test(`Bash_PushNamingNoBranch_OnMain_${name}_Denied`, () => {
+    assert.match(inDir(cwd, cmd), PUSH_MAIN);
+    assert.match(inDir(cwd, cmd, { SAFETY_ALLOW_GIT_COMMIT_PUSH: '1' }), PUSH_MAIN);
+  });
+}
+
+for (const [name, cwd, cmd] of [
+  ['feature_branch', onFeature, 'git push'],
+  ['feature_branch_head', onFeature, 'git push -u origin HEAD'],
+  ['cd_to_feature', onMain, `cd "${slash(onFeature)}" && git push`],
+  ['dash_C_to_feature', onMain, `git -C "${slash(onFeature)}" push`],
+  ['detached', detached.dir, 'git push'],
+  ['not_a_repo', notRepo, 'git push'],
+  ['missing_folder', onMain, 'git -C no-such-folder push'],
+  ['no_cwd', undefined, 'git push'],
+  ['variable_cd', onMain, 'cd "$DIR" && git push'],
+  ['variable_dash_C', onMain, 'git -C "$DIR" push'],
+  ['cd_then_semicolon', onMain, 'cd somewhere; git push'],
+  ['later_cd', onMain, 'git status && cd somewhere && git push'],
+  ['switch_first', onMain, 'git checkout -b feature/y && git push -u origin HEAD'],
+  ['git_dir', onMain, 'git --git-dir=/x/.git push'],
+  ['tags_only', onMain, 'git push --tags'],
+  ['named_branch', onMain, 'git push -u origin feature/x'],
+]) {
+  test(`Bash_PushNamingNoBranch_NotOnMain_${name}_Asks`, () => {
+    assert.match(inDir(cwd, cmd), /^ask:git push/);
+  });
+}
+
+test('Bash_GrepForGitPush_OnMain_NotDenied', () => {
+  assert.match(inDir(onMain, 'grep -rn "git push" .'), /^ask:git push/);
 });
 
 // ── Bash false-positive negatives (these must NOT fire) ───────────────

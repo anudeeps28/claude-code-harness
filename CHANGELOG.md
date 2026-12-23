@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). This project adh
 
 ### Added
 
+- **The safety hook always blocks a push to `main`/`master` and a force push (Feature #6j2VQQh68qrqGjfR).** Both used to ask, and with `SAFETY_ALLOW_GIT_COMMIT_PUSH=1`, which the worker sets for its runs, they went through. Now no setting lifts them, in every project; a push of a work branch asks as before (`hooks/README.md`, Security).
+
 - **Review fixes to the worker (Feature #6j2VQQh68qrqGjfR).** A damaged `runs.json` stops starts instead of being overwritten, a project with a run on cannot be removed, an approval made during a planning run does not count, a squash-merged PR counts as merged, the files the worker writes in its home are private to the user, and `questions.json` is written under a lock.
 
 - **The worker plans a Feature, takes your answers and your approval (Feature #6j2VQQh68qrqGjfR, story #6j2VjG4g28qV4rH2).** `POST .../plan` puts a planning run in Up next; it counts against the one `slots` limit, is ended at its plan gate, and a plan waiting there holds no slot. `.../answers` saves an answer, `.../approve` approves and queues the build, and `.../revise` has typed answers worked into the plan before it can be approved. The Feature detail has `gate` and `questions`. An answer to a build's own question restarts that build once none is open. `feature-state.js approve` now moves the Feature's card on every first approval, also when a `run-started` line is there already.
