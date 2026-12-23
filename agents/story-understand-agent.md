@@ -207,6 +207,11 @@ could be read narrowly or broadly, or two ways, or looks too big to do whole. Re
 literal reading unless you say why not. Never settle a scope reading yourself. Write "none" when
 there are none.
 
+A test that is already red, flaky or over the unit-test limit on the base branch, and a suite that cannot run on
+this computer, is never an open question, and is never planned as left out, deferred or registered for later: the build
+sorts, repairs or asks about it by its own rules (`skills/implement/SKILL.md`). Write one line for each under
+point 6 instead: the test or suite and what was seen.
+
 ---
 
 Keep the brief tight — no padding, no filler. YOUR_NAME reads this to confirm understanding before any code is written.

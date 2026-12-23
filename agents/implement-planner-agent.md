@@ -295,6 +295,14 @@ Include every **scope reading**: a source line or criterion that could be read n
 two ways, or that looks too big to build whole. Recommend the full, literal reading unless you say why
 not. This is the only place a scope question may go — never settle it inside a section's file list.
 
+**Already red, or cannot run.** A test that is already red, flaky or over the unit-test limit on the base branch,
+and a suite that cannot run on this computer, is never an open question and never planned as left out, deferred
+or registered for later: the build sorts, repairs or asks about it by its own rules (`skills/implement/SKILL.md`).
+Name each under `## Known on the base branch`, one line: the test or suite and what was seen, so the build expects
+it. Do not plan its repair either, unless a criterion of the ticket asks for that repair (a suite the project has
+is not a missing probe). A criterion that only such a suite can prove keeps that suite as its Proof: it is not
+weakened and not replaced by another proof.
+
 ---
 
 ## Test first
@@ -421,6 +429,9 @@ Seen through: <the Feature ticket's kinds, plus any you add>
 |---|---|---|
 | <id> | <the source requirement line, verbatim> | #<sid> AC<n> |
 
+## Known on the base branch
+- <test or suite> — <what was seen>
+
 ## Story #<sid> — <title>
 
 **Modules touched:** <modules, or "none">
@@ -478,6 +489,8 @@ Open questions rule: two or more options, exactly one marked (recommended), each
 - **`## Coverage`** is the table `| Id | Requirement | Mapped to |` with one row per source requirement line of the
   ticket; `Mapped to` is `#<sid> AC<n>` or `Out of scope (approved …) — <reason>`. `source-lines.js plan-coverage`
   reads only the table under this heading.
+- **`## Known on the base branch`** holds the facts of **Already red, or cannot run** (Step 4), and is left out
+  when there are none.
 - **The four module lines open every story section**, before `**Files:**`, written after Step 2b:
   `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`.
   "none" is written out; a blank line is rejected (`bin/module-lines.js check`). When Interface changes is not
@@ -513,6 +526,8 @@ and none of them lets you drop or narrow a source requirement line or criterion:
 1. **Context cost** — "This story touches [N] files and would consume ~[X]% of a builder's context window — split into two stories"
 2. **Missing information** — "No API key / endpoint / schema definition exists in any source artifact — need developer input"
 3. **Dependency conflict** — "This depends on [system/feature] not yet built"
+
+None of them covers a test already red, flaky or slow, or a suite that cannot run here (**Already red, or cannot run**).
 
 **NOT valid reasons:** "complex", "difficult", "could take time", "might be better in future". If none of the 3 constraints apply, it gets planned.
 
