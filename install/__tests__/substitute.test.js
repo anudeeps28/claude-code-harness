@@ -299,7 +299,7 @@ test('reconcileSettings_PreservesUserEnvAndPermissions', () => {
     permissions: { allow: ['Bash(npm test)'] },
     hooks: {
       PreToolUse: [{ matcher: 'Bash|Write', hooks: [
-        { type: 'command', command: 'node "/old/hooks/safety-check.js"' },
+        { type: 'command', command: 'node "/old/.claude/hooks/safety-check.js"' },
       ] }],
     },
   };
@@ -310,7 +310,7 @@ test('reconcileSettings_PreservesUserEnvAndPermissions', () => {
   // Safety check command should use the new path
   const preToolHooks = result.hooks.PreToolUse[0].hooks;
   assert.ok(preToolHooks.some(h => h.command.includes('/new/hooks/safety-check.js')), 'new hook path used');
-  assert.ok(!preToolHooks.some(h => h.command.includes('/old/hooks/')), 'old hook path removed');
+  assert.ok(!preToolHooks.some(h => h.command.includes('/old/')), 'old hook path removed');
 });
 
 test('reconcileSettings_PreservesUserHooksInSameEvent', () => {
@@ -319,7 +319,7 @@ test('reconcileSettings_PreservesUserHooksInSameEvent', () => {
       PostToolUse: [{
         matcher: 'Write|Edit',
         hooks: [
-          { type: 'command', command: 'node "/old/hooks/drift-check.js"' },
+          { type: 'command', command: 'node "/old/.claude/hooks/drift-check.js"' },
           { type: 'command', command: 'npx prettier --write "$TOOL_INPUT_FILE"' },
         ],
       }],
@@ -330,7 +330,7 @@ test('reconcileSettings_PreservesUserHooksInSameEvent', () => {
   const postToolHooks = result.hooks.PostToolUse[0].hooks;
   assert.ok(postToolHooks.some(h => h.command.includes('prettier')), 'user hook preserved');
   assert.ok(postToolHooks.some(h => h.command.includes('/new/hooks/catalog-trigger.js')), 'new harness hook present');
-  assert.ok(!postToolHooks.some(h => h.command.includes('/old/hooks/')), 'old harness hook removed');
+  assert.ok(!postToolHooks.some(h => h.command.includes('/old/')), 'old harness hook removed');
 });
 
 test('reconcileSettings_UpgradesFromSingleSessionStartToFull', () => {
@@ -356,7 +356,7 @@ test('reconcileSettings_PreservesUserHooksOnDifferentMatcher', () => {
   const existing = {
     hooks: {
       PreToolUse: [
-        { matcher: 'Bash|Write', hooks: [{ type: 'command', command: 'node "/old/hooks/safety-check.js"' }] },
+        { matcher: 'Bash|Write', hooks: [{ type: 'command', command: 'node "/old/.claude/hooks/safety-check.js"' }] },
         { matcher: 'Agent', hooks: [{ type: 'command', command: 'my-custom-validator' }] },
       ],
     },
@@ -568,7 +568,7 @@ test('buildSubstitutions_TodoistProject_NotSubstitutedTreeWide', () => {
   assert.equal(pair, undefined, 'YOUR_TODOIST_PROJECT must not be substituted tree-wide');
 });
 
-test('substituteInTree_TodoistSentinel_LeftIntact', () => {
+test('substituteInFile_TodoistSentinel_LeftIntact', () => {
   // Regression: a todoist install must not rewrite the sentinel in runtime code.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'install-test-'));
   try {

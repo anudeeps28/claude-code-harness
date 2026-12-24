@@ -13,6 +13,13 @@ const {
   backfillManifest,
 } = require('../install.js');
 const updater = require('../lib/updater.js');
+const { sandbox } = require('./sandbox.js');
+
+// A temp home for every run in this file: an update keeps snapshots and copies under ~/.claude.
+const TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-test-home-'));
+process.env.HOME = TEST_HOME;
+process.env.USERPROFILE = TEST_HOME;
+test.after(() => fs.rmSync(TEST_HOME, { recursive: true, force: true }));
 
 // ── HB-1: plan-lint-check.js is still recognised as a harness hook ───────────
 // F73 #83 retired the hook, but it stays in HARNESS_HOOK_SCRIPTS: that is what lets reconcileSettings
@@ -20,12 +27,12 @@ const updater = require('../lib/updater.js');
 
 test('updater_StillRecognisesPlanLintCheckAsAHarnessHook_SoReconcileCanStripIt', () => {
   assert.equal(
-    isHarnessHook({ type: 'command', command: 'node "/h/catalog-trigger.js"' }),
+    isHarnessHook({ type: 'command', command: 'node "/h/.claude/hooks/catalog-trigger.js"' }),
     true,
     'control: catalog-trigger.js must be recognised as a harness hook',
   );
   assert.equal(
-    isHarnessHook({ type: 'command', command: 'node "/h/plan-lint-check.js"' }),
+    isHarnessHook({ type: 'command', command: 'node "/h/.claude/hooks/plan-lint-check.js"' }),
     true,
     'plan-lint-check.js must still be recognised as a harness hook so an old settings.json loses it',
   );
@@ -44,7 +51,7 @@ const countPlanLint = (settings) => {
 };
 
 test('Reconcile_DropsThePlanLintHookFromInstalledSettings', () => {
-  const generated = buildSettings({ hooksUnix: '/h', sessionStartMsg: 'hi', workRoot: '', isGlobal: false });
+  const generated = buildSettings({ hooksUnix: '/h/.claude/hooks', sessionStartMsg: 'hi', workRoot: '', isGlobal: false });
   assert.ok(JSON.stringify(generated).includes('catalog-trigger.js'), 'companion: the generated settings were read');
 
   // An installed settings.json from before #83: the generated hooks, plan-lint among them, and one
@@ -55,9 +62,9 @@ test('Reconcile_DropsThePlanLintHookFromInstalledSettings', () => {
         {
           matcher: 'Write|Edit',
           hooks: [
-            { type: 'command', command: 'node "/h/catalog-trigger.js"' },
-            { type: 'command', command: 'node "/h/drift-check.js"' },
-            { type: 'command', command: 'node "/h/plan-lint-check.js"' },
+            { type: 'command', command: 'node "/h/.claude/hooks/catalog-trigger.js"' },
+            { type: 'command', command: 'node "/h/.claude/hooks/drift-check.js"' },
+            { type: 'command', command: 'node "/h/.claude/hooks/plan-lint-check.js"' },
           ],
         },
         { matcher: 'Write', hooks: [{ type: 'command', command: 'node "/mine/my-own-hook.js"' }] },
@@ -464,5 +471,25 @@ test('Renamed_FreshInstallOverAnOldInstallRemovesAnUnchangedOldFile (AC3, AC20)'
     assert.ok(!manifestFiles(claude).includes(EDITED_OLD), 'a kept old file was recorded as the harness\'s own');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ── What earlier versions shipped at a renamed path ───────────────────────────────────────────────
+
+test('the contents earlier versions shipped at a renamed path are on record', () => {
+  assert.deepStrictEqual(updater.RETIRED_CONTENT.map(([rel, prints]) => [rel, prints.length]), [
+    ['skills/plan-features/references/story-template.md', 1], ['skills/ralph-prd/ralph.sh', 1], ['skills/ralph-prd/ralph.ps1', 1], ['hooks/SECURITY.md', 4],
+  ]);
+});
+
+test('a renamed file as an earlier version shipped it is removed, and one that was edited stays', () => {
+  const p = sandbox().project();
+  p.install();
+  const text = 'as an old version shipped it\r\n';
+  const print = crypto.createHash('sha256').update('as an old version shipped it\n').digest('hex');
+  for (const [mine, stays] of [[text, false], [`${text}my edit\n`, true]]) {
+    p.write('hooks/SECURITY.md', mine);
+    updater.removeRenamed(p.at(''), REPO, [], updater.RENAMED, { shipped: [['hooks/SECURITY.md', [print]]] });
+    assert.strictEqual(p.has('hooks/SECURITY.md'), stays, mine);
   }
 });

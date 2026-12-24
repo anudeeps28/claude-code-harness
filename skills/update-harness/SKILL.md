@@ -6,7 +6,7 @@ description: Check for and apply updates to your claude-code-harness installatio
 ## Interface
 
 **Inputs:** `/update-harness [--global|--project] [--pin <version>|--latest|--local <path>]`. Reads the `.harness-manifest.json` of the project (`.claude/`) and of the global `~/.claude/` folder, including its `update` block, and the fetched changelog.
-**Outputs:** no tasks/ files. It updates the installed harness files and the manifest, writes a snapshot under `~/.claude/.harness-backups/<timestamp>/` first, and reports the changelog and what was applied.
+**Outputs:** no tasks/ files. It updates the installed harness files and the manifest, writes a snapshot under `~/.claude/.harness-backups/<timestamp>/` first, copies each file the person edited that it replaces to `~/.claude/.harness-kept/`, writes the new role roster beside an edited one as `harness-roles.new.json`, and reports the changelog and what was applied.
 **Callable parts:** none.
 **Never breaks:** it never mutates a file before showing the person the changelog and plan and getting confirmation. It snapshots before it applies an update, and deletes a temporary clone afterwards but never a `local` channel source.
 
@@ -74,6 +74,11 @@ then reuse it for both check and update via `--source`.
   git clone --depth 1 --branch "<pinnedVersion>" "<repoUrl>" "<tempDir>"
   ```
 
+If `repoUrl` holds a login (anything before an `@` in an `https://` URL), leave the login out of the clone
+command and out of everything you print: the update takes it out of the manifest. A private repo then needs git's
+own login (a credential helper). When the installer says it is not clear which part is the login, ask the user for
+the URL without one and add `--repo-url <url>` to the Step 6 command.
+
 Use a temp dir under the system temp location (e.g. `mktemp -d`). If the clone fails (offline, bad
 URL, or unknown tag), report the exact error and stop — nothing has been mutated.
 
@@ -91,7 +96,7 @@ node "<sourceDir>/install/install.js" --check --project "<projectDir>" --source 
 ```
 
 Parse the JSON output. Handle `error` first if present (`no-manifest`, `invalid-manifest`,
-`invalid-source`, `fetch-failed`) — narrate it and stop.
+`invalid-source`, `fetch-failed`, `unclear-repo-url`) — narrate it and stop.
 
 Otherwise narrate the result:
 - **Version**: `<currentVersion>` → `<latestVersion>`  (channel: `<channel>`)
@@ -126,6 +131,9 @@ Ready to update claude-code-harness:
 Proceed? [y/N]
 ```
 
+To name the edited files it would keep a copy of, run the Step 6 command with `--dry-run` first: it writes
+nothing.
+
 Wait for explicit confirmation. If denied, clean up the temp source (Step 7) and stop.
 
 ---
@@ -152,7 +160,8 @@ in this order:
 
 Narrate each step as it happens:
 1. Snapshot created at `~/.claude/.harness-backups/<timestamp>/`
-2. Files copied/updated
+2. Files copied/updated. Pass on every `Kept your copy of ...` line, the line about files with no record, and the
+   one about `harness-roles.json`: they say where the person's own versions are
 3. Orphans removed
 4. Settings reconciled
 5. Verification result
@@ -196,8 +205,8 @@ Then report:
 Update complete: v<old> → v<new>  (channel: <channel>)
 Tracker: <tracker>
 
-To restore the previous version:
-  cp -r "<snapshot-path>/"* "<target>/"
+To restore the previous version (on Windows, in Git Bash):
+  cp -R "<snapshot-path>/." "<target>/" && rm "<target>/.harness-snapshot.json"
 ```
 
 If updating **both** targets, repeat steps 3-7 for the second target (each gets its own source fetch,
@@ -232,6 +241,6 @@ A backfilled manifest records no names, and an update fills the skills and agent
 update, ask the user for their name and the project name (enterprise: also the org, lead developer,
 infra, DevOps and QA people) and add `--name`, `--project-name`, `--org`, `--lead-dev`,
 `--infra-person`, `--devops-person` and `--qa-person` to the Step 6 command. A name not given goes back
-to its `YOUR_` placeholder; tell the user so before they confirm.
+to its unfilled placeholder; tell the user so before they confirm.
 
 After backfill, proceed with the normal update flow (Step 3 onwards). Then clean up the temp source.

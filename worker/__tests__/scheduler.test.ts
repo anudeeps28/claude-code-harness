@@ -345,7 +345,7 @@ test('AC2 a Feature that holds a slot is started again in its own, and no other 
       last = reply.text;
       return reply.status === 202 ? true : undefined;
     }, 'F1 is accepted again', () => `; last answer: ${last}`);
-    await eventually(() => rig.stub.runs().find((r) => r.pid !== first.pid && rig.stub.stdin(r.pid).includes('--resume F1"')), 'F1 starts again');
+    await eventually(() => rig.stub.runs([first.pid]).find((r) => rig.stub.stdin(r).includes('--resume F1"')), 'F1 starts again');
     const waiting = await cardSaying(rig.worker.port, 'proj', 'F2', READY);
     assert.equal(runOf(rig, 'F2'), undefined, 'the waiting one does not take the slot');
     assert.equal(waiting.position, 1);

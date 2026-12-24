@@ -110,7 +110,7 @@ test('AC4 park frees the slot and leaves the worktree; un-park puts it last in U
     assert.equal(pids(rig).length, seen.length + 1, 'F3 first; F1 is behind it');
     const third = pids(rig);
     finish(rig, 'F3');
-    const again = await eventually(() => rig.stub.runs().find((r) => !third.includes(r.pid) && rig.stub.claimOutput(r.pid) !== ''), 'F1 is built again');
+    const again = await eventually(() => rig.stub.runs(third).find((r) => rig.stub.claimOutput(r) !== ''), 'F1 is built again');
     assert.equal(messageOf(rig, again), '/implement --resume F1');
     assert.equal(rig.stub.claimOutput(again.pid).trim(), 'free');
     assert.deepEqual(snapshot(worktree), before);

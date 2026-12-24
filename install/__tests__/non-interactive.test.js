@@ -15,6 +15,12 @@ const INSTALL_SH = path.resolve(__dirname, '..', 'install.sh');
 const REPO = path.resolve(__dirname, '..', '..');
 const LOCAL = ['--local', REPO];
 
+// A temp home for every run in this file: an update keeps snapshots and copies under ~/.claude.
+const TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-test-home-'));
+process.env.HOME = TEST_HOME;
+process.env.USERPROFILE = TEST_HOME;
+test.after(() => fs.rmSync(TEST_HOME, { recursive: true, force: true }));
+
 const ENTERPRISE_ONLY_AGENTS = [
   'sprint-plan-gap-analyzer.md',
   'sprint-plan-docs-reader.md',

@@ -127,7 +127,7 @@ export async function lookedAt(rig: Rig, project: string, folder: string, marker
 
 // The program told to build `fid`, if one has been started.
 export function runOf(rig: Rig, fid: string): StubRun | undefined {
-  return rig.stub.runs().find((r) => rig.stub.stdin(r.pid).includes(`/implement --resume ${fid}"`));
+  return rig.stub.runs().find((r) => rig.stub.stdin(r).includes(`/implement --resume ${fid}"`));
 }
 
 export const built = (rig: Rig, fid: string): Promise<StubRun> => eventually(() => runOf(rig, fid), `a build of ${fid} is started`);

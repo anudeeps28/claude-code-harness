@@ -169,10 +169,10 @@ export async function upNext(port: number): Promise<readonly unknown[]> {
 // The program that was sent exactly `message` and is not one of `before`.
 export async function told(rig: Pick<Rig, 'stub'>, message: string, before: readonly number[] = []): Promise<StubRun> {
   return eventually(
-    () => rig.stub.runs().find((r) => !before.includes(r.pid) && rig.stub.stdin(r.pid).includes('\n') && messageOf(rig as Rig, r) === message),
+    () => rig.stub.runs(before).find((r) => rig.stub.stdin(r).includes('\n') && messageOf(rig as Rig, r) === message),
     `a program is told "${message}"`,
-    () => `; told so far: ${rig.stub.runs().map((r) => rig.stub.stdin(r.pid).split('\n')[0]).join(' | ')}`,
+    () => `; told so far: ${rig.stub.runs().map((r) => rig.stub.stdin(r).split('\n')[0]).join(' | ')}`,
   );
 }
 
-export const programsOn = (rig: Pick<Rig, 'stub'>): number => rig.stub.runs().filter((r) => isAlive(r.pid)).length;
+export const programsOn = (rig: Pick<Rig, 'stub'>): number => [...new Set(rig.stub.runs().map((r) => r.pid))].filter(isAlive).length;

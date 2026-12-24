@@ -134,7 +134,7 @@ test('AC2 a second session that ends before it claims keeps the slot, although t
     await cardSaying(rig.worker.port, 'proj', 'F1', STOPPED);
 
     await queue(rig, 'proj', 'F1');
-    const second = await eventually(() => rig.stub.runs().find((r) => r.pid !== first.pid), 'F1 is started again');
+    const second = await eventually(() => rig.stub.runs([first.pid])[0], 'F1 is started again');
     assert.notEqual(sessionOf(second.argv), sessionOf(first.argv), 'it is a new session');
     await gone(second.pid);
     await cardSaying(rig.worker.port, 'proj', 'F1', STOPPED);
