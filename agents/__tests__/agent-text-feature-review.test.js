@@ -56,6 +56,13 @@ test('Security_BuiltInSecurityReviewRunsFromTheWorkFolderOrSaysWhyNot', () => {
   assert.doesNotMatch(readArchitecture(), /Not yet proven:\*\* whether the built-in respects/, 'ARCHITECTURE.md §2 #9 carries the answer');
 });
 
+test('Security_BuiltInSecurityReviewIsToldAboutAKnownFind', () => {
+  const step = section(SECURITY, '## Step 0');
+  mustMatch(step, /claude -p "\/security-review" --append-system-prompt "[^"`'$\\]*<commit>[^"`'$\\]*git show --stat[^"`'$\\]*Never quote[^"`'$\\]*" \\/, 'the nested call is given the sentence, with no quote or expansion in it');
+  mustMatch(step, /only[^.]*commit id[^.]*hex[^.]*path/i, 'only the commit id, checked as hex, and the path are filled in');
+  mustMatch(step, /never copied into (the|your) report with a value in it/i, 'its output is not copied with a value');
+});
+
 // ── #55 architect ────────────────────────────────────────────────────
 
 test('Architect_MigrationsCheckedAgainstAnExistingDatabase', () => {

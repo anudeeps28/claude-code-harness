@@ -116,6 +116,11 @@ Examples:
 - Build: `<!-- your build command -->`
 - Unit tests: `<!-- your unit test command (e.g., dotnet test --filter "Category!=Integration", npm test, pytest tests/unit/, go test ./... -short) -->`
 
+**Test levels** (`rules/test-philosophy.md`):
+- Unit test limit: `<!-- the longest one unit test may take; 1 second when left empty -->`
+- Critical journeys: `<!-- the few journeys that get an end-to-end test (e.g., sign in, place an order); when left empty, the planner proposes them -->`
+- CI wait limit: `<!-- how long a run waits for a CI check it still owes, after the PR opens; 60 minutes when left empty -->`
+
 **Level 2 — Integration Tests (may require Docker/emulators):**
 - Setup: `<!-- command to start dependencies (e.g., docker compose up -d, or "not applicable" if none) -->`
 - Integration tests: `<!-- your integration test command (e.g., dotnet test --filter "Category=Integration", npm run test:integration, pytest tests/integration/) -->`
@@ -129,6 +134,7 @@ Examples:
 **Test filtering (for verify commands):**
 - Run a specific test class: `<!-- e.g., dotnet test --filter "FullyQualifiedName~ClassName", npm test -- --grep "ClassName", pytest tests/test_file.py -->`
 - Run a specific test: `<!-- e.g., dotnet test --filter "MethodName", npm test -- --testNamePattern "test name", pytest tests/test_file.py::test_name -->`
+- Module tests: `<!-- optional, one line per module whose tests are not found by name or folder: <module> → <path or command> -->`
 
 **Custom test script (optional):**
 - If your project has a custom test runner script, specify it here: `<!-- e.g., ./scripts/test.sh, make test, or leave blank if /local-test should orchestrate from the commands above -->`

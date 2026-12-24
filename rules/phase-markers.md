@@ -91,8 +91,11 @@ active session for that project) describes a finished or abandoned run, not a ru
 pre-flight check in `/implement` turns on this word and is **not self-answerable under
 `--autonomous`** — an undefined threshold on a non-self-answerable gate means the run must either halt
 or invent a number, and a real run had to invent one. Thirty minutes is comfortably longer than any
-single step and comfortably shorter than a working session, so a marker older than that belongs to a
-run that is over.
+single step, the waits aside, and comfortably shorter than a working session, so a marker older than that
+belongs to a run that is over. The waits are for a CI check, the test lock and a long command: a marker can
+be older than that while one goes on. A Feature run keeps `tasks/features/<fid>/heartbeat` fresh while it
+waits for CI, and, under `verify-lock: global`, while it waits for the test lock or runs a command under it;
+`feature-state.js claim` and `live` read that file. A standalone run keeps none.
 
 Two qualifications, both learned the hard way:
 

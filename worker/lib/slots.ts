@@ -1,6 +1,7 @@
-// Which of the worker's runs hold a slot: until the run has ended with its PR open or its work finished, was parked, or,
-// for a planning run, reached its gate.
+// Which of the worker's runs hold a slot: until the run has ended with its PR open (and no suite left to CI) or its work
+// finished, was parked, or, for a planning run, reached its gate.
 import { loadFeature } from './board-files.js';
+import type { FeatureFacts } from './board-files.js';
 import { claimedSince, readClaim } from './claim.js';
 import type { Project } from './projects.js';
 import { readTrackerItems } from './readers/tracker-local.js';
@@ -8,18 +9,23 @@ import { lastRunEvent } from './readers/progress-log.js';
 import { runKey, unknownKeys } from './runs-file.js';
 import type { RunEntry, SavedRuns } from './runs-file.js';
 
-// Whether the Feature's own log says there is nothing left to build.
+// A run whose PR leaves a suite to CI goes on after it opens, and logs `run-finished` once CI owes nothing.
+const leftToCi = (facts: FeatureFacts): boolean => facts.state.header['ci-owed'] !== undefined;
+
+// Whether the Feature's own log says there is nothing left to do.
 export function featureOver(project: Project, fid: string): boolean {
   const facts = loadFeature(project.path, project.id, fid).value;
   if (facts === null) return false;
   const last = lastRunEvent(facts.log);
-  return last === 'pr-opened' || last === 'run-finished';
+  return last === 'run-finished' || (last === 'pr-opened' && !leftToCi(facts));
 }
 
-// Whether the Feature is over, or has had its PR opened, also when the run was carried on after it.
+// Whether the Feature is over, or once was, also when the run was carried on after it.
 export function nothingLeft(project: Project, fid: string): boolean {
-  const log = loadFeature(project.path, project.id, fid).value?.log ?? [];
-  return featureOver(project, fid) || log.some((line) => line.event === 'pr-opened');
+  const facts = loadFeature(project.path, project.id, fid).value;
+  if (facts === null) return false;
+  const logged = (event: string): boolean => facts.log.some((line) => line.event === event);
+  return featureOver(project, fid) || (logged('pr-opened') && (!leftToCi(facts) || logged('run-finished')));
 }
 
 // Whether the plan gate has been shown, or the plan already approved.

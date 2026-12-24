@@ -46,7 +46,8 @@ flowchart TB
 The red box is the one place you decide: the plan gate shows the plan, how every requirement line of
 the source document is covered, and every question the run has, each with a recommended answer. After
 your answers to the questions (or your word to take every recommended answer) and your go, it runs straight to the PR, stopping only for something genuinely new (a contradiction, an
-irreversible action, a scope change, a failure it cannot fix). The amber PR gate is automatic — no PR
+irreversible action, a scope change, a clash with main, a failure it cannot fix; the full list is under
+**Autonomous mode**). The amber PR gate is automatic — no PR
 while a criterion is unmet. Every step is saved, so `/implement --resume <id>` carries on after a crash.
 
 ---
@@ -79,7 +80,9 @@ between them. `/implement 40` shows you one plan — the stories in dependency o
 Demo, and anything it needs from you — and that is the only stop. Then it builds the stories one
 after another, committing each to the Feature branch only after its tests pass, runs the seven-check
 panel and **Prove it** on the whole branch, and opens one PR — only when every acceptance criterion
-is met.
+is met (a test suite that only your CI can run is named in the PR, and the run is not done until that
+check passed and its log shows the tests ran). A red test the Feature did not break is repaired too: a small one in its own commit, one of 3
+points or less as one more story of the Feature (listed in the PR), and anything bigger after asking you.
 
 **Building a standalone item.** `/implement 42 --standalone` builds one story or bug on its own
 branch: understand → goal → plan → **plan gate** → build the story (the same loop a Feature's story
@@ -270,6 +273,8 @@ The installer asks:
 6. **PRD output mode** — File only, tracker only, or both (with canonical source choice)
 7. **CONTEXT.md + ADR** (project only) — Copies a CONTEXT.md template (architecture map, domain glossary and codebase conventions) and the ADR convention to your project root.
 
+A project install also writes `docs/self-check.md`, five lines on what code in this project always does. Commit it and add your own lines: every builder checks its change against it. `--update` adds the file when it is missing and never changes it.
+
 Then:
 - **Solo:** `/implement #42` or `/plan`
 - **Enterprise:** `/implement 9950` or `/sprint-plan 8`
@@ -281,7 +286,7 @@ node claude-code-harness/install/install.js --yes --project /my/app \
   --name "Alex" --project-name "my-app"
 ```
 
-`--help` lists every flag (`--pack`, `--tracker`, `--prd-mode`, ADO/Todoist/team fields, etc.). Any values you omit stay as placeholders, and the installer prints the exact command to fill them in later.
+`--help` lists every flag (`--pack`, `--tracker`, `--prd-mode`, ADO/Todoist/team fields, etc.). Any values you omit stay as placeholders, and the installer names their flags; for Azure DevOps values it also prints the `--update` command that sets them.
 
 ---
 
@@ -418,11 +423,13 @@ PLAN THE FEATURE
     access, contradictions, scope readings), each with a recommended answer
 
 BEFORE THE FIRST STORY
-  → Disk check for the Feature worktree; lists any command no allow rule covers
+  → Disk check for the Feature worktree; lists the run's known commands no allow rule covers
 
 RUN THE STORIES
   → One story at a time, on the Feature branch, once its blockers are committed
   → Each built by story-builder and checked by story-reviewer, then one commit with a "Story: #<id>" line
+  → The builder checks its diff against docs/self-check.md; every existing test of each changed module
+    runs before the commit
   → A story that is BLOCKED twice is stuck: it and its dependents wait for a person, no PR
 
 THE FEATURE PANEL
@@ -433,7 +440,9 @@ THE FEATURE PANEL
 PROVE IT, THE PR GATE, ONE PR
   → Each criterion's proof on the real system; any tool the Feature makes run on a second case
   → In a scratch copy, the line that makes each criterion true is broken once: its test must go red
-  → No PR while a criterion is not met, unless a person needs to sign it off or chose to defer it
+  → Then the base branch is merged in; each clash is a question for you, and the checks run again
+  → No PR while a criterion is not met, unless a person needs to sign it off or chose to defer it, or it
+    waits for CI
   → One PR from the Feature branch, with the run report and the decisions made on your behalf
 ```
 
@@ -464,6 +473,8 @@ Phase 2: BUILD THE STORY (the story loop, as in a Feature)
   → story-builder writes the tests, suite-runner shows them red (the red is recorded), story-builder
     writes the code, suite-runner shows them green, two story-reviewers, then the story's commit
   → In your working folder, no isolation; a branch check before the loop and a restore before each retry
+  → The builder checks its diff against docs/self-check.md; every existing test of each changed module
+    runs before the commit
   → 3 failures → auto-invokes /debug; a failure it cannot fix stops the run
 
 Phase 2.5: LOCAL VERIFICATION
@@ -475,7 +486,7 @@ Phase 3: REVIEW + e2e GATE + PR
   → Closing check when this story completes a coverage table: every doc line vs the code
   → Review fixes go to story-builder test first and are committed on their own
   → Drafts the PR description (enterprise: updates the Master Status Table)
-  → Pushes and opens the PR — no stop (with --step: "Review the commits. Say 'push'")
+  → Pushes and opens the PR — no stop (with --step: you push, open the PR and say 'pushed')
 ```
 
 Every step leaves a saved state behind, so `/implement --resume <id>` carries on from the last
@@ -501,10 +512,12 @@ choosing between two readings is never a "reversible decision": it is asked at t
 run pauses if it only shows up mid-build. In every mode.
 
 **Pause-anyway triggers** — the run stops and asks: a contradiction it can't reconcile, an
-irreversible action, a scope change, scope narrowing, a missing dependency, or the 3-failed-attempts
-rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
+irreversible action, a scope change, scope narrowing, a missing dependency, a suite that cannot run, a clash
+with the base branch, a password find, a push that fails or a password scan that fails twice, CI that has
+not answered at the time limit, a PR closed without merging or merged with work still ahead, a big repair of a
+test the run did not break, or the 3-failed-attempts rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
-**The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own plan-gate answers (those appear under "Your answers at the plan gate") — so you see every reversible call made without
+**The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own answers (those given at the plan gate appear under "Your answers at the plan gate", those given during the run under "Your answers during the run") — so you see every reversible call made without
 you. There is no auto-merge: the PR always waits for your verdict — approve to merge, or request
 changes and then re-enter the PR yourself with `/implement --rework <PR#>` (see the reject loop below).
 
@@ -538,7 +551,7 @@ branch, and pushes so the PR updates in place.
 | `prover` | sonnet | `/implement` Prove it | Runs each criterion's proof on the real system in a scratch copy, a tool on a second case, breaks each main test once; one line per criterion; fixes nothing. Job `diagnose` (the cause of a failed criterion, also for a standalone story's e2e gate; it needs only the criterion, its three records and what was seen) is called on opus |
 | `story-builder` | sonnet | `/implement` | Writes the approved Interface lines (job `interface`), the tests first from the criteria, the code that turns them green, or a fix; never stages, commits or pushes |
 | `story-reviewer` | sonnet | `/implement` | Reviews in one named mode (Correctness, Rules and quality, Re-review, Cross-story); findings only, edits nothing |
-| `suite-runner` | sonnet | `/implement` | Runs the build and test commands and returns only exit codes, counts and each failing test's first error line |
+| `suite-runner` | sonnet | `/implement` | Runs the build and test commands and returns only exit codes, durations, counts, what did not run, each failing test's first error line and any slow unit test |
 | `tracker-helper` | haiku | `/implement` | Runs the given tracker adapter commands (card moves, deferral items), reads each write back and reports it; never improvises another command |
 | `babysit-pr-analyst` | sonnet | `/babysit-pr` | Categorizes threads as fix/reply |
 | `babysit-pr-fixer` | sonnet | `/babysit-pr` | Applies code fixes |
@@ -611,7 +624,7 @@ All hooks run on Node.js (>= 20). One cross-platform implementation.
 |---|---|---|
 | `code-style.md` | `src/**` | Code style — defers to `tasks/lessons.md` for stack-specific conventions |
 | `testing.md` | `tests/**` | Unit, integration, and acceptance test rules |
-| `test-philosophy.md` | `**/*` | Testing philosophy — 3 levels of testing, mandatory test strategy, verify commands must include tests |
+| `test-philosophy.md` | `**/*` | Testing philosophy — 3 levels of testing (unit, integration where parts meet, end to end for critical journeys), each behaviour tested once, unit tests under 1 second, mandatory test strategy, verify commands must include tests |
 | `security.md` | `**/*.{cs,ts,js,py}` | No hardcoded secrets, parameterized queries |
 | `documentation.md` | `docs/**`, `*.md` | Don't modify architecture docs |
 
@@ -655,15 +668,20 @@ All four tracker adapters (ADO, GitHub, Todoist, local) implement the same 8-scr
 
 To add a new tracker (Linear, Jira): implement these 8 scripts and drop them in `trackers/your-tracker/`.
 
-### Code-platform adapters (PR review)
+### Code-platform adapters (pull requests)
 
-PR operations live in a **separate** `code-platform/` layer, independent of the task tracker. Skills like `/babysit-pr` call `code-platform/active/<script>`. Each backend implements the same 4-script interface:
+Pull request operations live in a **separate** `code-platform/` layer, independent of the task tracker. Skills like `/babysit-pr` call `code-platform/active/<script>`. Each backend implements the same 5-script interface:
 - `get-pr-review-threads.sh <PR_ID>` — Returns unresolved review threads
 - `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` — Posts a reply
 - `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` — Resolves a thread
-- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the worker starts a Feature only once what it waits for is merged, or closed when it has no PR)
+- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the worker starts a Feature only once what it waits for is merged, or closed when it has no PR; the session-start worktree cleanup offers a worktree for removal only when its PR is merged)
+- `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]` — Lists a PR's CI checks, or prints one check's log (`/implement` waits on it for a suite only CI can run)
 
 Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no platform is configured).
+
+### Passwords and keys in commits (optional: `gitleaks`)
+
+`/implement` pushes its branch once before the PR, right before it opens (a later CI fix or added story is pushed to the open PR). When [`gitleaks`](https://github.com/gitleaks/gitleaks) 8.19 or newer is installed, it also scans everything it commits, and every commit it is about to push, and stops on a find. Installing it is worth it; a run never installs it for you, and without it the run says `not scanned for passwords`. A commit message and a Feature's PR text are scanned too. A push also stops when only the branch's own `gitleaks:allow` comment, `.gitleaksignore` line or `.gitleaks.toml` hides a find from the settings of `origin`'s default branch, unless you approved that one find. A clean scan means "nothing found", not "nothing there": kinds `gitleaks` does not know, an ordinary-looking password, one inside a picture or an archive and one in a UTF-16 file are not caught. The scan before a commit does not see into a file git treats as binary; the scan before the push does. With git older than 2.36, a value added only while resolving a merge made outside the run is not caught either, and a push of merges says so.
 
 ---
 
@@ -744,7 +762,7 @@ claude-code-harness/
 ├── hooks/            ← 12 hook scripts
 ├── rules/            ← 15 rule files (5 path-scoped)
 ├── trackers/         ← 4 tracker adapters: ado, github, todoist, local (8 scripts each; github is a 15-script superset)
-├── code-platform/    ← 3 PR backends: github, azure-repos, none (4 scripts each)
+├── code-platform/    ← 3 PR backends: github, azure-repos, none (5 scripts each)
 ├── templates/tasks/  ← blank task files for new projects
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
@@ -768,7 +786,7 @@ claude-code-harness/
 - **File-based state** — `tasks/` files are the source of truth. No database, no external service. Git-friendly, diff-friendly, human-readable.
 - **Adversarial evaluation** — The evaluator agent has a different prompt than the builder. It tries to break things, not defend them. Prevents self-evaluation bias.
 - **Model routing** — Opus for thinking, Sonnet for typing, Haiku for data gathering. Saves cost without sacrificing quality.
-- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles PR review threads and the merged-PR lookup with its own 4-script interface. Adding a new tracker = implementing 8 shell scripts.
+- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles pull requests with its own 5-script interface. Adding a new tracker = implementing 8 shell scripts.
 
 ---
 

@@ -27,6 +27,15 @@ const GOOD = [
   '1. N/A',
 ].join('\n');
 
+// One reading of a Proof line, for proof-check.js and pr-gate.js (story #6j2VR4rpGGvvPPgR).
+test('ProofKind_MarksAroundTheKindAreNotPartOfIt', () => {
+  const { proofKind } = require(SCRIPT);
+  for (const [line, kind] of [
+    ['e2e — tests/e2e/a.spec.ts', 'e2e'], ['**Integration** - Api_Saves', 'integration'], ['`unit` Button_Renders', 'unit'],
+    ['', ''], [undefined, ''],
+  ]) assert.strictEqual(proofKind(line), kind, String(line));
+});
+
 function run(content, extra = [], name = 'test-strategy.md') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proof-'));
   const file = path.join(dir, name);

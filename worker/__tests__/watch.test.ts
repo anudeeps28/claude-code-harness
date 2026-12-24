@@ -244,6 +244,53 @@ test('a watcher that errors again and again is re-armed with a back-off (AC4, N5
   }
 });
 
+// A write made just after fs.watch returns can go unreported (macOS), so a new watcher owes one "look at all of tasks/".
+const rootChanges = (changes: readonly { change: WatchChange }[]) => changes.filter((c) => c.change.relPath === 'tasks/').length;
+
+test('a newly armed watcher says once that tasks/ may have changed; a removed or closed one never does (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const kept = collector();
+  const gone = collector();
+  const watcher = watchProjects([], kept.onChange);
+  const closed = watchProjects([project(root, 'closed')], gone.onChange);
+  try {
+    closed.close();
+    watcher.subscribe(gone.onChange);
+    watcher.add(project(root, 'removed'));
+    watcher.remove('removed');
+    // Nothing is written from here on.
+    watcher.add(project(root, 'quiet'));
+    await waitFor(() => (rootChanges(kept.changes) > 0 ? true : undefined), 1500, 'the tasks/ change after add()');
+    // Timing is the criterion: a second one, or one for a removed or closed watcher, would show in this window.
+    await sleep(1000);
+    assert.equal(rootChanges(kept.changes), 1, 'exactly one tasks/ change');
+    assert.deepEqual([...new Set(gone.changes.map((c) => c.change.project))], ['quiet'], 'none for a removed or closed watcher');
+  } finally {
+    watcher.close();
+    closed.close();
+    cleanup(root);
+  }
+});
+
+test('a watcher armed again after an error says it once more when it has settled (AC4)', async () => {
+  const root = tempDir('worker-watch-');
+  const p = project(root, 'rearmed');
+  // Stand-ins that report no file, the first one erroring: every change seen comes from the watcher module itself.
+  const quiet = () => Object.assign(new EventEmitter(), { close: () => undefined }) as unknown as fs.FSWatcher;
+  let starts = 0;
+  const spy = mock.method(fs, 'watch', () => (starts++ === 0 ? failingWatcher() : quiet()));
+  const { changes, onChange } = collector();
+  const watcher = watchWithWarnings([p], onChange, { onWarning: () => undefined });
+  try {
+    // Two: one as it is armed again (what was missed while it was down), one after it has settled.
+    await waitFor(() => (rootChanges(changes) >= 2 ? true : undefined), 1500, 'both tasks/ changes after the re-arm');
+  } finally {
+    watcher.close();
+    spy.mock.restore();
+    cleanup(root);
+  }
+});
+
 test('a project added after start is watched at once (K2, AC4)', async () => {
   const root = tempDir('worker-watch-');
   const p = project(root, 'added');

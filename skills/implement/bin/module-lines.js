@@ -68,9 +68,24 @@
 //   Without --context there is no map; it does not search for CONTEXT.md; an unreadable --context counts the
 //   same. With no map it prints "no architecture map: <path>" per path and exits 0.
 // Exit 2: usage error.
+//
+// Usage: node module-lines.js tests --paths-file <file> [--context <CONTEXT.md>] [--root <dir>] [--notes <file>]
+//   The neighbour tests of a change: every existing test of every module it changed. The paths are mapped to
+//   modules by the map; with no map a module is a top-level folder, or the folder one level inside src/, lib/,
+//   apps/ or packages/. "Existing" means in HEAD of --root (the story's base: run it before the commit) and
+//   still on disk; a changed test of a module that had tests there is listed too (a renamed one). A path that
+//   is a folder stands for the files inside it (node_modules, dist, .git and symlinks left out).
+//   --notes <file>     the project's notes file, for its "Module tests: <module> → <path or command>" lines
+//                      (default: tasks/lessons.md and tasks/notes.md under --root)
+//   Prints, one per line, exit 0:
+//     <module>: <test file, or the command or path of its "Module tests:" line>
+//     all: <why>       run the whole unit and integration suites: a changed module has no tests to be found,
+//                      a changed file of code is in no module, or HEAD cannot be listed
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { testsOf, isTestFile, namedAfter, namesOf } = require('./tests-of');
 const { storySections } = require('./proof-check');
 
 const LABELS = ['Modules touched', 'Interface changes', 'New dependencies', 'Never-breaks at risk'];
@@ -549,6 +564,123 @@ function mainFrontDoorsFiles(argv, usageText) {
   printDoors([...new Set(touched)], ctx, map, root, unmapped);
 }
 
+// A changed file that is a document, not code: it needs no test run when it is in no module.
+const BUILD_INPUT = /(^|\/)(((requirements|constraints)[^/]*|CMakeLists)\.txt|requirements\/.*\.txt)$/i;
+const DOCUMENT = /\.(md|markdown|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico|pdf)$|(^|\/)(LICENSE|NOTICE|CODEOWNERS|\.gitignore|\.gitattributes|\.editorconfig)$|^docs\/(.*\.html|(?!(.*\/)?dist\/$)(.*\/)?)$/i;
+
+// The module (name and folder) of a changed file, from the map when there is one; null when it is in none.
+function testModuleOf(file, map) {
+  if (map) {
+    const name = moduleOfFile(file, map);
+    if (!name) return null;
+    const row = map.find((r) => r.name === name);
+    const isAgent = /^agents\/[^/]+\.md$/.test(file);
+    return { name, folder: isAgent || !row || !row.file ? 'agents' : path.posix.dirname(row.file) };
+  }
+  const nested = file.match(/^((?:src|lib|apps|packages)\/([^/]+))\//);
+  if (nested) return { name: nested[2], folder: nested[1] };
+  const top = file.match(/^([^/]+)\//);
+  const notAModule = ['src', 'lib', 'apps', 'packages', 'docs', 'test', 'tests', '__tests__', 'spec'];
+  return top && !notAModule.includes(top[1]) ? { name: top[1], folder: top[1] } : null;
+}
+
+// The module a changed test file outside every module folder tests, by its name; null when none is named so.
+function moduleNamedBy(file, map, files) {
+  if (!isTestFile(file)) return null;
+  if (file.startsWith('agents/__tests__/')) return { name: 'agents', folder: 'agents' };
+  const known = (map ? map.map((r) => r.file) : files)
+    .map((f) => f && testModuleOf(f, map))
+    .filter(Boolean);
+  const names = namedAfter(file);
+  return known.find((m) => namesOf(m).some((n) => names.includes(n))) || null;
+}
+
+// The changed modules (once each) and the reasons to run everything.
+// A path as the paths file may give it (quoted, or with "\\"), as git lists it.
+const asListed = (raw) => path.posix.normalize(raw.replace(/^"(.*)"$/, '$1').replace(/\\/g, '/'));
+
+const NOT_WALKED = new Set(['node_modules', 'dist', '.git']);
+
+// The files inside a folder, at any depth. No symlink and no folder of NOT_WALKED is followed; a `dist` folder
+// is listed as itself ("x/dist/"), so built output is still seen as a change.
+function filesInside(root, folder) {
+  return fs.readdirSync(path.join(root, folder), { withFileTypes: true })
+    .filter((e) => !e.isSymbolicLink())
+    .flatMap((e) => {
+      const inner = path.posix.join(folder, e.name);
+      if (!e.isDirectory()) return [inner];
+      if (e.name === 'dist') return [`${inner}/`];
+      return NOT_WALKED.has(e.name) ? [] : filesInside(root, inner);
+    });
+}
+
+// A given path that is a folder on disk, replaced by the files inside it: git status shows a new folder as one
+// line. A path that is no folder (a deleted file too), a folder of NOT_WALKED and one with no files to list stay
+// as given, a trailing "/" included (it tells a folder from a file), so the change is still seen.
+function filesUnder(root, given) {
+  const folder = given.replace(/\/$/, '');
+  let stat;
+  try { stat = fs.lstatSync(path.join(root, folder)); } catch { return [given]; }
+  if (!stat.isDirectory() || NOT_WALKED.has(path.posix.basename(folder))) return [given];
+  const found = filesInside(root, folder);
+  return found.length ? found : [given];
+}
+
+function changedModules(paths, map, files) {
+  const modules = new Map();
+  const reasons = [];
+  for (const file of paths) {
+    const module = testModuleOf(file, map) || moduleNamedBy(file, map, files);
+    if (module) modules.set(`${module.folder}\n${module.name}`, module);
+    else if (BUILD_INPUT.test(file) || !DOCUMENT.test(file)) reasons.push(`all: ${file} is code in no module`);
+  }
+  return { modules: [...modules.values()], reasons };
+}
+
+// The lines of each changed module. Whether it has tests is told from HEAD, so a test the change itself adds
+// never stands in for none; what is listed is what is on disk now, a renamed test under its new name.
+function neighbourLines(modules, head, paths, root, notes) {
+  const onDisk = (file) => fs.existsSync(path.join(root, file));
+  const current = [...new Set([...head, ...paths])].filter(onDisk);
+  return modules.flatMap((module) => {
+    const before = testsOf([module], head, notes);
+    return before[0].startsWith('all: ') ? before : testsOf([module], current, notes);
+  });
+}
+
+// The files of HEAD under `root`, or null when they cannot be listed.
+function headFiles(root) {
+  const r = spawnSync('git', ['-C', root, 'ls-tree', '-r', '-z', '--name-only', 'HEAD'], { encoding: 'utf8', maxBuffer: 1 << 28 });
+  return r.status === 0 ? r.stdout.split('\0').filter(Boolean) : null;
+}
+
+function readNotes(root, given) {
+  if (given) {
+    try { return fs.readFileSync(given, 'utf8'); } catch (e) { return e.code === 'ENOENT' ? '' : die(`cannot read ${given}`); }
+  }
+  return ['lessons.md', 'notes.md'].map((name) => {
+    try { return fs.readFileSync(path.join(root, 'tasks', name), 'utf8'); } catch { return ''; }
+  }).join('\n');
+}
+
+const TESTS_USAGE = 'usage: module-lines.js tests --paths-file <file> [--context <CONTEXT.md>] [--root <dir>] [--notes <file>]';
+
+function mainTests(argv) {
+  const flags = parseFlags(argv, 1, ['paths-file', 'context', 'root', 'notes'], TESTS_USAGE);
+  if (!flags['paths-file']) die(TESTS_USAGE);
+  const root = flags.root || process.cwd();
+  const paths = readPathsFile(flags['paths-file']).flatMap((p) => filesUnder(root, asListed(p)));
+  const rows = readMap(flags.context || path.join(root, 'CONTEXT.md'));
+  const map = rows && rows.length ? rows : null;
+  const files = headFiles(root);
+  let lines = [`all: cannot list the files of HEAD in ${root}`];
+  if (files) {
+    const { modules, reasons } = changedModules(paths, map, files);
+    lines = [...neighbourLines(modules, files, paths, root, readNotes(root, flags.notes)), ...reasons];
+  }
+  if (lines.length) process.stdout.write([...new Set(lines)].join('\n') + '\n');
+}
+
 // The "--name value" pairs of argv from index `from`: each name must be in `allowed` and carry a value
 // (a leading "#" is stripped from --story). A bad argument is a usage error (exit 2).
 function parseFlags(argv, from, allowed, usageText) {
@@ -600,12 +732,14 @@ function mainCheck(argv) {
   if (problems.length) process.exit(1);
 }
 
-const COMMANDS = { check: mainCheck, interface: mainInterface, 'front-doors': mainFrontDoors, touched: mainTouched };
+const COMMANDS = { check: mainCheck, interface: mainInterface, 'front-doors': mainFrontDoors, touched: mainTouched, tests: mainTests };
 
 function main(argv) {
   const run = Object.hasOwn(COMMANDS, argv[0]) ? COMMANDS[argv[0]] : null;
   if (!run) die(CHECK_USAGE);
   return run(argv);
 }
+
+module.exports = { testsOf };
 
 if (require.main === module) main(process.argv.slice(2));

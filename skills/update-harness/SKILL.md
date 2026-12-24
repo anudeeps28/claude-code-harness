@@ -140,6 +140,16 @@ node "<sourceDir>/install/install.js" --update --project "<projectDir>" --source
 # or --global for global installs
 ```
 
+If the output says the ADO scripts will say "not configured", ask the user for each named value and run
+the same command again with those `--ado-*` flags now, while `<sourceDir>` still exists.
+
+If it says the code platform of this install is not recorded, ask the user which to do, offering these
+in this order:
+1. **Keep my own scripts** — change nothing: it stays unknown, and updates leave the scripts alone.
+   This is the answer for hand-written PR scripts.
+2. github, azure-repos or none — set `codePlatform` in `.harness-manifest.json` to it and run the same
+   command again. Say before they choose that any of these replaces their own PR scripts.
+
 Narrate each step as it happens:
 1. Snapshot created at `~/.claude/.harness-backups/<timestamp>/`
 2. Files copied/updated
@@ -207,15 +217,21 @@ node "<sourceDir>/install/install.js" --backfill --project "<projectDir>"
 
 The backfill:
 1. **Detects workflowPack** — enterprise-only agents present → `enterprise`, else `solo`.
-2. **Detects tracker** — from the adapter scripts in `<target>/trackers/active/` (`az boards` → ado,
-   `td ` → todoist, else github).
+2. **Detects tracker and code platform** — from the installed adapter scripts. One it cannot tell is
+   recorded as `null`, and an update leaves those scripts as they are.
 3. **Writes the manifest** — including a default `update` block (channel `latest`). No clone path is
-   recorded; future updates fetch on demand.
+   recorded; future updates fetch on demand. No other file is changed.
 
 Narrate the process:
 ```
 You installed the harness before manifests were added.
 I'll create one — future updates fetch the latest source automatically, no local clone needed.
 ```
+
+A backfilled manifest records no names, and an update fills the skills and agents again. Before the
+update, ask the user for their name and the project name (enterprise: also the org, lead developer,
+infra, DevOps and QA people) and add `--name`, `--project-name`, `--org`, `--lead-dev`,
+`--infra-person`, `--devops-person` and `--qa-person` to the Step 6 command. A name not given goes back
+to its `YOUR_` placeholder; tell the user so before they confirm.
 
 After backfill, proceed with the normal update flow (Step 3 onwards). Then clean up the temp source.

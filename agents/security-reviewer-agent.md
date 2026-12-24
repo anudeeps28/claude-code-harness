@@ -43,6 +43,20 @@ cd "<work folder>" && claude -p "/security-review" \
   --allowedTools "Bash(git diff:*)" "Bash(git status:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git branch:*)" "Bash(git rev-parse:*)" Read Glob Grep Task
 ```
 
+**When your brief carries a find line** (a value the password scan found in a commit), the built-in reads
+history on its own, so it is told too. Add this after `"/security-review"`, one set of sentences per find, all
+in the one string:
+
+```bash
+cd "<work folder>" && claude -p "/security-review" --append-system-prompt "Commit <commit> holds a value that must never be printed, in the file <file>. Open that commit only with git show --stat <commit>, never with a plain git show or git log -p. Never quote a value from a commit or a file, and give these sentences to every agent you start." \
+  --allowedTools "Bash(git diff:*)" "Bash(git status:*)" "Bash(git log:*)" "Bash(git show:*)" "Bash(git branch:*)" "Bash(git rev-parse:*)" Read Glob Grep Task
+```
+
+Fill in only the commit id, checked to be hex and nothing else, and the path. Nothing else from the brief goes
+inside the shell string. A path with any character besides letters, digits, spaces and `. _ / -` is left out,
+with its `, in the file`. What the built-in prints is never copied into your report with a value in it: write
+`[value hidden]` in its place.
+
 **Proven, not assumed** (F6 spike, 2026-10-06, Claude Code 2.1.289): run this way from a Feature
 worktree whose home folder is on main, it reviewed the worktree's branch and reported the vulnerability
 planted there, at its file and line. The `cd` is what counts: the main session's folder is home, on

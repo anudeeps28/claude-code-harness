@@ -5,7 +5,7 @@
 //   - worktree-size-gb: 3
 //   - verify-lock: per-story
 //
-// Template placeholders ("<!-- ... -->") count as unset.
+// Template placeholders ("<!-- ... -->") count as unset. It also reads the manifest's codePlatform.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -15,6 +15,15 @@ function lessonsFile(root) {
     if (fs.existsSync(f)) return f;
   }
   return null;
+}
+
+/** The codePlatform the installed manifest names, or undefined (no manifest, or not readable). */
+function codePlatform(root) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, '.claude', '.harness-manifest.json'), 'utf8')).codePlatform;
+  } catch {
+    return undefined;
+  }
 }
 
 /** @returns {Record<string, string>} */
@@ -32,4 +41,4 @@ function readSettings(root = process.cwd()) {
   return settings;
 }
 
-module.exports = { readSettings, lessonsFile };
+module.exports = { readSettings, lessonsFile, codePlatform };

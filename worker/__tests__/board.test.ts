@@ -303,3 +303,20 @@ test('AC5 terminal builds unchanged: a quiet one stays in Running, marked stale'
   assert.match(card.status, /^No new step for \d+ min$/);
   assert.deepEqual(board.columns.needsYou, []);
 });
+
+test('a Feature with an open PR and an open question needs the person', async () => {
+  const project = gitFixtureProject('in-pr', false);
+  try {
+    const now = new Date(T0 + 2 * HOUR);
+    const placed = async () => allCards(await buildBoard([{ id: 'in-pr', path: project.folder }], { now, workerRuns: none }));
+    const before = await buildBoard([{ id: 'in-pr', path: project.folder }], { now, workerRuns: none });
+    assert.deepEqual(before.columns.inPr.map((c) => c.fid), ['fpr'], 'companion: with no question the card is in In PR');
+    const asked = [{ id: 'pause-1', text: 'The CI check never appeared. What now?', answer: null, options: [] }];
+    fs.writeFileSync(path.join(project.folder, 'tasks', 'features', 'fpr', 'questions.json'), JSON.stringify(asked));
+    const after = await buildBoard([{ id: 'in-pr', path: project.folder }], { now, workerRuns: none });
+    assert.deepEqual(after.columns.needsYou.map((c) => [c.fid, c.status, c.dot]), [['fpr', 'Question', 'ask']]);
+    assert.equal((await placed()).length, 1, 'one card, in one column');
+  } finally {
+    cleanup(path.dirname(project.folder));
+  }
+});

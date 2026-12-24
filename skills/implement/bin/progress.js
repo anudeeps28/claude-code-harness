@@ -15,10 +15,10 @@ const path = require('node:path');
 
 const EVENTS = new Set([
   'run-started', 'run-resumed', 'run-paused', 'run-finished',
-  'phase', 'step', 'review-done', 'pr-opened',
+  'phase', 'step', 'review-done', 'branch-pushed', 'pr-opened',
   'tracker-error',
   'story-started', 'story-committed', 'story-stuck',
-  'interface-written',
+  'interface-written', 'suite-run', 'ci-waiting', 'ci-result',
 ]);
 const PHASES = new Set(['planning', 'coding', 'testing', 'reviewing', 'shipping']);
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -33,6 +33,14 @@ function cleanDetail(text) {
     .replace(/ {2,}/g, ' ')
     .trim()
     .slice(0, MAX_DETAIL);
+}
+
+// One line of progress.log as {who, event, detail}, or null. `who` is its "story=..." or "feature=... " part.
+const LINE = /^\[harness\] ts=\S+ (.*?) event=(\S+) phase=\S+ detail="(.*)"$/;
+
+function parseLine(line) {
+  const m = line.match(LINE);
+  return m && { who: m[1], event: m[2], detail: m[3] };
 }
 
 function fail(message) {
@@ -76,6 +84,6 @@ function main() {
   }
 }
 
-if (require.main === module) main();
+module.exports = { writeLine, cleanDetail, parseLine };
 
-module.exports = { writeLine };
+if (require.main === module) main();

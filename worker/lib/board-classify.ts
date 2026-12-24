@@ -45,7 +45,7 @@ function stamp(text: string): number | null {
 }
 
 // The newest sign of life, by the sources of `feature-state.js live`: the progress log's last line, every phase marker,
-// the test-lock heartbeat and the claim.
+// the session's heartbeat and the claim.
 export function lastActivity(facts: FeatureFacts): number | null {
   const times = [...facts.log.map((l) => l.ts), ...facts.markers.map((m) => m.updated)]
     .map(stamp)
@@ -136,8 +136,11 @@ async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null
   // A squash merge leaves the commit off the base: the code platform's answer counts too.
   const merge = local ?? (await platformMerge(facts, { id: ctx.project, path: ctx.dir }));
   if (merge === null) {
-    const inPr = card(facts, ctx, { status: opened.detail.startsWith('PR') ? opened.detail : 'PR open', dot: 'pr' });
     const warnings = usable ? [] : [`${ctx.project}: tasks/features/${facts.fid}: base "${base}" is not a valid branch name, so the merge was not checked`];
+    // A run asks after its PR opens too (CI that ran nothing, or never appeared): the card then needs the person.
+    const asked = facts.openQuestions.length > 0 ? needsYou(facts, ctx) : null;
+    if (asked !== null) return { ...asked, warnings };
+    const inPr = card(facts, ctx, { status: opened.detail.startsWith('PR') ? opened.detail : 'PR open', dot: 'pr' });
     return { column: 'inPr', card: inPr, warnings };
   }
   // The time comes from git; the log's last line is only the fallback for a date git did not give.
@@ -212,13 +215,13 @@ function waiting(facts: FeatureFacts, ctx: Context): Placed {
 }
 
 // A build that is pausing or paused keeps its place in Running; what asks for the person keeps its own card and says
-// both. A PR or a merge is shown as it is.
+// both, and so does a PR whose run was paused while CI owed it a suite. Any other PR or merge is shown as it is.
 function controlled(facts: FeatureFacts, ctx: Context, said: Placed | null, { control, status }: CardControl): Placed {
   if (said === null) {
     const dot = control === 'pausing' ? 'live' : 'hollow';
     return { column: 'running', card: { ...card(facts, ctx, { status, dot }), control } };
   }
-  if (said.column !== 'needsYou') return said;
+  if (said.column !== 'needsYou' && control !== 'paused') return said;
   return { ...said, card: { ...said.card, status: `${said.card.status} · ${status}`, control } };
 }
 

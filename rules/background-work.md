@@ -48,6 +48,9 @@ If a background job seems stuck, check its output or its `phase.md` (see `rules/
 freshness). A job that is truly stuck is a failure to report, not a reason to end the turn: say which
 one, what it last did, and stop the run as a failure.
 
+Following CI is waited for, not handed over: the wait for a CI check that a PR still owes is one background command
+that ends when the check does, and the run finishes it (`skills/implement/SKILL.md`).
+
 ## The one exception
 
 A **deliberately detached long job the person was told about**: for example, a deploy or a full

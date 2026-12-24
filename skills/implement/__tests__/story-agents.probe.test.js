@@ -23,7 +23,9 @@ const flat = (s) => s.replace(/\s+/g, ' ');
 // One whole-claim check per bold lead-in of test-rules.md, keyed by the lead-in's opening words.
 const RULE_CHECKS = {
   'Write the tests before the implementation': /Write the tests before the implementation\.\*\* Write them from the criteria text and nothing else/,
-  'A criterion about a screen also gets an end-to-end test that drives the screen': /A criterion about a screen also gets an end-to-end test that drives the screen\*\*, when the project has an end-to-end test command/,
+  'A criterion about a screen is proven by a test of that screen': /A criterion about a screen is proven by a test of that screen[.,]?\*\*[^.]*(\. )?[^.]*\bend-to-end test only when[^.]*\bcritical journey/,
+  'Nothing is tested twice': /Nothing is tested twice[.,]?\*\* (Each|Every) behaviou?r is tested once, at the lowest level that can prove it/,
+  'A unit test runs in milliseconds': /A unit test runs in milliseconds[.,]?\*\*[\s\S]{0,200}?[Oo]ver 1 second is a problem to fix, never a reason for more time/,
   'A red test must fail on its assertion': /Add the smallest stub the test needs to compile[^.]*run it again, and show it failing on the assertion/,
   'The expected value never comes from the code under test': /The expected value never comes from the code under test\.\*\* Write it as a literal or a hand-checked fixture/,
   'No assertion on a mock': /No assertion on a mock\.\*\* A check that a mock[^.]*tests the mock, not the code/,
@@ -38,7 +40,9 @@ const ruleHolds = (t, lead) => RULE_CHECKS[lead] instanceof RegExp && RULE_CHECK
 // One planted same-word negation per rule; each must be rejected by that rule's check.
 const RULE_PLANTS = [
   ['Write the tests before the implementation', '**Write the tests before the implementation.** Write them from the code, not the criteria text and nothing else.'],
-  ['A criterion about a screen also gets an end-to-end test that drives the screen', '**A criterion about a screen also gets an end-to-end test that drives the screen**, never when the project has an end-to-end test command.'],
+  ['A criterion about a screen is proven by a test of that screen', '**A criterion about a screen is proven by a test of that screen**, and by an end-to-end test too, not only when it is a critical journey.'],
+  ['Nothing is tested twice', '**Nothing is tested twice.** Each behaviour is tested once at every level, not only at the lowest level that can prove it.'],
+  ['A unit test runs in milliseconds', '**A unit test runs in milliseconds.** Over 1 second is a reason for more time, never a problem to fix.'],
   ['A red test must fail on its assertion', 'Add the smallest stub the test needs to compile, run it again, and never show it failing on the assertion.'],
   ['The expected value never comes from the code under test', '**The expected value always comes from the code under test.** Write it as a literal or a hand-checked fixture.'],
   ['No assertion on a mock', '**No assertion on a mock.** A check that a mock was set up tests the code, not the mock.'],

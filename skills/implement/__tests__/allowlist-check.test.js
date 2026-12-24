@@ -50,7 +50,7 @@ function run(s, args = [], accepted) {
 const ALL = [
   'Bash(git worktree add:*)', 'Bash(git worktree remove:*)',
   'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git push:*)', 'Bash(gh pr create:*)',
-  'Bash(node:*)', 'Bash(bash:*)', 'Bash(npm run build:*)', 'Bash(npm test:*)', 'Bash(npm run test:e2e:*)', 'Bash(npm run dev:*)',
+  'Bash(gh pr view:*)', 'Bash(gh pr edit:*)', 'Bash(node:*)', 'Bash(bash:*)', 'Bash(npm run build:*)', 'Bash(npm test:*)', 'Bash(npm run test:e2e:*)', 'Bash(npm run dev:*)',
 ];
 
 // Destructive commands, built from parts so this file never spells one out whole.
@@ -148,4 +148,20 @@ test('AC9 accepted or not, a destructive command still stops the check', () => {
   const r = run(setup(ALL), ['--command', DESTRUCTIVE[0]], '1');
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /^refused: .* is destructive/m);
+});
+
+test('Allowlist_CommandsRunAfterThePrOpens_ByPlatform', () => {
+  const GH = ['gh pr view', 'gh pr edit'];
+  const AZ = ['az repos pr show', 'az repos pr update'];
+  const missing = (codePlatform) => {
+    const s = setup(ALL.filter((a) => !/gh pr (view|edit)/.test(a)));
+    if (codePlatform) fs.writeFileSync(path.join(s.dir, '.claude', '.harness-manifest.json'), JSON.stringify({ codePlatform }));
+    const r = run(s);
+    return [...GH, ...AZ].filter((c) => new RegExp(`^missing: ${c} .*add "Bash\\(${c}:\\*\\)"$`, 'm').test(r.out));
+  };
+  assert.deepStrictEqual(missing('github'), GH);
+  assert.deepStrictEqual(missing(undefined), GH, 'no manifest: GitHub, as `gh pr create` assumes');
+  // An allow rule for `az repos pr update` would also allow completing (merging) a PR, so none is proposed.
+  assert.deepStrictEqual(missing('azure-repos'), ['az repos pr show']);
+  assert.deepStrictEqual(missing('none'), []);
 });

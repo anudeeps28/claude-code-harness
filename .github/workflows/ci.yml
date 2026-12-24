@@ -69,6 +69,10 @@ jobs:
         run: npm test
         working-directory: worker
 
+      # The tests that only run on Windows; they use nothing but Node, so the root folder needs no install.
+      - name: Windows-only tests
+        run: node --test --test-name-pattern="Lock_WindowsCmdShim" skills/implement/__tests__/test-lock.test.js
+
   shellcheck:
     name: ShellCheck
     runs-on: ubuntu-latest
