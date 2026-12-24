@@ -11,7 +11,8 @@ import { waitFor } from './sse.js';
 import { isAlive, killQuietly, makeStub, noteStarted } from './stub.js';
 
 // A program that starts one child, prints that child's process id and stays.
-const PARENT = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
+// On Windows a child that is not detached ends with its Node parent, so it would show nothing about what ended it.
+const PARENT = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true, detached: process.platform === 'win32' });
 console.log(c.pid); setTimeout(() => {}, 60000);`;
 
 async function printedPid(child: ReturnType<typeof startProcess>): Promise<number> {
@@ -101,7 +102,8 @@ test('taskkill ends the process that has both the id and the start, and says whi
     // The child was not named: it is found in the table read while the id of its parent is kept.
     const own = await taskkill([{ pid, started: start.started }]);
     assert.deepEqual(own.held, [pid], own.stderr);
-    assert.equal(own.table?.find((p) => p.pid === grandchild)?.ppid, pid);
+    assert.ok(own.table !== null, own.stderr);
+    assert.equal(own.table.find((p) => p.pid === grandchild)?.ppid, pid);
     await waitFor(() => (isAlive(pid) ? undefined : true), 10000, 'the process is gone');
     assert.ok(isAlive(grandchild), 'and only that one');
 
