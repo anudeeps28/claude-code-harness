@@ -74,6 +74,10 @@ then reuse it for both check and update via `--source`.
   git clone --depth 1 --branch "<pinnedVersion>" "<repoUrl>" "<tempDir>"
   ```
 
+If `repoUrl` holds a login (anything before an `@` in an `https://` URL), leave the login out of the clone
+command and out of everything you print: the update takes it out of the manifest. A private repo then needs git's
+own login (a credential helper).
+
 Use a temp dir under the system temp location (e.g. `mktemp -d`). If the clone fails (offline, bad
 URL, or unknown tag), report the exact error and stop — nothing has been mutated.
 
@@ -126,6 +130,9 @@ Ready to update claude-code-harness:
 Proceed? [y/N]
 ```
 
+To name the edited files it would keep a copy of, run the Step 6 command with `--dry-run` first: it writes
+nothing.
+
 Wait for explicit confirmation. If denied, clean up the temp source (Step 7) and stop.
 
 ---
@@ -152,7 +159,8 @@ in this order:
 
 Narrate each step as it happens:
 1. Snapshot created at `~/.claude/.harness-backups/<timestamp>/`
-2. Files copied/updated
+2. Files copied/updated. Pass on every `Kept your copy of ...` line, the line about files with no record, and the
+   one about `harness-roles.json`: they say where the person's own versions are
 3. Orphans removed
 4. Settings reconciled
 5. Verification result

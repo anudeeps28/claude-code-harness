@@ -10,26 +10,33 @@ const os = require('node:os');
 const readline = require('node:readline');
 const { spawnSync } = require('node:child_process');
 
-const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs, seedSelfCheck, hasSelfCheck } = require('./lib/copy.js');
+const { copyTemplatesNoClobber, ensureCommonJs, seedSelfCheck, hasSelfCheck } = require('./lib/copy.js');
 const {
-  toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile,
+  toUnixPath, toWinPath, buildSubstitutions, substituteInFile,
   buildSettings, buildManifest, subsFromManifest,
-  ADO_VALUES, adoValuesUsed, adoValueProblem, isLink,
+  ADO_VALUES, adoValuesUsed, adoValueProblem,
 } = require('./lib/substitution.js');
 const {
   isHarnessHook, reconcileSettings, verifyInstall, reportUnfilled, printDryRun,
   runCheck: runCheckImpl, runUpdate: runUpdateImpl,
   runSwitchTracker: runSwitchTrackerImpl, backfillManifest: backfillManifestImpl,
-  HARNESS_HOOK_SCRIPTS, ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS, removeRetired, removeRenamed, withoutRenamedOld, warnRetiredElsewhere,
-  linkedDirs, linkedInside,
+  HARNESS_HOOK_SCRIPTS, withoutRenamedOld, warnRetiredElsewhere,
+  linkedDirs, linkedInside, placeHarness, previewUpdate: previewUpdateImpl, sessionStartText, settingsText,
 } = require('./lib/updater.js');
-const { DEFAULT_REPO_URL, hideUserInfo } = require('./lib/source.js');
+const { DEFAULT_REPO_URL, hideUserInfo, stripUserInfo } = require('./lib/source.js');
+const { blockedForInstall } = require('./lib/links.js');
+const { recordIn, withFiles, fingerprint } = require('./lib/record.js');
+const { createKeeper } = require('./lib/keeper.js');
 
 // Build the fetch-on-demand update config from CLI flags. Default: latest from
 // GitHub. --pin <ver> pins a version; --local <path> points at a local clone
 // (used for harness development). See install/lib/source.js.
 function buildUpdateConfig(cliArgs) {
-  const repoUrl = cliArgs.repoUrl || DEFAULT_REPO_URL;
+  const given = cliArgs.repoUrl || DEFAULT_REPO_URL;
+  const repoUrl = stripUserInfo(given);
+  if (repoUrl !== given) {
+    console.log('  The login in --repo-url is not used or stored. For a private repo, use git\'s own login (a credential helper) or --local <path>.');
+  }
   if (cliArgs.localPath) {
     return { repoUrl, channel: 'local', pinnedVersion: null, localPath: path.resolve(cliArgs.localPath) };
   }
@@ -166,13 +173,15 @@ const ask = (q) => new Promise((resolve) => rl.question(q, (ans) => resolve(ans)
 // fetched on demand from the manifest's `update` config (see install/lib/source.js).
 // A pre-materialized source can be reused via --source (set from cli.source).
 function runCheck(target) { return runCheckImpl(target, { sourceDir: cli.source || null }); }
-function runUpdate(target) {
+function runUpdate(target) { return runUpdateImpl(target, updateOptions()); }
+function previewUpdate(target) { return previewUpdateImpl(target, updateOptions()); }
+function updateOptions() {
   // --pin / --latest / --local / --repo-url during update re-point the channel.
   const hasChannelFlag = cli.localPath || cli.pinnedVersion || cli.repoUrl || cli.channelLatest;
   const channelOverride = hasChannelFlag ? buildUpdateConfig(cli) : null;
   // The names too: an update fills skills and agents again from the recorded answers.
   const names = Object.fromEntries(NAME_ANSWERS.filter((v) => cli[v.key]).map((v) => [v.key, cli[v.key]]));
-  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride, givenAnswers: { ...names, ...givenAdoValues() } });
+  return { cliArgs: args, sourceDir: cli.source || null, channelOverride, givenAnswers: { ...names, ...givenAdoValues() } };
 }
 
 // The name and team answers, by key; `team` ones are enterprise only.
@@ -215,7 +224,7 @@ async function askAdoValues(used, promptValue) {
   }
   return values;
 }
-function runSwitchTracker(target, tracker) { return runSwitchTrackerImpl(target, tracker, { adoValues: givenAdoValues() }); }
+function runSwitchTracker(target, tracker) { return runSwitchTrackerImpl(target, tracker, { adoValues: givenAdoValues(), dryRun }); }
 function backfillManifest(target, opts = {}) { return backfillManifestImpl(target, opts); }
 
 // --backfill from the command line.
@@ -376,7 +385,7 @@ async function main() {
 
   if (mode === 'project') {
     if (!fs.existsSync(projectDir) || !fs.statSync(projectDir).isDirectory()) {
-      console.error(`  Error: Directory not found: ${projectDir}`);
+      console.error(`  Error: Directory not found: ${hideUserInfo(projectDir)}`);
       process.exit(1);
     }
   }
@@ -386,7 +395,7 @@ async function main() {
 
   // ── Uninstall ──────────────────────────────────────────────────────────────
   if (uninstall) {
-    await runUninstall(target);
+    await runUninstall(target, dryRun);
     if (rl) rl.close();
     return;
   }
@@ -402,6 +411,7 @@ async function main() {
   // ── Update mode ────────────────────────────────────────────────────────────
   if (updateMode) {
     if (dryRun) {
+      previewUpdate(target);
       const refreshed = mode === 'project' ? 'the installed files and the managed .gitignore block' : 'the installed files';
       const added = mode === 'project' && !hasSelfCheck(projectDir) ? ' and add docs/self-check.md' : '';
       console.log(`  Dry run: --update would refresh ${refreshed}${added}. Nothing was written.`);
@@ -599,25 +609,6 @@ async function main() {
   const update = buildUpdateConfig(cli);
   console.log('');
 
-  // ── Dry run ────────────────────────────────────────────────────────────────
-  if (dryRun) {
-    printDryRun({ mode, target, workflowPack, tracker, codePlatform, userName, projectName, adoProject, adoRepo, adoOrgPath, workRoot, projectDir }, REPO_DIR);
-    if (rl) rl.close();
-    return;
-  }
-
-  // ── Overwrite warning ──────────────────────────────────────────────────────
-  console.log(`  Installing to: ${target}\n`);
-  const hasExisting = ['skills', 'agents', 'hooks'].some((d) => fs.existsSync(path.join(target, d)));
-  if (hasExisting) {
-    console.log(`  An existing installation was detected at ${target}.`);
-    console.log('  Skills, agents, hooks, and rules will be overwritten with the latest versions.');
-    console.log('  Task files (tasks/) will NOT be overwritten.\n');
-    const go = (await prompt('  Continue with upgrade? [y/N]: ', 'y')).trim().toLowerCase();
-    console.log('');
-    if (go !== 'y') { console.log('  Aborted.'); if (rl) rl.close(); return; }
-  }
-
   // ── Path variables for placeholders ────────────────────────────────────────
   const hooksUnix = mode === 'global'
     ? `${os.homedir().replace(/\\/g, '/')}/.claude/hooks`
@@ -635,71 +626,55 @@ async function main() {
     orgName, leadDev, infraPerson, devopsPerson, qaPerson,
     // YOUR_HARNESS_REPO_PATH is only meaningful for a local clone (improve-harness).
     // On latest/pinned channels there is no clone, so fall back to the repo URL.
-    harnessRepoPath: update.localPath || hideUserInfo(update.repoUrl),
+    harnessRepoPath: update.localPath || update.repoUrl,
     todoistProject, workRoot, isGlobal: mode === 'global',
     prdMode,
   });
 
+  // ── Dry run ────────────────────────────────────────────────────────────────
+  const place = (keeper) => placeHarness({
+    target, sourceDir: REPO_DIR, choices: { workflowPack, tracker, codePlatform }, subs: substitutions, keeper,
+    blocked: blockedForInstall(target),
+  });
+  const settings = settingsText(buildSettings({
+    hooksUnix, workflowPack, sessionStartMsg: sessionStartText(workflowPack), workRoot, isGlobal: mode === 'global',
+  }));
+  const settingsFile = path.join(target, 'settings.json');
+  const keeper = createKeeper({ target, record: recordIn(target), dryRun });
+  // The settings are written new, so a file there that is not the harness's own is kept.
+  const keepSettings = () => { if (fs.existsSync(settingsFile)) keeper.keepIfTheirs('settings.json', settings); };
+  if (dryRun) {
+    printDryRun({ mode, target, workflowPack, tracker, codePlatform, userName, projectName, adoProject, adoRepo, adoOrgPath, workRoot, projectDir }, REPO_DIR);
+    place(keeper);
+    keepSettings();
+    keeper.report();
+    if (rl) rl.close();
+    return;
+  }
+
+  // ── Overwrite warning ──────────────────────────────────────────────────────
+  console.log(`  Installing to: ${target}\n`);
+  const hasExisting = ['skills', 'agents', 'hooks'].some((d) => fs.existsSync(path.join(target, d)));
+  if (hasExisting) {
+    console.log(`  An existing installation was detected at ${target}.`);
+    console.log('  Skills, agents, hooks, and rules will be overwritten with the latest versions.');
+    console.log('  A file you made or edited is copied to ~/.claude/.harness-kept/ first, and named.');
+    console.log('  Task files (tasks/) will NOT be overwritten.\n');
+    const go = (await prompt('  Continue with upgrade? [y/N]: ', 'y')).trim().toLowerCase();
+    console.log('');
+    if (go !== 'y') { console.log('  Aborted.'); if (rl) rl.close(); return; }
+  }
+
   // ── Copy files ─────────────────────────────────────────────────────────────
-  const installedFiles = [];
   for (const d of ['skills', 'agents', 'hooks', 'rules', 'trackers/active', 'code-platform/active']) {
     fs.mkdirSync(path.join(target, d), { recursive: true });
   }
   for (const d of linkedInside(target, linkedDirs(target))) console.log(`  linked folder, left alone: ${d}/`);
 
-  console.log('  Copying skills...');
-  const skillSkip = workflowPack === 'solo' ? ENTERPRISE_ONLY_SKILLS : null;
-  installedFiles.push(...copyDirsWithLog(path.join(REPO_DIR, 'skills'), path.join(target, 'skills'), 'skills', skillSkip));
-  // Installing over an older install: retired skills and agents go (F7 #64).
-  removeRetired(target);
-  removeRenamed(target, REPO_DIR, substitutions);
+  console.log(`  Copying skills, agents, hooks, rules, the tracker adapter (${tracker}), the code platform adapter (${codePlatform}) and the role roster (${workflowPack} pack)...`);
+  const { installed, prints } = place(keeper);
   warnRetiredElsewhere(target);
-
-  console.log(`  Copying tracker adapter (${tracker})...`);
-  installedFiles.push(...copyGlob(path.join(REPO_DIR, 'trackers', tracker), path.join(target, 'trackers/active'), /\.sh$/, 'trackers/active'));
-  chmodExecutables(path.join(target, 'trackers/active'));
-
-  const trackerLibSrc = path.join(REPO_DIR, 'trackers/lib');
-  if (fs.existsSync(trackerLibSrc)) {
-    fs.mkdirSync(path.join(target, 'trackers/lib'), { recursive: true });
-    installedFiles.push(...copyGlob(trackerLibSrc, path.join(target, 'trackers/lib'), /\.sh$/, 'trackers/lib'));
-  }
-
-  console.log(`  Copying code platform adapter (${codePlatform})...`);
-  installedFiles.push(...copyGlob(path.join(REPO_DIR, 'code-platform', codePlatform), path.join(target, 'code-platform/active'), /\.sh$/, 'code-platform/active'));
-  chmodExecutables(path.join(target, 'code-platform/active'));
-
-  const codePlatformLibSrc = path.join(REPO_DIR, 'code-platform/lib');
-  if (fs.existsSync(codePlatformLibSrc)) {
-    fs.mkdirSync(path.join(target, 'code-platform/lib'), { recursive: true });
-    installedFiles.push(...copyGlob(codePlatformLibSrc, path.join(target, 'code-platform/lib'), /\.sh$/, 'code-platform/lib'));
-  }
-
-  console.log('  Copying agents...');
-  const agentSkip = workflowPack === 'solo' ? ENTERPRISE_ONLY_AGENTS : null;
-  installedFiles.push(...copyFilesWithLog(path.join(REPO_DIR, 'agents'), path.join(target, 'agents'), /\.md$/, 'agents', false, agentSkip));
-
-  console.log(`  Copying role roster (${workflowPack} pack)...`);
-  const rosterSrc = path.join(REPO_DIR, `templates/harness-roles.${workflowPack}.json`);
-  if (fs.existsSync(rosterSrc)) {
-    fs.copyFileSync(rosterSrc, path.join(target, 'harness-roles.json'));
-    installedFiles.push('harness-roles.json');
-    console.log('    Installed: harness-roles.json');
-  }
-
-  console.log('  Copying hooks...');
-  installedFiles.push(...copyFilesWithLog(path.join(REPO_DIR, 'hooks'), path.join(target, 'hooks'), null, 'hooks', /* filesOnly */ true));
-  const hooksLibSrc = path.join(REPO_DIR, 'hooks/lib');
-  if (fs.existsSync(hooksLibSrc) && !isLink(path.join(target, 'hooks/lib'))) {
-    fs.mkdirSync(path.join(target, 'hooks/lib'), { recursive: true });
-    installedFiles.push(...copyGlob(hooksLibSrc, path.join(target, 'hooks/lib'), /\.js$/, 'hooks/lib'));
-    console.log('    Installed: hooks/lib/');
-  }
-
   ensureCommonJs(target);
-
-  console.log('  Copying rules...');
-  installedFiles.push(...copyFilesWithLog(path.join(REPO_DIR, 'rules'), path.join(target, 'rules'), /\.md$/, 'rules'));
 
   // Learnings directories (proactive learning loop)
   const globalLearningsDir = path.join(os.homedir(), '.claude', 'learnings');
@@ -718,7 +693,7 @@ async function main() {
     const taskTemplateDir = workflowPack === 'solo'
       ? path.join(REPO_DIR, 'templates/tasks-solo')
       : path.join(REPO_DIR, 'templates/tasks');
-    copyTemplatesNoClobber(taskTemplateDir, path.join(projectDir, 'tasks'), 'tasks');
+    const fresh = copyTemplatesNoClobber(taskTemplateDir, path.join(projectDir, 'tasks'), 'tasks');
     copyTemplatesNoClobber(
       path.join(REPO_DIR, 'templates/tasks/stories'),
       path.join(projectDir, 'tasks/stories'),
@@ -730,7 +705,7 @@ async function main() {
       path.join(projectDir, 'tasks/tracker-config.md'),
     ];
     for (const taskConfigFile of taskConfigFiles) {
-      if (fs.existsSync(taskConfigFile)) {
+      if (fresh.includes(taskConfigFile)) {
         substituteInFile(taskConfigFile, [
           ['YOUR_PRD_MODE', prdMode],
           ['YOUR_TODOIST_PROJECT', todoistProject],
@@ -800,34 +775,31 @@ async function main() {
     }
   }
 
-  // ── Placeholder substitution ───────────────────────────────────────────────
-  console.log('');
-  console.log('  Configuring placeholders...');
-
   const sedDirs = ['skills', 'agents', 'hooks', 'rules', 'trackers', 'code-platform']
     .map((d) => path.join(target, d))
     .filter((d) => fs.existsSync(d));
-  for (const dir of sedDirs) substituteInTree(dir, substitutions);
 
   // ── settings.json ──────────────────────────────────────────────────────────
   console.log('  Generating settings.json...');
-  const settingsFile = path.join(target, 'settings.json');
   if (fs.existsSync(settingsFile)) {
+    keepSettings();
+    // On a first install a settings.json.bak is not one this installer made.
+    const bak = `${settingsFile}.bak`;
+    if (!keeper.record.doubtful && !keeper.record.files.size && fs.existsSync(bak)) keeper.keepIfTheirs('settings.json.bak', fs.readFileSync(settingsFile));
     fs.copyFileSync(settingsFile, `${settingsFile}.bak`);
     console.log('  (Backed up existing settings.json to settings.json.bak)');
   }
-  const sessionStartMsg = workflowPack === 'solo'
-    ? 'SESSION START: Before doing anything else — read tasks/notes.md and tasks/todo.md'
-    : 'SESSION START: Before doing anything else — read tasks/lessons.md, todo.md, pr-queue.md, and flags-and-notes.md';
-
-  const settings = buildSettings({ hooksUnix, workflowPack, sessionStartMsg, workRoot, isGlobal: mode === 'global' });
-  fs.writeFileSync(settingsFile, JSON.stringify(settings, null, 2) + '\n', 'utf8');
-  installedFiles.push('settings.json');
+  fs.writeFileSync(settingsFile, settings, 'utf8');
+  keeper.report();
 
   // ── Manifest ───────────────────────────────────────────────────────────────
   const harnessVersion = fs.readFileSync(path.join(REPO_DIR, 'VERSION'), 'utf8').trim();
   const now = new Date().toISOString();
-  const manifest = buildManifest({
+  const files = [...installed, 'settings.json'];
+  // A file an earlier install wrote and this one does not stays on record, so the next --update can remove it.
+  const earlier = withoutRenamedOld([...keeper.record.prints.keys()]).filter((rel) => keeper.record.lists(rel)
+    && !files.includes(rel) && fs.existsSync(path.join(target, ...rel.split('/'))));
+  const manifest = withFiles(buildManifest({
     harnessVersion,
     installMode: mode,
     workflowPack,
@@ -843,9 +815,9 @@ async function main() {
       workRoot,
     },
     update,
-    installedFiles: withoutRenamedOld(installedFiles).sort(),
+    installedFiles: [],
     now,
-  });
+  }), [...files, ...earlier], new Map([...keeper.record.prints, ...prints, ['settings.json', fingerprint(settings)]]), now);
   const manifestFile = path.join(target, '.harness-manifest.json');
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   console.log('  Wrote .harness-manifest.json');
@@ -864,7 +836,7 @@ async function main() {
   }
 
   // ── Verify ─────────────────────────────────────────────────────────────────
-  const verifyFailures = verifyInstall(target, sedDirs, workflowPack);
+  const verifyFailures = verifyInstall(target, sedDirs, workflowPack, new Set([...files, ...keeper.record.files]));
 
   // ── Done ───────────────────────────────────────────────────────────────────
   if (verifyFailures > 0) {
@@ -902,7 +874,7 @@ async function main() {
   if (rl) rl.close();
 }
 
-async function runUninstall(target) {
+async function runUninstall(target, preview) {
   console.log(`  Uninstalling from: ${target}\n`);
   const anyPresent = ['skills', 'hooks', 'agents'].some((d) => fs.existsSync(path.join(target, d)));
   if (!anyPresent) {
@@ -914,6 +886,7 @@ async function runUninstall(target) {
   console.log('\n  This will NOT remove:');
   console.log('    - settings.json (your hook configuration)');
   console.log('    - tasks/ files (your project data)\n');
+  if (preview) { console.log('  Dry run: nothing was removed.'); return; }
   const go = nonInteractive ? 'y' : (await ask('  Continue? [y/N]: ')).trim().toLowerCase();
   if (go !== 'y') { console.log('  Cancelled.'); return; }
 

@@ -4,92 +4,28 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { walk } = require('../../hooks/lib/walk.js');
-const { isLink, throughLink } = require('./substitution.js');
 
-const IS_WINDOWS = process.platform === 'win32';
-
-// A linked file is replaced, never written through.
-function unlinkIfLink(dest) {
-  if (isLink(dest)) fs.unlinkSync(dest);
+// Every file below the named folders of `root`, as paths from it with forward slashes.
+function listFiles(root, dirs) {
+  return dirs.flatMap((dir) => walk(path.join(root, dir)))
+    .map((file) => path.relative(root, file).split(path.sep).join('/'));
 }
 
-// Copies a source folder into `dest`, leaving every linked folder below `root` as it is.
-function copyFolder(src, dest, root) {
-  // A folder of the source whose place here is a link.
-  const linkedPlace = (from, to) => isLink(to) && fs.statSync(from).isDirectory();
-  if (linkedPlace(src, dest)) return;
-  for (const f of walk(src, { match: () => true })) {
-    const to = path.join(dest, path.relative(src, f));
-    if (!throughLink(root, to)) unlinkIfLink(to);
-  }
-  fs.cpSync(src, dest, { recursive: true, force: true, filter: (from, to) => !linkedPlace(from, to) });
-}
-
-function copyDirsWithLog(srcRoot, destRoot, label, skipSet = null) {
-  const installed = [];
-  if (!fs.existsSync(srcRoot)) return installed;
-  for (const entry of fs.readdirSync(srcRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    if (skipSet && skipSet.has(entry.name)) {
-      console.log(`    Skipped:   ${label}/${entry.name} (enterprise-only)`);
-      continue;
-    }
-    const destPath = path.join(destRoot, entry.name);
-    const existed = fs.existsSync(destPath);
-    console.log(`    ${existed ? 'Updating:  ' : 'Installing:'} ${label}/${entry.name}`);
-    copyFolder(path.join(srcRoot, entry.name), destPath, destRoot);
-    const files = walk(destPath, { match: () => true }).filter((f) => !throughLink(destRoot, f));
-    for (const f of files) installed.push(`${label}/${path.relative(destRoot, f).split(path.sep).join('/')}`);
-  }
-  return installed;
-}
-
-function copyFilesWithLog(srcRoot, destRoot, nameRegex, label, filesOnly = false, skipSet = null) {
-  const installed = [];
-  if (!fs.existsSync(srcRoot)) return installed;
-  for (const entry of fs.readdirSync(srcRoot, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    if (nameRegex && !nameRegex.test(entry.name)) continue;
-    if (filesOnly && entry.isDirectory()) continue;
-    if (skipSet && skipSet.has(entry.name)) {
-      console.log(`    Skipped:   ${label}/${entry.name} (enterprise-only)`);
-      continue;
-    }
-    const destPath = path.join(destRoot, entry.name);
-    const existed = fs.existsSync(destPath);
-    console.log(`    ${existed ? 'Updating:  ' : 'Installing:'} ${label}/${entry.name}`);
-    unlinkIfLink(destPath);
-    fs.copyFileSync(path.join(srcRoot, entry.name), destPath);
-    installed.push(`${label}/${entry.name}`);
-  }
-  return installed;
-}
-
-function copyGlob(srcDir, destDir, regex, label) {
-  const installed = [];
-  if (!fs.existsSync(srcDir)) return installed;
-  for (const name of fs.readdirSync(srcDir)) {
-    if (!regex.test(name)) continue;
-    const dest = path.join(destDir, name);
-    unlinkIfLink(dest);
-    fs.copyFileSync(path.join(srcDir, name), dest);
-    if (label) installed.push(`${label}/${name}`);
-  }
-  return installed;
-}
-
+// Copies each template that is not there yet. Returns the files that hold nothing but the template, new or not:
+// the ones whose placeholders may be filled in.
 function copyTemplatesNoClobber(srcDir, destDir, label) {
-  if (!fs.existsSync(srcDir)) return;
-  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    if (!entry.isFile()) continue;
-    const destPath = path.join(destDir, entry.name);
-    if (fs.existsSync(destPath)) {
-      console.log(`    Skipped (exists): ${label}/${entry.name}`);
-    } else {
-      fs.copyFileSync(path.join(srcDir, entry.name), destPath);
-      console.log(`    Created: ${label}/${entry.name}`);
+  if (!fs.existsSync(srcDir)) return [];
+  return fs.readdirSync(srcDir, { withFileTypes: true }).filter((e) => e.isFile()).flatMap(({ name }) => {
+    const src = path.join(srcDir, name);
+    const dest = path.join(destDir, name);
+    if (fs.existsSync(dest)) {
+      console.log(`    Skipped (exists): ${label}/${name}`);
+      return fs.readFileSync(src).equals(fs.readFileSync(dest)) ? [dest] : [];
     }
-  }
+    fs.copyFileSync(src, dest);
+    console.log(`    Created: ${label}/${name}`);
+    return [dest];
+  });
 }
 
 // docs/self-check.md belongs to the project once it is there: it is written from the harness's seed only when
@@ -124,15 +60,6 @@ function hasSelfCheck(projectDir) {
   try { fs.lstatSync(path.join(projectDir, 'docs', 'self-check.md')); return true; } catch { return false; }
 }
 
-function chmodExecutables(dir) {
-  if (IS_WINDOWS) return;
-  for (const name of fs.readdirSync(dir)) {
-    if (name.endsWith('.sh')) {
-      try { fs.chmodSync(path.join(dir, name), 0o755); } catch { /* ignore */ }
-    }
-  }
-}
-
 // The harness's scripts are CommonJS. In an app whose package.json says "type": "module", Node reads every
 // .js below it as an ES module and they crash on `require`. A package.json in the .claude folder with
 // "type": "commonjs" is the nearest one to every harness script, so it wins. A file already there keeps
@@ -152,6 +79,5 @@ function ensureCommonJs(target) {
 }
 
 module.exports = {
-  copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs,
-  seedSelfCheck, hasSelfCheck,
+  listFiles, copyTemplatesNoClobber, ensureCommonJs, seedSelfCheck, hasSelfCheck,
 };

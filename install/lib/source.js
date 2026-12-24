@@ -40,7 +40,7 @@ function normalizeUpdateConfig(update) {
   const channel = VALID_CHANNELS.has(u.channel) ? u.channel : 'latest';
   const str = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
   return {
-    repoUrl: str(u.repoUrl) || DEFAULT_REPO_URL,
+    repoUrl: stripUserInfo(str(u.repoUrl) || DEFAULT_REPO_URL),
     channel,
     pinnedVersion: str(u.pinnedVersion),
     localPath: str(u.localPath),
@@ -101,12 +101,36 @@ function resolveSource(update, opts = {}) {
     ? `version "${cfg.pinnedVersion}"`
     : 'the latest version';
   throw new Error(hideUserInfo(`Could not fetch ${what} from ${cfg.repoUrl}.\n`
-    + `  ${lastErr || 'Check your network connection and the repo URL.'}`));
+    + `  ${lastErr || 'Check your network connection and the repo URL.'}\n`
+    + '  For a private repo, use git\'s own login (a credential helper) or update from a clone with --local <path>.'));
 }
 
-// The text with the user-info part of every URL removed: it can hold a token.
+// The text with the user-info part of every URL removed: it can hold a token. A token may hold an unencoded
+// slash or quote, so everything up to the last @ goes, even when a path has one.
 function hideUserInfo(text) {
-  return String(text).replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"]*@/gi, '$1');
+  return String(text).replace(/([a-z][a-z0-9+.-]*:\/\/)\S*@/gi, '$1');
+}
+
+/**
+ * A repo URL without its login, whatever characters that holds: everything up to the last @. The user name of an
+ * ssh URL stays, since ssh needs it and it is no secret, and so do a local path and git's own user@host:path form.
+ */
+function stripUserInfo(url) {
+  const text = String(url);
+  const end = text.lastIndexOf('@');
+  if (end === -1) return text;
+  const scheme = /^[a-z][a-z0-9+.-]*:\/\//i.exec(text)?.[0] || '';
+  if (!scheme && (/^([./~\\]|[a-z]:[\\/])/i.test(text) || /^[\w.-]+@[^@/:]+:/.test(text))) return text;
+  if (/^file:/i.test(scheme)) return text;
+  const user = /ssh:/i.test(scheme) ? /^[\w.-]+/.exec(text.slice(scheme.length, end)) : null;
+  return `${scheme}${user ? `${user[0]}@` : ''}${text.slice(end + 1)}`;
+}
+
+// The manifest with no login in its repo URL: the same object when it has none.
+function withoutLogin(manifest) {
+  const repoUrl = manifest?.update?.repoUrl;
+  if (typeof repoUrl !== 'string' || stripUserInfo(repoUrl) === repoUrl) return manifest;
+  return { ...manifest, update: { ...manifest.update, repoUrl: stripUserInfo(repoUrl) } };
 }
 
 // Migrate a legacy manifest (with answers.harnessRepoPath and no `update` block)
@@ -127,7 +151,7 @@ function migrateUpdateConfig(manifest, opts = {}) {
       const res = runGit(['-C', oldPath, 'remote', 'get-url', 'origin'], { timeout: 5000 });
       if (res && res.status === 0) {
         const url = (res.stdout || '').toString().trim();
-        if (url) repoUrl = url.replace(/\.git$/, '');
+        if (url) repoUrl = stripUserInfo(url.replace(/\.git$/, ''));
       }
     } catch { /* fall back to default */ }
   }
@@ -150,5 +174,7 @@ module.exports = {
   pinnedRefCandidates,
   resolveSource,
   hideUserInfo,
+  stripUserInfo,
+  withoutLogin,
   migrateUpdateConfig,
 };

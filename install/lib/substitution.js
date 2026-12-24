@@ -3,8 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { walk } = require('../../hooks/lib/walk.js');
-const { DEFAULT_REPO_URL, hideUserInfo } = require('./source.js');
+const { DEFAULT_REPO_URL, stripUserInfo } = require('./source.js');
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -100,11 +99,6 @@ function throughLink(root, file) {
   return parts.some((_, i) => isLink(path.join(root, ...parts.slice(0, i + 1))));
 }
 
-function substituteInTree(dir, subs) {
-  const files = walk(dir, { match: isSubstituted }).filter((file) => !throughLink(dir, file));
-  for (const file of files) substituteInFile(file, subs);
-}
-
 function substituteInFile(file, subs) {
   let content;
   try { content = fs.readFileSync(file, 'utf8'); } catch { return; }
@@ -179,7 +173,7 @@ function subsFromManifest(manifest, target) {
   // persistent clone, so fall back to the legacy pointer (pre-migration manifests)
   // and finally the repo URL, which still tells the user where to clone from.
   // It is written into a skill, so a URL goes without its user info.
-  const harnessRepoPath = update.localPath || answers.harnessRepoPath || hideUserInfo(update.repoUrl || DEFAULT_REPO_URL);
+  const harnessRepoPath = update.localPath || answers.harnessRepoPath || stripUserInfo(update.repoUrl || DEFAULT_REPO_URL);
   const hooksUnix = mode === 'global'
     ? `${os.homedir().replace(/\\/g, '/')}/.claude/hooks`
     : toUnixPath(path.join(target, 'hooks'));
@@ -208,7 +202,7 @@ function subsFromManifest(manifest, target) {
 }
 
 module.exports = {
-  toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile, substituteText,
+  toUnixPath, toWinPath, buildSubstitutions, substituteInFile, substituteText, isSubstituted,
   buildSettings, buildManifest, subsFromManifest,
   ADO_VALUES, adoValuesUsed, adoValueProblem, usableAdoValue, isLink, throughLink,
 };

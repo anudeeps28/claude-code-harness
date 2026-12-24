@@ -14,6 +14,12 @@ const {
 } = require('../install.js');
 const updater = require('../lib/updater.js');
 
+// A temp home for every run in this file: an update keeps snapshots and copies under ~/.claude.
+const TEST_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-test-home-'));
+process.env.HOME = TEST_HOME;
+process.env.USERPROFILE = TEST_HOME;
+test.after(() => fs.rmSync(TEST_HOME, { recursive: true, force: true }));
+
 // ── HB-1: plan-lint-check.js is still recognised as a harness hook ───────────
 // F73 #83 retired the hook, but it stays in HARNESS_HOOK_SCRIPTS: that is what lets reconcileSettings
 // recognise it in an old settings.json as a harness hook and strip it.
