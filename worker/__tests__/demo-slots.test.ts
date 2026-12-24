@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanup, git } from './helpers.js';
 import { runProject, startRig, writeTask } from './run-helpers.js';
-import { addOrigin, board, built, cardOf, cardSaying, finish, finishingScript, queue, READY, runOf } from './queue-helpers.js';
+import { addOrigin, board, built, cardOf, cardSaying, finish, finishingScript, lookedAt, queue, READY, runOf } from './queue-helpers.js';
 
 test('AC2 slots 1: the second starts only after the first ends, from the new main', async () => {
-  const project = runProject('proj', { F1: {}, F2: {} });
+  const project = runProject('proj', { F1: {}, F2: {}, F3: {} });
   const origin = addOrigin(project);
   const before = origin.push('before.txt');
   const rig = await startRig({ stub: { script: finishingScript() }, settings: { slots: 1 }, projects: { proj: project } });
@@ -16,6 +16,8 @@ test('AC2 slots 1: the second starts only after the first ends, from the new mai
     assert.equal(first.head, before, 'the first build starts from the origin\'s main');
     await queue(rig, 'proj', 'F2');
     await cardSaying(rig.worker.port, 'proj', 'F2', READY);
+    assert.deepEqual(await lookedAt(rig, 'proj', project, 'F3'), ['F2'], 'the scheduler has looked at the second and left it in Up next');
+    assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 1, total: 1 });
     // origin moves while the first is still building.
     const during = origin.push('during.txt');
     assert.equal(runOf(rig, 'F2'), undefined, 'the second waits for the slot');

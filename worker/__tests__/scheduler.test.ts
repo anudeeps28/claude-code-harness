@@ -7,7 +7,7 @@ import { cleanup, git, request, spawnWorkerExpectExit, tempHome } from './helper
 import { features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import {
-  addOrigin, blockedFeature, blockerFeature, board, built, builtFids, cardOf, cardSaying, eventually, finish, finishingScript,
+  addOrigin, blockedFeature, blockerFeature, board, built, builtFids, cardOf, cardSaying, eventually, finish, finishingScript, lookedAt,
   lookupStandIn, NOT_QUEUED, NO_PR, queue, queueFile, queueItems, READY, runOf, wake,
 } from './queue-helpers.js';
 import { featureState, RUNNING_S1 } from './sse.js';
@@ -51,10 +51,12 @@ test('AC1 a started Feature leaves the file and is read from its state', async (
 
 test('AC2 with the default of 5 slots five Features build at once, and the sixth starts when one has its PR open', async () => {
   const fids = ['F1', 'F2', 'F3', 'F4', 'F5', 'F6'];
-  const rig = await startRig({ stub: { script: finishingScript() }, projects: { proj: runProject('proj', features(...fids)) } });
+  const project = runProject('proj', features(...fids, 'F7'));
+  const rig = await startRig({ stub: { script: finishingScript() }, projects: { proj: project } });
   try {
     for (const fid of fids) await queue(rig, 'proj', fid);
     for (const fid of fids.slice(0, 5)) await built(rig, fid);
+    assert.deepEqual(await lookedAt(rig, 'proj', project, 'F7'), ['F6'], 'the scheduler has looked at the sixth and left it in Up next');
     const waiting = await cardSaying(rig.worker.port, 'proj', 'F6', READY);
     assert.equal(waiting.position, 1);
     assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 5, total: 5 });

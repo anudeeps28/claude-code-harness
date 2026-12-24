@@ -16,7 +16,7 @@ const { readStdinJson, deny, ask, ok, runHook } = require('./lib/hook-io');
 const { blockedPush } = require('./lib/push-check');
 
 // A push to main/master and a force push are never allowed: not a prompt, and no setting lifts it.
-// A push that could not be judged is not let through either.
+// A push it could read but not judge is not let through either.
 const BLOCKED_PUSHES = {
   main: { id: 'git-push-main', reason: 'git push to main/master — always blocked: push a work branch (git push -u origin <branch>) and open a PR' },
   force: { id: 'git-push-force', reason: 'git force push — always blocked: add new commits and push the work branch normally; if history must be rewritten, a person runs that push themselves' },

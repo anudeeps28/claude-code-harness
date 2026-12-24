@@ -10,7 +10,7 @@ import { requireHook } from './hooks.js';
 import { DONE } from './step-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { waitFor, writeProjectsFile } from './sse.js';
-import { isAlive, killQuietly } from './stub.js';
+import { isAlive, killQuietly, makeStub } from './stub.js';
 import type { StubRun } from './stub.js';
 
 const HELD = { hold: true, stayAlive: true, grandchild: true } as const;
@@ -83,6 +83,37 @@ test('AC11 a crash leaves nothing behind: the next start ends the leftover only,
     await next?.stop();
     killQuietly(bystander.pid as number);
     await rig.dispose();
+  }
+});
+
+// A working stand-in that the lookup of `claude` on PATH would find, in a folder put first on this process's PATH.
+function plantedClaude() {
+  const stub = makeStub();
+  if (process.platform === 'win32') fs.writeFileSync(path.join(stub.dir, 'claude.cmd'), `@node "%~dp0\\${path.basename(stub.path)}" %*\r\n`);
+  else fs.writeFileSync(path.join(stub.dir, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${stub.path}" "$@"\n`, { mode: 0o755 });
+  const before = process.env.PATH ?? '';
+  process.env.PATH = `${stub.dir}${path.delimiter}${before}`;
+  return { stub, restore: () => ((process.env.PATH = before), stub.dispose()) };
+}
+
+// With no claudePath the worker takes the claude on its own PATH, so it must find none there, not even a planted one.
+test('AC13 a worker started by the helper finds no claude on its PATH', async () => {
+  const planted = plantedClaude();
+  const home = tempHome();
+  const project = runProject('proj');
+  writeProjectsFile(home, [{ id: 'proj', path: project }]);
+  fs.writeFileSync(path.join(home, 'settings.json'), '{}');
+  let worker: Awaited<ReturnType<typeof spawnWorker>> | undefined;
+  try {
+    worker = await spawnWorker({ home, env: { HOME: path.dirname(project), USERPROFILE: path.dirname(project) } });
+    const reply = await request(worker.port, 'POST', '/api/features/proj/F1/start');
+    assert.equal(reply.status, 409, `the worker can reach a claude on its PATH: ${reply.text}`);
+    assert.match(reply.text, /claude was not found on PATH/);
+    assert.deepEqual(planted.stub.runs(), []);
+  } finally {
+    await worker?.stop();
+    planted.restore();
+    cleanup(path.dirname(home), path.dirname(project));
   }
 });
 

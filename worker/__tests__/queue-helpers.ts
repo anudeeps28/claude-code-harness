@@ -113,6 +113,18 @@ export async function queue(rig: Rig, project: string, fid: string): Promise<num
   return (reply.json as { position: number }).position;
 }
 
+// What is left of Up next once the scheduler has looked at all of it, so that "has not started" is a decision and not a
+// round that is still to come. `marker` is an approved Feature that must not be queued yet. It goes in last and is then
+// built "in a terminal", so it leaves the list when a round reaches it, and a round takes the entries one after another,
+// each start finished before the next entry.
+export async function lookedAt(rig: Rig, project: string, folder: string, marker: string): Promise<readonly string[]> {
+  await queue(rig, project, marker);
+  const log = path.join(folder, 'tasks', 'features', marker, 'progress.log');
+  fs.writeFileSync(log, `[harness] ts=2026-12-23T10:00:00Z feature=${marker} event=pr-opened phase=shipping detail="PR #9"\n`);
+  const listed = () => (JSON.parse(queueFile(rig.home)) as { items: readonly QueueItem[] }).items.map((item) => item.fid);
+  return eventually(() => (listed().includes(marker) ? undefined : listed()), `${marker} leaves Up next`, () => `; listed: ${listed().join(', ')}`);
+}
+
 // The program told to build `fid`, if one has been started.
 export function runOf(rig: Rig, fid: string): StubRun | undefined {
   return rig.stub.runs().find((r) => rig.stub.stdin(r.pid).includes(`/implement --resume ${fid}"`));
