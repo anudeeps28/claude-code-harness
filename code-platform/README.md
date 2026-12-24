@@ -4,7 +4,7 @@ The **code platform** adapter layer handles pull request operations: fetching, r
 
 ## Interface
 
-**Inputs:** Skills run `code-platform/active/<script>` (the installer copies the chosen platform there): `get-pr-review-threads.sh <PR_ID>`, `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` (pass the numeric `id`), `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` (pass the `threadId`), `get-merged-pr.sh <BRANCH>`. Needs `gh` (GitHub) or `az` with the `az devops` extension (Azure Repos).
+**Inputs:** Skills, and the worker for `get-merged-pr.sh`, run `code-platform/active/<script>` (the installer copies the chosen platform there): `get-pr-review-threads.sh <PR_ID>`, `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` (pass the numeric `id`), `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` (pass the `threadId`), `get-merged-pr.sh <BRANCH>`. Needs `gh` (GitHub) or `az` with the `az devops` extension (Azure Repos).
 
 **Outputs:** `get-pr-review-threads.sh` prints the unresolved threads as a JSON array `[{id, threadId, file, line, content, author}]`; `get-merged-pr.sh` prints the merged PRs whose source is that branch as a JSON array `[{number, headSha, mergedAt}]`, `[]` when none is merged (an open or closed-unmerged PR is not listed); the other two print nothing special on success. Exit code 0 on success; on failure a non-zero exit with `{"error": "..."}` on stderr. The `none` platform fails every script this way.
 
@@ -26,7 +26,7 @@ The **code platform** adapter layer handles pull request operations: fetching, r
         └── get-merged-pr.sh
 ```
 
-Skills (e.g. `/babysit-pr`) call `code-platform/active/<script>`. The installer copies the right adapter there at setup time.
+Skills (e.g. `/babysit-pr`), and the worker for `get-merged-pr.sh`, call `code-platform/active/<script>`. The installer copies the right adapter there at setup time.
 
 ---
 

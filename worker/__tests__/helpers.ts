@@ -209,7 +209,8 @@ export function request(
   const headers = { ...(token === null || token === undefined ? {} : { authorization: `Bearer ${token}` }), ...options.headers };
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port, method, path: urlPath, headers },
+      // A new connection each time: a kept one may be closed by the worker just as it is used again (ECONNRESET).
+      { host: '127.0.0.1', port, method, path: urlPath, headers, agent: false },
       (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
