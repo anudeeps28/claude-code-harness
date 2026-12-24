@@ -16,6 +16,10 @@ export interface RunStreams {
 
 type Fanout = ReturnType<typeof createFanout>;
 
+// Every event is a flush, and a program may print many at once, before any client has had the time to read one. So
+// their number says nothing here: a client is dropped only by the drain timeout or the size of what it is owed.
+const NO_BACKLOG_LIMIT = Number.POSITIVE_INFINITY;
+
 export function createRunStreams(): RunStreams {
   const streams = new Map<string, Fanout>();
   const ping = setInterval(() => {
@@ -25,7 +29,7 @@ export function createRunStreams(): RunStreams {
   return {
     add: (project, fid, client) => {
       const key = runKey(project, fid);
-      const fanout = streams.get(key) ?? createFanout();
+      const fanout = streams.get(key) ?? createFanout(NO_BACKLOG_LIMIT);
       streams.set(key, fanout);
       fanout.add(client);
       client.once('close', () => {

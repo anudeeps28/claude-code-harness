@@ -1,6 +1,6 @@
 // A worker with approved Features and a stand-in claude, for the run tests (not a test file).
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startRunIfUnchanged } from '../lib/runs-file.js';
@@ -9,7 +9,7 @@ import { cleanup, git, makeFolder, repoRoot, request, spawnWorker, tempDir, temp
 import type { Reply, Worker } from './helpers.js';
 import { featureState, issueText, openEvents, PENDING_S1, waitFor, writeProjectsFile } from './sse.js';
 import type { SseClient } from './sse.js';
-import { makeStub } from './stub.js';
+import { killQuietly, makeStub } from './stub.js';
 import type { Stub, StubConfig, StubRun } from './stub.js';
 
 interface FeatureSetup {
@@ -42,6 +42,22 @@ export const features = (...fids: string[]): Record<string, FeatureSetup> => Obj
 // Saves the first run of a Feature in runs.json, the way a start saves it.
 export function saveFirstRun(home: string, entry: RunEntry): void {
   assert.ok(startRunIfUnchanged(home, entry, undefined, undefined, () => entry), 'no run of the Feature was saved yet');
+}
+
+// Puts one process, the same on every system, in the place of what a crashed worker left behind: on Windows a crash
+// leaves nothing (see runs.test.ts). Its command line carries the run's id, as the program's own does, so a worker that
+// can read it ends it.
+export function standInLeftover(home: string, record: StubRun): { readonly pid: number; stop(): void } {
+  for (const pid of [record.pid, record.grandchildPid]) if (pid !== null) killQuietly(pid);
+  const file = path.join(home, 'runs.json');
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as { runs: RunEntry[] };
+  const run = saved.runs.find((entry) => entry.pid === record.pid);
+  assert.ok(run, 'the run is saved with the id of its program');
+  const script = 'setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000);';
+  const { pid } = spawn(process.execPath, ['-e', script, run.run], { stdio: 'ignore', detached: process.platform !== 'win32' });
+  assert.ok(pid !== undefined, 'the stand-in has started');
+  fs.writeFileSync(file, JSON.stringify({ ...saved, runs: saved.runs.map((entry) => (entry === run ? { ...entry, pid } : entry)) }));
+  return { pid, stop: () => killQuietly(pid) };
 }
 
 // A project as the installer leaves it: a clean checkout of main, with the harness's own /implement scripts under

@@ -86,8 +86,8 @@ test('an update that cannot be queued leaves the gate shown', async () => {
     assert.match(stateOf(project, 'F1'), /^gate-shown: yes$/m, 'refused before the gate is touched');
 
     fs.rmSync(queueFile);
-    // The list can be read and not written: its lock cannot be taken.
-    fs.writeFileSync(`${queueFile}.lock`, '');
+    // The list can be read and not written: a folder is where its temp file goes.
+    fs.mkdirSync(`${queueFile}.${rig.worker.pid}.tmp`);
     assert.equal((await post(port, 'F1', 'revise')).status, 500);
     assert.match(stateOf(project, 'F1'), /^gate-shown: yes$/m, 'put back');
     assert.equal(rig.stub.runs().length, 0);
@@ -110,7 +110,8 @@ test('an answer that cannot restart its build is saved, the card says why, and a
     fs.writeFileSync(settingsFile(rig), JSON.stringify({ ...JSON.parse(before), allowCommitPush: false }));
 
     assert.deepEqual(await answered(port, 'F1', { question: 'pause-1', option: 'a' }), gate(true, true, [], false, false));
-    assert.match((await cardOf(port, 'proj', 'F1')).status, /not restarted: .*allowCommitPush/);
+    // The worker may still be ending the first program, and tries the restart only then.
+    await cardSaying(port, 'proj', 'F1', /not restarted: .*allowCommitPush/);
 
     fs.writeFileSync(settingsFile(rig), before);
     nextRuns(rig.stub, STAY);
@@ -202,7 +203,7 @@ test('a refused restart is said on a card that also shows a stuck story', async 
     await cardSaying(port, 'proj', 'F1', /^Stuck/);
     fs.writeFileSync(settingsFile(rig), JSON.stringify({ ...JSON.parse(fs.readFileSync(settingsFile(rig), 'utf8')), allowCommitPush: false }));
     await answered(port, 'F1', { question: 'pause-1', option: 'a' });
-    assert.match((await cardOf(port, 'proj', 'F1')).status, /^Stuck · holds a slot · not restarted: .*allowCommitPush/);
+    await cardSaying(port, 'proj', 'F1', /^Stuck · holds a slot · not restarted: .*allowCommitPush/);
   } finally {
     await rig.dispose();
   }

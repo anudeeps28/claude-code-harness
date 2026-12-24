@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, defaultStub, pathWithoutClaude, request, spawnWorker, tempHome, workerDir } from './helpers.js';
-import { claimFeature, runEvents, runProject, saveFirstRun, startRig } from './run-helpers.js';
+import { claimFeature, runEvents, runProject, saveFirstRun, standInLeftover, startRig } from './run-helpers.js';
 import { requireHook } from './hooks.js';
 import { DONE } from './step-helpers.js';
 import type { Rig } from './run-helpers.js';
@@ -204,15 +204,16 @@ for (let i = 0; i < 40; i += 1) {
 test('AC11 a leftover whose command line cannot be read stays saved as running, and stderr says so', async () => {
   const rig = await startRig({ stub: HELD });
   try {
-    const pids = tree((await rig.started('proj', 'F1')).record);
+    const { record } = await rig.started('proj', 'F1');
     await rig.worker.crash();
+    const leftover = standInLeftover(rig.home, record);
     const next = await spawnWorker({ home: rig.home, env: { HOME: rig.userHome, USERPROFILE: rig.userHome, NODE_OPTIONS: requireHook('unread-command-line.cjs') } });
     try {
       assert.deepEqual(savedRuns(rig).map((r) => r.state), ['running']);
       await waitFor(() => (/could not be read/.test(next.output().stderr) ? true : undefined), 5000, `stderr says so: ${next.output().stderr}`);
     } finally {
       await next.stop();
-      for (const pid of pids) killQuietly(pid);
+      leftover.stop();
     }
   } finally {
     await rig.dispose();

@@ -115,7 +115,13 @@ test('a typed answer changed while the plan is updated, or given to a run that w
     await gone(second.pid);
     await eventually(async () => ((await detailOf(port, 'F1')).gate.shown ? true : undefined), 'the gate is shown again');
     assert.deepEqual((await detailOf(port, 'F1')).gate, gate(true, false, [], true, false));
-    await conflict(port, 'F1', 'approve', /q1/);
+    // The program has gone, but until the worker has saved that, the run is still on.
+    const refused = await eventually(async () => {
+      const reply = await post(port, 'F1', 'approve');
+      return /a run is already on/.test(errorOf(reply)) ? undefined : reply;
+    }, 'the run is saved as ended');
+    assert.equal(refused.status, 409, refused.text);
+    assert.match(errorOf(refused), /q1/);
   } finally {
     await rig.dispose();
   }

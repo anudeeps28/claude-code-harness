@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, request, spawnWorker, tempDir, tempHome, workerDir } from './helpers.js';
 import type { Worker } from './helpers.js';
-import { runEvents, startRig } from './run-helpers.js';
+import { runEvents, standInLeftover, startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { requireHook } from './hooks.js';
 import { eventually } from './queue-helpers.js';
@@ -64,19 +64,21 @@ test('AC11 a start on a worker that was already up ends what a crashed worker le
 test('AC11 a leftover that cannot be ended refuses the start with 409 and stays saved', async () => {
   const rig = await startRig({ stub: HELD });
   let second: Worker | undefined;
+  let leftover: ReturnType<typeof standInLeftover> | undefined;
   try {
-    const first = (await rig.started('proj', 'F1')).record;
+    const { record } = await rig.started('proj', 'F1');
     await rig.worker.crash();
+    leftover = standInLeftover(rig.home, record);
     second = await another(rig, { env: { NODE_OPTIONS: requireHook('unread-command-line.cjs') } });
     const reply = await request(second.port, 'POST', START);
     assert.equal(reply.status, 409, reply.text);
     assert.match(reply.text, /still saved as running/);
     await settle();
     assert.equal(rig.stub.runs().length, 1);
-    assert.deepEqual(saved(rig.home).map((r) => [r.pid, r.state]), [[first.pid, 'running']]);
+    assert.deepEqual(saved(rig.home).map((r) => [r.pid, r.state]), [[leftover.pid, 'running']]);
   } finally {
     await second?.stop();
-    for (const run of rig.stub.runs()) tree(run).forEach(killQuietly);
+    leftover?.stop();
     await rig.dispose();
   }
 });

@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(import.meta.url);
 const dir = path.dirname(script);
+// Windows soon gives the id of a program that has ended to another one, so there a program that ends by itself says so.
+const WINDOWS = process.platform === 'win32';
+const endedFile = (pid) => path.join(dir, `ended-${pid}`);
 const at = (name) => path.join(dir, name);
 const config = fs.existsSync(at('stub.json')) ? JSON.parse(fs.readFileSync(at('stub.json'), 'utf8')) : {};
 const args = process.argv.slice(2);
@@ -38,6 +41,7 @@ function othersAlive() {
     .filter((name) => /^run-\d+\.json$/.test(name))
     .map((name) => Number(name.slice(4, -5)))
     .filter((pid) => {
+      if (WINDOWS && fs.existsSync(endedFile(pid))) return false;
       try {
         process.kill(pid, 0);
         return true;
@@ -53,6 +57,10 @@ const named = (text) => text.split('$FID').join(fid);
 
 function run() {
   const env = process.env;
+  if (WINDOWS) {
+    fs.rmSync(endedFile(process.pid), { force: true });
+    process.on('exit', () => fs.writeFileSync(endedFile(process.pid), ''));
+  }
   const atStart = { head: head(), alive: othersAlive() };
   if (config.stubborn) process.on('SIGTERM', () => {});
   if (config.witness) witness();

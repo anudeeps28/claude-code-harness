@@ -229,13 +229,14 @@ test('AC2 two workers on one home start one build for the last free slot', async
     ]);
     for (const reply of replies) assert.equal(reply.status, 202, reply.text);
     const first = await eventually(() => rig.stub.runs()[0], 'one build starts');
-    const [on, waits] = runOf(rig, 'F1') !== undefined ? ['F1', 'F2'] : ['F2', 'F1'];
-    await eventually(() => runOf(rig, on as string), 'the first is told its Feature');
-    await cardSaying(rig.worker.port, 'proj', waits as string, READY);
-    await cardSaying(other.port, 'proj', waits as string, READY);
+    // Asked until one is told: the program is there before it has been sent its message.
+    const on = await eventually(() => ['F1', 'F2'].find((fid) => runOf(rig, fid) !== undefined), 'the first is told its Feature');
+    const waits = on === 'F1' ? 'F2' : 'F1';
+    await cardSaying(rig.worker.port, 'proj', waits, READY);
+    await cardSaying(other.port, 'proj', waits, READY);
     assert.equal(rig.stub.runs().length, 1);
-    finish(rig, on as string);
-    const second = await built(rig, waits as string);
+    finish(rig, on);
+    const second = await built(rig, waits);
     assert.equal(second.alive.includes(first.pid), false);
   } finally {
     await other?.stop();
