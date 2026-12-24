@@ -92,6 +92,25 @@
   gap: 8px;
 }
 
+.link-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.link-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hollow);
+}
+
+.link-dot-on {
+  background: var(--blue);
+}
+
 .new-feature {
   display: flex;
   align-items: center;

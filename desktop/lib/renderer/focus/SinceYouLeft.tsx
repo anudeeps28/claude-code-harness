@@ -10,6 +10,8 @@ export interface SinceYouLeftProps {
   readonly address: string | undefined;
   // The chosen project's id; null is all of them.
   readonly project: string | null;
+  // Goes up with every event of the worker's stream: the list is then read again.
+  readonly revision: number;
 }
 
 function Row({ event, today }: { readonly event: ActivityEvent; readonly today: Date }) {
@@ -22,9 +24,9 @@ function Row({ event, today }: { readonly event: ActivityEvent; readonly today: 
   );
 }
 
-export function SinceYouLeft({ address, project }: SinceYouLeftProps) {
+export function SinceYouLeft({ address, project, revision }: SinceYouLeftProps) {
   const query = project === null ? '' : `?project=${encodeURIComponent(project)}`;
-  const { data, problem } = useAsked(address, `/api/activity${query}`, asActivity, 'an activity list');
+  const { data, problem } = useAsked(address, `/api/activity${query}`, asActivity, 'an activity list', revision);
   const today = useToday();
   return (
     <section className="since" aria-label="Since you left">

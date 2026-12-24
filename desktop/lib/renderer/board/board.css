@@ -257,6 +257,18 @@
   box-shadow: 0 0 0 1px var(--blue);
 }
 
+/* Just moved: the blue edge of prototype lines 1885-1893, over the amber and red ones. */
+.board-card.is-moved,
+.need.is-moved {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+/* tokens.css's rise fills forwards too, which would hold a merged or faded card at full strength while it is marked. */
+.board-card.rise {
+  animation-fill-mode: backwards;
+}
+
 .board-card-merged {
   opacity: 0.75;
 }

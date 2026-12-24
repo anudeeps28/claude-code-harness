@@ -359,8 +359,11 @@ test('a reordered list keeps the decision, at its new place (AC4)', async () => 
   const view = await openFocus(world([switcher, gate, stuck]));
   await isAt('1 of 3', SWITCHER);
   next();
-  await comeBack(view.worker, world([stuck, switcher, gate]));
+  const reordered = await comeBack(view.worker, world([stuck, switcher, gate]));
   await isAt('3 of 3', GATE);
+  // The new place is the one kept: once that decision is gone, the one now there is shown.
+  await comeBack(reordered, world([stuck, switcher, asking('billing', 'more', 'Team invites')]));
+  await isAt('3 of 3', 'Which way for Team invites?');
 });
 
 test('when the decision seen is gone, the one at the nearest place is shown and kept (AC4)', async () => {

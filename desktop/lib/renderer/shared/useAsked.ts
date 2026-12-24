@@ -1,9 +1,9 @@
 // One answer of the worker the window is connected to. It is fetched each time the window connects or the
-// path changes, and dropped as soon as either goes, so an old answer is never shown.
-import { useEffect, useState } from 'react';
+// path changes, and dropped as soon as either goes, so an old answer is never shown. It is fetched again when
+// `revision` goes up, and the answer held stays in sight meanwhile.
+import { useEffect, useRef, useState } from 'react';
 import { createWorkerClient } from '../../worker-client/index.js';
-
-const RETRY_MS = 2_000;
+import { type Asker, createAsker } from './asker.js';
 
 export interface Asked<T> {
   readonly data?: T;
@@ -20,30 +20,40 @@ export function useAsked<T>(
   path: string,
   read: (data: unknown) => T | undefined,
   what: string,
+  revision = 0,
 ): Asked<T> {
   const [held, setHeld] = useState<Asked<T> & { readonly from?: string }>(NONE);
   const from = address === undefined ? undefined : `${address}${path}`;
+  const asker = useRef<Asker>(undefined);
+  const askedFor = useRef(revision);
   useEffect(() => {
     if (address === undefined) return undefined;
     let over = false;
-    let next: ReturnType<typeof setTimeout> | undefined;
     const client = createWorkerClient(address);
-    // One request at a time, so a late answer never overwrites a newer one.
-    const ask = async () => {
+    const made = createAsker(async () => {
       const answer = await client.getJson(path);
-      if (over) return;
+      if (over) return false;
       const data = answer.ok ? read(answer.data) : undefined;
-      if (data !== undefined) return setHeld({ from: `${address}${path}`, data });
+      if (data !== undefined) {
+        setHeld({ from: `${address}${path}`, data });
+        return false;
+      }
       const problem = answer.ok ? `the worker's answer is not ${what} this app understands` : answer.message;
       setHeld({ from: `${address}${path}`, problem });
-      next = setTimeout(() => void ask(), RETRY_MS);
-    };
-    void ask();
+      return true;
+    });
+    asker.current = made;
+    made.request();
     return () => {
       over = true;
-      clearTimeout(next);
+      made.stop();
       setHeld(NONE);
     };
   }, [address, path, read, what]);
+  useEffect(() => {
+    if (askedFor.current === revision) return;
+    askedFor.current = revision;
+    asker.current?.request();
+  }, [revision]);
   return from !== undefined && held.from === from ? held : NONE;
 }

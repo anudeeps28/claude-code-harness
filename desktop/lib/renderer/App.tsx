@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { Board as BoardData } from '../worker-client/index.js';
 import { Board } from './board/Board.js';
+import { MovedCards, useMarks } from './board/moved.js';
 import { useBoard } from './board/useBoard.js';
 import { ConnectionView, useShownState } from './connection/Connection.js';
 import { useToldConnection } from './connection/useConnection.js';
@@ -11,6 +12,7 @@ import { NOT_YET } from './shared/NotYet.js';
 import { systemName, wording } from './shared/platform.js';
 import { useLook } from './shared/theme.js';
 import type { Asked } from './shared/useAsked.js';
+import { useKeptPlace } from './shared/useKeptPlace.js';
 import { Header, type HomeScreen } from './shell/Header.js';
 import { Rail } from './shell/Rail.js';
 
@@ -52,10 +54,17 @@ export function App() {
   const [scope, setScope] = useState<string | null>(null);
   // The decision Focus shows; kept while another screen is in front.
   const [kept, setKept] = useState<Kept | null>(null);
-  const shown = useShownState(connection);
-  const address = shown === 'ready' ? connection.worker : undefined;
+  const connected = useShownState(connection);
+  const address = connected === 'ready' ? connection.worker : undefined;
   const state = useBoard(address);
   const { data: board } = state;
+  // A lost stream is a lost connection, also while the worker still answers.
+  const shown = state.stream === 'lost' ? 'reconnecting' : connected;
+  const live = shown === 'ready' && state.stream === 'live';
+  // A stream that never gave a board says so too, above the board that was asked for.
+  const reconnecting = shown === 'reconnecting' || (shown === 'ready' && state.stream === 'failing');
+  const marks = useMarks(board, JSON.stringify([view.screen, view.home, scope]));
+  useKeptPlace(shown === 'ready' && board !== undefined);
   const atHome = view.screen === 'home';
   const goHome = () => setView({ screen: 'home', home: view.home });
   const chooseProject = (id: string | null) => {
@@ -64,13 +73,14 @@ export function App() {
     goHome();
   };
   const openRun = (run: string) => setView({ screen: 'run', home: view.home, run });
-  const focus = { address, scope, kept, onKeep: setKept, onOpen: openRun };
+  const focus = { address, revision: state.revision, scope, kept, onKeep: setKept, onOpen: openRun };
   return (
     <div className="app">
       <Header
         searchKey={searchKey}
         theme={look.theme}
         home={view.home}
+        {...(live ? { link: 'live' as const } : reconnecting ? { link: 'reconnecting' as const } : {})}
         {...(board === undefined ? {} : { needCount: board.columns.needsYou.length })}
         onHome={goHome}
         onScreen={(home) => setView({ screen: 'home', home })}
@@ -89,7 +99,9 @@ export function App() {
         <main className="content">
           <ConnectionView {...connection} shown={shown}>
             <div data-screen={atHome ? view.home : view.screen} data-run={view.run}>
-              <HomeContent state={state} {...(atHome ? { screen: view.home } : {})} focus={focus} />
+              <MovedCards.Provider value={marks}>
+                <HomeContent state={state} {...(atHome ? { screen: view.home } : {})} focus={focus} />
+              </MovedCards.Provider>
               {!atHome && <p className="connection-box">{NOT_YET}</p>}
             </div>
           </ConnectionView>

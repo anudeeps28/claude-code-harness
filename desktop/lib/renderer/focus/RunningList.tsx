@@ -17,6 +17,7 @@ function Row({ card, onOpen }: { readonly card: BoardCard; readonly onOpen: (run
   return (
     <Button
       className="running-row"
+      data-place={`row:${keyOf(card)}`}
       title={card.readOnly ? card.readOnlyReason ?? undefined : undefined}
       onClick={() => onOpen(keyOf(card))}
     >

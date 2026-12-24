@@ -10,6 +10,13 @@
   height: 4px;
   border-radius: 2px;
   background: var(--raised);
+  transition: background-color 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-seg {
+    transition: none;
+  }
 }
 
 .bar-seg[data-bar='done'] {

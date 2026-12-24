@@ -7,6 +7,8 @@ import { LinkIcon } from '../shared/icons.js';
 import { NOT_YET } from '../shared/NotYet.js';
 import { dotOf } from '../shared/dots.js';
 import type { Link } from './hover.js';
+import { useMovedClasses } from './moved.js';
+import { keyOf } from '../shared/shown.js';
 import { StoryBar } from '../shared/StoryBar.js';
 
 export interface CardProps {
@@ -29,6 +31,7 @@ function classes({ card, link }: CardProps): string {
 export function Card(props: CardProps) {
   const { card, link, onPoint } = props;
   const [asked, setAsked] = useState(false);
+  const movedClasses = useMovedClasses(card);
   const { status, word } = dotOf(card.dot);
   const leave = () => {
     setAsked(false);
@@ -36,7 +39,8 @@ export function Card(props: CardProps) {
   };
   return (
     <Button
-      className={classes(props)}
+      className={[classes(props), movedClasses].filter(Boolean).join(' ')}
+      data-place={`card:${keyOf(card)}`}
       title={card.readOnly ? card.readOnlyReason ?? undefined : undefined}
       onClick={() => setAsked(true)}
       onMouseEnter={() => onPoint(true)}

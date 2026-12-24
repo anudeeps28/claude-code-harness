@@ -15,7 +15,7 @@ import { createEventHub } from './events.js';
 import type { EventHub } from './events.js';
 import { featureDetail } from './detail.js';
 import { hookPlanSync, syncProject } from './plan-sync.js';
-import { watchProjects } from './watch.js';
+import { TASKS_ROOT_PATH, watchProjects } from './watch.js';
 import type { ProjectWatcher } from './watch.js';
 
 interface Live {
@@ -158,6 +158,7 @@ async function projectsRoute(request: Request, live: Live): Promise<void> {
   const added = after.find((p) => !before.some((b) => b.id === p.id));
   if (added !== undefined) {
     live.watcher.add(added);
+    live.hub.notify({ project: added.id, relPath: TASKS_ROOT_PATH });
     void syncProject(added);
   }
   sendJson(res, 201, added);
@@ -168,6 +169,7 @@ function removeRoute(request: Request, live: Live): void {
   const id = decodeURIComponent(request.pathname.slice(PROJECT_PREFIX.length));
   removeProject(request.home, id);
   live.watcher.remove(id);
+  live.hub.notify({ project: id, relPath: TASKS_ROOT_PATH });
   request.res.writeHead(204);
   request.res.end();
 }

@@ -11,6 +11,8 @@ export interface HeaderProps {
   readonly searchKey: string;
   readonly theme: Theme;
   readonly home: HomeScreen;
+  // Whether the screen follows the worker; absent before it does.
+  readonly link?: 'live' | 'reconnecting';
   // How many Features need you, over all projects; absent while there is no board.
   readonly needCount?: number;
   readonly onHome: () => void;
@@ -29,7 +31,17 @@ function NeedPill({ count, onClick }: { readonly count: number; readonly onClick
   );
 }
 
-export function Header({ searchKey, theme, home, needCount, onHome, onScreen, onToggleTheme }: HeaderProps) {
+// Prototype line 112.
+function LinkState({ link }: { readonly link: NonNullable<HeaderProps['link']> }) {
+  return (
+    <span className="link-state">
+      <span className={link === 'live' ? 'link-dot link-dot-on' : 'link-dot'} aria-hidden="true" />
+      <span>{link === 'live' ? 'Live' : 'Reconnecting'}</span>
+    </span>
+  );
+}
+
+export function Header({ searchKey, theme, home, link, needCount, onHome, onScreen, onToggleTheme }: HeaderProps) {
   return (
     <header className="header">
       <Button className="home" aria-label="Harness home" onClick={onHome}>
@@ -46,6 +58,7 @@ export function Header({ searchKey, theme, home, needCount, onHome, onScreen, on
         ))}
       </div>
       <div className="header-end">
+        {link !== undefined && <LinkState link={link} />}
         <NotYet className="new-feature"><PlusIcon />New feature</NotYet>
         {needCount !== undefined && <NeedPill count={needCount} onClick={() => onScreen('board')} />}
         <Button

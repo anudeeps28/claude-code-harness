@@ -15,6 +15,8 @@ export interface FocusProps {
   readonly board: Board;
   // The worker's address.
   readonly address: string | undefined;
+  // Goes up with every event of the worker's stream.
+  readonly revision: number;
   readonly scope: string | null;
   // The decision last shown; null before the first.
   readonly kept: Kept | null;
@@ -26,7 +28,7 @@ export interface FocusProps {
 const spoken = ({ project, title, need }: BoardCard, at: number, count: number): string =>
   `${at + 1} of ${count}. ${kindName(need)}, ${project} · ${title}. ${need === null ? title : need.text}`;
 
-export function Focus({ board, address, scope, kept, onKeep, onOpen }: FocusProps) {
+export function Focus({ board, address, revision, scope, kept, onKeep, onOpen }: FocusProps) {
   const shown = shownOn(board, scope);
   const count = shown.needs.length;
   const place = placeOf(shown.needs, kept);
@@ -38,12 +40,12 @@ export function Focus({ board, address, scope, kept, onKeep, onOpen }: FocusProp
       onKeep(key === undefined ? null : { key, at: place });
     }
   }, [key, place, kept, onKeep]);
-  // The decision moved to with the buttons; nothing is said before a move.
-  const [movedTo, setMovedTo] = useState<string>();
+  // What was said on the last move, as said then: a board that changes by itself says nothing new.
+  const [said, setSaid] = useState<{ readonly key: string; readonly words: string }>();
   const move = (to: number) => {
     const next = shown.needs[to];
     if (next === undefined) return;
-    setMovedTo(keyOf(next));
+    setSaid({ key: keyOf(next), words: spoken(next, to, count) });
     onKeep({ key: keyOf(next), at: to });
   };
   return (
@@ -52,10 +54,10 @@ export function Focus({ board, address, scope, kept, onKeep, onOpen }: FocusProp
       {card === undefined
         ? <div className="focus-empty rise">Nothing is waiting on you. You&apos;ll get a ping when something comes up.</div>
         : <Decision card={card} at={place} count={count} onAt={move} />}
-      <p className="sr-only" role="status">{card !== undefined && movedTo === key ? spoken(card, place, count) : ''}</p>
+      <p className="sr-only" role="status">{said !== undefined && said.key === key ? said.words : ''}</p>
       <div className="focus-lower">
         <RunningList cards={shown.columns.running} slots={board.slots} onOpen={onOpen} />
-        <SinceYouLeft address={address} project={shown.scope} />
+        <SinceYouLeft address={address} project={shown.scope} revision={revision} />
       </div>
     </div>
   );

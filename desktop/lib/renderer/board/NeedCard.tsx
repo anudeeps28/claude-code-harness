@@ -4,13 +4,15 @@ import { Dot } from '../shared/Dot.js';
 import { dotOf } from '../shared/dots.js';
 import { kindName, NeedActions } from '../shared/NeedActions.js';
 import { NotYet } from '../shared/NotYet.js';
+import { useMovedClasses } from './moved.js';
 
 // A card the worker says needs you, without saying what for, still shows with its line.
 export function NeedCard({ card }: { readonly card: BoardCard }) {
   const { need } = card;
   const { status, word } = dotOf(card.dot);
+  const classes = [need === null ? 'need' : `need need-${need.kind}`, useMovedClasses(card)].filter(Boolean).join(' ');
   return (
-    <article className={need === null ? 'need' : `need need-${need.kind}`}>
+    <article className={classes}>
       <div className="need-head">
         <Dot status={status} word={word} />
         <span className="need-kind">{kindName(need)}</span>

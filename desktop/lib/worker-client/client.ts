@@ -1,8 +1,6 @@
-// The only code of the page that calls fetch.
+// The page's one-off questions to the worker. The event stream is stream.ts; nothing else calls fetch.
+import { checkAddress } from './address.js';
 import type { Result, WorkerClient } from './types.js';
-
-const ADDRESS = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/;
-const HIGHEST_PORT = 65535;
 
 async function ask(url: string): Promise<Result> {
   const response = await fetch(url);
@@ -27,7 +25,6 @@ async function getJson(url: string): Promise<Result> {
 }
 
 export function createWorkerClient(address: string): WorkerClient {
-  const port = Number(ADDRESS.exec(address)?.[1]);
-  if (!(port <= HIGHEST_PORT)) throw new Error(`not an address of the worker: ${address}`);
-  return { getJson: (path) => getJson(`${address}${path}`) };
+  const worker = checkAddress(address);
+  return { getJson: (path) => getJson(`${worker}${path}`) };
 }

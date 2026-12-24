@@ -6,7 +6,7 @@ import path from 'node:path';
 import { startServer } from '../lib/server.js';
 import { spawnWorker, postJson, request, tempHome, cleanup } from './helpers.js';
 import type { Worker } from './helpers.js';
-import { openEvents, waitFor, now, featureState, featureStatePath, tempProject, writeProjectsFile } from './sse.js';
+import { openEvents, waitFor, now, addFeature, featureState, featureStatePath, tempProject, writeProjectsFile, PENDING_S1 } from './sse.js';
 import type { SseClient, SseFrame } from './sse.js';
 
 const WITHIN_MS = 1000;
@@ -250,5 +250,120 @@ test('removing a project closes its watcher, not only its events (AC4)', async (
     await server.close();
     spy.mock.restore();
     cleanup(home, path.dirname(keep), path.dirname(gone));
+  }
+});
+
+// A home with one plain project "proj" holding F1 and F2, both pending, and a server with none of the watcher's
+// refreshes, connected and watching.
+async function detailWorld(run: (world: { folder: string; client: SseClient; port: number }) => Promise<void>): Promise<void> {
+  const home = tempHome();
+  const folder = tempProject('proj', [PENDING_S1]);
+  addFeature(folder, 'F2', ['story S2: status=pending title=Second story blockers= attempts=0']);
+  writeProjectsFile(home, [{ id: 'proj', path: folder }]);
+  const server = await watchingServer(home);
+  let client: SseClient | undefined;
+  try {
+    client = await connect(server);
+    await armed();
+    await run({ folder, client, port: server.port });
+  } finally {
+    client?.close();
+    await server.close();
+    cleanup(home, path.dirname(folder));
+  }
+}
+
+const inFeature = (folder: string, ...parts: string[]) => path.join(folder, 'tasks', 'features', 'F1', ...parts);
+const framesSince = (client: SseClient, since: number, event: string) =>
+  client.parser.frames.filter((f) => f.event === event && f.at >= since);
+
+function put(file: string, text: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text);
+}
+
+test('a changed plan sends a detail event (AC3)', async () => {
+  await detailWorld(async ({ folder, client }) => {
+    const started = now();
+    put(inFeature(folder, 'plan.md'), '# Plan\n\nA new line.\n');
+    const frame = await frameOf<unknown>(client, 'detail', () => true, started);
+    console.log(`AC3 detail event arrived ${(frame.at - started).toFixed(0)} ms after the write`);
+    assert.deepEqual(frame.data, { project: 'proj', fid: 'F1' });
+    assert.ok(frame.at - started <= WITHIN_MS, `the detail event arrived ${frame.at - started} ms after the write`);
+    // Timing is the criterion: a card event, had the edit changed the card, would be here by now.
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(framesSince(client, started, 'feature').length, 0, 'the card stayed the same');
+    assert.equal(framesSince(client, started, 'board').length, 0, 'and so did the board');
+  });
+});
+
+const DETAIL_FILES: readonly (readonly [string, readonly string[], string])[] = [
+  ['claim.md', ['features', 'F1', 'claim.md'], 'claimed: 2026-12-01T09:00:00Z\n'],
+  ['progress.log', ['features', 'F1', 'progress.log'], '[harness] ts=2026-12-01T09:00:00Z feature=F1 event=step detail="sample"\n'],
+  ['review/status.log', ['features', 'F1', 'review', 'status.log'], 'check=security findings=0 result=clean\n'],
+  ['feature-state.md', ['features', 'F1', 'feature-state.md'], featureState([PENDING_S1], 'note: unrelated')],
+  ["a story's phase.md", ['stories', 'S1', 'phase.md'], 'schemaVersion: 1\nphase: coding\nrole: builder\nupdated: 2026-12-01T09:00:00Z\n'],
+];
+
+for (const [name, parts, text] of DETAIL_FILES) {
+  test(`a change to ${name} sends a detail event for its Feature only (AC3)`, async () => {
+    await detailWorld(async ({ folder, client }) => {
+      const started = now();
+      put(path.join(folder, 'tasks', ...parts), text);
+      const frame = await frameOf<unknown>(client, 'detail', () => true, started);
+      assert.deepEqual(frame.data, { project: 'proj', fid: 'F1' });
+      assert.ok(frame.at - started <= WITHIN_MS, `the detail event arrived ${frame.at - started} ms after the write`);
+      // Timing is the criterion: a second Feature's event would be here by now.
+      await new Promise((r) => setTimeout(r, 600));
+      assert.deepEqual(framesSince(client, started, 'detail').filter((f) => (f.data as { fid: string }).fid !== 'F1'), []);
+    });
+  });
+}
+
+test('a heartbeat write sends nothing (AC3)', async () => {
+  await detailWorld(async ({ folder, client }) => {
+    const started = now();
+    for (let i = 0; i < 5; i += 1) {
+      put(inFeature(folder, 'heartbeat'), `${i}\n`);
+      // Timing is the criterion: the writes are apart, as a heartbeat's are, each past the debounce.
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    await new Promise((r) => setTimeout(r, 600));
+    assert.deepEqual(client.parser.frames.filter((f) => f.at >= started).map((f) => f.event), []);
+    // The stream was alive all along.
+    const then = now();
+    put(inFeature(folder, 'plan.md'), '# Plan\n');
+    await frameOf<unknown>(client, 'detail', () => true, then);
+    assert.equal(framesSince(client, started, 'detail').length, 1);
+  });
+});
+
+test('a removed Feature folder and a removed project send the board again at once (AC4)', async () => {
+  const home = tempHome();
+  const first = tempProject('proja', [PENDING_S1]);
+  addFeature(first, 'F2', ['story S2: status=pending title=Second story blockers= attempts=0']);
+  const second = tempProject('projb', [PENDING_S1]);
+  writeProjectsFile(home, [{ id: 'proja', path: first }, { id: 'projb', path: second }]);
+  const server = await watchingServer(home);
+  let client: SseClient | undefined;
+  type Sent = { projects: { id: string }[]; columns: { upNext: { project: string; fid: string }[] } };
+  const cards = (d: Sent) => d.columns.upNext.map((c) => `${c.project}/${c.fid}`).sort();
+  try {
+    client = await connect(server);
+    await armed();
+    assert.deepEqual(cards(client.parser.frames[0]?.data as Sent), ['proja/F1', 'proja/F2', 'projb/F1']);
+    let started = now();
+    fs.rmSync(path.join(first, 'tasks', 'features', 'F2'), { recursive: true });
+    const gone = await frameOf<Sent>(client, 'board', (d) => !cards(d).includes('proja/F2'), started, 3000);
+    assert.deepEqual(cards(gone.data as Sent), ['proja/F1', 'projb/F1']);
+
+    started = now();
+    assert.equal((await request(server.port, 'DELETE', '/api/projects/projb')).status, 204);
+    const without = await frameOf<Sent>(client, 'board', (d) => !d.projects.some((p) => p.id === 'projb'), started, 3000);
+    assert.deepEqual(cards(without.data as Sent), ['proja/F1']);
+  } finally {
+    client?.close();
+    await server.close();
+    cleanup(home, path.dirname(first), path.dirname(second));
   }
 });

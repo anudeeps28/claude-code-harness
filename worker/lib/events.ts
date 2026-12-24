@@ -2,8 +2,10 @@
 import type { Writable } from 'node:stream';
 import type { Board } from './board-types.js';
 import { createFanout } from './events-fanout.js';
-import { boardFrame, locate, owedAfter, snapshotOf } from './events-owed.js';
-import type { Owed, Target } from './events-owed.js';
+import { createStamps } from './events-detail.js';
+import { boardFrame, frame, keysOf, locate, owedAfter } from './events-owed.js';
+import type { Target } from './events-owed.js';
+import { createSent, startRecheck } from './events-recheck.js';
 import type { WatchChange } from './watch.js';
 
 export const DEFAULT_DEBOUNCE_MS = 150;
@@ -35,7 +37,8 @@ interface Pending {
   readonly firstAt: number;
 }
 
-const FEATURE_PATH = /^tasks\/features\/([^/]+)\//;
+// The folder alone too: a removed Feature is not always reported file by file.
+const FEATURE_PATH = /^tasks\/features\/([^/]+)(?:\/|$)/;
 const PHASE_PATH = /^tasks\/stories\/([^/]+)\/phase\.md$/;
 const ISSUE_PATH = /^tasks\/issues\/([^/]+)\.md$/;
 const TASKS_ROOT = /^tasks\/?$/;
@@ -97,23 +100,6 @@ function createBuilder(source: () => Promise<Board>): () => Promise<Board> {
   };
 }
 
-// The state of every card as last sent or greeted. A flush advances only the keys it sent; a join adds absent keys.
-function createBaseline() {
-  let known = new Map<string, string>();
-  return {
-    get: (): ReadonlyMap<string, string> => known,
-    advance(owed: readonly Owed[]): void {
-      known = new Map([...known, ...owed.map((o): [string, string] => [o.key, o.state])]);
-    },
-    // The first client seeds the baseline; a later one only adds cards the baseline lacks, so a card another client
-    // is still owed (its flush pending) stays owed.
-    join(board: Board, first: boolean): void {
-      const snapshot = snapshotOf(locate(board));
-      known = first ? snapshot : new Map([...snapshot, ...known]);
-    },
-  };
-}
-
 function startPing(fanout: ReturnType<typeof createFanout>, pingMs: number): NodeJS.Timeout {
   const ping = setInterval(() => fanout.send([': ping\n\n']), pingMs);
   ping.unref?.();
@@ -122,7 +108,8 @@ function startPing(fanout: ReturnType<typeof createFanout>, pingMs: number): Nod
 
 export function createEventHub(options: EventHubOptions): EventHub {
   const fanout = createFanout();
-  const baseline = createBaseline();
+  const sent = createSent();
+  const stamps = createStamps();
   const build = createBuilder(options.board);
   let joining = 0;
   let closed = false;
@@ -132,15 +119,34 @@ export function createEventHub(options: EventHubOptions): EventHub {
     if (fanout.size() === 0 && joining === 0) return;
     const board = await build();
     if (closed) return;
-    const owed = owedAfter(locate(board), target, debouncer.targets(), board.projects, baseline.get());
-    baseline.advance(owed);
-    if (owed.length > 0) fanout.send(owed.map((o) => o.text));
+    const located = locate(board);
+    const pending = debouncer.targets();
+    const owed = owedAfter(located, target, pending, board.projects, sent.cards());
+    // A card or project that left has no event of its own: the whole board tells of it.
+    const gone = sent.gone(board);
+    if (gone) sent.replace(board, keysOf(located, pending));
+    else sent.advance(board, owed);
+    const texts = [
+      ...owed.map((o) => o.text),
+      ...(gone ? [boardFrame(board)] : []),
+      ...stamps.changed(board, target).map((feature) => frame('detail', feature)),
+    ];
+    if (texts.length > 0) fanout.send(texts);
+  };
+
+  const check = async (): Promise<void> => {
+    if (fanout.size() === 0) return;
+    const board = await build();
+    if (closed || !sent.differs(board)) return;
+    sent.replace(board, keysOf(locate(board), debouncer.targets()));
+    fanout.send([boardFrame(board)]);
   };
 
   const debouncer = createDebouncer(options.debounceMs ?? DEFAULT_DEBOUNCE_MS, (target) => {
     flush(target).catch((error: unknown) => console.warn(`events: ${keyOf(target)}: ${(error as Error).message}`));
   });
   const ping = startPing(fanout, options.pingMs ?? DEFAULT_PING_MS);
+  const recheck = startRecheck(check);
 
   const addClient = async (client: Writable): Promise<void> => {
     joining += 1;
@@ -149,7 +155,9 @@ export function createEventHub(options: EventHubOptions): EventHub {
     });
     // From here to the registration nothing awaits, so no flush can slip between the snapshot and the client.
     if (closed || client.destroyed) return;
-    baseline.join(board, fanout.size() === 0);
+    const first = fanout.size() === 0;
+    sent.join(board, first);
+    stamps.join(board, first);
     fanout.write(client, boardFrame(board));
     fanout.add(client);
   };
@@ -164,6 +172,7 @@ export function createEventHub(options: EventHubOptions): EventHub {
     close() {
       closed = true;
       clearInterval(ping);
+      clearInterval(recheck);
       debouncer.clear();
       fanout.close();
     },

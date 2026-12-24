@@ -25,8 +25,8 @@ export function Decision({ card, at, count, onAt }: DecisionProps) {
         <span className="decision-kind">{kindName(need)}</span>
         <span className="decision-feature">{card.project} · {card.title}</span>
         <span className="decision-position num">{at + 1} of {count}</span>
-        <Button className="decision-step" aria-label="Previous decision" onClick={() => step(-1)}>‹</Button>
-        <Button className="decision-step" aria-label="Next decision" onClick={() => step(1)}>›</Button>
+        <Button className="decision-step" data-place="decision:previous" aria-label="Previous decision" onClick={() => step(-1)}>‹</Button>
+        <Button className="decision-step" data-place="decision:next" aria-label="Next decision" onClick={() => step(1)}>›</Button>
       </div>
       <h2>{need === null ? card.title : need.text}</h2>
       <p>{need === null ? card.line : need.body}</p>

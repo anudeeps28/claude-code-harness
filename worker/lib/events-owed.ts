@@ -46,11 +46,15 @@ function cardsOf(located: readonly Located[], target: Target): readonly Located[
   return hit === undefined ? [] : [hit];
 }
 
-export const featureKey = (card: BoardCard): string => `feature:${card.project}/${card.fid}`;
-export const issueKey = (card: BoardCard): string => `issue:${card.project}/${card.fid}`;
-export const stateOf = ({ column, card }: Located): string => JSON.stringify({ column, card });
+export const cardKey = (card: { readonly project: string; readonly fid: string }): string => `${card.project}/${card.fid}`;
+const stateOf = ({ column, card }: Located): string => JSON.stringify({ column, card });
 
-function frame(event: string, data: unknown): string {
+// The cards the targets are about.
+export function keysOf(located: readonly Located[], targets: readonly Target[]): ReadonlySet<string> {
+  return new Set(targets.flatMap((t) => cardsOf(located, t)).map((e) => cardKey(e.card)));
+}
+
+export function frame(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
@@ -68,20 +72,14 @@ function owedOf(entry: Located, projects: readonly Project[]): Owed {
   const { column, card } = entry;
   const state = stateOf(entry);
   if (hasFeatureFolder(projects, card)) {
-    return { key: featureKey(card), state, text: frame('feature', { project: card.project, fid: card.fid, column, card }) };
+    return { key: cardKey(card), state, text: frame('feature', { project: card.project, fid: card.fid, column, card }) };
   }
-  return { key: issueKey(card), state, text: frame('issue', { project: card.project, id: card.fid, card }) };
+  return { key: cardKey(card), state, text: frame('issue', { project: card.project, id: card.fid, card }) };
 }
 
 // The state of every card on the board, as the diff baseline; a card that left the board is not in it.
 export function snapshotOf(located: readonly Located[]): Map<string, string> {
-  const snapshot = new Map<string, string>();
-  for (const entry of located) {
-    const state = stateOf(entry);
-    snapshot.set(featureKey(entry.card), state);
-    snapshot.set(issueKey(entry.card), state);
-  }
-  return snapshot;
+  return new Map(located.map((entry): [string, string] => [cardKey(entry.card), stateOf(entry)]));
 }
 
 export function boardFrame(board: Board): string {

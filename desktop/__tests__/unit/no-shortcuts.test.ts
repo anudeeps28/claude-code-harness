@@ -17,7 +17,7 @@ const filesIn = (folder: string) => (fs.readdirSync(path.join(lib, folder), { re
 const CHANNEL = /ipcMain|ipcRenderer|contextBridge|\bpreload\b|executeJavaScript|postMessage|webContents\s*\.\s*send\b|MessageChannel/;
 const CALLS = /(?<![\w$.])fetch\s*\(|\b(?:window|globalThis|self)\s*\.\s*fetch\b|XMLHttpRequest|\bWebSocket\b|\bEventSource\b|sendBeacon/;
 
-test('no preload, no message channel, one fetch caller (AC2)', () => {
+test('no preload, no message channel, fetch only in worker-client (AC2)', () => {
   // The checks can fail.
   expect(CHANNEL.test("webPreferences: { preload: 'x.js' }")).toBe(true);
   expect(CALLS.test('await fetch(url)')).toBe(true);
@@ -27,7 +27,8 @@ test('no preload, no message channel, one fetch caller (AC2)', () => {
   expect(files.filter((f) => CHANNEL.test(code(f)))).toEqual([]);
   const callers = [...files, ...filesIn('worker-client')].filter((f) => CALLS.test(code(f)));
   // The health check of Electron's main process (main/worker-probe.ts) uses node:http, not fetch.
-  expect(callers).toEqual(['worker-client/client.ts']);
+  // client.ts asks, and stream.ts reads the event stream.
+  expect(callers.sort()).toEqual(['worker-client/client.ts', 'worker-client/stream.ts']);
 
   const main = code('main/main.ts');
   const told = [

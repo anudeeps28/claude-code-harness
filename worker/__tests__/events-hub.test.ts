@@ -551,3 +551,42 @@ test('refreshes of several projects at once are one board build, and no change i
     cleanup(...folders.map((f) => path.dirname(f.path)));
   }
 });
+
+test('a project refresh sends a detail event only for the Feature whose file changed (AC3)', async () => {
+  const folder = tempProject('proj', [PENDING_S1]);
+  addFeature(folder, 'F2', [PENDING_S1]);
+  const inFeature = (fid: string, name: string) => path.join(folder, 'tasks', 'features', fid, name);
+  const hub = createEventHub({ board: boardOf([{ id: 'proj', path: folder }]), debounceMs: 20 });
+  const c = client();
+  const details = () => c.parser.frames.filter((f) => f.event === 'detail').map((f) => f.data);
+  // What the watcher sends after it recovers or catches up: it names no file and no Feature.
+  const refresh = () => hub.notify({ project: 'proj', relPath: 'tasks/' });
+  // Timing is the criterion: an event of this refresh would be here by now.
+  const quiet = () => new Promise<void>((r) => setTimeout(r, 600));
+  try {
+    await hub.addClient(c.stream);
+
+    fs.writeFileSync(inFeature('F1', 'plan.md'), '# Plan\n\nA new line.\n');
+    // The other Feature's heartbeat is written too, and counts for nothing.
+    fs.writeFileSync(inFeature('F2', 'heartbeat'), 'beat\n');
+    refresh();
+    await waitFor(() => details()[0], 1000, 'the detail event after the refresh');
+    await quiet();
+    assert.deepEqual(details(), [{ project: 'proj', fid: 'F1' }]);
+
+    refresh();
+    await quiet();
+    assert.deepEqual(details(), [{ project: 'proj', fid: 'F1' }], 'nothing changed since, so nothing more is sent');
+
+    // The next refresh still finds the next change.
+    fs.writeFileSync(inFeature('F2', 'plan.md'), '# Another plan\n');
+    refresh();
+    await waitFor(() => details()[1], 1000, 'the detail event for the second Feature');
+    await quiet();
+    assert.deepEqual(details(), [{ project: 'proj', fid: 'F1' }, { project: 'proj', fid: 'F2' }]);
+  } finally {
+    hub.close();
+    c.stream.destroy();
+    cleanup(path.dirname(folder));
+  }
+});
