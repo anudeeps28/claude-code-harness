@@ -8,7 +8,7 @@ import { createRuns } from '../lib/runs.js';
 import { cleanup, git, request, tempHome } from './helpers.js';
 import { claimFeature, runProject, startRig, taskFile, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
-import { addOrigin, built, cardSaying, eventually, queue, queueFile, runOf } from './queue-helpers.js';
+import { addOrigin, built, cardOf, cardSaying, eventually, queue, queueFile, runOf } from './queue-helpers.js';
 import { writeProjectsFile } from './sse.js';
 import { makeStub } from './stub.js';
 
@@ -28,7 +28,19 @@ function holdFetch(project: string, folder: string) {
   fs.writeFileSync(at('upload-pack.sh'), lines.join('\n'));
   git(project, ['config', 'remote.origin.uploadpack', `sh ${quoted('upload-pack.sh')}`]);
   return {
-    begun: () => eventually(() => (fs.existsSync(at('fetching')) ? true : undefined), 'the fetch has begun'),
+    // A start that was refused instead is held back, so what the card and the worker say is part of the failure.
+    begun: async (rig: Rig): Promise<void> => {
+      let said = '';
+      await eventually(
+        async () => {
+          if (fs.existsSync(at('fetching'))) return true;
+          said = (await cardOf(rig.worker.port, 'shop', 'F1')).status;
+          return undefined;
+        },
+        'the fetch has begun',
+        () => `; the card says "${said}"; the worker said: ${rig.worker.output().stderr}`,
+      );
+    },
     release: () => fs.writeFileSync(at('go-on'), ''),
   };
 }
@@ -50,7 +62,7 @@ async function whileFetching(meanwhile: (held: Held) => void | Promise<void>, th
   const rig = await startRig({ stub: { hold: true }, projects: { shop, other } });
   try {
     await queue(rig, 'shop', 'F1');
-    await fetch.begun();
+    await fetch.begun(rig);
     await meanwhile({ shop, rig, pushed });
     fetch.release();
     await then({ shop, rig, pushed });
