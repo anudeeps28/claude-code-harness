@@ -52,5 +52,117 @@ JSON
   exit 0
 fi
 
+# The PRs of a branch. Like the server, the list holds only what --state and --head ask for, so an
+# adapter that does not ask for merged PRs of the one branch gets PRs it must not list.
+if [ "$1 $2" = "pr list" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ]; then
+    echo "HTTP 502: Bad Gateway" >&2
+    exit 1
+  fi
+  shift 2
+  state="open"
+  head=""
+  filter=""
+  fields=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state|-s) state="$2"; shift ;;
+      --head|-H) head="$2"; shift ;;
+      --jq|-q) filter="$2"; shift ;;
+      --json) fields="$2"; shift ;;
+    esac
+    shift
+  done
+  for f in number headRefOid mergedAt; do
+    case ",$fields," in
+      *",$f,"*) ;;
+      *) echo "gh stub: --json lacks $f" >&2; exit 1 ;;
+    esac
+  done
+  # PR 10 is a fork's PR whose branch has the same name: --head alone matches it too.
+  data='[
+    {"number":10,"state":"merged","headRefName":"feature/1-x","headRefOid":"fff999","mergedAt":"2026-01-04T03:04:05Z","isCrossRepository":true},
+    {"number":7,"state":"merged","headRefName":"feature/1-x","headRefOid":"aaa111","mergedAt":"2026-01-02T03:04:05Z"},
+    {"number":8,"state":"open","headRefName":"feature/2-open","headRefOid":"bbb222","mergedAt":null},
+    {"number":9,"state":"merged","headRefName":"feature/3-other","headRefOid":"ccc333","mergedAt":"2026-01-03T03:04:05Z"}
+  ]'
+  rows=$(echo "$data" | jq -c --arg s "$state" --arg h "$head" \
+    'map(select(($s == "all" or .state == $s) and ($h == "" or .headRefName == $h))) | map({number, headRefOid, mergedAt, isCrossRepository: (.isCrossRepository == true)})')
+  # Like the real gh, only the fields asked for come back.
+  rows=$(echo "$rows" | jq -c --arg f "$fields" '($f | split(",")) as $k | map(with_entries(select(.key as $n | $k | index($n))))')
+  if [ -n "$filter" ]; then
+    echo "$rows" | jq -c "$filter"
+  else
+    echo "$rows"
+  fi
+  exit 0
+fi
+
+# The checks of PR 42. Like the real gh, it exits 1 when a check failed and 8 when one is pending.
+if [ "$1 $2" = "pr checks" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+  if [ "$3" != "42" ]; then echo "GraphQL: Could not resolve to a PullRequest" >&2; exit 1; fi
+  if [ "$FIXTURE_MODE" = "nochecks" ]; then echo "no checks reported on the 'feature/1-x' branch" >&2; exit 1; fi
+  shift 3
+  fields=""
+  filter=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) fields="$2"; shift ;;
+      --jq|-q) filter="$2"; shift ;;
+      *) echo "gh stub: unexpected argument: $1" >&2; exit 1 ;;
+    esac
+    shift
+  done
+  if [ -z "$fields" ]; then echo "gh stub: pr checks needs --json" >&2; exit 1; fi
+  run="https://github.com/testorg/testrepo/actions/runs/111/job"
+  if [ "$FIXTURE_MODE" = "pending" ]; then
+    list="Build|SUCCESS|221
+e2e|QUEUED|224"
+    code=8
+  elif [ "$FIXTURE_MODE" = "twice" ]; then
+    # One workflow run by push and by pull_request: two checks of one name.
+    list="e2e|SUCCESS|224
+e2e|SUCCESS|230"
+    code=0
+  else
+    list="Build|SUCCESS|221
+E2E (Node 20)|FAILURE|222
+e2e-windows|IN_PROGRESS|223
+e2e|QUEUED|224
+Docs|SKIPPED|225
+Preview|NEUTRAL|226
+Deploy|CANCELLED|227
+Lint|PENDING|228
+Timed|TIMED_OUT|229"
+    code=1
+  fi
+  rows=$(echo "$list" | jq -R -c --arg run "$run" --arg f "$fields" \
+    'split("|") as $p | ($f | split(",")) as $k | {name: $p[0], state: $p[1], link: ($run + "/" + $p[2])} | with_entries(select(.key as $n | $k | index($n)))' | jq -s -c .)
+  if [ -n "$filter" ]; then echo "$rows" | jq -c "$filter"; else echo "$rows"; fi
+  exit "$code"
+fi
+
+# One job's log.
+if [ "$1 $2" = "run view" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+  shift 2
+  job=""
+  log=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --job) job="$2"; shift ;;
+      --log) log="1" ;;
+      *) echo "gh stub: unexpected argument: $1" >&2; exit 1 ;;
+    esac
+    shift
+  done
+  if [ -z "$job" ] || [ -z "$log" ]; then echo "gh stub: run view needs --job and --log" >&2; exit 1; fi
+  # The download breaks off: part of the log has arrived, then the call fails.
+  if [ "$FIXTURE_MODE" = "log-breaks" ]; then echo "partial log line"; echo "error: stream reset" >&2; exit 1; fi
+  echo "log of job $job"
+  exit 0
+fi
+
 echo "gh stub: unexpected call: $*" >&2
 exit 1

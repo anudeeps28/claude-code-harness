@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Stub `az` for the code-platform conformance tests. Answers only the calls get-merged-pr.sh and
+# get-pr-checks.sh make: the auth check, `az repos pr list`, a PR's policies and source commit, and a build with its timeline and logs. Like the server, the list holds only what the filters ask for, so an
+# adapter that does not ask for completed PRs of the one branch gets PRs it must not list.
+
+case "$1 $2" in
+  "account show") echo '{"id":"test"}'; exit 0 ;;
+  "account get-access-token") echo '{"accessToken":"x","expiresOn":""}'; exit 0 ;;
+esac
+
+# The policy evaluations of PR 42. The stub cannot run JMESPath: the adapter reshapes the JSON itself.
+if [ "$1 $2 $3 $4" = "repos pr policy list" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ]; then echo "ERROR: HTTP 502 Bad Gateway" >&2; exit 1; fi
+  shift 4
+  id=""
+  quiet=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --id) id="$2"; shift ;;
+      --only-show-errors) quiet="1" ;;
+      --query) echo "az stub: no --query for policy list, use jq" >&2; exit 1 ;;
+    esac
+    shift
+  done
+  if [ "$id" != "42" ]; then echo "ERROR: TF401180: The requested pull request was not found." >&2; exit 1; fi
+  if [ -z "$quiet" ]; then echo "WARNING: a newer version of this extension is available." >&2; fi
+  jq -n -c 'def build($name; $id): {status: "running", configuration: {type: {displayName: "Build"}, settings: {displayName: $name}}, context: {buildId: $id, buildDefinitionName: "def"}};
+    [ build("PR build"; 501), build("Second build"; 502),
+      {status: "queued", configuration: {type: {displayName: "Build"}, settings: {displayName: "Nightly"}}, context: null},
+      {status: "notApplicable", configuration: {type: {displayName: "Build"}, settings: {displayName: "Docs build"}}, context: null},
+      {status: "running", configuration: {type: {displayName: "Minimum number of reviewers"}, settings: {}}, context: null} ]'
+  exit 0
+fi
+
+# The PR's current source commit.
+if [ "$1 $2 $3" = "repos pr show" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ] || [ "$FIXTURE_MODE" = "show-fail" ]; then echo "ERROR: HTTP 502 Bad Gateway" >&2; exit 1; fi
+  shift 3
+  id=""
+  quiet=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --id) id="$2"; shift ;;
+      --only-show-errors) quiet="1" ;;
+      --query) echo "az stub: no --query for pr show, use jq" >&2; exit 1 ;;
+    esac
+    shift
+  done
+  if [ "$id" != "42" ]; then echo "ERROR: TF401180: The requested pull request was not found." >&2; exit 1; fi
+  if [ -z "$quiet" ]; then echo "WARNING: a newer version of this extension is available." >&2; fi
+  echo '{"pullRequestId":42,"lastMergeSourceCommit":{"commitId":"new222"}}'
+  exit 0
+fi
+
+# One build. Its sourceVersion is the merge commit of a PR build. The PR's own commit is in triggerInfo, or,
+# with triggerInfo empty, in `parameters`, a JSON string: in old-commit mode every build has the second form.
+build_json() {
+  status="completed"
+  case "$FIXTURE_MODE:$1" in no-timeline-yet:502|no-jobs-yet:502|jobs-done-build-running:502) status="inProgress" ;; esac
+  print_build "$1" | jq -c --arg status "$status" '. + {status: $status}'
+}
+print_build() {
+  sha="new222"
+  if [ "$FIXTURE_MODE" = "old-commit" ] && [ "$1" = "501" ]; then sha="old111"; fi
+  if [ "$FIXTURE_MODE" = "old-commit" ]; then
+    jq -n -c --argjson id "$1" --arg sha "$sha" \
+      '{id: $id, sourceVersion: "merge\($id)", triggerInfo: {}, parameters: ({"system.pullRequest.sourceCommitId": $sha} | tojson)}'
+  elif [ "$FIXTURE_MODE" = "no-source" ]; then
+    echo "{\"id\":$1,\"sourceVersion\":\"merge$1\",\"triggerInfo\":{}}"
+  else
+    echo "{\"id\":$1,\"sourceVersion\":\"merge$1\",\"triggerInfo\":{\"pr.sourceSha\":\"$sha\"}}"
+  fi
+}
+if [ "$1 $2 $3" = "pipelines build show" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ]; then echo "ERROR: HTTP 502 Bad Gateway" >&2; exit 1; fi
+  shift 3
+  id=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --id) id="$2"; shift ;;
+      --query) echo "az stub: no --query for a build, use jq" >&2; exit 1 ;;
+    esac
+    shift
+  done
+  case "$id" in 501|502) build_json "$id"; exit 0 ;; esac
+  echo "ERROR: no such build: $id" >&2
+  exit 1
+fi
+
+# A build's timeline (its stages, phases, jobs and tasks), and one log of it.
+if [ "$1 $2" = "devops invoke" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ]; then echo "ERROR: HTTP 502 Bad Gateway" >&2; exit 1; fi
+  case " $* " in *" --area build "*) ;; *) echo "az stub: unexpected call: $*" >&2; exit 1 ;; esac
+  case " $* " in *" project=TEST_PROJ "*) ;; *) echo "az stub: project is missing: $*" >&2; exit 1 ;; esac
+  build=""
+  log=""
+  resource=""
+  previous=""
+  for a in "$@"; do
+    case "$a" in
+      buildId=*) build="${a#buildId=}" ;;
+      logId=*) log="${a#logId=}" ;;
+    esac
+    if [ "$previous" = "--resource" ]; then resource="$a"; fi
+    previous="$a"
+  done
+  if [ "$resource" = "logs" ]; then
+    # The download breaks off: part of the log has arrived, then the call fails.
+    if [ "$FIXTURE_MODE" = "log-breaks" ]; then echo "partial log line"; echo "ERROR: stream reset" >&2; exit 1; fi
+    case "$build/$log" in
+      501/11|501/12|502/21) echo "{\"count\":2,\"value\":[\"build $build log $log line 1\",\"build $build log $log line 2\"]}"; exit 0 ;;
+    esac
+    echo "ERROR: no log $log in build $build" >&2
+    exit 1
+  fi
+  if [ "$resource" != "timeline" ]; then echo "az stub: unexpected call: $*" >&2; exit 1; fi
+  if [ "$FIXTURE_MODE" = "timeline-fail" ] && [ "$build" = "502" ]; then echo "ERROR: HTTP 502 Bad Gateway" >&2; exit 1; fi
+  case "$build" in
+    501) records='[
+      {"type":"Stage","name":"__default","state":"completed","result":"failed","log":null},
+      {"type":"Phase","name":"E2E (Node 20)","state":"completed","result":"succeeded","log":null},
+      {"type":"Job","name":"E2E (Node 20)","state":"completed","result":"succeeded","log":{"id":11}},
+      {"type":"Task","name":"Run tests","state":"completed","result":"succeeded","log":{"id":99}},
+      {"type":"Job","name":"Unit","state":"completed","result":"failed","log":{"id":12}},
+      {"type":"Job","name":"e2e-windows","state":"inProgress","result":null,"log":null},
+      {"type":"Job","name":"e2e","state":"pending","result":null,"log":null},
+      {"type":"Job","name":"Docs","state":"completed","result":"skipped","log":null},
+      {"type":"Job","name":"Partly","state":"completed","result":"succeededWithIssues","log":null}]' ;;
+    502) records='[
+      {"type":"Job","name":"Cancelled","state":"completed","result":"canceled","log":{"id":21}},
+      {"type":"Job","name":"Dropped","state":"completed","result":"abandoned","log":null}]' ;;
+    *) echo "ERROR: no such build: $build" >&2; exit 1 ;;
+  esac
+  case "$FIXTURE_MODE" in
+    unknown-result) records='[{"type":"Job","name":"Odd","state":"completed","result":"mystery","log":null}]' ;;
+    unknown-state) records='[{"type":"Job","name":"Odd","state":"postponed","result":null,"log":null}]' ;;
+    no-result) records='[{"type":"Job","name":"Odd","state":"completed","result":null,"log":null}]' ;;
+  esac
+  # A queued build answers with nothing, or with stages and no job yet.
+  case "$FIXTURE_MODE:$build" in
+    empty-timeline:502|no-timeline-yet:502) exit 0 ;;
+    no-records:502) records='[]' ;;
+    no-jobs-yet:502) records='[{"type":"Stage","name":"__default","state":"pending","result":null,"log":null}]' ;;
+  esac
+  # Two builds with a job of one name.
+  if [ "$FIXTURE_MODE" = "twice" ] && [ "$build" = "502" ]; then
+    records='[{"type":"Job","name":"E2E (Node 20)","state":"completed","result":"succeeded","log":{"id":21}}]'
+  fi
+  echo "$records" | jq -c '{records: .}'
+  exit 0
+fi
+
+if [ "$1 $2 $3" != "repos pr list" ]; then
+  echo "az stub: unexpected call: $*" >&2
+  exit 1
+fi
+if [ "$FIXTURE_MODE" = "fail" ]; then
+  echo "ERROR: HTTP 502 Bad Gateway" >&2
+  exit 1
+fi
+
+shift 3
+quiet=""
+for a in "$@"; do
+  if [ "$a" = "--only-show-errors" ]; then quiet="1"; fi
+done
+# A successful call of the real az can still warn on stderr.
+if [ -z "$quiet" ]; then
+  echo "WARNING: a newer version of this extension is available." >&2
+fi
+status="active"
+branch=""
+query=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --status) status="$2"; shift ;;
+    --source-branch|-s) branch="${2#refs/heads/}"; shift ;;
+    --query) query="$2"; shift ;;
+  esac
+  shift
+done
+
+data='[
+  {"pullRequestId":7,"status":"completed","sourceRefName":"refs/heads/feature/1-x","closedDate":"2026-01-02T03:04:05Z","lastMergeSourceCommit":{"commitId":"aaa111"}},
+  {"pullRequestId":8,"status":"active","sourceRefName":"refs/heads/feature/2-open","closedDate":null,"lastMergeSourceCommit":{"commitId":"bbb222"}},
+  {"pullRequestId":9,"status":"completed","sourceRefName":"refs/heads/feature/3-other","closedDate":"2026-01-03T03:04:05Z","lastMergeSourceCommit":{"commitId":"ccc333"}}
+]'
+rows=$(echo "$data" | jq -c --arg s "$status" --arg b "$branch" \
+  'map(select(($s == "all" or .status == $s) and ($b == "" or .sourceRefName == "refs/heads/" + $b)))')
+
+# The stub cannot run JMESPath: it checks the three mappings and answers in their shape.
+if [ -n "$query" ]; then
+  flat=$(echo "$query" | tr -d " \n")
+  for pair in number:pullRequestId headSha:lastMergeSourceCommit.commitId mergedAt:closedDate; do
+    case "$flat" in
+      *"$pair"*) ;;
+      *) echo "az stub: --query lacks $pair" >&2; exit 1 ;;
+    esac
+  done
+  rows=$(echo "$rows" | jq -c 'map({number: .pullRequestId, headSha: .lastMergeSourceCommit.commitId, mergedAt: .closedDate})')
+fi
+echo "$rows"

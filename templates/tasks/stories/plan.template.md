@@ -20,6 +20,9 @@ Seen through: [screenshot, api, database, test, log, person]
 ## Probes
 - Build the probe: [entry]
 
+## Goal
+[optional: only when the notes file lists no critical journeys, the ones proposed; otherwise leave this section out]
+
 ## Coverage
 Every source requirement line is mapped to a criterion (or to an owner-approved `Out of scope — <reason>`); `source-lines.js plan-coverage` checks it before the gate.
 
@@ -57,6 +60,7 @@ Source: [path of the source document, or "none"]
 
 **Commands:**
 - [the build command, and the scoped test command for this story]
+- [which tests are unit tests, and their command in the form that prints each test's time]
 
 **Open questions:**
 1. [question] — Recommended: [answer, and why in one line]

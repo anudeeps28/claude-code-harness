@@ -26,6 +26,8 @@ export const REARM_START_MS = 250;
 export const REARM_MAX_MS = 30000;
 // A watcher that ran this long without an error was healthy: the next error starts the back-off over.
 export const HEALTHY_MS = 60000;
+// fs.watch can return before the system really watches (macOS), so this long after arming, tasks/ is looked at again.
+const SETTLE_MS = 500;
 // The synthetic change sent when a project's tasks/ comes (back): "everything under tasks/ may have changed".
 export const TASKS_ROOT_PATH = 'tasks/';
 
@@ -37,6 +39,7 @@ export interface WatchOptions {
 interface Entry {
   watcher: fs.FSWatcher | null;
   retry: NodeJS.Timeout | null;
+  settle: NodeJS.Timeout | null;
   warned: boolean;
   // The wait before the next re-arm after an error, and when the current watcher was armed.
   backoff: number;
@@ -65,6 +68,8 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
   const stop = (entry: Entry): void => {
     if (entry.retry !== null) clearInterval(entry.retry);
     entry.retry = null;
+    if (entry.settle !== null) clearTimeout(entry.settle);
+    entry.settle = null;
     entry.watcher?.close();
     entry.watcher = null;
   };
@@ -112,6 +117,8 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
         entry.watcher = watcher;
         entry.armedAt = Date.now();
         entry.warned = false;
+        entry.settle = setTimeout(() => emit({ project: project.id, relPath: TASKS_ROOT_PATH }), SETTLE_MS);
+        entry.settle.unref();
         return true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !entry.warned) {
@@ -137,7 +144,7 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
 
   const add = (project: Project): void => {
     if (entries.has(project.id)) return;
-    const entry: Entry = { watcher: null, retry: null, warned: false, backoff: REARM_START_MS, armedAt: 0 };
+    const entry: Entry = { watcher: null, retry: null, settle: null, warned: false, backoff: REARM_START_MS, armedAt: 0 };
     entries.set(project.id, entry);
     start(project, entry, false);
   };

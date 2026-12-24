@@ -4,7 +4,7 @@ import path from 'node:path';
 import { HttpError } from './http-json.js';
 import { loadFeature } from './board-files.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
-import { branchChanges, isBranchName, runGit } from './git.js';
+import { branchChanges, compareBase, isBranchName, runGit } from './git.js';
 import { hasRun } from './board-classify.js';
 import type { BranchChanges } from './git.js';
 import { copyNumbers, planWarnings } from './plan-versions.js';
@@ -83,7 +83,10 @@ const sameCommit = (a: string, b: string): boolean => a !== '' && b !== '' && (a
 
 async function commitsOf(cwd: string, base: string, branch: string, stories: Stories): Promise<readonly FeatureCommit[]> {
   const usable = base !== '' && branch !== '' && (await isBranchName(cwd, base)) && (await isBranchName(cwd, branch));
-  const log = usable ? await runGit(cwd, ['log', '--format=%h%x09%s', '--end-of-options', `${base}..refs/heads/${branch}`, '--']) : { code: 1, stdout: '' };
+  // First parents only: a merge of the base branch adds its merge commit, never the commits it brought in.
+  const log = usable
+    ? await runGit(cwd, ['log', '--first-parent', '--format=%h%x09%s', '--end-of-options', `${await compareBase(cwd, base, branch)}..refs/heads/${branch}`, '--'])
+    : { code: 1, stdout: '' };
   const logged = log.code !== 0 ? [] : log.stdout.split('\n').flatMap((line): FeatureCommit[] => {
     const [sha, ...subject] = line.split('\t');
     if (sha === undefined || sha === '') return [];

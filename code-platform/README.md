@@ -1,16 +1,16 @@
 # Code Platform Adapters
 
-The **code platform** adapter layer handles PR review thread operations — fetching, replying to, and resolving review comments on pull requests. This is independent of the task tracker (where issues/tasks live).
+The **code platform** adapter layer handles pull request operations — fetching, replying to and resolving review comments, listing a branch's merged PRs, and reading a PR's CI checks. This is independent of the task tracker (where issues/tasks live).
 
 ## Interface
 
-**Inputs:** Skills run `code-platform/active/<script>` (the installer copies the chosen platform there): `get-pr-review-threads.sh <PR_ID>`, `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` (pass the numeric `id`), `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` (pass the `threadId`). Needs `gh` (GitHub) or `az` with the `az devops` extension (Azure Repos).
+**Inputs:** Skills run `code-platform/active/<script>` (the installer copies the chosen platform there): `get-pr-review-threads.sh <PR_ID>`, `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` (pass the numeric `id`), `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` (pass the `threadId`), `get-merged-pr.sh <BRANCH>`, `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]`. Needs `gh` (GitHub) or `az` with the `az devops` extension (Azure Repos, where `reply-pr-thread.sh` and `get-pr-checks.sh` also need `jq`).
 
-**Outputs:** `get-pr-review-threads.sh` prints the unresolved threads as a JSON array `[{id, threadId, file, line, content, author}]`; the other two print nothing special on success. Exit code 0 on success; on failure a non-zero exit with `{"error": "..."}` on stderr. The `none` platform fails every script this way.
+**Outputs:** `get-pr-review-threads.sh` prints the unresolved threads as a JSON array `[{id, threadId, file, line, content, author}]`; `get-merged-pr.sh` prints the merged PRs whose source is that branch as a JSON array `[{number, headSha, mergedAt}]`, `[]` when none is merged (an open or closed-unmerged PR is not listed); `get-pr-checks.sh` prints the PR's CI checks as a JSON array `[{name, state}]` with `state` one of `pass`, `fail`, `pending` or `skipped`, or with a check name that check's log as text; the other two print nothing special on success. Exit code 0 on success; on failure a non-zero exit with `{"error": "..."}` on stderr. The `none` platform fails every script this way.
 
-**Callable parts:** The three scripts above under `code-platform/active/`, and the shared shell libraries in `code-platform/lib/` that they source (`retry.sh`, `auth-check.sh`). The platform folders `azure-repos/`, `github/` and `none/` hold the scripts the installer copies to `code-platform/active/`. No other module requires a JavaScript file from this module.
+**Callable parts:** The five scripts above under `code-platform/active/`, and the shared shell libraries in `code-platform/lib/` that they source (`retry.sh`, `auth-check.sh`). The platform folders `azure-repos/`, `github/` and `none/` hold the scripts the installer copies to `code-platform/active/`. No other module requires a JavaScript file from this module.
 
-**Never breaks:** Every platform implements the same three scripts with the same arguments and output schema. With no platform configured the scripts fail loudly rather than do nothing, so `/babysit-pr` never appears to succeed while doing nothing.
+**Never breaks:** Every platform implements the same five scripts with the same arguments and output schema. With no platform configured the scripts fail loudly rather than do nothing, so `/babysit-pr` never appears to succeed while doing nothing. A failed lookup is never printed as an empty list.
 
 ---
 
@@ -22,7 +22,9 @@ The **code platform** adapter layer handles PR review thread operations — fetc
     └── active/          ← installed by the installer from your chosen platform
         ├── get-pr-review-threads.sh
         ├── reply-pr-thread.sh
-        └── resolve-pr-thread.sh
+        ├── resolve-pr-thread.sh
+        ├── get-merged-pr.sh
+        └── get-pr-checks.sh
 ```
 
 Skills (e.g. `/babysit-pr`) call `code-platform/active/<script>`. The installer copies the right adapter there at setup time.
@@ -41,13 +43,17 @@ Skills (e.g. `/babysit-pr`) call `code-platform/active/<script>`. The installer 
 
 ## Script interface
 
-Every adapter implements **3 scripts** with identical signatures:
+Every adapter implements **5 scripts** with identical signatures:
 
 | Script | Args | What it returns |
 |---|---|---|
 | `get-pr-review-threads.sh` | `<PR_ID>` | All unresolved review threads: JSON array `[{id, threadId, file, line, content, author}]` |
 | `reply-pr-thread.sh` | `<PR_ID> <THREAD_ID> "<text>"` | Posts a reply to a review thread |
 | `resolve-pr-thread.sh` | `<PR_ID> <THREAD_ID>` | Marks a review thread as resolved |
+| `get-merged-pr.sh` | `<BRANCH>` | The merged PRs whose source is that branch: JSON array `[{number, headSha, mergedAt}]`, `[]` when none is merged |
+| `get-pr-checks.sh` | `<PR_ID> [<CHECK_NAME>]` | The PR's CI checks: JSON array `[{name, state}]`, state `pass`, `fail`, `pending` or `skipped`. With a check name: the log of every check of that name, as text |
+
+A check is a GitHub check of the PR (only a GitHub Actions job has a log), or on Azure Repos a job of a build that a build policy of the PR ran; there, a build policy with no build yet is one check under its own name, an unfinished build with no job pending is also one (pending) under that name, a finished build with no jobs is an error, and the jobs of a build of an older commit are `pending`. The Azure Repos script is tested against a stub `az` only, never a real one.
 
 ### Output schema for `get-pr-review-threads.sh`
 
@@ -75,7 +81,7 @@ Every adapter implements **3 scripts** with identical signatures:
 
 ## `none` backend
 
-When no code platform is configured, all 3 scripts exit non-zero with a clear error message directing the user to re-run the installer. This prevents silent no-ops that would make `/babysit-pr` appear to succeed while doing nothing.
+When no code platform is configured, all 5 scripts exit non-zero with a clear error message directing the user to re-run the installer. This prevents silent no-ops that would make `/babysit-pr` appear to succeed while doing nothing.
 
 ---
 
@@ -92,11 +98,12 @@ All code-platform scripts source shared utilities from `code-platform/lib/`:
 
 ## Adding a new platform
 
-Create a folder under `code-platform/` with all 3 scripts. Each must:
+Create a folder under `code-platform/` with all 5 scripts. Each must:
 - Accept the same arguments as the interface above
 - Exit with code 0 on success, non-zero on failure
 - Print errors as `{"error": "..."}` to stderr
 - Source `../lib/retry.sh` and `../lib/auth-check.sh`
-- Return the standard output schema from `get-pr-review-threads.sh`
+- Return the standard output schemas of `get-pr-review-threads.sh`, `get-merged-pr.sh` and `get-pr-checks.sh`
+- Never print a failed lookup as an empty list
 
 Then add it as an option in `install/install.js`.

@@ -12,6 +12,8 @@ tasks/stories/<story-id>/
 ├── plan.md           # Phase 1c output — Demo, probes, a Coverage table and one "## Story #<id>" section
 ├── questions.json    # every question asked a person and its answer — written only by bin/questions.js
 ├── executor-state.md # the saved state — step, review round, red evidence, updated live
+├── skipped-here.md   # tests skipped because of this machine — written only by bin/suite-runs.js
+├── red-tests.json    # each red or too slow test judged, with its evidence — written only by bin/red-tests.js
 ├── phase.md          # Current phase marker — written by the build skill at every phase
 │                      # boundary; see rules/phase-markers.md. Machine-read by external
 │                      # orchestrators (e.g. DevOS's Story State Reader).

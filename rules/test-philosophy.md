@@ -25,52 +25,76 @@ If any of these fail, the story is not done.
 
 ## Three Levels of Testing
 
+| Level | Covers | Does not cover |
+|---|---|---|
+| 1 Unit | all business logic; every function's behaviour, its edge and error cases | a real database, network, file store or other program |
+| 2 Integration | only where parts meet: database, API, files, another program. One test per meeting point and way it can fail | the business cases a unit test already proves |
+| 3 End to end | only the app's critical journeys, through the running app | a single screen, a single rule, an error case |
+
+**Each behaviour is tested once, at the lowest level that can prove it.** A higher level does not repeat what a lower one already proves.
+
+**The notes file** is `tasks/lessons.md`, else `tasks/notes.md`. A `Unit test limit:` or `Critical journeys:` line that is missing or empty in the first and set in the second: the set one is used.
+
 ### Level 1 — Unit Tests (per story)
 
 Every code change must have corresponding unit tests. These run as part of the story's test command.
 
 - Test the public interface of the changed code
-- Test happy path + key edge cases
+- Test every behaviour of it: the happy path, the edge cases and the error cases
 - Mock only external boundaries (DB, HTTP, file I/O) — never mock internal classes
 - If a story changes a method, there must be a test that exercises that method
+
+**Speed.** A unit test takes milliseconds. Over 1 second is a problem to fix, never a reason for more time. A `Unit test limit:` line in the project's notes file replaces the 1 second.
+
+**How the time is measured:** it is the time the project's own test runner prints for that one test, without the runner's start-up. The unit test command is written so that it prints it:
+
+| Runner | Prints each test's time with |
+|---|---|
+| Node | `node --test`, as it is |
+| Jest | `--verbose` |
+| Vitest | `--reporter=verbose` |
+| pytest | `--durations=0 -vv` |
+| .NET | `dotnet test --logger "console;verbosity=normal"` |
+| Go | `go test -v` |
+| Java | the `time` in the JUnit report |
+| Rust | `cargo nextest run` |
+
+A test over the limit is run once more on its own, and the lower time counts. A runner that cannot print times is reported as `unit test times: not measured (<why>)`, never as all fast.
 
 **Gate:** The story's test command includes running relevant unit tests. The story is done only when build and unit tests pass and its review has passed.
 
 ### Level 2 — Integration Tests (per feature)
 
-After the stories of a feature are built, integration tests verify the components work together.
-
-- Test the feature end-to-end through the actual system (API → service → database, or UI → API → service)
-- Use real dependencies where practical (test databases, emulators, in-memory providers)
-- Test that the feature interacts correctly with existing components
-- Test that existing features are not broken by the new code
+Use real dependencies where practical (test databases, emulators, in-memory providers).
 
 **Gate:** Integration tests must pass before the feature can proceed to evaluation/PR.
 
-### Level 3 — Acceptance Tests (per feature)
+### Level 3 — End to end (per feature)
 
-Verify what the user actually sees and experiences. These are derived from the acceptance criteria defined in the test strategy.
+**Critical journeys** are the ones the project lists in its notes file (`Critical journeys:`), plus the running Feature's Demo. With no list, the planner proposes them in the plan's Goal, so the person sees them at the plan gate.
 
-- Each acceptance criterion from the plan becomes a testable scenario
-- Test from the user's perspective: "User does X → sees Y"
-- Must cover the golden path and critical edge cases
+A screen that is not on a critical journey is proven by a test of that screen on its own, with what is behind it faked (Proof kind `ui-automation`). An `e2e` proof is for a journey.
+
+#### The acceptance criteria are the gate
+
+Acceptance is not a fourth level. Each criterion, derived from the test strategy, is proven once, at the lowest level that can prove it, from the user's side: "User does X → sees Y".
 
 **Acceptance is realized through a modality chosen per feature during planning.** There is no single fixed form. Depending on what the feature does, the end-to-end acceptance check may be:
 
 - an **automated test** (API / integration),
-- **UI automation** (driving the running app),
+- **UI automation** (a screen on its own, or a critical journey through the running app),
 - a **domain-specific graded evaluation** — for non-deterministic / AI output, judged against a ground truth, or
 - a **structured human acceptance check** — when no machine oracle exists (the criterion needs a human ruling or a subjective judgement).
 
 **The menu is open.** If a feature needs a verification modality that doesn't exist yet, planning **defines it and adds the building of that probe/harness to a story** — coverage is never dropped because the tooling is missing. Project-specific modalities and tooling are defined in the project's own skills/docs, not in this rule.
 
-**The acceptance criteria and the end-to-end gate are the same unified list**, not two separate ones. Each criterion is written so the gate directly checks it (criterion → check, one thing). Only criteria that genuinely cannot be automated stay as separate structured-human checks.
+**The acceptance criteria and the end-to-end gate are the same unified list**, not two separate ones. Each criterion is written so the gate directly checks it (criterion → check, one thing). The gate is green when every criterion's own proof is green and `/local-test e2e` has run the project's journeys and the Demo (NOT SET UP stays red). Only criteria that genuinely cannot be automated stay as separate structured-human checks.
 
 **No-oracle features are still gated, never skipped.** When there is no machine oracle, the gate becomes a structured human acceptance check: the actual behavior is shown (see *Observability* below) and a human explicitly signs off against the criteria. The gate is satisfied by **machine-green OR human-accepted** — never bypassed.
 
 **Observability is part of the strategy.** For every acceptance criterion, planning records how the actual state will be observed (API response, log line, trace, screenshot, structured query). **If the actual state can't be seen, build a way to see it (a probe) in the story** — respecting the project's data-access rules (e.g. observe via API/logs, not raw production DB reads).
 
-**Gate:** Acceptance criteria must be verified (PASS/FAIL per criterion) before PR — by the feature's chosen modality, machine-green or human-accepted, never skipped. The chosen modality, its concrete gate, and the observability plan are a **planning artifact** (see *Test Strategy Is a Planning Artifact*).
+**Gate:** Acceptance criteria must be verified (PASS/FAIL per criterion) before PR — by the feature's chosen modality, machine-green or human-accepted, never skipped. The chosen modality, its concrete gate, and the observability plan are a **planning artifact** (see *Test Strategy Is a Planning Artifact*). Opening a PR with a suite that did not run is never self-answered: it takes a person's explicit yes, the suite is reported as `did not run: <reason>`, and a criterion only it proves waits for a person.
 
 ---
 
@@ -83,7 +107,7 @@ Every plan must include a test strategy. This is not optional. The test strategy
    - **Seen by** — how the real result is seen (API response, log, screenshot, read-only query); if it can't be seen, a probe to build. This is the observability plan, per criterion.
    - **Would lie if** — what would let the proof pass while the criterion is unmet: a named mutation or a missing assertion. A proof nobody can say how to fool has not been thought through.
 2. **Chosen e2e modality + concrete gate** — Which modality from the open menu verifies the goal end-to-end, and the exact gate that must go green.
-3. **Integration test scenarios** — How the feature interacts with other components
+3. **Integration test scenarios** — Where parts meet: each meeting point the feature adds or changes, and the ways it can fail
 4. **Regression guardrails** — What existing behavior must NOT change
 5. **Tests to write first** — The tests each story names in the plan, one per criterion at least
 
@@ -99,8 +123,8 @@ Every story section of the plan names the tests to write first (**Tests to write
 acceptance criterion at least. They are real parts of the plan, not afterthoughts:
 
 - At minimum: unit tests for every new/changed public method
-- For features touching multiple components: integration tests
-- For user-facing features: acceptance test scenarios
+- Where parts meet (database, API, files, another program): an integration test
+- For a critical journey: an end-to-end test
 
 Tests are never deferred to "we'll write tests later": they come first, see below.
 
@@ -118,9 +142,9 @@ exists, so the cost is near zero and the failing test is the proof the bug was g
 
 | | Feature story | Bug fix |
 |---|---|---|
-| 1 | the tests, from the criteria (plus the smallest stub, when the language needs one to compile) | the test that reproduces the bug |
-| 2 | the test runner shows them red; the red is recorded | the test runner shows it red; the red is recorded |
-| 3 | the real code — the tests now pass | the fix — the test now passes |
+| Step 1 | the tests, from the criteria (plus the smallest stub, when the language needs one to compile) | the test that reproduces the bug |
+| Step 2 | the test runner shows them red; the red is recorded | the test runner shows it red; the red is recorded |
+| Step 3 | the real code — the tests now pass | the fix — the test now passes |
 
 The stub exists because a compiled language will not build a test against a class that does not
 exist. Without it the test cannot fail for the right reason — it never runs at all. It is the smallest
@@ -223,7 +247,7 @@ Every change must be checked for regression:
 - The evaluator checks for unintended side effects in the diff
 - The acceptance-test-agent verifies existing behavior is preserved
 
-If a test breaks and it's not related to the current feature — that's a regression. Fix it before proceeding, don't skip it.
+If a test breaks and it's not related to the current feature — that's a regression. Never skip it: `/implement` sorts it first and repairs it, or asks (`skills/implement/SKILL.md`).
 
 ---
 

@@ -15,6 +15,7 @@
 //          "running <sid>" while one runs; otherwise "story <sid>" for the first pending story whose
 //          blockers are all committed or skipped; or "done" (every story committed or skipped), or
 //          "held: ..." (stuck, nothing left to start).
+//          The header key ci-owed ("<suite> = <check name>") has one line per suite: setting one keeps the others.
 //          A story's keys: status (pending running committed stuck held skipped), step, base (the
 //          commit it started from), commit, tests (<passed>/<total>, total at least 1), models (sonnet:<n>,opus:<n>,...), agents, tokens.
 //   sequence --feature <fid>   reads the Feature's progress.log: prints "ok", or "overlap:
@@ -33,12 +34,15 @@
 //          (nothing is approved); a questions.json that is not valid prints "answer-first: questions.json is not
 //          valid; fix it first" and its problems instead; with every question answered or no questions file,
 //          "approve: ..." naming `feature-state.js approve --feature <fid> --root <root>` (the resume is the plan approval);
-//          "show-gate: ..." instead when gate-shown is absent or no
+//          "show-gate: ..." instead when gate-shown is absent or no. A "ci-owed: <suite> = <check>" line for each
+//          suite CI still owes (ci-checks.js)
+//   resume --story <id>   the ci-owed lines of a standalone run's executor-state.md, the same way
 //   approve (--feature <fid> | --story <id>) [--take-recommended] [--tracker-dir <dir>]   (--tracker-dir is for tests only: it points the card move at a stub adapter)
 //          the approval step of a plan gate (D16.3, D16.5). Refuses (exit 1, nothing written) with no state,
 //          a gate not shown, an invalid questions.json, or an unanswered question; --take-recommended (only when
 //          the person said to take every recommended answer) first fills each unanswered question with its
-//          recommended option. Then, each step skipped when already done: the answers into plan.md ("## Answers",
+//          recommended option, except a `did-not-run` question, which it refuses while unanswered.
+//          Then, each step skipped when already done: the answers into plan.md ("## Answers",
 //          none when there are no questions) and decisions-log.md, then questions.json (taken answers only; last, so
 //          a crash leaves the nulls). A Feature only, and skipped once a run-started line exists (so the card move
 //          is not retried after that): the card to in-progress (<tracker-dir>/set-status.sh run in <root>, default
@@ -51,13 +55,24 @@
 //          marks the story stuck and every story that depends on it, directly or not, held; prints
 //          "needs-person: <sid>" (the card to move) and, on its own line, "held: <ids>" when any
 //
+//   add-story --feature <fid> --story <sid> --plan-file <added-n.md> --repairs <test> [--answered <question id>]
+//          adds one story to a running Feature, to repair a test this run did not break: appends the section
+//          of --plan-file to plan.md (no other byte changes), adds it to stories.json and puts its row
+//          (added=<test> points=<n>) before the first story not yet started. Refused (exit 1, nothing
+//          written) when the plan is not approved, the id is already there, the section has another id or is
+//          not one story section, red-tests.json has no broken-on-main record of the test, or it would be a
+//          second added story or one over 3 points and --answered names no question that names the test in
+//          backticks and was answered one-story or stories-here.
+//          When panel-head is saved, phase=reviewing is written with the row. A half-done add is finished by
+//          running it again.
+//
 //   claim  --feature <fid> --session <id> [--take-over] [--now <iso>]   one session builds a Feature at a
 //          time (ADR-0006). Reads and writes tasks/features/<fid>/claim.md ("session:", "claimed:").
 //          Prints "free" (and writes the claim) when there is no claim, it is this session's, or the
 //          Feature's last activity is 30+ minutes old (the newest of the last progress.log line, the
 //          Feature's phase.md, the running story's phase.md and the mtime of tasks/features/<fid>/heartbeat,
 //          which test-lock.js --heartbeat keeps fresh while a session waits for the test lock or runs a
-//          long command); otherwise "busy <fid>: session <s>, last activity <n>m ago (<event>)", exit 1,
+//          long command, and ci-checks.js wait while it follows CI); otherwise "busy <fid>: session <s>, last activity <n>m ago (<event>)", exit 1,
 //          nothing written. A claim taken from another session that was idle prints first
 //          "took over <fid> from session <s>, idle <n>m". --take-over writes the claim regardless.
 //          A new claim is created exclusively (flag wx); a changed one is written to a temp file and
@@ -77,6 +92,10 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const questions = require('./questions');
 const approve = require('./approve');
+const addedStory = require('./added-story');
+const { readRecords } = require('./red-tests');
+const { parseOwed, stillOwed } = require('./ci-checks');
+const { validCheck } = require('./suite-runs');
 
 const HANG_MINUTES = 30;      // rules/phase-markers.md freshness
 
@@ -103,10 +122,13 @@ function stateFile(root, fid) { return path.join(root, 'tasks', 'features', fid,
 /** @returns {{header: Record<string,string>, stories: Record<string,string>[]} | null} */
 function readState(root, fid) {
   const file = stateFile(root, fid);
-  if (!fs.existsSync(file)) return null;
+  return fs.existsSync(file) ? parseState(fs.readFileSync(file, 'utf8')) : null;
+}
+
+function parseState(text) {
   const header = {};
   const stories = [];
-  for (const line of fs.readFileSync(file, 'utf8').replace(/\r/g, '').split('\n')) {
+  for (const line of text.replace(/\r/g, '').split('\n')) {
     const s = line.match(/^story ([^:\s]+): (.*)$/);
     if (s) {
       if (!questions.validId(s[1])) {   // a story id reaches paths and git: drop a bad row, and say so
@@ -120,7 +142,9 @@ function readState(root, fid) {
       continue;
     }
     const h = line.match(/^([a-z-]+): (.*)$/);
-    if (h && !(h[1] in header)) header[h[1]] = h[2];
+    // ci-owed is the one key with a line per value.
+    if (h && h[1] === 'ci-owed') header[h[1]] = [...(header[h[1]] || []), h[2]];
+    else if (h && !(h[1] in header)) header[h[1]] = h[2];
   }
   return { header, stories };
 }
@@ -133,7 +157,7 @@ function writeState(root, fid, state) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const header = { ...state.header, updated: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') };
   const lines = [`# Feature state — ${fid}`, ''];
-  for (const [k, v] of Object.entries(header)) lines.push(`${k}: ${clean(v)}`);
+  for (const [k, v] of Object.entries(header)) for (const one of [v].flat()) lines.push(`${k}: ${clean(one)}`);
   lines.push('', '## Stories', '');
   for (const s of state.stories) {
     const keys = [...STORY_KEYS.filter((k) => k in s), ...Object.keys(s).filter((k) => k !== 'id' && !STORY_KEYS.includes(k))];
@@ -244,6 +268,13 @@ function cmdSet(root, opts, pairs) {
     if (opts.story && m[1] === 'status' && !STATUSES.includes(m[2])) return fail(1, `unknown status "${m[2]}" (one of ${STATUSES.join(', ')})`);
     const tv = m[1] === 'tests' && m[2].match(/^(\d+)\/(\d+)$/);
     if (m[1] === 'tests' && (!tv || +tv[1] > +tv[2] || +tv[2] < 1)) return fail(1, `bad tests value "${m[2]}": write <passed>/<total>`);
+    if (m[1] === 'ci-owed') {
+      const owed = parseOwed(m[2]);
+      if (opts.story || !owed || !validCheck(owed.check)) return fail(1, `bad ci-owed value "${clean(m[2])}": write "<suite> = <check name>" on the Feature`);
+      const others = (target[m[1]] || []).filter((line) => !line.toLowerCase().startsWith(`${owed.suite.toLowerCase()} = `));
+      target[m[1]] = [...others, m[2]];
+      continue;
+    }
     if (m[1] === 'base' && !BASE_RE.test(clean(m[2]))) return fail(1, `bad branch name for base: ${m[2]}`);
     // The hang counter counts relaunches of the same step only: a new step starts it again.
     if (opts.story && m[1] === 'step' && target.step !== clean(m[2])) delete target.hangs;
@@ -304,7 +335,17 @@ function questionLines(root, fid) {
   return [`answer-first: ${open.length} unanswered; answer each one, or say to take every recommended answer, then approve`, ...open.map((q) => approve.unansweredLine(clean, q))];
 }
 
+const owedLines = (root, scope) => stillOwed(root, scope).map((o) => `ci-owed: ${o.suite} = ${o.check}`);
+
+// A standalone run's resume-point.js says where it re-enters; this adds what CI still owes it.
+function cmdResumeStory(root, id) {
+  if (!fs.existsSync(path.join(root, 'tasks', 'stories', id, 'executor-state.md'))) return fail(1, `no saved state for story ${id}`);
+  owedLines(root, { story: id }).forEach(out);
+  return 0;
+}
+
 function cmdResume(root, opts) {
+  if (opts.story !== undefined && opts.feature === undefined) return cmdResumeStory(root, opts.story);
   const state = load(root, opts.feature);
   const { header, stories } = state;
   const wt = opts['feature-worktree'] || header['feature-worktree'];
@@ -355,6 +396,7 @@ function cmdResume(root, opts) {
     }
   }
   if (changed) writeState(root, opts.feature, state);
+  owedLines(root, { feature: opts.feature }).forEach(out);
   return cmdNext(root, opts);
 }
 
@@ -409,8 +451,8 @@ function cmdSequence(root, opts) {
 }
 
 // The newest sign of life of a Feature: its last progress.log line, its phase.md, the phase.md of the
-// story running now, the heartbeat test-lock.js keeps while this Feature's session waits for the test
-// lock or runs a long command, and the claim itself. Returns {at (ms), what} or null.
+// story running now, the heartbeat this Feature's session keeps while it waits for the test lock, runs a
+// long command or follows CI, and the claim itself. Returns {at (ms), what} or null.
 function lastActivity(root, fid, claimedAt) {
   const dir = path.join(root, 'tasks', 'features', fid);
   const found = [];
@@ -438,8 +480,8 @@ function lastActivity(root, fid, claimedAt) {
     phaseOf(path.join(root, 'tasks', 'stories', s.id, 'phase.md'), `story ${s.id} phase.md`);
   }
   try {
-    found.push({ at: fs.statSync(path.join(dir, 'heartbeat')).mtimeMs, what: 'test lock' });
-  } catch { /* no heartbeat: this session never waited on the test lock */ }
+    found.push({ at: fs.statSync(path.join(dir, 'heartbeat')).mtimeMs, what: 'test lock or CI wait' });
+  } catch { /* no heartbeat: this session never waited on the test lock or on CI */ }
   const c = Date.parse(claimedAt);
   if (Number.isFinite(c)) found.push({ at: c, what: 'claimed' });
   return found.sort((a, b) => b.at - a.at)[0] || null;
@@ -619,6 +661,39 @@ function markStuck(root, fid, state, sid, reason) {
   if (dependents.length) out(`held: ${dependents.join(' ')}`);
 }
 
+const addStory = (state, plan, stories, added) => addedStory.addStory({ parseState, clean }, state, plan, stories, added);
+
+function cmdAddStory(root, opts) {
+  const missing = ['story', 'plan-file', 'repairs'].filter((k) => !opts[k]);
+  if (missing.length) return fail(2, `add-story needs --${missing.join(', --')}`);
+  load(root, opts.feature);
+  const dir = path.join(root, 'tasks', 'features', opts.feature);
+  const read = (file) => fs.readFileSync(file, 'utf8');
+  const refused = (why) => { out(`refused: ${why}`); return 1; };
+  let got;
+  try {
+    const asked = questions.readQuestions(root, { feature: opts.feature });
+    if (!Array.isArray(asked)) return refused('questions.json cannot be read');
+    got = addStory(read(stateFile(root, opts.feature)), read(path.join(dir, 'plan.md')), read(path.join(dir, 'stories.json')), {
+      id: opts.story, section: read(opts['plan-file']), repairs: opts.repairs.trim(), answered: opts.answered,
+      records: readRecords(root, { feature: opts.feature }), questions: asked,
+    });
+  } catch (e) {
+    return refused(e.message);
+  }
+  if (got.refused) return refused(got.refused);
+  // The row is written last: it is what makes the story part of the run, so a run again finishes a half-done add.
+  try {
+    questions.writeFileAtomic(path.join(dir, 'plan.md'), got.plan);
+    questions.writeFileAtomic(path.join(dir, 'stories.json'), got.stories);
+    questions.writeFileAtomic(stateFile(root, opts.feature), got.state);
+  } catch (e) {
+    return fail(1, `add-story could not write: ${e.message}; run it again to finish`);
+  }
+  out(`added ${opts.story}: repairs ${clean(opts.repairs)}`);
+  return 0;
+}
+
 // The approval step of a plan gate lives in approve.js (private to the implement skill's bin/; this file owns the approve command); it is given this file's state
 // reader and writer and its output helpers.
 const cmdApprove = (root, opts) => approve.cmdApprove({ readState, writeState, clean, out, fail }, root, opts);
@@ -649,19 +724,19 @@ function main() {
   const root = opts.root || process.cwd();
   if (command === 'approve') {
     if ((opts.feature === undefined) === (opts.story === undefined)) fail(2, 'approve needs exactly one of --feature <fid> or --story <id>');
-  } else if (!opts.feature) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
+  } else if (!opts.feature && !(command === 'resume' && opts.story !== undefined)) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
   const badId = (id) => id !== undefined && !questions.validId(id);
   if (badId(opts.feature)) fail(2, `--feature <fid> is required, letters, digits, . _ - only`);
   if (badId(opts.story)) fail(2, `bad --story id`);
   const commands = {
     init: () => cmdInit(root, opts), set: () => cmdSet(root, opts, pairs), next: () => cmdNext(root, opts),
     resume: () => cmdResume(root, opts), stuck: () => cmdStuck(root, opts), hung: () => cmdHung(root, opts),
-    sequence: () => cmdSequence(root, opts), approve: () => cmdApprove(root, opts), claim: () => cmdClaim(root, opts), live: () => cmdLive(root, opts), together: () => cmdTogether(root, opts),
+    sequence: () => cmdSequence(root, opts), 'add-story': () => cmdAddStory(root, opts), approve: () => cmdApprove(root, opts), claim: () => cmdClaim(root, opts), live: () => cmdLive(root, opts), together: () => cmdTogether(root, opts),
   };
-  if (!commands[command]) fail(2, 'usage: feature-state.js init|set|next|resume|stuck|hung|sequence|claim|live|together|approve --feature <fid> [...] (see the header of this file)');
+  if (!commands[command]) fail(2, 'usage: feature-state.js init|set|next|resume|stuck|hung|add-story|sequence|claim|live|together|approve --feature <fid> [...] (see the header of this file)');
   process.exit(commands[command]());
 }
 
 if (require.main === module) main();
 
-module.exports = { readState, cmdClaim };
+module.exports = { readState, cmdClaim, addStory };

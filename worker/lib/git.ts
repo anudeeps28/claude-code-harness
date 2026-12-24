@@ -165,6 +165,19 @@ function parseNumstat(text: string, cutOff: boolean): readonly BranchFile[] {
 
 const none = (reason: string): BranchChanges => ({ changes: null, reason });
 
+// The ref the branch's changes are measured from: `base`, or origin's `base` once the branch holds a merge of
+// it (the run merges it in before the PR while the local `base` may stay old, and what came in is not the branch's).
+export async function compareBase(dir: string, base: string, branch: string): Promise<string> {
+  const origin = `refs/remotes/origin/${base}`;
+  const merges = await runGit(dir, ['log', '--first-parent', '--merges', '--format=%P', '--end-of-options', `${base}..refs/heads/${branch}`, '--']);
+  if (merges.code !== 0) return base;
+  const brought = merges.stdout.split('\n').flatMap((line) => line.split(' ').slice(1));
+  for (const parent of brought) {
+    if ((await runGit(dir, ['merge-base', '--is-ancestor', parent, origin])).code === 0) return origin;
+  }
+  return base;
+}
+
 // What `branch` changed since it left `base` (`base...branch`), run in `dir`. The branch is read as
 // refs/heads/<branch>, so a tag of the same name cannot stand in for it.
 export async function branchChanges(dir: string, base: string, branch: string): Promise<BranchChanges> {
@@ -173,7 +186,7 @@ export async function branchChanges(dir: string, base: string, branch: string): 
   const ref = `refs/heads/${branch}`;
   const exists = await runGit(dir, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
   if (exists.code !== 0) return none(`branch ${branch} no longer exists`);
-  const range = `${base}...${ref}`;
+  const range = `${await compareBase(dir, base, branch)}...${ref}`;
   const numstat = await runGit(dir, ['-c', 'core.quotepath=off', 'diff', '--numstat', '--no-textconv', '--no-renames', '--end-of-options', range, '--']);
   const patch = await runGitBytes(dir, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--end-of-options', range, '--']);
   if (numstat.code !== 0 || patch.code !== 0) return none(`git could not compare ${base} and ${branch}`);

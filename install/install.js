@@ -10,18 +10,20 @@ const os = require('node:os');
 const readline = require('node:readline');
 const { spawnSync } = require('node:child_process');
 
-const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs } = require('./lib/copy.js');
+const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chmodExecutables, ensureCommonJs, seedSelfCheck, hasSelfCheck } = require('./lib/copy.js');
 const {
   toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile,
   buildSettings, buildManifest, subsFromManifest,
+  ADO_VALUES, adoValuesUsed, adoValueProblem, isLink,
 } = require('./lib/substitution.js');
 const {
   isHarnessHook, reconcileSettings, verifyInstall, reportUnfilled, printDryRun,
   runCheck: runCheckImpl, runUpdate: runUpdateImpl,
   runSwitchTracker: runSwitchTrackerImpl, backfillManifest: backfillManifestImpl,
   HARNESS_HOOK_SCRIPTS, ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS, removeRetired, removeRenamed, withoutRenamedOld, warnRetiredElsewhere,
+  linkedDirs, linkedInside,
 } = require('./lib/updater.js');
-const { DEFAULT_REPO_URL } = require('./lib/source.js');
+const { DEFAULT_REPO_URL, hideUserInfo } = require('./lib/source.js');
 
 // Build the fetch-on-demand update config from CLI flags. Default: latest from
 // GitHub. --pin <ver> pins a version; --local <path> points at a local clone
@@ -133,7 +135,8 @@ for (let i = 0; i < args.length; i++) {
     --pack <solo|enterprise>            workflow pack (default: solo)
     --tracker <local|github|ado|todoist>  issue tracker (default: local with --yes, else asked)
     --prd-mode <file|tracker|both-file-canonical|both-tracker-canonical>
-    --ado-project / --ado-repo / --ado-org-path   ADO fields (enterprise + ado)
+    --ado-project / --ado-repo / --ado-org-path   ADO fields, either pack. ado tracker: project, org path;
+                                        azure-repos code platform: project, repo
     --todoist-project <str>             Todoist project (todoist tracker)
     --org / --lead-dev / --infra-person / --devops-person / --qa-person   team (enterprise)
     --work-root <path>                  work folder (global installs)
@@ -167,10 +170,71 @@ function runUpdate(target) {
   // --pin / --latest / --local / --repo-url during update re-point the channel.
   const hasChannelFlag = cli.localPath || cli.pinnedVersion || cli.repoUrl || cli.channelLatest;
   const channelOverride = hasChannelFlag ? buildUpdateConfig(cli) : null;
-  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride });
+  // The names too: an update fills skills and agents again from the recorded answers.
+  const names = Object.fromEntries(NAME_ANSWERS.filter((v) => cli[v.key]).map((v) => [v.key, cli[v.key]]));
+  return runUpdateImpl(target, { cliArgs: args, sourceDir: cli.source || null, channelOverride, givenAnswers: { ...names, ...givenAdoValues() } });
 }
-function runSwitchTracker(target, tracker) { return runSwitchTrackerImpl(target, tracker); }
+
+// The name and team answers, by key; `team` ones are enterprise only.
+const NAME_ANSWERS = [
+  { key: 'userName', flag: '--name' },
+  { key: 'projectName', flag: '--project-name' },
+  { key: 'orgName', flag: '--org', team: true },
+  { key: 'leadDev', flag: '--lead-dev', team: true },
+  { key: 'infraPerson', flag: '--infra-person', team: true },
+  { key: 'devopsPerson', flag: '--devops-person', team: true },
+  { key: 'qaPerson', flag: '--qa-person', team: true },
+];
+
+// The ADO values given by flag, by answers key.
+function givenAdoValues() {
+  return Object.fromEntries(ADO_VALUES.filter((v) => cli[v.key]).map((v) => {
+    refuseUnsafeAdoValue(v.flag, cli[v.key]);
+    return [v.key, cli[v.key]];
+  }));
+}
+
+// Exits on a value that cannot be written into an ADO script.
+function refuseUnsafeAdoValue(flag, value) {
+  const problem = adoValueProblem(value);
+  if (!problem) return;
+  console.error(`\n  Error: ${flag} ${problem}.`);
+  process.exit(1);
+}
+
+// The ADO values of a new install, by answers key. Asked only when an installed script reads the value; a
+// value given by flag is always kept, so a later --switch-tracker has it.
+async function askAdoValues(used, promptValue) {
+  const values = {};
+  for (const { key, flag, name, question } of ADO_VALUES) {
+    const placeholder = `YOUR_${name}`;
+    values[key] = cli[key] || used.has(key)
+      ? await promptValue(cli[key], `    ${question}: `, placeholder)
+      : placeholder;
+    if (values[key] !== placeholder) refuseUnsafeAdoValue(flag, values[key]);
+  }
+  return values;
+}
+function runSwitchTracker(target, tracker) { return runSwitchTrackerImpl(target, tracker, { adoValues: givenAdoValues() }); }
 function backfillManifest(target, opts = {}) { return backfillManifestImpl(target, opts); }
+
+// --backfill from the command line.
+function runBackfill(target, installMode) {
+  if (fs.existsSync(path.join(target, '.harness-manifest.json'))) {
+    console.log('  .harness-manifest.json is already there: nothing to backfill.');
+  } else if (!['skills', 'agents', 'hooks'].some((d) => fs.existsSync(path.join(target, d)))) {
+    console.error(`  Error: no harness install found here (${target}).`);
+    process.exit(1);
+  } else if (dryRun) {
+    console.log('  Dry run: --backfill would write .harness-manifest.json. Nothing was written.');
+  } else {
+    const { detected } = backfillManifest(target, { installMode, update: buildUpdateConfig(cli) });
+    console.log(`  Wrote .harness-manifest.json (pack: ${detected.workflowPack}, tracker: ${detected.tracker || 'unknown'}, code platform: ${detected.codePlatform || 'unknown'})`);
+    if (!detected.tracker) console.log('  trackers/active/ does not show one tracker. Set it with --switch-tracker <github|ado|todoist|local>.');
+    const flags = NAME_ANSWERS.filter((v) => !v.team || detected.workflowPack === 'enterprise').map((v) => v.flag);
+    console.log(`  Names are not recorded, and --update fills the skills and agents again: give it ${flags.join(' ')}, or they go back to YOUR_ placeholders.`);
+  }
+}
 
 // ── Managed gitignore block (D4) ────────────────────────────────────────────
 const GITIGNORE_SENTINEL_START = '# >>> claude-code-harness managed — do not edit inside this block >>>';
@@ -339,12 +403,20 @@ async function main() {
   if (updateMode) {
     if (dryRun) {
       const refreshed = mode === 'project' ? 'the installed files and the managed .gitignore block' : 'the installed files';
-      console.log(`  Dry run: --update would refresh ${refreshed}. Nothing was written.`);
+      const added = mode === 'project' && !hasSelfCheck(projectDir) ? ' and add docs/self-check.md' : '';
+      console.log(`  Dry run: --update would refresh ${refreshed}${added}. Nothing was written.`);
     } else {
       runUpdate(target);
       // An update refreshes the managed block too, so an older install gains new entries (tasks/features/).
       if (mode === 'project') writeManagedGitignore(projectDir);
     }
+    if (rl) rl.close();
+    return;
+  }
+
+  // ── Backfill mode: write a manifest for an install that has none; nothing else changes ──
+  if (args.includes('--backfill')) {
+    runBackfill(target, mode);
     if (rl) rl.close();
     return;
   }
@@ -476,14 +548,7 @@ async function main() {
   const userName    = await promptValue(cli.userName,    '    Your name                              : ', 'YOUR_NAME');
   const projectName = await promptValue(cli.projectName, '    Project name (human-readable)           : ', 'YOUR_PROJECT_NAME');
 
-  let adoProject = 'YOUR_ADO_PROJECT';
-  let adoRepo = 'YOUR_ADO_REPO';
-  let adoOrgPath = 'YOUR_ADO_ORG_PATH';
-  if (workflowPack === 'enterprise' && tracker === 'ado') {
-    adoProject = await promptValue(cli.adoProject, '    ADO project name                       : ', adoProject);
-    adoRepo    = await promptValue(cli.adoRepo,    '    ADO repo name                          : ', adoRepo);
-    adoOrgPath = await promptValue(cli.adoOrgPath, '    ADO org path (sprint IterationPath)    : ', adoOrgPath);
-  }
+  const { adoProject, adoRepo, adoOrgPath } = await askAdoValues(adoValuesUsed(tracker, codePlatform), promptValue);
 
   let todoistProject = 'YOUR_TODOIST_PROJECT';
   if (tracker === 'todoist') {
@@ -536,7 +601,7 @@ async function main() {
 
   // ── Dry run ────────────────────────────────────────────────────────────────
   if (dryRun) {
-    printDryRun({ mode, target, workflowPack, tracker, userName, projectName, adoProject, adoRepo, adoOrgPath, workRoot, projectDir }, REPO_DIR);
+    printDryRun({ mode, target, workflowPack, tracker, codePlatform, userName, projectName, adoProject, adoRepo, adoOrgPath, workRoot, projectDir }, REPO_DIR);
     if (rl) rl.close();
     return;
   }
@@ -570,7 +635,7 @@ async function main() {
     orgName, leadDev, infraPerson, devopsPerson, qaPerson,
     // YOUR_HARNESS_REPO_PATH is only meaningful for a local clone (improve-harness).
     // On latest/pinned channels there is no clone, so fall back to the repo URL.
-    harnessRepoPath: update.localPath || update.repoUrl,
+    harnessRepoPath: update.localPath || hideUserInfo(update.repoUrl),
     todoistProject, workRoot, isGlobal: mode === 'global',
     prdMode,
   });
@@ -580,6 +645,7 @@ async function main() {
   for (const d of ['skills', 'agents', 'hooks', 'rules', 'trackers/active', 'code-platform/active']) {
     fs.mkdirSync(path.join(target, d), { recursive: true });
   }
+  for (const d of linkedInside(target, linkedDirs(target))) console.log(`  linked folder, left alone: ${d}/`);
 
   console.log('  Copying skills...');
   const skillSkip = workflowPack === 'solo' ? ENTERPRISE_ONLY_SKILLS : null;
@@ -624,7 +690,7 @@ async function main() {
   console.log('  Copying hooks...');
   installedFiles.push(...copyFilesWithLog(path.join(REPO_DIR, 'hooks'), path.join(target, 'hooks'), null, 'hooks', /* filesOnly */ true));
   const hooksLibSrc = path.join(REPO_DIR, 'hooks/lib');
-  if (fs.existsSync(hooksLibSrc)) {
+  if (fs.existsSync(hooksLibSrc) && !isLink(path.join(target, 'hooks/lib'))) {
     fs.mkdirSync(path.join(target, 'hooks/lib'), { recursive: true });
     installedFiles.push(...copyGlob(hooksLibSrc, path.join(target, 'hooks/lib'), /\.js$/, 'hooks/lib'));
     console.log('    Installed: hooks/lib/');
@@ -672,6 +738,9 @@ async function main() {
       }
     }
   }
+
+  // The project's self-check list: outside any question, so a default install gets it.
+  if (mode === 'project') seedSelfCheck(projectDir, REPO_DIR);
 
   // ── CONTEXT.md + ADR convention (project installs only) ───────────────────
   if (mode === 'project') {
@@ -828,8 +897,7 @@ async function main() {
     console.log('  To disable later, comment that line out. See the rule file for details.\n');
   }
 
-  reportUnfilled({ mode, projectDir, userName, projectName, tracker, workflowPack,
-    adoProject, adoRepo, adoOrgPath, orgName, leadDev, infraPerson, devopsPerson, qaPerson });
+  reportUnfilled(manifest);
 
   if (rl) rl.close();
 }

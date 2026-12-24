@@ -253,6 +253,9 @@ test('Resume_AFeatureNeverRedoesACommittedStory', () => {
   mustMatch(s, /`skip` \(committed: never redone\)/, 'a committed story is skipped, never redone');
   mustMatch(s, /Story: #<sid>/, 'a story counts as committed when its commit is on the Feature branch');
   assert.doesNotMatch(s, /MERGE_HEAD|half-done merge/, 'there is no per-story merge to be half done');
+  // The one merge a resume can find is the merge from main before the PR (#6j2VQxWmqhjFC5CR).
+  mustMatch(s, /main-changed/, 'an answered main-changed question is picked up');
+  mustMatch(s, /catch-up --answered/, 'the merge from main is started again, not left half open');
   mustMatch(IMPLEMENT, /compaction[\s\S]{0,400}feature-state\.md/, 'after a compaction the first read is feature-state.md');
 });
 

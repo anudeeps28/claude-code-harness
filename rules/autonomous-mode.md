@@ -11,7 +11,7 @@ plan gate** (every run, from that moment to the PR), `--autonomous` on an orches
 forward flow), and `--rework <PR#>` on `/implement` (the reject-loop that re-enters an open PR). Each
 is a direct human act whose presence *is* the signal, so each runs under the self-answer rule
 without contradicting "autonomy is only ever inherited from a signal" — the approval or the flag is that signal.
-For a Feature, approving the plan gate means either a reply to it or `/implement --resume <fid>` run after the gate was shown (`gate-shown: yes` in `feature-state.md`); either route approves only once every question is answered or the person said to take every recommended answer. A resume of a Feature whose gate was never shown approves nothing, and a single story's plan is never approved by a resume. The approval is made by `feature-state.js approve` (`--story <id>` for a single story, which a resume never runs).
+For a Feature, approving the plan gate means either a reply to it or `/implement --resume <fid>` run after the gate was shown (`gate-shown: yes` in `feature-state.md`); either route approves only once every question is answered or the person said to take every recommended answer (a `did-not-run` question aside). A resume of a Feature whose gate was never shown approves nothing, and a single story's plan is never approved by a resume. The approval is made by `feature-state.js approve` (`--story <id>` for a single story, which a resume never runs).
 `--rework` is **not** a second `--autonomous`-style flag on sub-skills; it is a mode selector on the
 orchestrator that happens to imply autonomous semantics. A rework run is keyed by PR number and has no
 story workspace, so its decisions log stays inline (see the decisions-log section).
@@ -78,6 +78,14 @@ An autonomous run stops and asks the human on any of these, regardless of the se
 - **Scope change** — the work turns out materially larger or different than the approved brief/goal.
 - **Scope narrowing** — a requirement would be read more narrowly than written, done in part, or
   read one of two ways (above).
+- **A clash with the base branch** — two changes meet and git cannot merge them; `/implement` asks every one.
+- **A password scan's find** — whether a find is a real password or key is never self-answered; the run asks
+  (a clear find not yet committed is simply taken out, which decides nothing).
+- **A suite that cannot run** — opening a PR with a suite that did not run is never self-answered; only the
+  person's explicit yes allows it. `/implement` first tries to get the suite running.
+- **A push that fails, a password scan that fails twice, or CI that did not answer in time** — `/implement`
+  never opens or finishes a PR over one of these.
+- **A PR closed without merging, or merged with work still ahead** — `/implement` asks and pushes nothing.
 - **3-failed-attempts** — the 3-attempt rule fires (route to `/debug`, which itself runs inherited-
   autonomous; see "How `/debug` behaves" below).
 - **Missing dependency** — a skill, agent, script, or tracker adapter the flow names by identity is
@@ -88,6 +96,13 @@ An autonomous run stops and asks the human on any of these, regardless of the se
   close the substitute looks. Same for a missing skill or tracker script: stop and report the exact
   missing identity and the phase that needed it. This is a harness defect, not a decision — route it
   to `/improve-harness` once unblocked.
+
+**A red test the run did not break** (`/implement`): a small repair is self-answered and is not a scope
+change, even in a module the plan does not list. In a Feature at most one added story is built without
+asking, for a repair of 3 points or less; it is not a scope change either, and is logged as
+`Added story #<id>: repairs <test>`. A bigger one is asked: more than 3 points, a second added story, a
+repair that turned out bigger than estimated, or a run with no Feature. An `ask:` or `split:` line of an
+added story is asked first.
 
 A job that still **FAILs** after the 3-attempt rule and `/debug`, or reports **BLOCKED**, also halts the run — that is a genuine block, not a checkpoint. One carve-out, and only one: a test that passes before its code exists because **the behaviour already exists** is self-answered, not halted. It is recorded as `shape: already-met` with the existing code as `path:line` (`skills/implement/bin/red-evidence.js` refuses it without one); the main session opens that code, confirms it is real code and not an empty shell, logs one decisions-log line, and the test stays as a regression test. A test that passes for any other reason goes back to the builder (the story loop), and any other BLOCKED halts.
 
@@ -102,16 +117,18 @@ Keep a running list of every self-answered decision. **Sink:** append to
 - <question> → <chosen option> (reversible; <one-line why>)
 ```
 
+The line's one ` → ` is the one before the chosen option: write any other arrow as `->`.
+
 Both the orchestrator and every inherited sub-skill/agent append to the **same** file. The
-orchestrator's PR step renders it verbatim under a **"Decisions made on your behalf"** section, so the
-reviewer sees every reversible call made without them. `feature-state.js approve` also writes the person's own answers at the plan gate into this file, each starting "[plan-gate] " after the dash and ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)"; those lines are not decisions made on the person's behalf, so the PR step renders them under their own heading, **"Your answers at the plan gate"**. Only `feature-state.js approve` starts a decisions-log line with `[plan-gate] `; no other writer (the orchestrator, an agent) ever does. If a run has no story workspace (see below),
+orchestrator's PR step renders it verbatim (to fit GitHub's PR body limit, only questions and reasons are shortened and decisions left out with a count; an answer or decision is never cut) under a **"Decisions made on your behalf"** section, so the
+reviewer sees every reversible call made without them. `feature-state.js approve` also writes the person's own answers at the plan gate into this file, each starting "[plan-gate] " after the dash and ending "(the person's answer at the plan gate)" or "(recommended answer taken at the plan gate)"; those lines are not decisions made on the person's behalf, so the PR step renders them under their own heading, **"Your answers at the plan gate"**. Only `feature-state.js approve` starts a decisions-log line with `[plan-gate] `; no other writer (the orchestrator, an agent) ever does. The orchestrator also logs the person's answer to each `pause-<n>` question asked during the run, as a line starting `[pause-<n>] ` after the dash, with no `#<sid>:` in front; those are not decisions made on the person's behalf either, so the PR step renders them under **"Your answers during the run"**, after the plan gate's. If a run has no story workspace (see below),
 keep the log inline in the conversation and hand it to the PR step directly.
 
 **In a Feature run (`/implement` Feature mode) there is one log:
 `tasks/features/<fid>/decisions-log.md`.** Stories are built one after another, so one file has one
 writer at a time (ARCHITECTURE.md §4). The orchestrator and every agent it starts append to it, and
-each line about a story starts with `#<sid>:`; the orchestrator's own decisions (the self-approved
-plan, for example) carry no prefix. The PR step renders it as it stands.
+each line about a story starts with `#<sid>:` (except the person's `[plan-gate]` and `[pause-<n>]` lines, which keep their marker at the start); the orchestrator's own decisions (the self-approved
+plan, for example) carry no prefix. The PR step renders it as it stands, with the same exception.
 
 ---
 

@@ -22,16 +22,13 @@ If empty, re-run the installer. If files are present, check that each skill dire
 
 ### I need to change my ADO project name / repo after install
 
-Re-run the installer — it will detect the existing installation and offer to upgrade. Or find-and-replace manually:
+From the harness folder, run `--update` with the new value:
 
 ```bash
-# Mac/Linux
-grep -rn "OLD_PROJECT_NAME" .claude/ --include="*.sh" --include="*.md"
-sed -i 's/OLD_PROJECT_NAME/NEW_PROJECT_NAME/g' .claude/trackers/active/*.sh
-
-# Windows (PowerShell)
-Get-ChildItem .claude -Recurse -Include *.sh,*.md | Select-String "OLD_PROJECT_NAME"
+node install/install.js --update --project <project folder> --ado-project "..." --ado-repo "..."
 ```
+
+Give only the flags that change (`--ado-org-path` is the third). A global install takes `--global` in place of `--project <project folder>`. Do not edit the scripts instead: the next update writes the recorded value over a value typed into them.
 
 ### settings.json was overwritten — how do I rebuild it
 
@@ -123,7 +120,7 @@ If you're getting a false positive, check the actual file content matches one of
 
 ### PR review commands say "no code platform configured"
 
-This means the `code-platform/active/` adapter is set to `none`. Skills like `/babysit-pr` need a code platform (GitHub or Azure Repos) to fetch and resolve review threads.
+This means the `code-platform/active/` adapter is set to `none`. Skills like `/babysit-pr` need a code platform (GitHub or Azure Repos) to fetch and resolve review threads. With `none`, the session-start worktree cleanup also leaves every worktree (it cannot look up whether the PR was merged), and `/implement` cannot follow a CI check.
 
 **Fix:** Re-run the installer and pick a code platform when asked "Where do your pull requests live?", or:
 
@@ -190,15 +187,13 @@ You can also import a retired `plan.md`:
 
 ### "ADO_PROJECT not configured" error
 
-This means the placeholder was never replaced during installation. Fix:
+This means the value was never set in the installed scripts. From the harness folder, run:
 
 ```bash
-# Check which scripts still have the placeholder
-grep -rn "YOUR_ADO_PROJECT" .claude/trackers/active/
-
-# Replace in all scripts
-sed -i 's/YOUR_ADO_PROJECT/ActualProjectName/g' .claude/trackers/active/*.sh
+node install/install.js --update --project <project folder> --ado-project "..."
 ```
+
+`--ado-repo` and `--ado-org-path` set the other two values the same way. A global install takes `--global` in place of `--project <project folder>`.
 
 ### get-sprint-issues.sh fails with authentication error
 

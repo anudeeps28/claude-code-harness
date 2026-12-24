@@ -144,7 +144,8 @@ architecture map and the Interface blocks of the modules involved:
 ```
 
 "none" is written out; a blank line is rejected. Anything other than "none" is shown at the plan gate
-as its own item. A build that touches a module the plan does not list is flagged.
+as its own item. A build that touches a module the plan does not list is flagged, except a small repair of
+a test the run did not break, whose module the PR names.
 
 ## Interface first
 

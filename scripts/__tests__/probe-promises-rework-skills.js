@@ -408,7 +408,7 @@ const PROMISES = {
       'planted text that offers every worktree for removal is rejected',
       'planted text that keeps the old claim.md / phase-not-done rule is rejected',
       'git-worktrees.md has the Lifecycle section',
-      'a Feature worktree is skipped only when live says live; a not-live one is offered, saying so when unfinished',
+      'a Feature worktree is left alone while live says live; a not-live unfinished one is named as such and not offered',
       'the Feature worktree has no terminal of its own, a standalone branch\\\'s worktree has',
       'SKILL has "Before you start"',
       'a Feature that `feature-state.js live` calls live (30 minutes) makes a standalone run ask, (A) stop or (B) continue, never self-answered',
