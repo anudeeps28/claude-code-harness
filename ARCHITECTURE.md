@@ -5,7 +5,7 @@
 **Author:** Anudeep Sharma
 **Status:** Draft. Regulated data is in scope (Prove it reads KBA data) and no compliance owner is named yet; see §6.
 **Requirements:** [`grill-summary.md`](grill-summary.md) (14 decisions, 2026-09-30), from [`feature-unit-grill-brief.md`](feature-unit-grill-brief.md)
-**Platform:** local only. The harness runs in a Claude Code terminal on the developer's machine. The only outside systems are the trackers and each project's own app. The eight sections are adapted to that: cost means tokens and agent runs, scale means how many Features run side by side, and recovery means resume and crashes.
+**Platform:** local only. The harness runs in a Claude Code terminal, or started by the local worker, on the developer's machine. The only outside systems are the trackers and each project's own app. The eight sections are adapted to that: cost means tokens and agent runs, scale means how many Features run side by side, and recovery means resume and crashes.
 
 ---
 
@@ -13,7 +13,7 @@
 
 ```mermaid
 flowchart TB
-  human([Developer, in Claude Code terminal])
+  human([Developer, in a Claude Code terminal or through the local worker])
   subgraph home["Home folder: stays on main, holds tasks/ (all state)"]
     orch["/implement: Feature orchestrator (main session)"]
     state[("tasks/features/fid/ + tasks/stories/sid/")]
@@ -27,13 +27,14 @@ flowchart TB
     panel["Feature panel: seven checks (security + /security-review, architect, acceptance, made-false, complexity, dead code, loosened)"]
     prove["Prove it (prover), docs check, merge of origin's base branch, PR gate, gh pr create to main"]
   end
-  worker["worker: local process on 127.0.0.1 (worker/), reads tasks/ for the board and Feature detail; writes only plan.v-n.md"]
+  worker["worker: local process on 127.0.0.1 (worker/), reads tasks/ for the board and Feature detail, starts planning runs and builds; its own code writes only plan.v-n.md and steps.jsonl, and clears old history"]
   app[("Project app, via the Observe section: launch, screenshot, read-only API, read-only DB")]
 
   human -->|"/implement 123, one plan approval"| orch
   orch <--> trk
   orch <--> state
-  worker -.->|"reads; writes plan.v-n.md"| state
+  worker -.->|"reads; writes plan.v-n.md and steps.jsonl"| state
+  worker -.->|"starts claude: /implement fid, /implement --resume fid"| orch
   orch -->|"next story, in plan order"| iface
   iface -.->|"or straight to tests when there is no Interface change"| tests
   tests --> code --> rev
@@ -56,7 +57,7 @@ claude-code-harness-f123\    Feature worktree, branch feature/123-slug
 | **Feature worktree** | The Feature branch and every story's code, kept out of the home folder so home stays on main ([git-worktrees.md](rules/git-worktrees.md)) | none |
 | **`story-builder`, `suite-runner`, `story-reviewer`, `story-pr-agent`** | The per-story work: the approved Interface edit (job `interface`, when the story's plan changes an Interface), tests then code, the suite run, the two reviews, and the docs freshness call (`story-pr-agent` in `mode: freshness`, every story, before its commit). The plan is checked first with `module-lines.js check`. Each gets a **work folder** (the Feature worktree) and a **state folder** (home `tasks/`) | Stage, commit or push (the orchestrator commits) |
 | **`tracker-helper`** (Haiku) | Every tracker read and write, so tickets stay out of the main session | Anything but the tracker adapters |
-| **Worker** (local process, `worker/`, [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md)) | Reads every registered project's `tasks/` for the board, live updates and Feature detail on 127.0.0.1, and writes `tasks/features/<fid>/plan.v<n>.md` | Edit any other file in a project (its own files are `<home>/settings.json` and `<home>/projects.json`), listen beyond 127.0.0.1 or call out to the network |
+| **Worker** (local process, `worker/`, [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md), [ADR-0009](docs/adr/0009-worker-starts-and-owns-runs.md)) | Reads every registered project's `tasks/` for the board, live updates and Feature detail on 127.0.0.1, writes `tasks/features/<fid>/plan.v<n>.md` and `steps.jsonl`, deletes old history files of merged Features, keeps the Up next list, and starts, streams and ends Claude Code runs: one that plans a Feature on the person's click once a slot is free, ended at its plan gate, and one that builds an approved Feature once a slot is free and its blockers are merged (or closed, when they have no PR), after a fetch and fast-forward of the project's clean base branch. Answers and the approval given in the app are written by the project's own `questions.js` and `feature-state.js approve` | Edit any other file in a project with its own code (its own files are in `<home>`: `token`, `runs.json`, `queue.json`, `settings.json`, `projects.json`), listen beyond 127.0.0.1, open an outbound connection itself (the programs it starts do), or read the Claude login |
 | **Feature panel** | The whole-branch review on `git diff main...feature/<fid>` | Edits the tree while it reads (Hydra rule: commit first, change nothing during the reviews) |
 
 **How deep agents go:** main → builder, runner or reviewer is 1 layer below the main session, and none of them starts agents of its own.
@@ -140,13 +141,14 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 
 | Location | Writer | What lives here | Retention |
 |---|---|---|---|
-| `tasks/features/<fid>/feature-state.md` | orchestrator only | run mode, plan approved yes/no, Feature branch and worktree, current phase. Per story: status (`pending` / `running` / `committed` / `stuck` / `held` / `skipped`), base ref, commit sha, attempts, and `tests=<passed>/<total>` from the story's last scoped run. Saved after every step. Resume checks it against the `Story:` commits on the Feature branch, which win if they disagree | kept |
+| `tasks/features/<fid>/feature-state.md` | orchestrator; the worker through `feature-state.js` | run mode, plan approved yes/no, Feature branch and worktree, current phase. Per story: status (`pending` / `running` / `committed` / `stuck` / `held` / `skipped`), base ref, commit sha, attempts, and `tests=<passed>/<total>` from the story's last scoped run. Saved after every step. Resume checks it against the `Story:` commits on the Feature branch, which win if they disagree | kept |
 | `tasks/features/<fid>/plan.md` | orchestrator; `bin/feature-state.js add-story` appends an added story's section and changes nothing else | story order, Demo, proof and observation per criterion | kept |
 | `tasks/features/<fid>/added-<n>.md` | `implement-planner-agent` (the orchestrator puts the item's id in the heading) | the drafted section of a story added to repair a test the run did not break. `add-story` also adds it to `stories.json` and as a row of `feature-state.md` with `added=<test>` and `points=<n>` | kept |
 | `tasks/features/<fid>/plan.v<n>.md` | worker only (a new numbered copy of `plan.md`, written once after the plan gate was shown, never edited) | the plan as it stood at each version | kept |
 | `tasks/features/<fid>/phase.md` | orchestrator | Feature-level marker | kept |
+| `tasks/features/<fid>/steps.jsonl` | worker only (appended; ADR-0009) | one record per tool call and message of the runs the worker starts, known key shapes masked, long values cut at 8 KB | until last written more than `historyDays` (90) ago, once the PR is merged and the Feature is idle; so are `evidence/` (as a whole) and `side-chat.jsonl` |
 | `tasks/features/<fid>/progress.log` | orchestrator | progress lines, appended (§7) | kept |
-| `tasks/features/<fid>/questions.json` | `bin/questions.js` only | every question asked a person, with its options and the answer given | kept |
+| `tasks/features/<fid>/questions.json` | `bin/questions.js` only (and `bin/approve.js`, through it); each change holds `questions.json.lock` | every question asked a person, with its options and the answer given | kept |
 | `tasks/features/<fid>/review/status.log` | `bin/panel-status.js` | one status line per Feature panel check | kept |
 | `tasks/features/<fid>/red-tests.json` (`tasks/stories/<id>/` in a standalone run) | `bin/red-tests.js` only | each red or too slow test the run judged: its evidence, whether the base branch or this run broke it, and the commit or item that settled it | kept |
 | `tasks/features/<fid>/skipped-here.md` (`tasks/stories/<id>/` in a standalone run) | `bin/suite-runs.js` only | per suite, the tests last named as skipped because of the machine, with why; a run with no skip clears them | kept |
@@ -155,7 +157,7 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 
 **One commit per story**, with the trailer `Story: #<sid>`, on the Feature branch. The Feature worktree is the only place story code lives.
 
-**One writer per file** is true per Feature, so nothing inside one Feature needs locking: only one story runs at a time, and the orchestrator writes every state file, except `ticket.md`, which `tracker-helper` writes, and `plan.v<n>.md`, which the worker writes ([ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md)). Across sessions some things are shared, and each is handled: `lessons.md`/`notes.md` and the sprint file are read just before they are edited and re-read after a failed Edit; the shared `.git` is written through `worktree.js`, which retries a lock file another session holds and never deletes one; the test commands queue on one lock under `verify-lock: global`; and the home folder stays on main (the two plain-git writes that remain, branch creation and the rework checkout of the PR's head branch, are not retried, and each asks first when a Feature session is open; a standalone run asks first when a Feature session is open, and stays on main unless the person picks (B)). The builders and reviewers write product code and tests, and report back. A Feature run keeps one decisions log, with each line prefixed by its story ([autonomous-mode.md](rules/autonomous-mode.md)).
+**One writer per file** is true per Feature, so nothing inside one Feature needs locking but `questions.json`: only one story runs at a time, and the orchestrator writes every state file, except `ticket.md`, which `tracker-helper` writes, and `plan.v<n>.md` and `steps.jsonl`, which the worker writes ([ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md)). The worker also changes state through the project's own scripts ([ADR-0009](docs/adr/0009-worker-starts-and-owns-runs.md)): an answer at any time (`questions.json`); an approval while no run of the Feature is on (`feature-state.md`, `plan.md`, `decisions-log.md`, `progress.log` and the Feature's card on the tracker); as a planning run or a plan update is queued or starts, the plan gate set back, and as a run starts, a hang count cleared (`feature-state.md`) and a claim taken over (`claim.md`); and, as a planning run ends, an approval made during it taken back (`feature-state.md`), unless another session has claimed the Feature since. Across sessions some things are shared, and each is handled: `lessons.md`/`notes.md` and the sprint file are read just before they are edited and re-read after a failed Edit; the shared `.git` is written through `worktree.js`, which retries a lock file another session holds and never deletes one; the test commands queue on one lock under `verify-lock: global`; and the home folder stays on main (the two plain-git writes that remain, branch creation and the rework checkout of the PR's head branch, are not retried, and each asks first when a Feature session is open; a standalone run asks first when a Feature session is open, and stays on main unless the person picks (B)). Before a build the worker also runs a plain `git fetch` and `git merge --ff-only` in the home folder, only on a clean checkout of the base branch; a failed one is said on the card and tried again later. The builders and reviewers write product code and tests, and report back. A Feature run keeps one decisions log, with each line prefixed by its story ([autonomous-mode.md](rules/autonomous-mode.md)).
 
 **`phase.md`** gets two optional keys, `feature:` and `story:`. The contract already says unknown keys are ignored, so `schemaVersion` stays 1.
 
@@ -232,7 +234,7 @@ Claude Code behaviour this section relies on (Claude Code docs, sub-agents and h
 |---|---|---|
 | Allowed commands | **A narrow allowlist, set up before the run** | `git worktree add/remove` (the Feature worktree), `git commit` by path (the merge from `origin/<base>` through `worktree.js catch-up` and `catch-up-finish`, and the run's other git writes, through `worktree.js git --`, which runs only `add`, `commit -F`, `restore` and `push -u origin <branch>` (with `--scan-exempt <commit:file:kind:line>` only for a find the person approved), takes only named files and the branch checked out in the folder git runs in (never main, master or a ref), and which the safety hook judges as the git command it runs, so a commit or push still asks; when `gitleaks` is installed it first scans what is being committed, or every commit `origin` does not have, and a find stops it; a failed scan stops a push; branch creation and the rework checkout stay plain git), the build and test commands from lessons/notes, `trackers/active/*.sh`, `gh pr create`, `code-platform/active/get-pr-checks.sh`, `gh pr view` and `gh pr edit` (on Azure Repos `az repos pr show`; there the edit, `az repos pr update`, asks each time, because an allow rule for it would also allow completing (merging) a PR) for reading and updating the open PR (a CI log is other people's text: it goes to a file, never into a command or the PR), the Observe commands. **Never a blanket "allow all Bash"** |
 | Startup check | `allowlist-check.js`: the harness's known commands and those in the lessons or notes file compared with the allowlist | what is missing from that list is shown **before** the run starts, so you approve once at the start |
-| Always blocked (`safety-check.js`) | Hook on every agent's tool call | force-deleting a branch, hard resets, `git checkout --` and `git clean -f`, recursive deletes, destructive cloud and SQL commands, package publishing. Every `git push` and `git commit` asks; the hook does not ask for the merge commit that `catch-up` makes (ADR-0005 says why). A push through `worktree.js git --` refuses force flags and pushes only the branch checked out in its folder, never main, master or a ref (the hook itself does not block a force-push or a push to main; it asks) |
+| Always blocked (`safety-check.js`) | Hook on every agent's tool call | force-deleting a branch, hard resets, `git checkout --` and `git clean -f`, recursive deletes, destructive cloud and SQL commands, package publishing, every push to main or master and every force push (no setting lifts these). Any other `git push`, and every `git commit`, asks; the hook does not ask for the merge commit that `catch-up` makes (ADR-0005 says why). A push through `worktree.js git --` refuses force flags and pushes only the branch checked out in its folder, never main, master or a ref |
 
 ### Data classification
 
@@ -274,6 +276,7 @@ A fixed single line, printed in the terminal and appended to `tasks/features/<fi
 | `run-started` / `run-paused` / `run-finished` | start, any stop, end |
 | `phase` | every Feature-level phase change: planning, coding, reviewing, proving, shipping |
 | `story-started` / `story-committed` / `story-stuck` | each story's lifecycle |
+| `step` | a story step finished; in a Feature `feature-state.js set` writes it when the saved `step=` changes. The worker's Pause waits for it (or `phase`, `review-done`, `story-committed`) |
 | `interface-written` | the approved Interface edit is written (job `interface`), before the story's tests |
 | `review-done` | each panel reviewer, with its finding count |
 | `suite-run` | each whole-suite run, with its duration and result (written only by `bin/suite-runs.js`) |
@@ -353,7 +356,8 @@ merge left is the base branch's, above.
 | One session per Feature, all opened in the home folder (refines ADR-0004 and the one-terminal rule) | two Features at once, as the factory's `work-feature` runs | [ADR-0006](docs/adr/0006-one-session-per-feature.md) |
 | Story worktrees, and merge-tested by the orchestrator (superseded) | parallel stories without shared files; kept for the record | [ADR-0002](docs/adr/0002-story-worktrees.md), [ADR-0003](docs/adr/0003-orchestrator-only-merger.md) |
 | Work folder and state folder split for every agent | the only way agents can work in a worktree; changes the prompts every build uses | [ADR-0004](docs/adr/0004-work-folder-state-folder.md) |
-| The worker: a local TypeScript process on 127.0.0.1 that writes only `plan.v<n>.md` in a project | a live board across projects | [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md) |
+| The worker: a local TypeScript process on 127.0.0.1 that writes only `plan.v<n>.md` and `steps.jsonl` in a project | a live board across projects | [ADR-0007](docs/adr/0007-local-worker-first-typescript-module.md) |
+| The worker starts and owns Claude Code runs, behind a token on its API | builds started and watched from the app | [ADR-0009](docs/adr/0009-worker-starts-and-owns-runs.md) |
 | One writer per state file; one decisions log per Feature, story lines prefixed `#<sid>:` (the `[plan-gate]` and `[pause-<n>]` lines take none) | one story at a time, so no locking and no lost lines | in this document |
 | Verify lock per working folder, with a global setting | builds that share a port or cache queue | in this document |
 | Soft limit of 8 stories per Feature | reviewer depth is the real limit | in this document |

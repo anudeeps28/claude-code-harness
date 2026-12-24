@@ -9,7 +9,7 @@ export type Target =
   | { readonly kind: 'feature'; readonly project: string; readonly fid: string }
   | { readonly kind: 'story'; readonly project: string; readonly sid: string }
   | { readonly kind: 'issue'; readonly project: string; readonly id: string }
-  // Everything under the project's tasks/ may have changed (the watcher's "tasks/ is back" change).
+  // Everything under the project's tasks/ may have changed (the watcher's TASKS_ROOT_PATH change).
   | { readonly kind: 'project'; readonly project: string };
 
 export interface Located {

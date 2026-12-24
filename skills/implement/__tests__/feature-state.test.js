@@ -1338,6 +1338,22 @@ test('Approve_NoQuestionsFile_WritesNoAnswersHeading', () => {
   assert.equal(fs.existsSync(path.join(featureFolder(dir), 'decisions-log.md')), false);
 });
 
+test('Approve_RunStartedByPlanning_FirstApprovalStillMovesCardOnce (AC7)', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const planned = '[harness] ts=2026-12-14T09:00:00Z feature=123 event=run-started phase=planning detail="2 stories"\n';
+  fs.writeFileSync(path.join(featureFolder(dir), 'progress.log'), planned);
+  const stub = stubAdapter();
+  const first = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(first.code, 0, first.out);
+  assert.equal(fs.existsSync(stub.record), true, 'the first approval moves the card, whatever the log holds');
+  assert.equal(readText(stub.record), '123 in-progress\n');
+  const started = lines(readText(featureFolder(dir), 'progress.log')).filter((l) => l.includes('event=run-started'));
+  assert.deepEqual(started, [planned.trimEnd()], 'the run-started line is still written only once');
+  const second = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(second.code, 0, second.out);
+  assert.equal(readText(stub.record), '123 in-progress\n', 'a second approval moves nothing');
+});
+
 // A progress.log nobody can append to: the run-started line cannot be written.
 function lockedProgress(dir) {
   const file = path.join(featureFolder(dir), 'progress.log');
@@ -1555,6 +1571,77 @@ test('Set_TestsKey_OnStoryLineAndChecked (AC2)', () => {
     assert.match(r.out, /bad tests value/, bad);
     assert.equal(fs.readFileSync(file, 'utf8').replace(/^updated:.*$/m, ''), before.replace(/^updated:.*$/m, ''), `${bad} changed the file`);
   }
+});
+
+// ── Pause needs the step-finished line (story 6j2Vj97wM9MgP5PR) ─────
+
+const stepLines = (dir) => {
+  const file = path.join(dir, 'tasks', 'features', '123', 'progress.log');
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter((l) => / event=step /.test(l));
+};
+
+test('AC6 Set_ANewStepWritesOneLineNamingTheFinishedStep_TheSameStepWritesNone', () => {
+  const dir = home(AB);
+  init(dir);
+  const set = (...pairs) => {
+    const r = run(dir, 'set', '--feature', '123', '--story', '201', ...pairs);
+    assert.equal(r.code, 0, r.out);
+  };
+  // The story has a step before anything is counted.
+  set('status=running', 'step=code');
+  const before = stepLines(dir).length;
+
+  set('step=green');
+  const lines = stepLines(dir).slice(before);
+  assert.equal(lines.length, 1, `exactly one step line: ${JSON.stringify(stepLines(dir))}`);
+  assert.match(lines[0], /^\[harness\] ts=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z feature=123 story=201 event=step phase=(planning|coding|testing|reviewing|shipping) detail="[^"]*code[^"]*"$/);
+
+  set('step=green');
+  set('findings=2');
+  assert.equal(stepLines(dir).length, before + 1, 'saving the same step again, or another key, writes none');
+
+  set('step=review');
+  const next = stepLines(dir).slice(before + 1);
+  assert.equal(next.length, 1, 'one more for the next change');
+  assert.match(next[0], / story=201 .*detail="[^"]*(green|run the tests)[^"]*"$/, 'it names the step that finished');
+
+  // A story that is done again has finished no step.
+  set('step=done');
+  const done = stepLines(dir).length;
+  set('step=tests');
+  assert.equal(stepLines(dir).length, done, `no line from done: ${JSON.stringify(stepLines(dir))}`);
+});
+
+const logText = (dir) => fs.readFileSync(path.join(dir, 'tasks', 'features', '123', 'progress.log'), 'utf8');
+
+const writeLine = (dir, sid, event) => {
+  const script = path.join(__dirname, '..', 'bin', 'progress.js');
+  const r = spawnSync(process.execPath, [script, '--root', dir, '--feature', '123', sid, event, 'coding', 'x'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+};
+
+test('Resume_ACommittedStoryWithNoStoryCommittedLine_GetsItOnce_AndTheSequenceIsRight', () => {
+  const dir = home(AB);
+  init(dir);
+  const set = (...pairs) => assert.equal(run(dir, 'set', '--feature', '123', '--story', '201', ...pairs).code, 0);
+  set('status=running', 'step=commit');
+  writeLine(dir, '201', 'story-started');
+  // As a run that was ended right after it saved the commit.
+  set('status=committed', 'commit=abc1234', 'finished=2026-12-23T10:00:00Z', 'step=done');
+
+  const first = run(dir, 'resume', '--feature', '123');
+  assert.equal(first.code, 0, first.out);
+  assert.match(first.out, /^logged 201: /m);
+  assert.match(logText(dir), /^\[harness\] ts=2026-12-23T10:00:00Z feature=123 story=201 event=story-committed phase=shipping /m);
+
+  const written = logText(dir);
+  const second = run(dir, 'resume', '--feature', '123');
+  assert.doesNotMatch(second.out, /^logged /m);
+  assert.equal(logText(dir), written, 'a second resume writes nothing');
+
+  writeLine(dir, '202', 'story-started');
+  assert.equal(run(dir, 'sequence', '--feature', '123').out.trim(), 'ok');
 });
 
 // Story #6jFMG2jhrRmmHXr2.

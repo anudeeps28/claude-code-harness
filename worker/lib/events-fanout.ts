@@ -30,7 +30,8 @@ function createStallTracker(drop: (client: Writable) => void) {
   return { stalled, clear, stall };
 }
 
-export function createFanout() {
+// `maxBacklog`: how many flushes a client that has not drained may still owe.
+export function createFanout(maxBacklog = MAX_BACKLOG_FLUSHES) {
   const clients = new Set<Writable>();
   const tracker = createStallTracker((client) => drop(client));
   const { stalled } = tracker;
@@ -56,7 +57,7 @@ export function createFanout() {
     for (const text of texts) write(client, text);
     if (entry === undefined || stalled.get(client) !== entry) return;
     entry.backlog += 1;
-    if (entry.backlog > MAX_BACKLOG_FLUSHES) drop(client);
+    if (entry.backlog > maxBacklog) drop(client);
   };
   const add = (client: Writable): void => {
     if (client.destroyed) return;

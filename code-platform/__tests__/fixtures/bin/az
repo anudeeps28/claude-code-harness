@@ -154,7 +154,7 @@ if [ "$1 $2 $3" != "repos pr list" ]; then
   echo "az stub: unexpected call: $*" >&2
   exit 1
 fi
-if [ "$FIXTURE_MODE" = "fail" ]; then
+if [ "$FIXTURE_MODE" = "fail" ] || [ "$FIXTURE_MODE" = "lookup-fails" ]; then
   echo "ERROR: HTTP 502 Bad Gateway" >&2
   exit 1
 fi
@@ -183,7 +183,11 @@ done
 data='[
   {"pullRequestId":7,"status":"completed","sourceRefName":"refs/heads/feature/1-x","closedDate":"2026-01-02T03:04:05Z","lastMergeSourceCommit":{"commitId":"aaa111"}},
   {"pullRequestId":8,"status":"active","sourceRefName":"refs/heads/feature/2-open","closedDate":null,"lastMergeSourceCommit":{"commitId":"bbb222"}},
-  {"pullRequestId":9,"status":"completed","sourceRefName":"refs/heads/feature/3-other","closedDate":"2026-01-03T03:04:05Z","lastMergeSourceCommit":{"commitId":"ccc333"}}
+  {"pullRequestId":9,"status":"completed","sourceRefName":"refs/heads/feature/3-other","closedDate":"2026-01-03T03:04:05Z","lastMergeSourceCommit":{"commitId":"ccc333"}},
+  {"pullRequestId":201,"status":"active","sourceRefName":"refs/heads/feature/open","closedDate":null,"lastMergeSourceCommit":{"commitId":"4444444444444444444444444444444444444444"}},
+  {"pullRequestId":202,"status":"completed","sourceRefName":"refs/heads/feature/squashed","closedDate":"2026-12-02T10:00:00Z","lastMergeSourceCommit":{"commitId":"5555555555555555555555555555555555555555"}},
+  {"pullRequestId":203,"status":"abandoned","sourceRefName":"refs/heads/feature/closed","closedDate":"2026-12-03T10:00:00Z","lastMergeSourceCommit":{"commitId":"6666666666666666666666666666666666666666"}},
+  {"pullRequestId":204,"status":"completed","sourceRefName":"refs/heads/feature/forked","closedDate":"2026-12-04T10:00:00Z","lastMergeSourceCommit":{"commitId":"7777777777777777777777777777777777777777"},"forkSource":{"name":"refs/heads/feature/forked"}}
 ]'
 rows=$(echo "$data" | jq -c --arg s "$status" --arg b "$branch" \
   'map(select(($s == "all" or .status == $s) and ($b == "" or .sourceRefName == "refs/heads/" + $b)))')
@@ -197,6 +201,8 @@ if [ -n "$query" ]; then
       *) echo "az stub: --query lacks $pair" >&2; exit 1 ;;
     esac
   done
+  # A fork's PR is left out only by a query that asks for a null forkSource.
+  case "$flat" in *"forkSource==null"*) rows=$(echo "$rows" | jq -c 'map(select(.forkSource == null))') ;; esac
   rows=$(echo "$rows" | jq -c 'map({number: .pullRequestId, headSha: .lastMergeSourceCommit.commitId, mergedAt: .closedDate})')
 fi
 echo "$rows"

@@ -4,6 +4,11 @@ import path from 'node:path';
 import { HttpError } from './http-json.js';
 import { loadFeature } from './board-files.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
+import { gateOf } from './gate.js';
+import type { GateView } from './gate.js';
+import type { Question } from './readers/questions.js';
+import { questionsOf } from './run-questions.js';
+import type { RunEntry } from './runs-file.js';
 import { branchChanges, compareBase, isBranchName, runGit } from './git.js';
 import { hasRun } from './board-classify.js';
 import type { BranchChanges } from './git.js';
@@ -27,6 +32,10 @@ export interface FeatureDetail {
   readonly plan: { readonly version: number; readonly text: string };
   readonly changes: BranchChanges['changes'];
   readonly readOnly: boolean;
+  // null unless this worker owns the run and its counts are known.
+  readonly contextUsed: { readonly percent: number; readonly tokens: number; readonly window: number } | null;
+  readonly gate: GateView;
+  readonly questions: readonly Question[];
   readonly warnings: readonly string[];
 }
 
@@ -58,7 +67,7 @@ async function commonDirOf(dir: string): Promise<string | null> {
 }
 
 // The Feature worktree when it is a worktree of the project's own repository, else the project folder (the refs are shared).
-async function gitDir(projectDir: string, worktree: string): Promise<string> {
+export async function workFolder(projectDir: string, worktree: string): Promise<string> {
   if (worktree === '') return projectDir;
   const dir = path.resolve(projectDir, worktree);
   try {
@@ -104,8 +113,17 @@ async function changesOf(cwd: string, base: string, branch: string): Promise<Bra
   return branchChanges(cwd, base, branch);
 }
 
+const percentOf = ({ tokens, window }: { tokens: number; window: number }): FeatureDetail['contextUsed'] =>
+  ({ percent: Math.round((tokens / window) * 100), tokens, window });
+
 // `fid` must already be checked against the id pattern. 404 when the Feature has no folder.
-export async function featureDetail(project: Project, fid: string, workerRuns: ReadonlySet<string> = new Set()): Promise<FeatureDetail> {
+export async function featureDetail(
+  project: Project,
+  fid: string,
+  workerRuns: ReadonlySet<string> = new Set(),
+  context: { readonly tokens: number; readonly window: number } | null = null,
+  saved?: RunEntry,
+): Promise<FeatureDetail> {
   const folder = checkedFolder(project.path, 'features', fid);
   if (folder.dir === null) throw new HttpError(404, `unknown feature: ${fid}`);
   const dir = folder.dir;
@@ -117,7 +135,7 @@ export async function featureDetail(project: Project, fid: string, workerRuns: R
   }));
   const base = header.base ?? '';
   const branch = header['feature-branch'] ?? '';
-  const cwd = await gitDir(project.path, header['feature-worktree'] ?? '');
+  const cwd = await workFolder(project.path, header['feature-worktree'] ?? '');
   const numbers = copyNumbers(dir);
   const changes = await changesOf(cwd, base, branch);
   const plan = readText(path.join(dir, 'plan.md'));
@@ -132,7 +150,10 @@ export async function featureDetail(project: Project, fid: string, workerRuns: R
     commits: await commitsOf(cwd, base, branch, stories),
     plan: { version: numbers[numbers.length - 1] ?? 0, text: plan.text },
     changes: changes.changes,
-    readOnly: facts !== null && hasRun(facts) && !workerRuns.has(fid),
+    readOnly: facts !== null && hasRun(facts) && !workerRuns.has(`${project.id}/${fid}`),
+    contextUsed: context !== null && workerRuns.has(`${project.id}/${fid}`) ? percentOf(context) : null,
+    gate: gateOf(project, fid, saved),
+    questions: questionsOf(project.path, fid).questions.map(({ id, kind, text, options, answer }) => ({ id, kind, text, options, answer })),
     warnings: [
       ...loaded.warnings,
       ...(changes.reason === undefined ? [] : [changes.reason]),

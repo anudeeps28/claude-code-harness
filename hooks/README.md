@@ -6,7 +6,7 @@ Node.js scripts that run automatically on Claude Code tool events. The installer
 
 ## Interface
 
-**Inputs:** Each hook script is run by Claude Code on its event and reads one JSON object on **stdin** (tool-call context; see *Hook I/O protocol* below). Environment: `CLAUDE_HARNESS_WORK_ROOT` (required by `catalog-skills.js`) and `CLAUDE_HARNESS_DRIFT_LEVEL` (`mvp` default, or `full`). Running a hook by hand with no stdin works: it detects a TTY or empty stdin and exits cleanly.
+**Inputs:** Each hook script is run by Claude Code on its event and reads one JSON object on **stdin** (tool-call context; see *Hook I/O protocol* below). Environment: `CLAUDE_HARNESS_WORK_ROOT` (required by `catalog-skills.js`), `CLAUDE_HARNESS_DRIFT_LEVEL` (`mvp` default, or `full`) and `SAFETY_ALLOW_GIT_COMMIT_PUSH` (`safety-check.js`). `safety-check.js` also reads the checked-out branch with `git`, from the input's `cwd`, to judge a push that names no branch. Running a hook by hand with no stdin works: it detects a TTY or empty stdin and exits cleanly.
 
 **Outputs:** JSON on **stdout** and/or an exit code: `{"decision":"deny","reason":"..."}` with exit 2 (PreToolUse; the reason also goes to **stderr** as one line, `<hook name>: refused: <reason>`), `{"decision":"block","reason":"..."}` (PostToolUse), or `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"..."}}` for a soft hint. Files written: a marker in `tasks/todo.md` (`pre-compact.js`), `tasks/sessions.jsonl` (`session-log.js`), `tasks/.learnings-injected-<session_id>.json` (`session-context.js`, read back and scored by `session-log.js`), `SKILLS_CATALOG.md` in the work root (`catalog-skills.js`), and `tasks/todo.md` re-rendered through `trackers/lib/render-todo.sh` (`todo-render-trigger.js`). The session hooks also read `.claude/.harness-manifest.json` (`session-start-msg.js`, `session-router.js`, `tracker-sync.js`) and the learnings folders `.claude/learnings/` and `~/.claude/learnings/` (`session-context.js`); `tracker-sync.js` calls `.claude/trackers/active/close-issue.sh` to close an item on explicit written evidence.
 
@@ -20,7 +20,7 @@ Node.js scripts that run automatically on Claude Code tool events. The installer
 
 | Script | Hook event | Matcher | What it does |
 |---|---|---|---|
-| `safety-check.js` | `PreToolUse` | `Bash\|Write` | Blocks destructive git, file, Azure, and database operations before they run. Blocks writes that look like hardcoded secrets. |
+| `safety-check.js` | `PreToolUse` | `Bash\|Write` | Blocks destructive git, file, Azure, and database operations before they run, including every push to `main`/`master` and every force push. Blocks writes that look like hardcoded secrets. |
 | `catalog-trigger.js` | `PostToolUse` | `Write\|Edit` | When a skill, agent, or command file is edited, spawns `catalog-skills.js` in the background |
 | `catalog-skills.js` | (called by trigger) | — | Scans all skills, agents, and hooks across `CLAUDE_HARNESS_WORK_ROOT` + `~/.claude/` and writes `SKILLS_CATALOG.md` to the work root |
 | `drift-check.js` | `PostToolUse` | `Write\|Edit` | When one of the 7 enterprise task files is edited, checks cross-file invariants. Soft-warns on enum mismatches, hard-blocks on people.md ↔ flags-and-notes.md cross-reference drift (directs user to `/sync-tasks`). Set `CLAUDE_HARNESS_DRIFT_LEVEL=full` to also check branch naming + sprint story brief.md presence. |
@@ -33,6 +33,7 @@ Node.js scripts that run automatically on Claude Code tool events. The installer
 | `tracker-sync.js` | `SessionStart` (`start`), `SessionEnd` (`end`) | `*` | `start` reports open items that look delivered, notices `tasks/todo-manual-backup.md`, and regenerates the mirror in `both` mode; `end` closes items that have explicit written evidence (merged PRs with closing keywords or `Task:` trailers) through the active tracker's `close-issue.sh`, and regenerates the mirror in `both` mode only when it closed at least one item. |
 | `todo-render-trigger.js` | `PostToolUse` (not wired by the installer) | `Write\|Edit` | When a file under `tasks/issues/` is edited in `local` tracker mode, re-renders `tasks/todo.md` with `trackers/lib/render-todo.sh`. |
 | `lib/hook-io.js` | (shared lib) | — | stdin JSON read + stdout JSON write helpers |
+| `lib/push-check.js` | (used by `safety-check.js`) | — | Finds a push to `main`/`master` or a force push in a Bash command |
 | `lib/frontmatter.js` | (shared lib) | — | Minimal YAML frontmatter parser for SKILL.md / agent.md |
 | `lib/walk.js` | (shared lib) | — | Recursive directory walk with predicate filter |
 
@@ -88,9 +89,9 @@ npm run test:trackers    # tracker conformance suite
 npm run test:coverage    # with c8 coverage report
 ```
 
-110 hook tests + 19 tracker conformance tests = 129 total (v1.5):
+The main hook test files:
 
-- `safety-check.test.js` — 72 cases: every BASH_RULES entry, false-positive negatives, ACR/docs allowlists, secret heuristic, out-of-scope tools.
+- `safety-check.test.js` — 291 cases: every BASH_RULES entry, the always-blocked pushes, false-positive negatives, ACR/docs allowlists, secret heuristic, out-of-scope tools.
 - `hook-io.test.js` — 13 cases: runHook timeout/exception/rejection envelopes, readStdinJson error logging, recordMetric schema, appendWithRotation thresholds + pruning.
 - `drift-check.test.js` — 12 cases: all 6 drift invariants (positive, negative, placeholder).
 - `frontmatter.test.js` — 10 cases: YAML edge cases.
@@ -226,7 +227,16 @@ If your threat model includes hostile prompt injection, untrusted user input, or
 - **SQL destruction**: `DROP TABLE`, `TRUNCATE TABLE`, `DELETE FROM` invoked through Bash (e.g. `sqlcmd`, `psql`). Note: only Bash invocations, not when these strings appear inside a Write to a `.md` file.
 - **Process kills**: `taskkill /f`, `kill -9`, `Stop-Process -Force`.
 - **Package publishing**: `npm publish`, `dotnet nuget push` — irreversible operations.
-- **Git operations needing approval**: `git commit`, `git push` — by policy these need human sign-off. To let Claude commit and push without a prompt, set `SAFETY_ALLOW_GIT_COMMIT_PUSH=1` in the `env` block of `~/.claude/settings.json`. That lifts only these two prompts; every destructive rule above still applies. The run's git wrapper (`worktree.js git -- <args>`) is judged as the git command after the `--` (and a leading `-C <dir>` or `-c <k=v>` is ignored for the judgement), so a wrapped commit or push asks and a denied form denies exactly as when typed directly; the wrapper itself runs only `add`, `commit -F`, `restore` and `push -u origin <branch>` (only the branch checked out in its folder, never main, master or a ref; with `--scan-exempt <commit>:<file>:<kind>:<line>` after it for a password find the person approved) and refuses everything else. The one commit that does not ask is the merge from the base branch: `worktree.js catch-up` and `catch-up-finish` run git inside node, where this hook does not see it. The ask rules read the raw command as well, so a commit or push hidden in a `-C`/`-c` value still asks.
+- **Pushes that are always blocked**, in every project, for a person's session and a worker's run alike. No setting lifts them:
+  - a push to `main` or `master`: named in any form (`main`, `HEAD:main`, `refs/heads/main`, `:main`, `--delete main`, `--all`, `--branches`), or a push that names no branch (`git push`, `git push origin HEAD`) while the folder it runs in has `main` or `master` checked out. The folder is the session's, or the one a plain `cd <dir>` or `-C <dir>` names; a `git checkout` or `git switch` earlier in the command counts;
+  - a force push: `--force`, `-f` (alone or in a cluster such as `-fu`), `--force-with-lease`, `+<refspec>`, `--mirror`.
+
+  Push a work branch and open a PR instead; a person who really needs to rewrite history runs that push in their own terminal.
+
+  A push it cannot check (git is too slow to name the branch, or the text is quoted very deeply) is blocked as well.
+
+  Some pushes to `main` are not blocked: they ask, or go through without a prompt when `SAFETY_ALLOW_GIT_COMMIT_PUSH=1` is set, as for the worker's runs. Examples: a push that names no branch after a change the hook cannot follow (`cd "$DIR" && git push`, `gh pr checkout 12 && git push`, `git checkout main && cd sub && git push`), or after a branch change that fails (`git checkout -b taken; git push`); a branch configured to push to `main`; a variable as the branch name (`git push origin "$B"`). A git alias, a script, or `$(...)` that builds the command is not seen at all. This list is examples only: unusual shell spellings get past. It also errs the other way: a quoted string or heredoc text that spells out one of these pushes (a `grep` pattern, a commit message given with `-m`, a note written from the shell) is blocked too.
+- **Git operations needing approval**: `git commit`, and a push of a work branch — by policy these need human sign-off. To let Claude commit and push without a prompt, set `SAFETY_ALLOW_GIT_COMMIT_PUSH=1` in the `env` block of `~/.claude/settings.json`. That lifts only these two prompts; the blocked pushes above and every destructive rule still apply. The run's git wrapper (`worktree.js git -- <args>`) is judged as the git command after the `--` (and a leading `-C <dir>` or `-c <k=v>` is ignored for the judgement), so a wrapped commit or push asks and a denied form denies exactly as when typed directly; the wrapper itself runs only `add`, `commit -F`, `restore` and `push -u origin <branch>` (only the branch checked out in its folder, never main, master or a ref; with `--scan-exempt <commit>:<file>:<kind>:<line>` after it for a password find the person approved) and refuses everything else. The one commit that does not ask is the merge from the base branch: `worktree.js catch-up` and `catch-up-finish` run git inside node, where this hook does not see it. The ask rules read the raw command as well, so a commit or push hidden in a `-C`/`-c` value still asks.
 - **Plain-text supply chain risks**: `curl … | bash`, `wget … | sh`, `iex … web…`.
 - **Plain-text credential leaks**: `curl …password=…`, `echo $API_KEY`, `printenv`.
 - **Hardcoded secrets in Write content**: PEM private-key headers, or the heuristic "long token + secret-keyword" combo. Skipped for `.md`/`.mdx`/`.rst`/`.txt` and any `docs/` path so docs can quote the patterns.
@@ -300,7 +310,7 @@ If your threat model includes the bottom four rows, run Claude inside a containe
 
 ### How to extend the rules
 
-Add to either `BASH_RULES` or `WRITE_RULES` in [safety-check.js](safety-check.js):
+The two blocked pushes are worked out in [lib/push-check.js](lib/push-check.js), which reads a command's words. For any other rule, add to either `BASH_RULES` or `WRITE_RULES` in [safety-check.js](safety-check.js):
 
 ```js
 { id: 'short-id', re: /\bsome\s+regex\b/i, reason: 'human-readable reason' }

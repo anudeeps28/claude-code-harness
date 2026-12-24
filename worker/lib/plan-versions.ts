@@ -52,8 +52,11 @@ export function copyNumbers(dir: string): readonly number[] {
 
 const gateIn = (read: FileBytes): boolean => /^gate-shown:[ \t]*yes[ \t]*$/m.test(read.bytes?.toString('utf8') ?? '');
 
-async function isGitRepository(dir: string): Promise<boolean> {
-  return (await runGit(dir, ['rev-parse', '--is-inside-work-tree'])).code === 0;
+// Whether git ignores the path: the only kind of path the worker writes. The exit code of check-ignore is 0 for an
+// ignored path, 1 for one git would track, and another one outside a repository.
+export async function gitIgnores(projectDir: string, rel: string): Promise<'ignored' | 'tracked' | 'no-repository'> {
+  const { code } = await runGit(projectDir, ['check-ignore', '-q', '--', rel]);
+  return code === 0 ? 'ignored' : code === 1 ? 'tracked' : 'no-repository';
 }
 
 // The folder is checked again just before the write. That narrows the window but does not close it: a swap between
@@ -89,11 +92,9 @@ async function syncOnce(projectDir: string, fid: string): Promise<SyncResult> {
   if (latest !== null && sha256(latest) === sha256(plan)) return NONE;
   const name = `plan.v${newest + 1}.md`;
   const rel = ['tasks', 'features', fid, name].join('/');
-  // Only a path git ignores may be written: the exit code is 0 for an ignored path, 1 for one it would track.
-  if (!(await isGitRepository(projectDir))) return { warnings: [`${name} was not written: ${projectDir} is not a git repository`] };
-  if ((await runGit(projectDir, ['check-ignore', '-q', '--', rel])).code !== 0) {
-    return { warnings: [`${name} would be tracked by git: add tasks/features/ to .gitignore`] };
-  }
+  const ignored = await gitIgnores(projectDir, rel);
+  if (ignored === 'no-repository') return { warnings: [`${name} was not written: ${projectDir} is not a git repository`] };
+  if (ignored === 'tracked') return { warnings: [`${name} would be tracked by git: add tasks/features/ to .gitignore`] };
   return writeCopy(projectDir, fid, name, plan);
 }
 
