@@ -16,17 +16,30 @@ const { readStdinJson, deny, ask, ok, runHook } = require('./lib/hook-io');
 const { blockedPush } = require('./lib/push-check');
 
 // A push to main/master and a force push are never allowed: not a prompt, and no setting lifts it.
+// A push that could not be judged is not let through either.
 const BLOCKED_PUSHES = {
   main: { id: 'git-push-main', reason: 'git push to main/master — always blocked: push a work branch (git push -u origin <branch>) and open a PR' },
   force: { id: 'git-push-force', reason: 'git force push — always blocked: add new commits and push the work branch normally; if history must be rewritten, a person runs that push themselves' },
+  unread: { id: 'git-push-unread', reason: 'git push — could not read the branch, try again' },
+  deep: { id: 'git-push-deep', reason: 'git push — quoted too deeply to check: run the push as a plain command' },
 };
+
+// A check that fails must not take the rules below with it.
+function judgedPush(command, cwd) {
+  try {
+    return blockedPush(command, cwd);
+  } catch (error) {
+    process.stderr.write(JSON.stringify({ error: 'push_check_failed', message: error.message }) + '\n');
+    return null;
+  }
+}
 
 // ── Bash command rules ────────────────────────────────────────────────
 // action: 'ask' routes the command to the user's approval prompt (oversight —
 // the human signs off in the moment). Everything else hard-denies (destructive,
 // never allowed). Destructive denials always win over ask prompts (see checkRules).
 const BASH_RULES = [
-  // 1. Git: commit and push — human oversight, not a ban. Prompt for approval.
+  // 1. Git: a commit, and any push BLOCKED_PUSHES does not stop. Prompt for approval.
   { id: 'git-commit', re: /\bgit\s+commit\b/i, action: 'ask', reason: 'git commit — approve to let Claude run it' },
   { id: 'git-push',   re: /\bgit\s+push\b/i,   action: 'ask', reason: 'git push — approve to let Claude run it' },
 
@@ -169,7 +182,7 @@ runHook('safety-check', async () => {
   if (toolName === 'Bash') {
     const command = toolInput.command || '';
     // Before the allowlist, so that nothing on the same line can carry a blocked push through.
-    const push = blockedPush(command, input.cwd || null);
+    const push = judgedPush(command, input.cwd || null);
     if (push) deny(BLOCKED_PUSHES[push].reason, BLOCKED_PUSHES[push].id);
     if (RM_ACR_ALLOWLIST.test(command)) return ok();
     checkRules(BASH_RULES, judgedAs(command), [command]);

@@ -397,6 +397,106 @@ test('Bash_GrepForGitPush_OnMain_NotDenied', () => {
   assert.match(inDir(onMain, 'grep -rn "git push" .'), /^ask:git push/);
 });
 
+// ── Only a command that changes branch changes which branch a push is judged by ──
+
+for (const [name, cwd, cmd] of [
+  ['show_current', onMain, 'git branch --show-current && git push'],
+  ['branch_list', onMain, 'git branch && git push origin HEAD'],
+  ['branch_verbose', onMain, 'git branch -vv; git push origin HEAD'],
+  ['branch_new', onMain, 'git branch topic && git push'],
+  ['gh_auth', onMain, 'gh auth status && git push'],
+  ['gh_pr_list', onMain, 'gh pr list && git push'],
+  ['checkout_paths', onMain, 'git checkout main -- a.txt && git push'],
+  ['status', onFeature, 'git checkout main && git status && git push'],
+  ['checkout_main', onFeature, 'git checkout main && git push'],
+  ['switch_master', onFeature, 'git switch master && git push origin'],
+  ['switch_create_main', onFeature, 'git switch -c main && git push'],
+  ['checkout_dash_C', onFeature, `git -C "${slash(onFeature)}" checkout main && git -C "${slash(onFeature)}" push`],
+  ['cd_semicolon', onFeature, `cd "${slash(onMain)}"; git push`],
+  ['later_cd', onFeature, `git status && cd "${slash(onMain)}" && git push`],
+  ['cd_in_subshell', onMain, `(cd "${slash(onFeature)}" && git status) && git push`],
+  ['show_current_refspec', onMain, 'git push origin "$(git branch --show-current)"'],
+  ['abbrev_ref_refspec', onMain, 'git push -u origin `git rev-parse --abbrev-ref HEAD`'],
+]) {
+  test(`Bash_PushAfterCommand_OnMain_${name}_Denied`, () => {
+    assert.match(inDir(cwd, cmd), PUSH_MAIN);
+    assert.match(inDir(cwd, cmd, { SAFETY_ALLOW_GIT_COMMIT_PUSH: '1' }), PUSH_MAIN);
+  });
+}
+
+for (const [name, cmd] of [
+  ['checkout_b', 'git checkout -b feature/x && git push -u origin HEAD'],
+  ['checkout_B', 'git checkout -B feature/x && git push'],
+  ['switch_c', 'git switch -c feature/x && git push -u origin HEAD'],
+  ['switch_name', 'git switch feature/x && git push'],
+  ['checkout_name', 'git checkout feature/x && git push'],
+  ['variable_name', 'git switch "$BRANCH" && git push'],
+  ['branch_move', 'git branch -m feature/z && git push'],
+  ['gh_pr_checkout', 'gh pr checkout 12 && git push'],
+  ['rebase', 'git rebase origin/x && git push'],
+  ['exported_git_dir', 'export GIT_DIR=/x/.git && git push'],
+  ['other_repo_checkout', 'git -C /somewhere checkout main && git push origin feature/x'],
+]) {
+  test(`Bash_PushAfterCommand_FromMain_${name}_Asks`, () => {
+    assert.match(inDir(onMain, cmd), /^ask:git push/);
+  });
+}
+
+// `~` and `$HOME` in a folder name are the home folder.
+for (const cmd of [
+  'cd ~/on-master && git push',
+  'git -C ~/on-master push',
+  'cd $HOME/on-master && git push',
+  'git -C "${HOME}/on-master" push',
+]) {
+  test(`Bash_PushInHomeFolder_${cmd}_Denied`, () => {
+    assert.match(inDir(onFeature, cmd, { HOME: TMP, USERPROFILE: TMP }), PUSH_MAIN);
+  });
+}
+
+for (const cmd of [
+  'git push origin "refs/*:refs/*"',
+  'git push --m origin',
+  'git push --b origin',
+  'git subtree push --prefix dist origin main',
+  'git --config-env core.editor=EDITOR push origin main',
+  'git push --push-opt --help origin main',
+  'git push --recurse-submodules --help origin main',
+  'git push --rece --help origin main',
+]) {
+  test(`Bash_AlwaysBlockedPushSpelling_${cmd}_Denied`, () => {
+    assert.match(decisionOf(bash(cmd)), /^deny:git (force )?push/);
+  });
+}
+
+// A preload that changes what the hook finds. NODE_OPTIONS reads a quoted path with forward slashes.
+function preload(name, source) {
+  const file = path.join(TMP, name);
+  fs.writeFileSync(file, source);
+  return { NODE_OPTIONS: `--require "${slash(file)}"` };
+}
+
+test('Bash_PushNamingNoBranch_GitTooSlowToSayTheBranch_Denied', () => {
+  const env = preload('slow-git.js', [
+    "require('node:child_process').execFileSync = () => {",
+    "  throw Object.assign(new Error('spawnSync git ETIMEDOUT'), { code: 'ETIMEDOUT' });",
+    '};',
+    '',
+  ].join('\n'));
+  assert.match(inDir(onFeature, 'git push', env), /^deny:git push — could not read the branch, try again/);
+});
+
+test('Bash_PushCheckThatCrashes_OlderRulesStillRun', () => {
+  const module = slash(path.join(__dirname, '..', 'lib', 'push-check.js'));
+  const env = preload('broken-check.js', `require(${JSON.stringify(module)}).blockedPush = () => { throw new Error('broken'); };\n`);
+  assert.match(inDir(onFeature, 'git reset --hard', env), /^deny:git reset --hard/);
+});
+
+test('Bash_PushBehindVeryDeepText_Denied', () => {
+  const r = bash(`echo push${'\\'.repeat(8000)} ; git push origin main`);
+  assert.match(decisionOf(r), /^deny:git push/);
+});
+
 // ── Bash false-positive negatives (these must NOT fire) ───────────────
 
 const BASH_ALLOW_CASES = [

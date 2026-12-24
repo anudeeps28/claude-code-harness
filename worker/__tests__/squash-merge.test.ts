@@ -4,6 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { loadFeature } from '../lib/board-files.js';
+import { askMerged, keepMergedAnswersFor, KEPT_MS } from '../lib/merged-prs.js';
+import { platformMerge } from '../lib/platform-merge.js';
 import { cleanHistory } from '../lib/retention.js';
 import { cleanup, git, tempRepoWithBranch } from './helpers.js';
 import { cardOf, cardSaying, eventually, lookupStandIn } from './queue-helpers.js';
@@ -110,6 +113,25 @@ test('the panel head is a recorded commit too: a PR without it is not the Featur
     assert.deepEqual(made.lookup.calls(), [BRANCH], 'companion: it was asked');
     assert.equal(fs.existsSync(made.steps), true);
   } finally {
+    cleanup(path.dirname(made.folder));
+  }
+});
+
+test('after an older PR of the branch answered "merged", the Feature’s later squash merge is seen with no restart', async () => {
+  const made = shipped();
+  const project = { id: 'proj', path: made.folder };
+  const facts = loadFeature(made.folder, 'proj', 'F1').value;
+  assert.ok(facts);
+  made.lookup.merged(BRANCH, git(made.folder, ['rev-parse', 'main']));
+  keepMergedAnswersFor(0);
+  try {
+    await askMerged(project, BRANCH);
+    assert.equal(await platformMerge(facts, project), null, 'the older PR is not the Feature’s merge');
+    made.lookup.merged(BRANCH, made.sha);
+    await askMerged(project, BRANCH);
+    assert.deepEqual(await platformMerge(facts, project), { at: Date.parse('2026-12-10T10:00:00Z') });
+  } finally {
+    keepMergedAnswersFor(KEPT_MS);
     cleanup(path.dirname(made.folder));
   }
 });

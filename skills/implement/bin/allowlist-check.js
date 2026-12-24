@@ -35,7 +35,7 @@ const HARNESS = [
   ['bash trackers/active/<script>.sh', 'bash'],
 ];
 
-// Never allowed, never proposed: the same commands safety-check.js blocks.
+// Never allowed, never proposed: the destructive commands a plan is most likely to name; safety-check.js blocks more.
 const DESTRUCTIVE = [
   /\bgit\s+push\b.*(\s--force\b|\s-f\b|\s--force-with-lease\b)/,
   /\bgit\s+worktree\s+remove\b.*(\s--force\b|\s-f\b)/,

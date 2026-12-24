@@ -91,7 +91,7 @@ npm run test:coverage    # with c8 coverage report
 
 The main hook test files:
 
-- `safety-check.test.js` — 248 cases: every BASH_RULES entry, the always-blocked pushes, false-positive negatives, ACR/docs allowlists, secret heuristic, out-of-scope tools.
+- `safety-check.test.js` — 291 cases: every BASH_RULES entry, the always-blocked pushes, false-positive negatives, ACR/docs allowlists, secret heuristic, out-of-scope tools.
 - `hook-io.test.js` — 13 cases: runHook timeout/exception/rejection envelopes, readStdinJson error logging, recordMetric schema, appendWithRotation thresholds + pruning.
 - `drift-check.test.js` — 12 cases: all 6 drift invariants (positive, negative, placeholder).
 - `frontmatter.test.js` — 10 cases: YAML edge cases.
@@ -228,12 +228,14 @@ If your threat model includes hostile prompt injection, untrusted user input, or
 - **Process kills**: `taskkill /f`, `kill -9`, `Stop-Process -Force`.
 - **Package publishing**: `npm publish`, `dotnet nuget push` — irreversible operations.
 - **Pushes that are always blocked**, in every project, for a person's session and a worker's run alike. No setting lifts them:
-  - a push to `main` or `master`: named in any form (`main`, `HEAD:main`, `refs/heads/main`, `:main`, `--delete main`, `--all`, `--branches`), or a push that names no branch (`git push`, `git push origin HEAD`) while the folder it runs in has `main` or `master` checked out. The folder is the session's, or the one a leading `cd <dir> &&` or `-C <dir>` names;
+  - a push to `main` or `master`: named in any form (`main`, `HEAD:main`, `refs/heads/main`, `:main`, `--delete main`, `--all`, `--branches`), or a push that names no branch (`git push`, `git push origin HEAD`) while the folder it runs in has `main` or `master` checked out. The folder is the session's, or the one a plain `cd <dir>` or `-C <dir>` names; a `git checkout` or `git switch` earlier in the command counts;
   - a force push: `--force`, `-f` (alone or in a cluster such as `-fu`), `--force-with-lease`, `+<refspec>`, `--mirror`.
 
   Push a work branch and open a PR instead; a person who really needs to rewrite history runs that push in their own terminal.
 
-  What gets past it: a push that names no branch after a folder or branch change the hook cannot follow (`cd "$DIR" && git push`, `cd x; git push`, `git checkout main && git push`) only asks; so does one whose branch is configured to push to `main` under another name. A git alias, a script, a variable as the branch name, or `$(...)` that builds the command is not seen at all. It also errs the other way: a quoted string that spells out one of these pushes (a `grep` pattern, a commit message given with `-m`) is blocked too.
+  A push it cannot check (git is too slow to name the branch, or the text is quoted very deeply) is blocked as well.
+
+  Some pushes to `main` are not blocked: they ask, or go through without a prompt when `SAFETY_ALLOW_GIT_COMMIT_PUSH=1` is set, as for the worker's runs. Examples: a push that names no branch after a change the hook cannot follow (`cd "$DIR" && git push`, `gh pr checkout 12 && git push`), or after a branch change that fails (`git checkout -b taken; git push`); a branch configured to push to `main`; a variable as the branch name (`git push origin "$B"`). A git alias, a script, or `$(...)` that builds the command is not seen at all. This list is examples only: unusual shell spellings get past. It also errs the other way: a quoted string that spells out one of these pushes (a `grep` pattern, a commit message given with `-m`) is blocked too.
 - **Git operations needing approval**: `git commit`, and a push of a work branch — by policy these need human sign-off. To let Claude commit and push without a prompt, set `SAFETY_ALLOW_GIT_COMMIT_PUSH=1` in the `env` block of `~/.claude/settings.json`. That lifts only these two prompts; the blocked pushes above and every destructive rule still apply. The run's git wrapper (`worktree.js git -- <args>`) is judged as the git command after the `--` (and a leading `-C <dir>` or `-c <k=v>` is ignored for the judgement), so a wrapped commit or push asks and a denied form denies exactly as when typed directly; the wrapper itself runs only `add`, `commit -F`, `restore` and `push -u origin <branch>` (only the branch checked out in its folder, never main, master or a ref) and refuses everything else. The ask rules read the raw command as well, so a commit or push hidden in a `-C`/`-c` value still asks.
 - **Plain-text supply chain risks**: `curl … | bash`, `wget … | sh`, `iex … web…`.
 - **Plain-text credential leaks**: `curl …password=…`, `echo $API_KEY`, `printenv`.

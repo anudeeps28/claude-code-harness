@@ -41,8 +41,9 @@ test('AC11 a start on a worker that was already up ends what a crashed worker le
   const rig = await startRig({ stub: HELD });
   let second: Worker | undefined;
   try {
-    second = await another(rig);
     const first = (await rig.started('proj', 'F1')).record;
+    // Up before the crash, and after the start: a worker that is up while the entry waits in Up next may start it itself.
+    second = await another(rig);
     await rig.worker.crash();
     const start = await request(second.port, 'POST', START);
     assert.equal(start.status, 409, start.text);

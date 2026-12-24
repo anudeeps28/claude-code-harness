@@ -6,7 +6,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRuns } from '../lib/runs.js';
 import { cleanup, git, request, tempHome } from './helpers.js';
-import type { Worker } from './helpers.js';
 import { claimFeature, runProject, startRig, taskFile, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { addOrigin, built, cardSaying, eventually, queue, queueFile, runOf } from './queue-helpers.js';
@@ -123,32 +122,27 @@ test('AC2 a branch switched to while main is being fast-forwarded is not built f
   }
 });
 
-// Only another worker can: this one refuses while it is starting the build.
+// Only another worker can: this one refuses while it is starting the build. Its removal is written here directly,
+// and the entry is left in the list, so that only the check of the project list can hold the start back.
 test('AC1 a project removed by another worker on the same home during the fetch is not updated and not built', async () => {
   let before = '';
-  let second: Worker | undefined;
-  try {
-    await whileFetching(
-      async ({ shop, rig }) => {
-        before = git(shop, ['rev-parse', 'main']);
-        second = await rig.again();
-        const reply = await request(second.port, 'DELETE', '/api/projects/shop');
-        assert.equal(reply.status, 204, reply.text);
-        assert.equal(queueFile(rig.home).includes('"F1"'), false, 'its entry has left the list');
-        await queue(rig, 'other', 'F2');
-      },
-      async ({ shop, rig, pushed }) => {
-        await eventually(() => (git(shop, ['rev-parse', 'refs/remotes/origin/main']) === pushed ? true : undefined), 'the fetch is over');
-        // Starts are made one after another, so F1 has been decided on once F2 is built.
-        await built(rig, 'F2');
-        assert.deepEqual(savedFids(rig), ['F2']);
-        assert.equal(runOf(rig, 'F1'), undefined);
-        assert.equal(git(shop, ['rev-parse', 'main']), before);
-      },
-    );
-  } finally {
-    await second?.stop();
-  }
+  await whileFetching(
+    async ({ shop, rig }) => {
+      before = git(shop, ['rev-parse', 'main']);
+      const listed = JSON.parse(fs.readFileSync(path.join(rig.home, 'projects.json'), 'utf8')) as { projects: Array<{ id: string; path: string }> };
+      writeProjectsFile(rig.home, listed.projects.filter((p) => p.id !== 'shop'));
+      assert.ok(queueFile(rig.home).includes('"F1"'), 'its entry is still in the list');
+      await queue(rig, 'other', 'F2');
+    },
+    async ({ shop, rig, pushed }) => {
+      await eventually(() => (git(shop, ['rev-parse', 'refs/remotes/origin/main']) === pushed ? true : undefined), 'the fetch is over');
+      // Starts are made one after another, so F1 has been decided on once F2 is built.
+      await built(rig, 'F2');
+      assert.deepEqual(savedFids(rig), ['F2']);
+      assert.equal(runOf(rig, 'F1'), undefined);
+      assert.equal(git(shop, ['rev-parse', 'main']), before);
+    },
+  );
 });
 
 // Between the last check and the save only another worker can remove it, so this is held still in this process.
