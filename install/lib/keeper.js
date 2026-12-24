@@ -6,8 +6,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { fingerprint } = require('./record.js');
+const { sameFile } = require('./payload.js');
 const { homeFolder, newRunFolder, projectKey } = require('./snapshots.js');
-const { isLink } = require('./substitution.js');
+const { entryAt, isLink } = require('./substitution.js');
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -43,9 +44,18 @@ function createKeeper({ target, record, dryRun = false }) {
     else console.log(dryRun ? `    Would keep your copy of ${rel} in ${safe}` : `    Kept your copy of ${rel}: ${safe}`);
   }
 
+  // Keeps a file of the person's that is about to lose something, always by name.
+  const keepCopy = (rel) => keep(rel, 'edited');
+
   function dropLink(rel, [would, did]) {
     console.log(`    ${dryRun ? would : did} a link: ${rel} (it points to ${fs.readlinkSync(at(rel))}, which is left as it is)`);
     if (!dryRun) fs.unlinkSync(at(rel));
+  }
+
+  // The recorded name of the file at `rel`: on a disk that ignores case, its name may differ in case.
+  function recordedName(rel) {
+    if (record.lists(rel)) return rel;
+    return [...record.files].find((f) => f.toLowerCase() === rel.toLowerCase() && sameFile(at(f), at(rel))) || rel;
   }
 
   // Keeps what is at `rel` when the person made or edited it and it differs from `content`.
@@ -53,12 +63,12 @@ function createKeeper({ target, record, dryRun = false }) {
     const print = fingerprint(content);
     const now = fs.readFileSync(at(rel));
     if (fingerprint(now) === print) return;
-    const state = record.stateOf(rel, now);
+    const state = record.stateOf(recordedName(rel), now);
     if (state !== 'unchanged') keep(rel, state);
   }
 
   function write(rel, content, mode) {
-    const stat = fs.lstatSync(at(rel), { throwIfNoEntry: false });
+    const stat = entryAt(at(rel));
     if (stat?.isDirectory()) throw new Error(`${at(rel)} is a folder, and the harness has a file there. Move it, then run again.`);
     if (isLink(at(rel))) dropLink(rel, ['Would replace', 'Replaced']);
     else if (stat) keepIfTheirs(rel, content);
@@ -71,7 +81,7 @@ function createKeeper({ target, record, dryRun = false }) {
 
   // Removes a file the harness wrote, and the folders that leaves empty. Returns whether it was there.
   function remove(rel) {
-    const stat = fs.lstatSync(at(rel), { throwIfNoEntry: false });
+    const stat = entryAt(at(rel));
     if (!stat || stat.isDirectory() || removed.has(rel)) return false;
     removed.add(rel);
     if (stat.isSymbolicLink()) { dropLink(rel, ['Would remove', 'Removed']); return true; }
@@ -103,7 +113,7 @@ function createKeeper({ target, record, dryRun = false }) {
     doubt.left = 0;
   }
 
-  return { record, dryRun, written, keepIfTheirs, write, remove, report, leaveInPlace: () => { doubt.left += 1; } };
+  return { record, dryRun, written, keepCopy, keepIfTheirs, write, remove, report, leaveInPlace: () => { doubt.left += 1; } };
 }
 
 module.exports = { createKeeper };

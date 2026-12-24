@@ -331,9 +331,9 @@ Updates are safe:
 - **Your own files stay.** A skill, agent, hook, rule or script you added is never changed or removed. A harness file you edited is copied to `~/.claude/.harness-kept/` before the new version replaces it, and the update names it. That folder is never cleaned up for you
 - An edited **`harness-roles.json`** stays as it is; the new one is written beside it as `harness-roles.new.json`
 - `--update --dry-run` names what it would keep, and writes nothing
-- **settings.json** is surgically reconciled — your permissions, env vars, MCP config, and custom hooks are preserved byte-for-byte
+- **settings.json** is surgically reconciled — your permissions, env vars, MCP config, and custom hooks keep their values. If you changed one of the harness's own hooks in it, a copy is kept before that hook is set back
 - **Orphaned files** (removed from the harness source) are cleaned up automatically, an edited one after a copy is kept
-- **Rollback** in one command: `cp -r "<snapshot-path>/"* "<target>/"`
+- **Rollback** in one command, which the update prints: `cp -R "<snapshot-path>/." "<target>/" && rm "<target>/.harness-snapshot.json"`
 
 Installs created before the `update` block gains it automatically on the first update (the old
 `answers.harnessRepoPath` clone pointer is dropped). Installs created before v2.1 also run a one-time

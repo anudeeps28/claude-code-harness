@@ -29,13 +29,15 @@ function projectKey(target) {
   return `${name || 'install'}-${crypto.createHash('sha256').update(real).digest('hex').slice(0, 8)}`;
 }
 
-// Makes a new folder named after the time, never one that is already there.
+// Makes a new folder named after the time, never one that is already there. What is kept can hold secrets, so the
+// folder and those of ours above it are open to their owner only.
 function newRunFolder(parent) {
   fs.mkdirSync(parent, { recursive: true });
+  for (let dir = parent; path.basename(dir) !== '.claude' && path.dirname(dir) !== dir; dir = path.dirname(dir)) fs.chmodSync(dir, 0o700);
   const stamp = timestamp();
   for (let n = 1; ; n++) {
     const dir = path.join(parent, n === 1 ? stamp : `${stamp}-${n}`);
-    try { fs.mkdirSync(dir); return dir; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    try { fs.mkdirSync(dir, { mode: 0o700 }); return dir; } catch (e) { if (e.code !== 'EEXIST') throw e; }
   }
 }
 
@@ -66,4 +68,7 @@ function takeSnapshot({ target, roots, manifest }) {
   return dir;
 }
 
-module.exports = { takeSnapshot, newRunFolder, projectKey, homeFolder };
+// The command that puts a snapshot back. `/.` takes the manifest along, whose name starts with a dot.
+const restoreCommand = (dir, target) => `cp -R "${dir}/." "${target}/" && rm "${target}/${MARKER}"`;
+
+module.exports = { takeSnapshot, restoreCommand, newRunFolder, projectKey, homeFolder };

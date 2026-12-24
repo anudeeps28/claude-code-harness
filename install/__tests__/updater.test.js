@@ -26,12 +26,12 @@ test.after(() => fs.rmSync(TEST_HOME, { recursive: true, force: true }));
 
 test('updater_StillRecognisesPlanLintCheckAsAHarnessHook_SoReconcileCanStripIt', () => {
   assert.equal(
-    isHarnessHook({ type: 'command', command: 'node "/h/catalog-trigger.js"' }),
+    isHarnessHook({ type: 'command', command: 'node "/h/.claude/hooks/catalog-trigger.js"' }),
     true,
     'control: catalog-trigger.js must be recognised as a harness hook',
   );
   assert.equal(
-    isHarnessHook({ type: 'command', command: 'node "/h/plan-lint-check.js"' }),
+    isHarnessHook({ type: 'command', command: 'node "/h/.claude/hooks/plan-lint-check.js"' }),
     true,
     'plan-lint-check.js must still be recognised as a harness hook so an old settings.json loses it',
   );
@@ -50,7 +50,7 @@ const countPlanLint = (settings) => {
 };
 
 test('Reconcile_DropsThePlanLintHookFromInstalledSettings', () => {
-  const generated = buildSettings({ hooksUnix: '/h', sessionStartMsg: 'hi', workRoot: '', isGlobal: false });
+  const generated = buildSettings({ hooksUnix: '/h/.claude/hooks', sessionStartMsg: 'hi', workRoot: '', isGlobal: false });
   assert.ok(JSON.stringify(generated).includes('catalog-trigger.js'), 'companion: the generated settings were read');
 
   // An installed settings.json from before #83: the generated hooks, plan-lint among them, and one
@@ -61,9 +61,9 @@ test('Reconcile_DropsThePlanLintHookFromInstalledSettings', () => {
         {
           matcher: 'Write|Edit',
           hooks: [
-            { type: 'command', command: 'node "/h/catalog-trigger.js"' },
-            { type: 'command', command: 'node "/h/drift-check.js"' },
-            { type: 'command', command: 'node "/h/plan-lint-check.js"' },
+            { type: 'command', command: 'node "/h/.claude/hooks/catalog-trigger.js"' },
+            { type: 'command', command: 'node "/h/.claude/hooks/drift-check.js"' },
+            { type: 'command', command: 'node "/h/.claude/hooks/plan-lint-check.js"' },
           ],
         },
         { matcher: 'Write', hooks: [{ type: 'command', command: 'node "/mine/my-own-hook.js"' }] },

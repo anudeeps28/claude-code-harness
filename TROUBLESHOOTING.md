@@ -33,8 +33,8 @@ Give only the flags that change (`--ado-org-path` is the third). A global instal
 ### settings.json was overwritten — how do I rebuild it
 
 The installer backs up your existing `settings.json` to `settings.json.bak` before writing a new one. The next run
-replaces that backup, so an install also copies a `settings.json` that was not its own to
-`~/.claude/.harness-kept/` and prints where. To restore the backup:
+replaces that backup, so a `settings.json` an install would replace, and an own `settings.json.bak`, are also copied to
+`~/.claude/.harness-kept/`, and the run prints where. To restore the backup:
 
 ```bash
 cp .claude/settings.json.bak .claude/settings.json

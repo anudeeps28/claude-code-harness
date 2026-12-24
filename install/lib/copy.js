@@ -18,6 +18,10 @@ function copyTemplatesNoClobber(srcDir, destDir, label) {
   return fs.readdirSync(srcDir, { withFileTypes: true }).filter((e) => e.isFile()).flatMap(({ name }) => {
     const src = path.join(srcDir, name);
     const dest = path.join(destDir, name);
+    if (fs.existsSync(dest) && !fs.statSync(dest).isFile()) {
+      console.log(`    Skipped (a folder is there): ${label}/${name}`);
+      return [];
+    }
     if (fs.existsSync(dest)) {
       console.log(`    Skipped (exists): ${label}/${name}`);
       return fs.readFileSync(src).equals(fs.readFileSync(dest)) ? [dest] : [];
@@ -63,17 +67,21 @@ function hasSelfCheck(projectDir) {
 // The harness's scripts are CommonJS. In an app whose package.json says "type": "module", Node reads every
 // .js below it as an ES module and they crash on `require`. A package.json in the .claude folder with
 // "type": "commonjs" is the nearest one to every harness script, so it wins. A file already there keeps
-// its other keys; only "type" is set. A file that cannot be parsed is left alone and reported.
-function ensureCommonJs(target) {
+// its other keys; only "type" is set, after a copy is kept when it had another. A file that holds no object is
+// left alone and reported.
+function ensureCommonJs(target, keeper) {
   const file = path.join(target, 'package.json');
   let pkg = {};
   if (fs.existsSync(file)) {
-    try { pkg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {
-      console.log(`    Warning: ${file} is not valid JSON; harness scripts may not run in an ES-module app.`);
+    try { pkg = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { pkg = null; }
+    if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg)) {
+      console.log(`    Warning: ${file} does not hold a JSON object; harness scripts may not run in an ES-module app.`);
       return;
     }
-    if (pkg && pkg.type === 'commonjs') return;
+    if (pkg.type === 'commonjs') return;
+    if (pkg.type !== undefined) keeper.keepCopy('package.json');
   }
+  if (keeper.dryRun) return;
   fs.writeFileSync(file, JSON.stringify({ ...pkg, type: 'commonjs' }, null, 2) + '\n', 'utf8');
   console.log('    Installed: package.json ("type": "commonjs", so harness scripts run in ES-module apps)');
 }

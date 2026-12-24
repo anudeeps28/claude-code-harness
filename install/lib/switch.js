@@ -7,11 +7,14 @@ const path = require('node:path');
 const { answersWithScriptValues } = require('./adapters.js');
 const { createKeeper } = require('./keeper.js');
 const { linkedDirs, blockedForUpdate } = require('./links.js');
-const { fail, readManifestOrExit, writeManifest } = require('./manifest.js');
+const { TRACKERS, fail, readManifestOrExit, writeManifest } = require('./manifest.js');
 const { noteMissingAdoValues } = require('./notices.js');
 const { adapterFiles, placeFiles } = require('./payload.js');
 const { fingerprint, readRecord, withFiles } = require('./record.js');
+const { shown } = require('./repo-url.js');
 const { normalizeUpdateConfig, resolveSource } = require('./source.js');
+const { misplaced } = require('./preflight.js');
+const { moveTasksToTracker } = require('./tasks.js');
 const { isLink, subsFromManifest, substituteText } = require('./substitution.js');
 
 // Fills the values into the PR scripts, which a tracker switch leaves in place. Only the harness's own are touched.
@@ -64,9 +67,11 @@ function openSwitchSource(target, tracker, m) {
   let src;
   try { src = resolveSource(normalizeUpdateConfig(m.update)); } catch (e) { fail(e.message); }
   const dir = path.join(src.dir, 'trackers', tracker);
-  if (fs.existsSync(dir)) return src;
+  const problem = fs.existsSync(dir) ? misplaced(target, adapterFiles(src.dir, 'trackers', tracker).map((f) => f.rel))
+    : `Tracker adapter source not found at ${dir}`;
+  if (!problem) return src;
   src.cleanup();
-  return fail(`Tracker adapter source not found at ${dir}`);
+  return fail(problem);
 }
 
 function switchFiles(target, tracker, m, record, dryRun) {
@@ -81,14 +86,14 @@ function switchFiles(target, tracker, m, record, dryRun) {
 }
 
 function runSwitchTracker(target, tracker, { adoValues = {}, dryRun = false } = {}) {
-  const VALID_TRACKERS = new Set(['github', 'todoist', 'ado', 'local', 'none']);
-  if (!VALID_TRACKERS.has(tracker)) fail(`Invalid tracker "${tracker}". Choose: github, todoist, ado, local, none`);
+  if (![...TRACKERS, 'none'].includes(tracker)) fail(`Invalid tracker "${shown(tracker)}". Choose: ${TRACKERS.join(', ')}, none`);
   const { raw, m } = readManifestOrExit(target, 'No .harness-manifest.json found. Run the installer first.', { dryRun });
 
   // Before the old scripts go: the values typed into them.
   const filled = { ...m, answers: answersWithScriptValues(m.answers, target, adoValues) };
   const switched = tracker === 'none' ? filled : switchFiles(target, tracker, filled, readRecord(raw), dryRun);
   if (dryRun) {
+    moveTasksToTracker(path.dirname(target), tracker, true);
     console.log(`  Dry run: --switch-tracker would change the tracker from ${m.tracker || '(none)'} to ${tracker}. Nothing was written.`);
     return;
   }
@@ -106,33 +111,7 @@ function runSwitchTracker(target, tracker, { adoValues = {}, dryRun = false } = 
   writeManifest(target, result);
   console.log(`  Tracker switched: ${m.tracker || '(none)'} → ${tracker}`);
   noteMissingAdoValues(result);
-  moveTasksToTracker(path.dirname(target), tracker);
-}
-
-// D25: mode-switch reuses archive flow — archive old todo.md for assisted conversion
-function moveTasksToTracker(projectRoot, tracker) {
-  const todoPath = path.join(projectRoot, 'tasks', 'todo.md');
-  const backupPath = path.join(projectRoot, 'tasks', 'todo-manual-backup.md');
-  if (fs.existsSync(todoPath) && !fs.existsSync(backupPath)) {
-    fs.renameSync(todoPath, backupPath);
-    console.log('  Archived: tasks/todo.md → tasks/todo-manual-backup.md');
-    console.log('  Use /sync-tracker --import-backup to convert items to the new tracker.');
-  }
-
-  // Create tasks/issues/ for local mode
-  if (tracker === 'local') {
-    fs.mkdirSync(path.join(projectRoot, 'tasks', 'issues'), { recursive: true });
-    console.log('  Created: tasks/issues/');
-  }
-
-  const trackerConfigPath = path.join(projectRoot, 'tasks', 'tracker-config.md');
-  if (!fs.existsSync(trackerConfigPath)) return;
-  try {
-    const label = tracker === 'todoist' ? 'Todoist' : tracker === 'ado' ? 'ADO' : tracker === 'local' ? 'Local' : 'GitHub';
-    const content = fs.readFileSync(trackerConfigPath, 'utf8').replace(/\*\*Type:\*\*\s*\[?[^\]\n]*/i, `**Type:** ${label}`);
-    fs.writeFileSync(trackerConfigPath, content, 'utf8');
-    console.log('  Updated tasks/tracker-config.md');
-  } catch { /* non-critical */ }
+  moveTasksToTracker(path.dirname(target), tracker, false);
 }
 
 module.exports = { runSwitchTracker };

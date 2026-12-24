@@ -12,9 +12,8 @@ const {
   pinnedRefCandidates,
   resolveSource,
   migrateUpdateConfig,
-  hideUserInfo,
-  stripUserInfo,
 } = require('../lib/source.js');
+const { hideUserInfo } = require('../lib/repo-url.js');
 
 // Fresh throwaway temp dir per call, tracked for cleanup.
 const tmpDirs = [];
@@ -158,23 +157,6 @@ test('resolveSource_PinnedNoVersion_Throws', () => {
 });
 
 // ── a login in a URL ──────────────────────────────────────────────────────────
-
-test('stripUserInfo_TakesTheLoginOut_WhateverCharactersItHolds', () => {
-  for (const [url, clean] of [
-    ['https://user:abc@h.test/r.git', 'https://h.test/r.git'],
-    ['https://abc@h.test/r.git', 'https://h.test/r.git'],
-    ['https://user:a/b@c/d@h.test/r.git', 'https://h.test/r.git'],
-    ['https://user:a b\'c"d?e#f@h.test/r.git', 'https://h.test/r.git'],
-    ['user:abc@h.test/r.git', 'h.test/r.git'],
-    ['ssh://git:abc@h.test/r.git', 'ssh://git@h.test/r.git'],
-  ]) assert.strictEqual(stripUserInfo(url), clean);
-});
-
-test('stripUserInfo_LeavesWhatHoldsNoLogin', () => {
-  for (const url of [
-    'https://h.test/r.git', 'ssh://git@h.test/r.git', 'git@h.test:o/r.git', '/srv/a@b/r', 'C:\\src\\a@b', 'file:///srv/a@b/r',
-  ]) assert.strictEqual(stripUserInfo(url), url);
-});
 
 test('hideUserInfo_HidesATokenWithASlashOrAQuote', () => {
   assert.strictEqual(hideUserInfo("unable to access 'https://user:a/b'c@h.test/r/': 403"), "unable to access 'https://h.test/r/': 403");

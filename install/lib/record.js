@@ -8,6 +8,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const MANIFEST = '.harness-manifest.json';
+// The copy of settings.json made before it is written. The installer's own, so it has a fingerprint, but it is not
+// one of the installed files.
+const BACKUP = 'settings.json.bak';
 
 // Line endings do not count: git may turn LF into CRLF in a committed install.
 function fingerprint(content) {
@@ -21,6 +24,13 @@ function cleanPath(rel) {
   const clean = rel.split('\\').join('/');
   return /^(\/|[a-z]:)/i.test(clean) || clean.split('/').some((part) => part === '..' || part === '') ? null : clean;
 }
+
+// The paths a manifest lists, whatever else it holds.
+const listedFiles = (manifest) => (Array.isArray(manifest?.installedFiles) ? manifest.installedFiles : []).map(cleanPath).filter(Boolean);
+
+// Whether a path lies in a folder the installer manages, or is a role roster. Nothing else is ever removed on the
+// word of a manifest, which may come from somebody else.
+const isManaged = (rel) => /^(skills|agents|hooks|rules|trackers|code-platform)\/./.test(rel) || /^harness-roles(\.new)?\.json$/.test(rel);
 
 // The manifest's fingerprints by path, or null when it has none that hold: an older installer keeps the key
 // but not its values up to date, which shows in `updatedAt`.
@@ -37,15 +47,15 @@ function fingerprintsOf(manifest) {
 function readRecord(manifest, { installed = false } = {}) {
   const prints = manifest ? fingerprintsOf(manifest) : null;
   const doubtful = manifest ? manifest.backfilled === true && !prints : installed;
-  const listed = manifest && Array.isArray(manifest.installedFiles) ? manifest.installedFiles : [];
-  const files = new Set(doubtful ? [] : listed.map(cleanPath).filter(Boolean));
+  const files = new Set(doubtful ? [] : listedFiles(manifest));
 
   // own: the harness did not write it. doubt: nobody can tell, or whether it was edited.
   function stateOf(rel, content) {
-    if (doubtful) return 'doubt';
+    if (doubtful || (rel === BACKUP && manifest && !prints)) return 'doubt';
+    if (rel === BACKUP) return prints?.get(BACKUP) === fingerprint(content) ? 'unchanged' : 'own';
     // An older --switch-tracker did not record the scripts it wrote.
     if (!files.has(rel)) return manifest && !prints && rel.startsWith('trackers/active/') ? 'doubt' : 'own';
-    if (!prints || !prints.has(rel)) return 'doubt';
+    if (!prints) return 'doubt';
     return fingerprint(content) === prints.get(rel) ? 'unchanged' : 'edited';
   }
   return { doubtful, files, prints: prints || new Map(), lists: (rel) => files.has(rel), stateOf };
@@ -62,8 +72,8 @@ function recordIn(target) {
 // The manifest with this list of files, and the fingerprints of those that have one.
 function withFiles(manifest, files, prints, updatedAt) {
   const installedFiles = [...new Set(files)].sort();
-  const fingerprints = Object.fromEntries(installedFiles.filter((f) => prints.has(f)).map((f) => [f, prints.get(f)]));
+  const fingerprints = Object.fromEntries([...installedFiles, BACKUP].filter((f) => prints.has(f)).map((f) => [f, prints.get(f)]));
   return { ...manifest, installedFiles, updatedAt, fingerprints, fingerprintsAt: updatedAt };
 }
 
-module.exports = { fingerprint, cleanPath, readRecord, recordIn, withFiles };
+module.exports = { BACKUP, fingerprint, cleanPath, listedFiles, isManaged, readRecord, recordIn, withFiles };

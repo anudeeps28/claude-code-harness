@@ -139,6 +139,6 @@ function isTheirs(file, content, record) {
 }
 
 module.exports = {
-  ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS, ROSTER, NEW_ROSTER,
+  ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS, ROSTER,
   harnessFiles, adapterFiles, filesBelow, sameFile, placeFiles, placeRoster, filledContent,
 };
