@@ -328,8 +328,8 @@ node <harness-checkout>/install/install.js --update --project /my/app   # apply 
 
 Updates are safe:
 - A **snapshot** is saved to `~/.claude/.harness-backups/` before any mutation (the last 3 of each project are kept)
-- **Your own files stay.** A skill, agent, hook, rule or script you added is never changed or removed. A harness file you edited is copied to `~/.claude/.harness-kept/` before the new version replaces it, and the update names it. That folder is never cleaned up for you
-- An edited **`harness-roles.json`** stays as it is; the new one is written beside it as `harness-roles.new.json`
+- **Your own files stay.** A skill, agent, hook, rule or script you added is never changed or removed. A harness file you edited is copied to `~/.claude/.harness-kept/` before the new version replaces it, and the update names it; files the manifest has no fingerprint of (from an older version, also after a tracker switch there) are copied too, with one summary line for all of them. That folder is never cleaned up for you
+- An edited **`harness-roles.json`** stays as it is; the new one is written beside it as `harness-roles.new.json`. On the first update from an older version, which kept no fingerprint of it, it is replaced instead: a copy is kept and the summary line names it
 - `--update --dry-run` names what it would keep, and writes nothing
 - **settings.json** is surgically reconciled — your permissions, env vars, MCP config, and custom hooks keep their values. If you changed one of the harness's own hooks in it, a copy is kept before that hook is set back
 - **Orphaned files** (removed from the harness source) are cleaned up automatically, an edited one after a copy is kept

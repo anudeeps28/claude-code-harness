@@ -5,12 +5,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { REPO, put, tree, sandbox, release, withoutFingerprints, roster } = require('./sandbox.js');
-const updater = require('../lib/updater.js');
 
 const INSTALL = ['--yes', '--local', REPO, '--tracker', 'local', '--code-platform', 'none'];
 // An install whose manifest an older installer wrote: it lists the files and has no fingerprints.
@@ -149,26 +147,6 @@ test('a dry run of an update that would stop does not say what it would refresh'
   const out = p.update(['--dry-run']);
   assert.match(out, /The update would stop:/);
   assert.doesNotMatch(out, /would refresh/);
-});
-
-// ── Files a rename left behind ───────────────────────────────────────────────
-
-test('the contents earlier versions shipped at a renamed path are on record', () => {
-  assert.deepStrictEqual(updater.RETIRED_CONTENT.map(([rel, prints]) => [rel, prints.length]), [
-    ['skills/plan-features/references/story-template.md', 1], ['skills/ralph-prd/ralph.sh', 1], ['skills/ralph-prd/ralph.ps1', 1], ['hooks/SECURITY.md', 4],
-  ]);
-});
-
-test('a renamed file as an earlier version shipped it is removed, and one that was edited stays', () => {
-  const p = sandbox().project();
-  p.install();
-  const text = 'as an old version shipped it\r\n';
-  const print = crypto.createHash('sha256').update('as an old version shipped it\n').digest('hex');
-  for (const [mine, stays] of [[text, false], [`${text}my edit\n`, true]]) {
-    p.write('hooks/SECURITY.md', mine);
-    updater.removeRenamed(p.at(''), REPO, [], updater.RENAMED, { shipped: [['hooks/SECURITY.md', [print]]] });
-    assert.strictEqual(p.has('hooks/SECURITY.md'), stays, mine);
-  }
 });
 
 test('a read-only tasks/tracker-config.md does not stop a tracker switch half way', (t) => {

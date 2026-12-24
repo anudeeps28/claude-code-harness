@@ -44,13 +44,16 @@ function filesHolding(target, manifest, text) {
 }
 
 // Puts the clean text in place of the old one in the installed files, before anything copies them.
-function takeLoginOut(target, manifest, replaced, { dryRun, leaveManifest }) {
+function takeLoginOut(target, manifest, replaced, dryRun) {
   for (const [old, clean] of replaced) {
     for (const file of filesHolding(target, manifest, old)) {
       if (!dryRun) fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split(old).join(clean), 'utf8');
       console.log(`  ${dryRun ? 'Would take' : 'Took'} the login out of ${path.relative(target, file).split(path.sep).join('/')}.`);
     }
   }
+}
+
+function sayManifestLogin({ dryRun, leaveManifest }) {
   console.log(`  ${leaveManifest ? 'The repo URL in .harness-manifest.json still holds a login: the file is a link or read-only, so take it out yourself.'
     : `${dryRun ? 'Would take' : 'Took'} the login out of the repo URL in .harness-manifest.json.`} If that file was ever committed, replace the token: it is still in the git history. Older snapshots in ~/.claude/.harness-backups may still hold it.`);
 }
@@ -79,8 +82,10 @@ function withoutLogin(target, onDisk, { dryRun, newUrl, leaveManifest = false })
   const m = replaced.length ? { ...manifest, update } : manifest;
   const raw = replaced.length && !changed ? { ...onDisk, update } : onDisk;
   if (raw !== onDisk) {
+    // The manifest last: it alone says what the login is, so a run that fails before this can be run again.
+    takeLoginOut(target, onDisk, replaced, dryRun);
     if (!dryRun && !leaveManifest) writeManifest(target, raw);
-    takeLoginOut(target, onDisk, replaced, { dryRun, leaveManifest });
+    sayManifestLogin({ dryRun, leaveManifest });
   }
   return { raw, changed, m };
 }

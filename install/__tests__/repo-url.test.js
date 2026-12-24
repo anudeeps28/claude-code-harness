@@ -220,3 +220,29 @@ test('a long message that is cut leaves no part of a login in it', () => {
   const text = hideUserInfo(`${'x'.repeat(4080)} https://user:${secret}@h.test/r`);
   assert.ok(!text.includes('user'), text.slice(-60));
 });
+
+for (const mode of [['--update'], ['--uninstall', '--yes']]) {
+  test(`${mode[0]} that cannot take a login out of a read-only skill leaves the manifest, so the next run still knows it`, (t) => {
+    const secret = token();
+    const box = sandbox();
+    const p = box.project();
+    p.install();
+    const raw = `https://user:${secret}@example.test/h.git`;
+    p.editManifest((m) => ({ ...m, update: { ...m.update, repoUrl: raw } }));
+    p.write(SKILL, `The repo is at ${raw}\n`);
+    fs.chmodSync(p.at(SKILL), 0o444);
+    try { fs.accessSync(p.at(SKILL), fs.constants.W_OK); return t.skip('this user writes read-only files'); } catch { /* as it should be */ }
+    const before = JSON.stringify(tree(box.home));
+    const failed = p.try(mode);
+    assert.notStrictEqual(failed.status, 0, failed.stdout);
+    assert.ok(!(failed.stdout + failed.stderr).includes(secret));
+    assert.strictEqual(p.manifest().update.repoUrl, raw, 'the manifest was cleaned before the skill');
+    assert.strictEqual(JSON.stringify(tree(box.home)), before);
+
+    fs.chmodSync(p.at(SKILL), 0o644);
+    const r = p.try(mode);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(!(r.stdout + everything(box)).includes(secret), 'the login is still somewhere');
+    return undefined;
+  });
+}
