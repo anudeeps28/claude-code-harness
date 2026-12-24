@@ -37,6 +37,8 @@ export interface OpenOptions {
   readonly port?: number;
   // Another copy of the built app (never used with a packaged run).
   readonly appDir?: string;
+  // Another copy of the packaged app's program (only used with a packaged run).
+  readonly executable?: string;
   // A folder the test made, and removes itself, to open the app twice on the same page storage.
   readonly userData?: string;
   // Added to the app's environment. HARNESS_HOME cannot be changed here.
@@ -111,7 +113,7 @@ export async function openApp(options: OpenOptions = {}): Promise<OpenApp> {
     throw new Error('the app is not built: run "npm run build" first');
   }
   const app = await _electron.launch(packaged
-    ? { executablePath: packagedExecutable(), args: [flag], env }
+    ? { executablePath: options.executable ?? packagedExecutable(), args: [flag], env }
     : { args: [appDir, flag], cwd: appDir, env });
   // Taken now: Playwright cannot give it once the app has ended.
   const child = app.process();

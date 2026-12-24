@@ -17,6 +17,7 @@ import { featureDetail } from './detail.js';
 import { hookPlanSync, syncProject } from './plan-sync.js';
 import { TASKS_ROOT_PATH, watchProjects } from './watch.js';
 import type { ProjectWatcher } from './watch.js';
+import { parseKnown } from './need-ids.js';
 
 interface Live {
   // How many Features may build at once.
@@ -35,6 +36,8 @@ const LOOPBACK_HOST = '127.0.0.1';
 // The desktop app's page (ADR-0008): the one origin beside this server's own that is answered.
 const APP_ORIGIN = 'app://harness';
 const BODY_LIMIT = 64 * 1024;
+// Room for the 200 ids of ?known= on the request line.
+const HEADER_LIMIT = 128 * 1024;
 const PROJECT_PREFIX = '/api/projects/';
 const FEATURE_PREFIX = '/api/features/';
 
@@ -104,11 +107,13 @@ async function sendFeature(res: ServerResponse, home: string, rawPath: string): 
   sendJson(res, 200, await featureDetail(project, fid as string));
 }
 
-async function openStream(res: ServerResponse, hub: EventHub): Promise<void> {
+async function openStream(res: ServerResponse, hub: EventHub, query: URLSearchParams): Promise<void> {
+  // Refused before the stream's headers are sent.
+  const known = parseKnown(query.get('known'));
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
   res.flushHeaders();
   try {
-    await hub.addClient(res);
+    await hub.addClient(res, known);
   } catch (error) {
     console.error(error);
     res.end();
@@ -182,7 +187,7 @@ async function route(req: IncomingMessage, res: ServerResponse, home: string, ve
   } else if (pathname === '/api/projects') {
     await projectsRoute(request, live);
   } else if (pathname === '/api/events') {
-    if (allows(request, 'GET')) await openStream(res, live.hub);
+    if (allows(request, 'GET')) await openStream(res, live.hub, queryOf(request));
   } else if (rawPath.startsWith(FEATURE_PREFIX)) {
     if (allows(request, 'GET')) await sendFeature(res, home, rawPath);
   } else if (pathname === '/api/board') {
@@ -246,7 +251,7 @@ export function startServer(options: ServerOptions & { port: number }): Promise<
   const hub = createEventHub({ board: () => buildBoard(readProjects(options.home), boardOptions(options.slots)) });
   const { live, teardown } = startLive(options, hub);
   return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
+    const server = http.createServer({ maxHeaderSize: HEADER_LIMIT }, (req, res) => {
       letAppRead(req, res);
       const refused = guard(req, (server.address() as AddressInfo).port);
       if (refused !== null) {

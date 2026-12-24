@@ -3,6 +3,7 @@ import type { Writable } from 'node:stream';
 import type { Board } from './board-types.js';
 import { createFanout } from './events-fanout.js';
 import { createStamps } from './events-detail.js';
+import { createNeedTracker } from './events-need.js';
 import { boardFrame, frame, keysOf, locate, owedAfter } from './events-owed.js';
 import type { Target } from './events-owed.js';
 import { createSent, startRecheck } from './events-recheck.js';
@@ -25,7 +26,8 @@ export interface EventHubOptions {
 
 export interface EventHub {
   // Sends the `event: board` greeting to the client and keeps it for later events; removed when it emits 'close'.
-  addClient(client: Writable): Promise<void>;
+  // `known` are the ids of the needs it was already told of; null when it says nothing of them.
+  addClient(client: Writable, known?: readonly string[] | null): Promise<void>;
   notify(change: WatchChange): void;
   clientCount(): number;
   close(): void;
@@ -110,6 +112,7 @@ export function createEventHub(options: EventHubOptions): EventHub {
   const fanout = createFanout();
   const sent = createSent();
   const stamps = createStamps();
+  const needs = createNeedTracker();
   const build = createBuilder(options.board);
   let joining = 0;
   let closed = false;
@@ -131,15 +134,18 @@ export function createEventHub(options: EventHubOptions): EventHub {
       ...(gone ? [boardFrame(board)] : []),
       ...stamps.changed(board, target).map((feature) => frame('detail', feature)),
     ];
-    if (texts.length > 0) fanout.send(texts);
+    const waiting = keysOf(located, pending);
+    fanout.send(texts, (client) => needs.news(client, board, waiting));
   };
 
   const check = async (): Promise<void> => {
     if (fanout.size() === 0) return;
     const board = await build();
-    if (closed || !sent.differs(board)) return;
-    sent.replace(board, keysOf(locate(board), debouncer.targets()));
-    fanout.send([boardFrame(board)]);
+    if (closed) return;
+    const waiting = keysOf(locate(board), debouncer.targets());
+    const differs = sent.differs(board);
+    if (differs) sent.replace(board, waiting);
+    fanout.send(differs ? [boardFrame(board)] : [], (client) => needs.news(client, board, waiting));
   };
 
   const debouncer = createDebouncer(options.debounceMs ?? DEFAULT_DEBOUNCE_MS, (target) => {
@@ -148,7 +154,7 @@ export function createEventHub(options: EventHubOptions): EventHub {
   const ping = startPing(fanout, options.pingMs ?? DEFAULT_PING_MS);
   const recheck = startRecheck(check);
 
-  const addClient = async (client: Writable): Promise<void> => {
+  const addClient = async (client: Writable, known: readonly string[] | null = null): Promise<void> => {
     joining += 1;
     const board = await build().finally(() => {
       joining -= 1;
@@ -158,7 +164,7 @@ export function createEventHub(options: EventHubOptions): EventHub {
     const first = fanout.size() === 0;
     sent.join(board, first);
     stamps.join(board, first);
-    fanout.write(client, boardFrame(board));
+    for (const text of [boardFrame(board), ...needs.join(client, board, known)]) fanout.write(client, text);
     fanout.add(client);
   };
 

@@ -151,7 +151,7 @@ export function copyApp(withWorker: boolean): AppCopy {
   const appDir = path.join(root, 'desktop');
   fs.mkdirSync(appDir);
   fs.copyFileSync(path.join(desktopDir, 'package.json'), path.join(appDir, 'package.json'));
-  for (const folder of ['main', 'renderer']) {
+  for (const folder of ['main', 'renderer', 'worker-client']) {
     fs.cpSync(path.join(desktopDir, 'dist', folder), path.join(appDir, 'dist', folder), { recursive: true });
   }
   const addWorker = () => {

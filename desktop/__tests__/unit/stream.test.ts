@@ -216,3 +216,65 @@ test('split frames, pings and reconnecting: closing while it waits to try again 
   await clock.advance(10 * 60_000);
   expect(askedAt).toHaveLength(1);
 });
+
+// A card of a board that needs you, with its ids, as far as the stream reads it.
+const needing = (...ids: string[]) =>
+  ({ columns: { needsYou: [{ need: { ids } }], upNext: [], running: [], inPr: [], merged: [] }, completed: [] });
+const sent = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+const knownOf = (connection: Connection) => new URL(connection.url).searchParams.get('known');
+
+async function reconnected(clock: FalseClock, connections: readonly Connection[]): Promise<Connection> {
+  const before = connections.length;
+  connections[before - 1]!.end();
+  await settle();
+  await clock.advance(1_000);
+  await settle();
+  expect(connections).toHaveLength(before + 1);
+  return connections[before]!;
+}
+
+test('a need event is handed on, and a reconnect asks with the ids of the greeting and of the need events (AC3)', async () => {
+  const { clock, connections } = await open();
+  const first = only(connections);
+  expect(first.url, 'the first connection knows nothing').toBe(`${ADDRESS}/api/events`);
+  first.push(sent('board', needing('p/a/planGate')));
+  first.push(sent('need', { project: 'p', fid: 'b', title: 'B', kind: 'question', text: 'Question: x', ids: ['p/b/question:q1'] }));
+  await settle();
+  const second = await reconnected(clock, connections);
+  expect(knownOf(second)?.split(',').sort()).toEqual(['p/a/planGate', 'p/b/question:q1']);
+  // The next greeting leaves nothing out of what is known.
+  second.push(sent('board', needing('p/a/planGate')));
+  await settle();
+  const third = await reconnected(clock, connections);
+  expect(knownOf(third)?.split(',')).toContain('p/b/question:q1');
+});
+
+test('after a greeting with nothing in it, a reconnect asks with an empty known list (AC3)', async () => {
+  const { clock, connections } = await open();
+  only(connections).push(sent('board', needing()));
+  await settle();
+  const second = await reconnected(clock, connections);
+  expect(knownOf(second)).toBe('');
+});
+
+test('a connection lost before any greeting is opened again without a known list (AC3)', async () => {
+  const { clock, connections } = await open();
+  const second = await reconnected(clock, connections);
+  expect(second.url).toBe(`${ADDRESS}/api/events`);
+  // Companion: once it has been greeted, the list is sent.
+  second.push(sent('board', needing('p/a/planGate')));
+  await settle();
+  expect(knownOf(await reconnected(clock, connections))).toBe('p/a/planGate');
+});
+
+test('a reconnect never asks with more than the 200 ids the worker takes, the newest among them (AC3)', async () => {
+  const { clock, connections } = await open();
+  const first = only(connections);
+  first.push(sent('board', needing()));
+  for (let i = 0; i < 250; i += 1) first.push(sent('need', { ids: [`p/f/question:q${i}`] }));
+  await settle();
+  const ids = knownOf(await reconnected(clock, connections))?.split(',') ?? [];
+  expect(ids.length).toBeGreaterThan(0);
+  expect(ids.length).toBeLessThanOrEqual(200);
+  expect(ids).toContain('p/f/question:q249');
+});

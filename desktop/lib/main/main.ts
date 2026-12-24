@@ -5,10 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { watchMainErrors, watchPageErrors } from './app-errors.js';
+import { bringToFront } from './bring-to-front.js';
 import { NEVER_START_SWITCH } from './launch-flags.js';
 import { type AppLog, createLog } from './log.js';
+import type { Pings } from './pings.js';
 import { mayRequest } from './requests.js';
 import { APP_ORIGIN, registerScheme, serveScheme } from './scheme.js';
+import { createSystemPings } from './system-pings.js';
 import { startedFromTerminal } from './worker-env.js';
 import { createWorkerKeeper, type KeeperState, type WorkerKeeper } from './worker-keeper.js';
 import { appWorkerPort } from './worker-port.js';
@@ -19,6 +22,9 @@ const isOwnAddress = (address: string) => address.startsWith(`${APP_ORIGIN}/`);
 
 let window: BrowserWindow | undefined;
 let keeper: WorkerKeeper | undefined;
+let pings: Pings | undefined;
+// The card of a clicked notification, until the page has been told of it once.
+let clicked: string | undefined;
 let state: KeeperState = { state: 'starting' };
 // A change of address while the page is still loading would cancel the load.
 let loaded = false;
@@ -26,7 +32,7 @@ let loaded = false;
 let log: AppLog;
 
 // The page is told through the part of its address after "#", and told nothing else.
-function pageAddress(told: KeeperState): string {
+function pageAddress(told: KeeperState, card?: string): string {
   const parts = new URLSearchParams({ state: told.state });
   if (told.state === 'ready') parts.set('worker', told.address);
   else {
@@ -35,12 +41,16 @@ function pageAddress(told: KeeperState): string {
     const place = log.place();
     if (place !== null) parts.set('log', place);
   }
+  if (card !== undefined) parts.set('card', card);
   return `${APP_ORIGIN}/#${parts.toString()}`;
 }
 
 function tellPage(): void {
   if (!loaded || !window || window.isDestroyed()) return;
-  window.loadURL(pageAddress(state)).catch((error: unknown) => {
+  // Written once: the next address has no card, so that nothing jumps back to it.
+  const card = clicked;
+  clicked = undefined;
+  window.loadURL(pageAddress(state, card)).catch((error: unknown) => {
     console.error(`the page was not told about the worker: ${String(error)}`);
   });
 }
@@ -96,6 +106,9 @@ function keepWorker(): WorkerKeeper {
     changed: (next) => {
       state = next;
       tellPage();
+      // The ids are kept, so what came up while the worker was away is announced when it is back.
+      if (next.state === 'ready') pings?.follow(next.address);
+      else pings?.stop();
     },
     log: (line) => console.log(line),
     record: (event, facts, error) => log.write(event, facts, error),
@@ -116,16 +129,17 @@ async function openWindow(): Promise<void> {
   const first = pageAddress(state);
   opened.webContents.once('did-finish-load', () => {
     loaded = true;
-    if (pageAddress(state) !== first) tellPage();
+    if (pageAddress(state) !== first || clicked !== undefined) tellPage();
   });
   await opened.loadURL(first);
 }
 
-function showFirstWindow(): void {
-  if (!window || window.isDestroyed()) return;
-  if (window.isMinimized()) window.restore();
-  window.show();
-  window.focus();
+const showFirstWindow = () => bringToFront(window);
+
+function openCard(card: string): void {
+  clicked = card;
+  showFirstWindow();
+  tellPage();
 }
 
 // Quits only after the worker the app started has ended.
@@ -134,6 +148,7 @@ function stopWorkerBeforeQuitting(): void {
   app.on('will-quit', (event) => {
     if (stopped || !keeper) return;
     event.preventDefault();
+    pings?.stop();
     keeper.stop()
       .catch((error: unknown) => console.error(`the worker was not stopped: ${String(error)}`))
       .finally(() => {
@@ -186,6 +201,8 @@ function run(): void {
       refuseOtherRequests();
       serveScheme();
       const opening = openWindow();
+      // The screenshot command's window may run beside the app, and announces nothing.
+      if (!app.commandLine.hasSwitch(NEVER_START_SWITCH)) pings = createSystemPings(openCard);
       keeper = keepWorker();
       keeper.start();
       return opening;

@@ -2,13 +2,17 @@
 import { checkAddress } from './address.js';
 import type { Result, WorkerClient } from './types.js';
 
-async function ask(url: string): Promise<Result> {
-  const response = await fetch(url);
+// A request with no answer by then has failed, so that what waits for it is asked again.
+const ANSWER_LIMIT_MS = 15_000;
+
+async function ask(url: string, signal: AbortSignal): Promise<Result> {
+  const response = await fetch(url, { signal });
   const { status } = response;
   let body: unknown;
   try {
     body = await response.json();
-  } catch {
+  } catch (error) {
+    if (signal.aborted) throw error;
     return { ok: false, status, message: `the worker's answer is not JSON (status ${status})` };
   }
   if (response.ok) return { ok: true, data: body };
@@ -17,8 +21,9 @@ async function ask(url: string): Promise<Result> {
 }
 
 async function getJson(url: string): Promise<Result> {
+  const signal = AbortSignal.timeout(ANSWER_LIMIT_MS);
   try {
-    return await ask(url);
+    return await ask(url, signal);
   } catch (error) {
     return { ok: false, status: 0, message: `the worker did not answer: ${(error as Error).message}` };
   }

@@ -248,7 +248,7 @@ export function writeBlankApp(): string {
   const dist = path.join(desktopDir, 'dist');
   const appDir = fs.mkdtempSync(path.join(dist, 'blank-app-'));
   fs.copyFileSync(path.join(desktopDir, 'package.json'), path.join(appDir, 'package.json'));
-  for (const folder of ['main', 'screenshot']) {
+  for (const folder of ['main', 'screenshot', 'worker-client']) {
     fs.cpSync(path.join(dist, folder), path.join(appDir, 'dist', folder), { recursive: true });
   }
   const renderer = path.join(appDir, 'dist', 'renderer');

@@ -5,6 +5,8 @@ directories:
 files:
   - dist/main/**
   - dist/renderer/**
+  # The main process listens to the worker's stream with it.
+  - dist/worker-client/**
   - package.json
   # Vite bundles everything the page needs, and the main process uses Electron and Node only.
   - '!**/node_modules/**'
@@ -19,7 +21,10 @@ extraResources:
   - from: node_modules/@fontsource/jetbrains-mono/LICENSE
     to: licenses/JetBrainsMono-OFL.txt
 mac:
-  identity: null
+  # Ad hoc: a Mac shows notifications only from a signed app, and this needs no Apple account or certificate.
+  # With the hardened runtime an ad hoc app may not load Electron's own frameworks, and it is not notarised.
+  identity: "-"
+  hardenedRuntime: false
   icon: lib/icon/icon.icns
 win:
   icon: lib/icon/icon.ico

@@ -1,5 +1,9 @@
 export { createWorkerClient } from './client.js';
 export { openStream } from './stream.js';
+export { createKnown } from './known.js';
+export type { Known } from './known.js';
+export { asNeed } from './need.js';
+export type { NeedNews } from './need.js';
 export type { EventStream, StreamEvent, StreamListener } from './stream.js';
 export type { Result, WorkerClient } from './types.js';
 export { asBoard } from './board.js';

@@ -1,6 +1,7 @@
 // The worker's event stream, GET /api/events: read with fetch, and opened again by itself when it is lost.
 import { checkAddress } from './address.js';
 import { readFrames } from './frames.js';
+import { createKnown, type Known } from './known.js';
 
 export interface StreamClock {
   // Runs once after `ms`; returns what cancels it.
@@ -53,8 +54,29 @@ async function read(
   }
 }
 
-export function openStream(address: string, listener: StreamListener, clock: StreamClock = TIMERS): EventStream {
-  const url = `${checkAddress(address)}/api/events`;
+// The address of the stream, with the needs already known once there was a greeting.
+function streamUrl(address: string, ids: readonly string[] | null): string {
+  const url = `${address}/api/events`;
+  return ids === null ? url : `${url}?known=${ids.map(encodeURIComponent).join(',')}`;
+}
+
+// What one connection tells about the known needs: only its first board is its greeting.
+function noting(known: Known, askedWithout: boolean): (event: StreamEvent) => void {
+  let greeted = false;
+  return ({ name, data }) => {
+    if (name === 'need') known.need(data);
+    if (name === 'feature') known.card(data);
+    if (name !== 'board') return;
+    known.board(data, askedWithout && !greeted);
+    greeted = true;
+  };
+}
+
+// `known` may be handed from one stream to the next, so that a new address is asked with the same ids.
+export function openStream(
+  address: string, listener: StreamListener, clock: StreamClock = TIMERS, known: Known = createKnown(),
+): EventStream {
+  const worker = checkAddress(address);
   let closed = false;
   let wait = FIRST_WAIT_MS;
   // Ends what is going on now: a connection, or the wait for the next one.
@@ -87,8 +109,15 @@ export function openStream(address: string, listener: StreamListener, clock: Str
     };
     stop = end;
     listen();
-    const onEvent = (event: StreamEvent) => { if (!closed) listener.onEvent(event); };
-    read(url, controller.signal, heard, onEvent).then(lose, (error: unknown) => {
+    const ids = known.asked();
+    const note = noting(known, ids === null);
+    // A closed stream notes nothing: what it had not read is announced to the next one.
+    const onEvent = (event: StreamEvent) => {
+      if (closed) return;
+      note(event);
+      listener.onEvent(event);
+    };
+    read(streamUrl(worker, ids), controller.signal, heard, onEvent).then(lose, (error: unknown) => {
       if (!over) console.warn("The worker's event stream was lost:", error);
       lose();
     });

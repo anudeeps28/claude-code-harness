@@ -36,6 +36,22 @@ test('getJson gives the data, or the status and message of what went wrong (AC1)
   expect((gone as { message: string }).message.length).toBeGreaterThan(0);
 });
 
+test('a request that is never answered fails after a time limit (carried from story 7)', async () => {
+  let asked = 0;
+  const server = http.createServer(() => { asked += 1; });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const client = createWorkerClient(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  try {
+    const none = new Promise((done) => setTimeout(() => done('still waiting after 30 s'), 30_000).unref());
+    const answer = await Promise.race([client.getJson('/api/activity'), none]);
+    expect(asked, 'companion: the request arrived').toBe(1);
+    expect(answer).toMatchObject({ ok: false, status: 0 });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  }
+});
+
 test('only http://127.0.0.1:<port> is an address of the worker, and the folder stands alone (AC6)', () => {
   expect(() => createWorkerClient('http://127.0.0.1:4123')).not.toThrow();
   for (const address of [

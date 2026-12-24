@@ -114,3 +114,38 @@ test('a card that needs nothing has need null (AC5)', async () => {
     cleanup(path.dirname(project));
   }
 });
+
+const idsOf = (board: Board, fid: string): readonly string[] | undefined => {
+  const ids = cardOf(board, fid).need?.ids;
+  return ids === undefined ? undefined : [...ids].sort();
+};
+
+test('a need carries one lasting id for each open question, plan gate and stuck story (AC3)', async () => {
+  const project = emptyProject('proj');
+  const stories: readonly Story[] = [{ sid: 's10', status: 'stuck' }, { sid: 's20', status: 'stuck' }];
+  const line = (sid: string, ts: string) => `ts=${ts} story=${sid} event=story-stuck phase=coding detail="x"`;
+  const gate = (plan: string) =>
+    addFeature(project, 'gate', { approved: false, stories: FIVE, plan, questions: [question('q9', 'Which?')] });
+  try {
+    addFeature(project, 'asks', {
+      stories: atStep('code'),
+      questions: [question('q1', 'Answered?', 'home'), question('q2', 'Where?'), question('q3', 'And then?')],
+    });
+    gate('# Plan\n');
+    addFeature(project, 'stuck', {
+      stories,
+      log: [line('s10', '2026-12-10T10:00:00Z'), line('s20', '2026-12-10T10:01:00Z'), line('s10', '2026-12-10T10:02:00Z')],
+    });
+    const board = await boardOf(project);
+    assert.deepEqual(idsOf(board, 'asks'), ['proj/asks/question:q2', 'proj/asks/question:q3']);
+    assert.deepEqual(idsOf(board, 'gate'), ['proj/gate/planGate', 'proj/gate/question:q9']);
+    // s10 got stuck a second time: its latest line gives the id.
+    assert.deepEqual(idsOf(board, 'stuck'), [
+      'proj/stuck/stuck:s10:2026-12-10T10:02:00Z', 'proj/stuck/stuck:s20:2026-12-10T10:01:00Z',
+    ]);
+    gate('# Plan\n\nEdited while it waits.\n');
+    assert.deepEqual(idsOf(await boardOf(project), 'gate'), ['proj/gate/planGate', 'proj/gate/question:q9']);
+  } finally {
+    cleanup(path.dirname(project));
+  }
+});

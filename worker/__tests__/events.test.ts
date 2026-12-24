@@ -367,3 +367,14 @@ test('a removed Feature folder and a removed project send the board again at onc
     cleanup(home, path.dirname(first), path.dirname(second));
   }
 });
+
+test('a new need streams a need event beside its card event, also for a Feature that is new (AC1)', async () => {
+  await detailWorld(async ({ folder, client }) => {
+    const started = now();
+    addFeature(folder, 'F3', ['story S3: status=stuck step=code title=Third story blockers= attempts=3']);
+    await frameOf<FeatureData>(client, 'feature', (d) => d.fid === 'F3' && d.column === 'needsYou', started, 3000);
+    const frame = await frameOf<{ fid: string; kind: string }>(client, 'need', () => true, started, 3000);
+    assert.equal(frame.data !== null && (frame.data as { fid: string }).fid, 'F3');
+    assert.equal((frame.data as { kind: string }).kind, 'stuck');
+  });
+});

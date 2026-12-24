@@ -203,6 +203,19 @@ test('events that come faster than the activity answers do not keep the list fro
   }
 });
 
+test('Since you left is asked again when a request is never answered (carried from story 7)', async () => {
+  const { worker } = await open(RUNNING);
+  worker.setEvents([happened('Mover: story 1 committed')]);
+  worker.hangActivity(true);
+  toFocus();
+  await until(() => expect(worker.activityAsked(), 'the first request is on its way').toBe(1));
+  worker.hangActivity(false);
+  worker.send('detail', { project: 'shop', fid: 'mover' });
+  // Timing is the criterion: the time limit of a request, at most 30 s, then it is asked again.
+  await until(() => expect(since()).toContain('story 1 committed'), 40_000);
+  expect(worker.activityAsked()).toBeGreaterThan(1);
+});
+
 test('a stream that never gave a board: Reconnecting from its first failure, and Since you left is read again (AC5)', async () => {
   const worker = await standIn(RUNNING);
   worker.setEvents([happened('Mover: story 1 committed')]);

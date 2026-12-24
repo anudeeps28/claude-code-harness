@@ -55,7 +55,8 @@ The Feature's later stories build the parts about the worker and notifications.
 ## Consequences
 
 - A person runs `npm --prefix desktop install` once before `npm test`, which now runs the desktop tests too.
-- CI builds, packages and opens the app on macOS and Windows. The packaged app is unsigned.
+- CI builds, packages and opens the app on macOS and Windows. The packaged app is not signed with a certificate
+  (the Mac package is signed ad hoc).
 - Two workers can still run at once in two rare cases: the app's worker sits on a free port because another
   program held the configured one, that program ends and a person then starts a worker there; or a worker that was
   already frozen holds the port when the app opens, and cannot be told from another program. A worker only reads

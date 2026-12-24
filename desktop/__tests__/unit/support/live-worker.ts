@@ -17,6 +17,8 @@ export async function liveWorker(first: StandInBoard) {
   let holding = false;
   const unanswered = new Set<http.ServerResponse>();
   let activityDelay = 0;
+  // While hanging, the activity list is asked for and never answered.
+  let hanging = false;
   let activityAsked = 0;
   let activityOpen = 0;
   let activityMostAtOnce = 0;
@@ -30,6 +32,7 @@ export async function liveWorker(first: StandInBoard) {
       activityOpen += 1;
       activityMostAtOnce = Math.max(activityMostAtOnce, activityOpen);
       res.on('close', () => { activityOpen -= 1; });
+      if (hanging) return;
       const answer = JSON.stringify({ events });
       if (activityDelay > 0) await new Promise((done) => setTimeout(done, activityDelay));
       return void res.writeHead(200, { ...cors, 'content-type': 'application/json' }).end(answer);
@@ -70,6 +73,7 @@ export async function liveWorker(first: StandInBoard) {
     allow: () => { refusing = false; },
     hold: () => { holding = true; },
     delayActivity: (ms: number) => { activityDelay = ms; },
+    hangActivity: (on: boolean) => { hanging = on; },
     activityAsked: () => activityAsked,
     activityMostAtOnce: () => activityMostAtOnce,
     streams: () => streams.size,

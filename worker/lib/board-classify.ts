@@ -3,6 +3,7 @@ import { atPlanGate } from './board-files.js';
 import type { FeatureFacts } from './board-files.js';
 import { READY, WRITING_PLAN, ago, gateLine, prLine, questionLine, runningLine, span, stuckLine } from './board-line.js';
 import { needOf } from './board-need.js';
+import { NEEDS_READ } from './board-types.js';
 import type { Bar, BoardCard, BoardStory, Dot, Lane, Need } from './board-types.js';
 import { isBranchName } from './git.js';
 import { mergedAt } from './readers/git.js';
@@ -88,7 +89,8 @@ function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCar
     lane: options.lane,
     // The tracker's part of the board fills this in.
     waitsOn: null,
-    need: options.need === undefined ? null : needOf(options.need, facts, title),
+    need: options.need === undefined ? null : needOf(options.need, facts, title, ctx.project),
+    [NEEDS_READ]: facts.needsRead,
   };
 }
 

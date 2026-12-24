@@ -62,7 +62,14 @@ function useMoves(board: Board | undefined): ReadonlyMap<string, number> {
   return held.marks;
 }
 
+// The card a clicked notification is about: its Needs-you card, or the one in its column.
+export interface Pointed {
+  readonly key: string;
+  readonly place: 'need' | 'card';
+}
+
 export interface Marks {
+  readonly pointed?: Pointed | null;
   // Outlined as just moved.
   readonly moved: ReadonlySet<string>;
   // Of those, the ones that also play the rise.
@@ -72,10 +79,13 @@ export interface Marks {
 export const MovedCards = createContext<Marks>({ moved: new Set(), rising: new Set() });
 
 // The classes of a card that has just moved: the blue outline, and the rise of tokens.css.
-export function useMovedClasses(card: { readonly project: string; readonly fid: string }): string {
-  const { moved, rising } = useContext(MovedCards);
+export function useMovedClasses(
+  card: { readonly project: string; readonly fid: string }, place: Pointed['place'],
+): string {
+  const { moved, rising, pointed } = useContext(MovedCards);
   const key = keyOf(card);
-  return [moved.has(key) ? 'is-moved' : '', rising.has(key) ? 'rise' : ''].filter(Boolean).join(' ');
+  const outlined = moved.has(key) || (pointed?.key === key && pointed.place === place);
+  return [outlined ? 'is-moved' : '', rising.has(key) ? 'rise' : ''].filter(Boolean).join(' ');
 }
 
 // `view` names what is in front. A card drawn again because that changed keeps its outline and does not rise again.

@@ -28,6 +28,7 @@ export interface BoardCard {
   // The unmerged Feature it waits on.
   readonly waitsOn: WaitsOn | null;
   readonly need: Need | null;
+  readonly [NEEDS_READ]?: boolean;
 }
 
 export type Lane = 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
@@ -38,11 +39,27 @@ export interface WaitsOn {
   readonly title: string;
 }
 
+// What the event stream needs to know and the board's JSON does not carry. Symbol keys: a copy made by spreading
+// keeps them, and JSON leaves them out.
+export const NEED_ITEMS = Symbol('needItems');
+// True on a card built from a Feature whose files of needs were all read.
+export const NEEDS_READ = Symbol('needsRead');
+
+export interface NeedItem {
+  readonly id: string;
+  readonly kind: Need['kind'];
+  // The sentence that announces it: plain text, one line.
+  readonly text: string;
+}
+
 export interface Need {
+  readonly [NEED_ITEMS]?: readonly NeedItem[];
   readonly kind: 'question' | 'planGate' | 'stuck';
   readonly text: string;
   readonly body: string;
   readonly answers: readonly { readonly id: string; readonly label: string; readonly recommended: boolean }[];
+  // One lasting id for each open question, plan gate or stuck story of the Feature.
+  readonly ids: readonly string[];
 }
 
 // What a project's cards, or all cards, come to. The counts go by lane, and needsYou beside them.

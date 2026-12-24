@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { Board as BoardData } from '../worker-client/index.js';
 import { Board } from './board/Board.js';
 import { MovedCards, useMarks } from './board/moved.js';
+import { useShownCard } from './board/showCard.js';
 import { useBoard } from './board/useBoard.js';
 import { ConnectionView, useShownState } from './connection/Connection.js';
 import { useToldConnection } from './connection/useConnection.js';
@@ -65,6 +66,13 @@ export function App() {
   const reconnecting = shown === 'reconnecting' || (shown === 'ready' && state.stream === 'failing');
   const marks = useMarks(board, JSON.stringify([view.screen, view.home, scope]));
   useKeptPlace(shown === 'ready' && board !== undefined);
+  // After a click on a notification: the Board, with a filter taken off that does not show the card.
+  const pointed = useShownCard(board, (card) => {
+    setView({ screen: 'home', home: 'board' });
+    if (scope === null || card?.project === scope) return;
+    setScope(null);
+    setKept(null);
+  });
   const atHome = view.screen === 'home';
   const goHome = () => setView({ screen: 'home', home: view.home });
   const chooseProject = (id: string | null) => {
@@ -99,7 +107,7 @@ export function App() {
         <main className="content">
           <ConnectionView {...connection} shown={shown}>
             <div data-screen={atHome ? view.home : view.screen} data-run={view.run}>
-              <MovedCards.Provider value={marks}>
+              <MovedCards.Provider value={{ ...marks, pointed }}>
                 <HomeContent state={state} {...(atHome ? { screen: view.home } : {})} focus={focus} />
               </MovedCards.Provider>
               {!atHome && <p className="connection-box">{NOT_YET}</p>}

@@ -36,7 +36,8 @@ test('no preload, no message channel, fetch only in worker-client (AC2)', () => 
     ...[...main.matchAll(/parts\.(?:set|append)\(\s*'([^']+)'/g)].map((m) => m[1]!),
   ];
   console.log('the values the page is given:', told.join(', '));
-  expect([...told].sort()).toEqual(['error', 'log', 'reason', 'state', 'worker']);
+  // Those of the connection, and after a click on a notification the one card's name.
+  expect([...told].sort()).toEqual(['card', 'error', 'log', 'reason', 'state', 'worker']);
   // Only main.ts gives the page an address.
   expect(files.filter((f) => /\bloadURL\b|\bloadFile\b/.test(code(f)))).toEqual(['main/main.ts']);
 });

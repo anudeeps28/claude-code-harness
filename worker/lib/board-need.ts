@@ -1,6 +1,8 @@
 // What a card that needs you carries: the question with its answers, the plan gate's counts or the stuck story's cause.
 import type { FeatureFacts } from './board-files.js';
+import { NEED_ITEMS } from './board-types.js';
 import type { Need } from './board-types.js';
+import { needItems } from './need-ids.js';
 import type { ProgressLine } from './readers/progress-log.js';
 
 // The longest text taken from a file into one field of a card.
@@ -24,8 +26,8 @@ export function stuckStory(facts: FeatureFacts): number | null {
 const NO_REASON = 'no reason given';
 
 // The reason on the stuck story's line, else the detail of its story-stuck line. An earlier step's detail is no cause.
-export function stuckCause(facts: FeatureFacts): string | null {
-  const story = facts.state.stories.find((s) => s.status === 'stuck');
+export function stuckCause(facts: FeatureFacts, sid?: string): string | null {
+  const story = facts.state.stories.find((s) => s.status === 'stuck' && (sid === undefined || s.sid === sid));
   const logged = facts.log.filter((l) => l.event === 'story-stuck' && l.story === story?.sid).at(-1)?.detail;
   const reason = story?.['reason'];
   const cause = (reason === NO_REASON ? '' : reason) || logged;
@@ -58,7 +60,9 @@ function toAnswer(raw: unknown): Need['answers'][number] | null {
   return { id, label: capped(label), recommended: o['recommended'] === true };
 }
 
-function questionNeed(facts: FeatureFacts): Need {
+type Words = Omit<Need, 'ids' | typeof NEED_ITEMS>;
+
+function questionNeed(facts: FeatureFacts): Words {
   const open = facts.openQuestions;
   const answers = (open[0]?.options ?? []).flatMap((raw) => toAnswer(raw) ?? []);
   return {
@@ -121,8 +125,13 @@ function gateBody(facts: FeatureFacts): string {
   return `${stories} ${stories === 1 ? 'story' : 'stories'}${coverage}. ${questions}`;
 }
 
-export function needOf(kind: Need['kind'], facts: FeatureFacts, title: string): Need {
+function wordsOf(kind: Need['kind'], facts: FeatureFacts, title: string): Words {
   if (kind === 'question') return questionNeed(facts);
   if (kind === 'planGate') return { kind, text: `The plan for ${title} is ready for you.`, body: gateBody(facts), answers: [] };
   return { kind, text: `${title} is stuck.`, body: stuckCause(facts) ?? 'Stuck', answers: [] };
+}
+
+export function needOf(kind: Need['kind'], facts: FeatureFacts, title: string, project: string): Need {
+  const items = needItems(project, facts, (sid) => stuckCause(facts, sid));
+  return { ...wordsOf(kind, facts, title), ids: items.map((item) => item.id), [NEED_ITEMS]: items };
 }

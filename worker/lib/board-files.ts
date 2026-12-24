@@ -33,6 +33,8 @@ export interface FeatureFacts {
   readonly plan: string | null;
   // Checks of the Feature panel that have reported.
   readonly checksDone: number;
+  // False when a file the needs come from could not be read: what it lacks may still be there.
+  readonly needsRead: boolean;
 }
 
 const EMPTY_STATE: FeatureState = { header: {}, stories: [], warnings: [] };
@@ -138,6 +140,8 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
       openQuestions: questions.value,
       plan: plan.value,
       checksDone: review.done,
+      // A feature-state.md that is absent or empty is one caught while it was being written.
+      needsRead: questions.warnings.length === 0 && log.warnings.length === 0 && state.stories.length > 0,
     },
     warnings: [
       ...state.warnings.map((w) => `${rel(label, 'feature-state.md')}: ${w}`),

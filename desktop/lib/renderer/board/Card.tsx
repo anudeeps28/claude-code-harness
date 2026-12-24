@@ -31,7 +31,7 @@ function classes({ card, link }: CardProps): string {
 export function Card(props: CardProps) {
   const { card, link, onPoint } = props;
   const [asked, setAsked] = useState(false);
-  const movedClasses = useMovedClasses(card);
+  const movedClasses = useMovedClasses(card, 'card');
   const { status, word } = dotOf(card.dot);
   const leave = () => {
     setAsked(false);
