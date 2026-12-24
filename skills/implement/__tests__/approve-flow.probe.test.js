@@ -256,3 +256,52 @@ test('Docs_D16_5_SaysTerminalWorksLikeTheApp', () => {
   assert.deepEqual(rowProblems(decisions), []);
   assert.deepEqual(ruleProblems(readRule('autonomous-mode.md')), []);
 });
+
+// ── An answer the plan already holds is not revised again ───────────────────────────────────
+
+const PLACE = '`## Answers worked into the plan`';
+
+// The rule of the section, stated once, under Resume a Feature.
+const TYPED_RULE = [
+  [/one line per question id/, 'the section is not one line per question id'],
+  [/as `questions\.js list` prints it/, 'the answer is not written as `questions.js list` prints it'],
+  [/writes or replaces that line for each answer it worked in, typed or an option/, 'a revision does not write the line for every answer it worked in'],
+  // Ids are positional (`<sid>.<n>`), so an id can come to name another question.
+  [/It also removes the line of any id whose question is gone or whose question text changed\./, 'a line outlives its question'],
+  [/line shows another answer is a revision/,'a line showing another answer passes'],
+  [/not `## Answers`/, 'the section can be taken for the approval\'s `## Answers`'],
+];
+
+// The paragraphs that send a custom answer to a revision either except one the plan already carries or say
+// where a revision writes it. → problems[]
+function typedAnswerProblems(skill) {
+  const problems = [];
+  const resume = flat(section(skill, '### Resume a Feature') ?? '');
+  if (!/custom answer[^.]*unless the plan already carries it/i.test(resume)) problems.push('a Feature resume revises an answer the plan already carries');
+  if (!resume.includes(PLACE)) problems.push('a Feature resume does not say how it is known that the plan carries an answer');
+  const single = paragraphs(skill).filter((p) => p.startsWith('**d2. Read the questions.**') || p.startsWith('Do NOT build anything until'));
+  if (single.length !== 2) problems.push('the single-story resume or approval paragraph is not found');
+  if (!single.every((p) => p.includes(PLACE))) problems.push('the single-story flow does not name the place');
+  for (const [part, problem] of TYPED_RULE) if (!part.test(resume)) problems.push(problem);
+  if (!single.every((p) => p.includes('Resume a Feature'))) problems.push('the single-story flow does not point at the rule');
+  return problems;
+}
+
+test('Skill_TypedAnswer_InThePlan_IsNotRevisedAgain', () => {
+  const good = [
+    '**d2. Read the questions.** See ' + PLACE + ' under Resume a Feature.',
+    'Do NOT build anything until approved. A revision writes it under ' + PLACE + ', as Resume a Feature says.',
+    '### Resume a Feature',
+    'A custom answer is a plan revision unless the plan already carries it under ' + PLACE + '. It is not `## Answers` and keeps one line per question id, as `questions.js list` prints it. A revision writes or replaces that line for each answer it worked in, typed or an option. It also removes the line of any id whose question is gone or whose question text changed. An id whose line shows another answer is a revision.',
+  ].join('\n\n');
+  assert.deepEqual(typedAnswerProblems(good), [], 'companion: the planted good text is accepted');
+  assert.notEqual(typedAnswerProblems(good.replace(' unless the plan already carries it', '')).length, 0, 'revising always is rejected');
+
+  assert.notEqual(typedAnswerProblems(good.replace('one line per question id', 'a line per answer')).length, 0, 'a section that piles lines up is rejected');
+
+  assert.notEqual(typedAnswerProblems(good.replace('typed or an option', 'if typed')).length, 0, 'a line for typed answers only is rejected');
+
+  assert.notEqual(typedAnswerProblems(good.replace('It also removes the line', 'It also keeps the line')).length, 0, 'a line that outlives its question is rejected');
+
+  assert.deepEqual(typedAnswerProblems(SKILL), []);
+});

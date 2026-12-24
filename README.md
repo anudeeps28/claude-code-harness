@@ -677,7 +677,7 @@ Pull request operations live in a **separate** `code-platform/` layer, independe
 - `get-pr-review-threads.sh <PR_ID>` — Returns unresolved review threads
 - `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` — Posts a reply
 - `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` — Resolves a thread
-- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the session-start worktree cleanup offers a worktree for removal only when its PR is merged)
+- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the worker starts a Feature only once what it waits for is merged, or closed when it has no PR; the session-start worktree cleanup offers a worktree for removal only when its PR is merged)
 - `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]` — Lists a PR's CI checks, or prints one check's log (`/implement` waits on it for a suite only CI can run)
 
 Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no platform is configured).
@@ -769,7 +769,7 @@ claude-code-harness/
 ├── templates/tasks/  ← blank task files for new projects
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
-├── worker/           ← local background worker (TypeScript): the board, live updates and Feature detail on 127.0.0.1
+├── worker/           ← local background worker (TypeScript): the board, live updates, Feature detail, the Up next list, planning runs, approvals and builds on 127.0.0.1
 ├── scripts/          ← maintainer tooling: dogfood links and the boundary checks `npm test` runs
 ├── CONTEXT.md        ← architecture map, domain glossary and codebase conventions
 ├── LICENSE           ← MIT

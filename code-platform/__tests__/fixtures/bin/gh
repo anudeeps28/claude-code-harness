@@ -55,7 +55,7 @@ fi
 # The PRs of a branch. Like the server, the list holds only what --state and --head ask for, so an
 # adapter that does not ask for merged PRs of the one branch gets PRs it must not list.
 if [ "$1 $2" = "pr list" ]; then
-  if [ "$FIXTURE_MODE" = "fail" ]; then
+  if [ "$FIXTURE_MODE" = "fail" ] || [ "$FIXTURE_MODE" = "lookup-fails" ]; then
     echo "HTTP 502: Bad Gateway" >&2
     exit 1
   fi
@@ -84,7 +84,11 @@ if [ "$1 $2" = "pr list" ]; then
     {"number":10,"state":"merged","headRefName":"feature/1-x","headRefOid":"fff999","mergedAt":"2026-01-04T03:04:05Z","isCrossRepository":true},
     {"number":7,"state":"merged","headRefName":"feature/1-x","headRefOid":"aaa111","mergedAt":"2026-01-02T03:04:05Z"},
     {"number":8,"state":"open","headRefName":"feature/2-open","headRefOid":"bbb222","mergedAt":null},
-    {"number":9,"state":"merged","headRefName":"feature/3-other","headRefOid":"ccc333","mergedAt":"2026-01-03T03:04:05Z"}
+    {"number":9,"state":"merged","headRefName":"feature/3-other","headRefOid":"ccc333","mergedAt":"2026-01-03T03:04:05Z"},
+    {"number":101,"state":"open","headRefName":"feature/open","headRefOid":"1111111111111111111111111111111111111111","mergedAt":null},
+    {"number":102,"state":"merged","headRefName":"feature/squashed","headRefOid":"2222222222222222222222222222222222222222","mergedAt":"2026-12-01T10:00:00Z"},
+    {"number":103,"state":"closed","headRefName":"feature/closed","headRefOid":"3333333333333333333333333333333333333333","mergedAt":null},
+    {"number":104,"state":"merged","headRefName":"feature/forked","headRefOid":"8888888888888888888888888888888888888888","mergedAt":"2026-12-04T10:00:00Z","isCrossRepository":true}
   ]'
   rows=$(echo "$data" | jq -c --arg s "$state" --arg h "$head" \
     'map(select(($s == "all" or .state == $s) and ($h == "" or .headRefName == $h))) | map({number, headRefOid, mergedAt, isCrossRepository: (.isCrossRepository == true)})')

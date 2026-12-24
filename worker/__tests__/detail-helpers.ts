@@ -7,7 +7,7 @@ import { featureState, writeProjectsFile } from './sse.js';
 
 export const PLAN_TEXT = '# Plan\n\n## Story #S1\n\nBuild the first thing.\n';
 
-export interface PlanProjectOptions {
+interface PlanProjectOptions {
   // true: a .gitignore holding `tasks/features/`; false: no ignore rule of any kind.
   readonly ignored: boolean;
   readonly gate: boolean;
@@ -67,6 +67,7 @@ export interface Detail {
   readonly plan: { readonly version: number; readonly text: string };
   readonly changes: unknown;
   readonly readOnly: boolean;
+  readonly contextUsed?: unknown;
   readonly warnings: readonly string[];
 }
 

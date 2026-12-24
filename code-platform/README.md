@@ -4,7 +4,7 @@ The **code platform** adapter layer handles pull request operations — fetching
 
 ## Interface
 
-**Inputs:** Skills run `code-platform/active/<script>` (the installer copies the chosen platform there): `get-pr-review-threads.sh <PR_ID>`, `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` (pass the numeric `id`), `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` (pass the `threadId`), `get-merged-pr.sh <BRANCH>`, `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]`. Needs `gh` (GitHub) or `az` with the `az devops` extension (Azure Repos, where `reply-pr-thread.sh` and `get-pr-checks.sh` also need `jq`).
+**Inputs:** Skills, and the worker for `get-merged-pr.sh`, run `code-platform/active/<script>` (the installer copies the chosen platform there): `get-pr-review-threads.sh <PR_ID>`, `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` (pass the numeric `id`), `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` (pass the `threadId`), `get-merged-pr.sh <BRANCH>`, `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]`. Needs `gh` (GitHub) or `az` with the `az devops` extension (Azure Repos, where `reply-pr-thread.sh` and `get-pr-checks.sh` also need `jq`).
 
 **Outputs:** `get-pr-review-threads.sh` prints the unresolved threads as a JSON array `[{id, threadId, file, line, content, author}]`; `get-merged-pr.sh` prints the merged PRs whose source is that branch as a JSON array `[{number, headSha, mergedAt}]`, `[]` when none is merged (an open or closed-unmerged PR is not listed); `get-pr-checks.sh` prints the PR's CI checks as a JSON array `[{name, state}]` with `state` one of `pass`, `fail`, `pending` or `skipped`, or with a check name that check's log as text; the other two print nothing special on success. Exit code 0 on success; on failure a non-zero exit with `{"error": "..."}` on stderr. The `none` platform fails every script this way.
 
@@ -27,7 +27,7 @@ The **code platform** adapter layer handles pull request operations — fetching
         └── get-pr-checks.sh
 ```
 
-Skills (e.g. `/babysit-pr`) call `code-platform/active/<script>`. The installer copies the right adapter there at setup time.
+Skills (e.g. `/babysit-pr`), and the worker for `get-merged-pr.sh`, call `code-platform/active/<script>`. The installer copies the right adapter there at setup time.
 
 ---
 
@@ -104,6 +104,7 @@ Create a folder under `code-platform/` with all 5 scripts. Each must:
 - Print errors as `{"error": "..."}` to stderr
 - Source `../lib/retry.sh` and `../lib/auth-check.sh`
 - Return the standard output schemas of `get-pr-review-threads.sh`, `get-merged-pr.sh` and `get-pr-checks.sh`
+- In `get-merged-pr.sh`, list only PRs from the repository itself (not from a fork)
 - Never print a failed lookup as an empty list
 
 Then add it as an option in `install/install.js`.

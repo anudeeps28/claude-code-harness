@@ -13,6 +13,13 @@ export interface ProgressLine {
 
 const PREFIX = '[harness] ';
 
+const RUN_EVENTS: ReadonlySet<string> = new Set(['run-started', 'run-resumed', 'run-finished', 'pr-opened']);
+
+// The last line about the run as a whole, or null.
+export function lastRunEvent(log: readonly ProgressLine[]): string | null {
+  return log.filter((l) => RUN_EVENTS.has(l.event)).at(-1)?.event ?? null;
+}
+
 export function readProgressLog(text: string): readonly ProgressLine[] {
   const lines: ProgressLine[] = [];
   for (const raw of text.split(/\r?\n/)) {

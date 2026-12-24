@@ -67,7 +67,8 @@ test('writes only into HARNESS_HOME, nothing tracked in a project, no database (
     assert.equal((await postJson(worker.port, '/api/projects', { path: other })).status, 201);
     assert.equal((await request(worker.port, 'GET', '/api/projects')).status, 200);
     assert.equal(gitStatus(project), '', 'git must see no change in the project');
-    assert.deepEqual(listFiles(home), ['projects.json', 'settings.json']);
+    // runs.json may or may not exist before a first run.
+    assert.deepEqual(listFiles(home).filter((f) => f !== 'runs.json'), ['projects.json', 'settings.json', 'token']);
   } finally {
     await worker.stop();
     cleanup(path.dirname(home), path.dirname(project), path.dirname(other));

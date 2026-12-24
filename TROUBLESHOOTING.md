@@ -68,8 +68,8 @@ This creates a timestamped backup and removes skills, agents, hooks, rules, and 
 The safety hook (`hooks/safety-check.js`) is intentionally strict. If you're being blocked on a command you need:
 
 1. **Check the deny reason** — it's printed in the hook output
-2. **Allow specific patterns** — add an allowlist entry to the `RULES` array or add an early-return before the loop in `safety-check.js`. The existing `/temp/acr-build` allowlist is the pattern to follow.
-3. **Approve it manually** — Claude Code will prompt you to approve/deny when a hook blocks
+2. **Allow specific patterns** — add an allowlist entry to the `RULES` array or add an early-return before the loop in `safety-check.js`. The existing `/temp/acr-build` allowlist is the pattern to follow. A push to `main`/`master` and a force push are blocked on purpose and no allowlist entry lifts them: run those yourself in your own terminal
+3. **Run it yourself** — a blocked command gives no prompt to approve; if you really need it, run it in your own terminal. Only `git commit` and a push of a work branch prompt for approval
 
 ### The catalog is not rebuilding when I edit a skill
 

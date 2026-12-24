@@ -34,9 +34,15 @@ function setup(allow, extra = {}) {
   return { dir, user: path.join(userDir, 'settings.json') };
 }
 
-function run(s, args = []) {
+const ACCEPTED_VAR = 'HARNESS_UNLISTED_COMMANDS_ACCEPTED';
+
+function run(s, args = [], accepted) {
   const before = fs.readFileSync(path.join(s.dir, '.claude', 'settings.json'), 'utf8');
-  const r = spawnSync(process.execPath, [SCRIPT, '--user-settings', s.user, ...args], { cwd: s.dir, encoding: 'utf8' });
+  // A run the worker started has the variable set: only what a test passes counts.
+  const env = { ...process.env };
+  delete env[ACCEPTED_VAR];
+  if (accepted !== undefined) env[ACCEPTED_VAR] = accepted;
+  const r = spawnSync(process.execPath, [SCRIPT, '--user-settings', s.user, ...args], { cwd: s.dir, env, encoding: 'utf8' });
   assert.equal(fs.readFileSync(path.join(s.dir, '.claude', 'settings.json'), 'utf8'), before, 'settings are never written');
   return { code: r.status, out: r.stdout + r.stderr };
 }
@@ -123,6 +129,25 @@ test('Allowlist_BlanketBashAllow_IsReportedNotRecommended', () => {
   const r = run(setup(['Bash']));
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /^note: an allow rule of plain "Bash" lets every command through/m);
+});
+
+// AC9: the worker accepts the list on the person's behalf, so the check reports it and lets the run go on.
+test('AC9 accepted list goes on: the commands are listed and the exit code is 0', () => {
+  const s = setup(ALL.filter((a) => a !== 'Bash(npm run test:e2e:*)' && a !== 'Bash(git commit:*)'));
+  const stopped = run(s);
+  assert.equal(stopped.code, 1, `without the variable the check stops: ${stopped.out}`);
+  assert.equal(run(s, [], '0').code, 1, 'only the value 1 accepts');
+  const r = run(s, [], '1');
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /npm run test:e2e/);
+  assert.match(r.out, /git commit/);
+  assert.match(r.out, /accepted/i);
+});
+
+test('AC9 accepted or not, a destructive command still stops the check', () => {
+  const r = run(setup(ALL), ['--command', DESTRUCTIVE[0]], '1');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /^refused: .* is destructive/m);
 });
 
 test('Allowlist_CommandsRunAfterThePrOpens_ByPlatform', () => {

@@ -139,25 +139,35 @@ function markApproved(deps, root, scope, facts) {
   fs.writeFileSync(file, next + text.slice(head.length));
 }
 
+// Writes the answers where an approval records them; returns why it cannot be approved, or nothing to say.
+function recordAnswers(deps, root, scope, facts, takeRecommended) {
+  const { refusals, list: stored } = approvalRefusals(deps, root, scope, facts, takeRecommended);
+  if (refusals.length > 0) return refusals;
+  const { list, takenIds } = takeRecommended ? withRecommended(stored) : { list: stored, takenIds: new Set() };
+  // questions.json goes last: a crash before it leaves the nulls, so a re-run still knows which answers were taken.
+  writeAnswersToPlan(deps, scope, list);
+  writeAnswersToDecisions(deps, scope, list, takenIds);
+  if (takenIds.size > 0) questions.writeQuestions(root, scope.qscope, list);
+  return [];
+}
+
 function cmdApprove(deps, root, opts) {
   const scope = scopeOf(root, opts);
   const facts = approvalFacts(deps, root, scope);
   if (!facts) return deps.fail(1, `no state for ${scope.isFeature ? 'Feature' : 'story'} #${scope.id}; nothing to approve`);
   if (facts.approved) { deps.out(`already approved ${scope.id}`); return 0; }
   const takeRecommended = opts['take-recommended'] === 'true';
-  const { refusals, list: stored } = approvalRefusals(deps, root, scope, facts, takeRecommended);
+  // Under the lock of questions.json, so that no answer or question saved meanwhile is written over. The card
+  // move below is left outside it: it talks to the network.
+  const refusals = questions.withQuestionsLock(root, scope.qscope, () => recordAnswers(deps, root, scope, facts, takeRecommended));
   if (refusals.length > 0) {
     refusals.forEach(deps.out);
     return 1;
   }
-  const { list, takenIds } = takeRecommended ? withRecommended(stored) : { list: stored, takenIds: new Set() };
-  // questions.json goes last: a crash before it leaves the nulls, so a re-run still knows which answers were taken.
-  writeAnswersToPlan(deps, scope, list);
-  writeAnswersToDecisions(deps, scope, list, takenIds);
-  if (takenIds.size > 0) questions.writeQuestions(root, scope.qscope, list);
   let started = null;
+  // Every first approval moves the card: planning may have written a run-started line already.
+  if (scope.isFeature) moveFeatureCard(deps, root, scope.id, opts['tracker-dir'] || path.join(root, '.claude', 'trackers', 'active'));
   if (scope.isFeature && !hasRunStarted(root, scope.id)) {
-    moveFeatureCard(deps, root, scope.id, opts['tracker-dir'] || path.join(root, '.claude', 'trackers', 'active'));
     started = progressLine(root, scope.id, 'run-started', `${facts.state.stories.length} stories`);
     if (started === null) return deps.fail(1, 'approve: the run-started line could not be written to progress.log; nothing is approved, fix it and run approve again');
   }

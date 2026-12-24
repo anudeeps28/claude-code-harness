@@ -11,23 +11,29 @@ const libDir = path.join(workerDir, 'lib');
 const FORBIDDEN: ReadonlyArray<{ readonly rule: string; readonly pattern: RegExp }> = [
   { rule: 'a path built by joining string literals with "/"', pattern: /['"`][^'"`\n]*\/['"`]\s*\+|\+\s*['"`]\/[^'"`\n]*['"`]|\$\{[^}]*\}\/[A-Za-z0-9_.-]/ },
   { rule: 'process.env.HOME or USERPROFILE (use os.homedir())', pattern: /process\.env\.(HOME|USERPROFILE)\b|process\.env\[\s*['"](HOME|USERPROFILE)['"]/ },
-  { rule: 'a shell option on a child process', pattern: /shell\s*:\s*true/ },
+  // Any value but `false`: a shell path or a variable is a shell too.
+  { rule: 'a shell option on a child process', pattern: /\bshell\s*:(?!\s*false\b)/ },
 ];
 
 // Why this is a rule about the import, not about the call: a shell string (exec, execSync, spawn('sh', ['-c', ...]))
 // can be reached through any alias, namespace, require or dynamic import, and a regex over call sites misses some form
-// each time (panel round 3, G4). So no file under worker/lib except lib/git.ts may name child_process at all, in any
-// form and with or without the node: prefix, and lib/git.ts may import only execFile (an argv array, never a shell)
-// from it, as one plain named import. RegExp .exec( is not a child process and stays allowed: it names no module.
+// each time (panel round 3, G4). So no file under worker/lib except lib/git.ts and lib/spawn.ts may name child_process
+// at all, in any form and with or without the node: prefix. lib/git.ts may import only execFile and lib/spawn.ts only
+// spawn (argv arrays, never a shell), each as one plain named import. RegExp .exec( is not a child process and stays
+// allowed: it names no module.
 const CHILD_PROCESS = /['"`](?:node:)?child_process['"`]/g;
-const EXEC_FILE_IMPORT = /import\s*\{\s*execFile\s*\}\s*from\s*['"`](?:node:)?child_process['"`]/g;
-const CHILD_RULE = 'child_process named outside lib/git.ts, or more than a plain execFile import in it (no shell strings)';
+const ALLOWED_IMPORT: Readonly<Record<string, RegExp>> = {
+  'git.ts': /import\s*\{\s*execFile\s*\}\s*from\s*['"`](?:node:)?child_process['"`]/g,
+  'spawn.ts': /import\s*\{\s*spawn\s*\}\s*from\s*['"`](?:node:)?child_process['"`]/g,
+};
+const CHILD_RULE = 'child_process named outside lib/git.ts and lib/spawn.ts, or more than one plain execFile or spawn import in them (no shell strings)';
 
 // True when `text` (comments already stripped) breaks the child_process rule for the source at `name`.
 function breaksChildRule(name: string, text: string): boolean {
   const mentions = (text.match(CHILD_PROCESS) ?? []).length;
-  if (name !== 'git.ts') return mentions > 0;
-  return mentions !== (text.match(EXEC_FILE_IMPORT) ?? []).length;
+  const allowed = ALLOWED_IMPORT[name];
+  if (allowed === undefined) return mentions > 0;
+  return mentions > 1 || mentions !== (text.match(allowed) ?? []).length;
 }
 
 function stripComments(source: string): string {
@@ -107,6 +113,12 @@ const CHILD_CASES: ReadonlyArray<{ readonly form: string; readonly file: string;
   { form: 'lib/git.ts importing execFile as another name', file: 'git.ts', source: "import { execFile as run } from 'node:child_process';\n", flagged: true },
   { form: 'lib/git.ts requiring child_process besides its import', file: 'git.ts', source: "import { execFile } from 'node:child_process';\nconst cp = require('node:child_process');\n", flagged: true },
   { form: 'lib/git.ts importing only execFile (allowed)', file: 'git.ts', source: "import { execFile } from 'node:child_process';\nexecFile('git', ['status']);\n", flagged: false },
+  { form: 'lib/spawn.ts importing only spawn (allowed)', file: 'spawn.ts', source: "import { spawn } from 'node:child_process';\nspawn(program, args);\n", flagged: false },
+  { form: 'lib/spawn.ts importing exec', file: 'spawn.ts', source: "import { exec } from 'node:child_process';\n", flagged: true },
+  { form: 'lib/spawn.ts importing spawn and execSync', file: 'spawn.ts', source: "import { spawn, execSync } from 'node:child_process';\n", flagged: true },
+  { form: 'lib/spawn.ts importing spawn twice', file: 'spawn.ts', source: "import { spawn } from 'node:child_process';\nimport { spawn } from 'child_process';\n", flagged: true },
+  { form: 'lib/spawn.ts requiring child_process besides its import', file: 'spawn.ts', source: "import { spawn } from 'node:child_process';\nconst cp = require('node:child_process');\n", flagged: true },
+  { form: 'spawn imported by a spawn.ts in a subfolder', file: 'agents/spawn.ts', source: "import { spawn } from 'node:child_process';\n", flagged: true },
   { form: 'RegExp .exec( with no child_process (allowed)', file: 'readers/i.ts', source: 'const m = /a/.exec(text);\nconst n = KEY.exec(text);\n', flagged: false },
   { form: 'a comment naming child_process (allowed)', file: 'readers/j.ts', source: "// not from 'node:child_process'\n", flagged: false },
 ];
@@ -125,6 +137,23 @@ test('the child_process rule can fail: each planted form is named, RegExp.exec i
       cleanup(root);
     }
   }
+});
+
+test('AC12 a shell option is refused in lib/spawn.ts, whatever its value', () => {
+  for (const option of ['shell: true', "shell: '/bin/sh'", 'shell: useShell']) {
+    const root = tempDir('worker-portable-');
+    try {
+      fs.writeFileSync(path.join(root, 'spawn.ts'), `import { spawn } from 'node:child_process';\nspawn(program, args, { ${option} });\n`);
+      assert.deepEqual(offencesUnder(root), ['lib/spawn.ts: a shell option on a child process'], option);
+    } finally {
+      cleanup(root);
+    }
+  }
+});
+
+test('AC12 lib/git.ts and lib/spawn.ts are the two files that start programs', () => {
+  const starting = sourcesUnder(libDir).filter((name) => (stripComments(fs.readFileSync(path.join(libDir, ...name.split('/')), 'utf8')).match(CHILD_PROCESS) ?? []).length > 0);
+  assert.deepEqual(starting, ['git.ts', 'spawn.ts']);
 });
 
 test('no hard-coded path separators or home folder (AC9)', () => {

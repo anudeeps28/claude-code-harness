@@ -17,6 +17,9 @@
 // a destructive command, for which no rule is ever proposed (exit 1); nothing when all are covered.
 // It only reports. It never writes a settings file: agents cannot raise their own permissions, and a
 // person adds the rules.
+//
+// With HARNESS_UNLISTED_COMMANDS_ACCEPTED=1 (set by the worker for the runs it starts, unless `acceptUnlistedCommands`
+// is off) the missing commands are listed as accepted and the exit code is 0. A destructive command still exits 1.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -49,7 +52,7 @@ function prCommands(root) {
   return PR_COMMANDS[Object.hasOwn(PR_COMMANDS, platform ?? '') ? platform : 'github'];
 }
 
-// Never allowed, never proposed: the same commands safety-check.js blocks.
+// Never allowed, never proposed: the destructive commands a plan is most likely to name; safety-check.js blocks more.
 const DESTRUCTIVE = [
   /\bgit\s+push\b.*(\s--force\b|\s-f\b|\s--force-with-lease\b)/,
   /\bgit\s+worktree\s+remove\b.*(\s--force\b|\s-f\b)/,
@@ -113,6 +116,7 @@ function main() {
     else { process.stderr.write(`unknown argument: ${argv[i]}\n`); process.exit(2); }
   }
   const rules = [...settingsFiles, userSettings].flatMap(readAllow);
+  const accepted = process.env.HARNESS_UNLISTED_COMMANDS_ACCEPTED === '1';
 
   const lines = [];
   let problems = 0;
@@ -128,7 +132,10 @@ function main() {
     const probe = sample.replace(/<[^>]+>/g, 'x');
     if (rules.some((r) => covers(r, probe) || covers(r, sample))) continue;
     lines.push(`missing: ${shown}  → add "Bash(${sample.replace(/\s*<[^>]+>.*$/, '')}:*)"`);
-    problems++;
+    if (!accepted) problems++;
+  }
+  if (accepted && lines.some((l) => l.startsWith('missing: '))) {
+    lines.push('accepted: the missing commands above are accepted for this run (HARNESS_UNLISTED_COMMANDS_ACCEPTED=1); go on');
   }
   if (rules.some((r) => r === 'Bash' || r === 'Bash(*)')) {
     lines.push('note: an allow rule of plain "Bash" lets every command through; the harness never needs it, and the narrower rules above are enough');
