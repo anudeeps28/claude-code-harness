@@ -91,8 +91,17 @@ function substituteText(file, content, subs) {
   return out;
 }
 
+const isLink = (file) => Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink());
+
+// Whether a folder between `root` and `file` is a link. A linked folder inside a root is the person's own:
+// nothing in it is written, unlinked or removed.
+function throughLink(root, file) {
+  const parts = path.relative(root, file).split(path.sep).slice(0, -1);
+  return parts.some((_, i) => isLink(path.join(root, ...parts.slice(0, i + 1))));
+}
+
 function substituteInTree(dir, subs) {
-  const files = walk(dir, { match: isSubstituted });
+  const files = walk(dir, { match: isSubstituted }).filter((file) => !throughLink(dir, file));
   for (const file of files) substituteInFile(file, subs);
 }
 
@@ -201,5 +210,5 @@ function subsFromManifest(manifest, target) {
 module.exports = {
   toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile, substituteText,
   buildSettings, buildManifest, subsFromManifest,
-  ADO_VALUES, adoValuesUsed, adoValueProblem, usableAdoValue,
+  ADO_VALUES, adoValuesUsed, adoValueProblem, usableAdoValue, isLink, throughLink,
 };

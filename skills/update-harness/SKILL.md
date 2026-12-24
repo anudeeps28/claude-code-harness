@@ -143,9 +143,12 @@ node "<sourceDir>/install/install.js" --update --project "<projectDir>" --source
 If the output says the ADO scripts will say "not configured", ask the user for each named value and run
 the same command again with those `--ado-*` flags now, while `<sourceDir>` still exists.
 
-If it says the code platform of this install is not recorded, ask the user which it is (github,
-azure-repos or none), set `codePlatform` in `.harness-manifest.json` to their answer and run the same
-command again.
+If it says the code platform of this install is not recorded, ask the user which to do, offering these
+in this order:
+1. **Keep my own scripts** — change nothing: it stays unknown, and updates leave the scripts alone.
+   This is the answer for hand-written PR scripts.
+2. github, azure-repos or none — set `codePlatform` in `.harness-manifest.json` to it and run the same
+   command again. Say before they choose that any of these replaces their own PR scripts.
 
 Narrate each step as it happens:
 1. Snapshot created at `~/.claude/.harness-backups/<timestamp>/`

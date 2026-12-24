@@ -169,6 +169,68 @@ test('AC28 --update replaces a linked skill, agent, rule or hook instead of writ
   });
 });
 
+// ── A linked folder inside an installed root is the person's: left as it is ──
+
+// Every entry under a folder, links listed as links and not followed.
+const entries = (dir, rel = '') => fs.readdirSync(path.join(dir, rel), { withFileTypes: true })
+  .sort((a, b) => a.name.localeCompare(b.name))
+  .flatMap((e) => {
+    const child = path.join(rel, e.name);
+    if (e.isSymbolicLink()) return [[child, `link to ${fs.readlinkSync(path.join(dir, child))}`]];
+    return e.isDirectory() ? entries(dir, child) : [[child, fs.readFileSync(path.join(dir, child), 'utf8')]];
+  });
+
+// Puts a folder of the person's own where `rel` is, holding a copy of what was there, a file with a
+// placeholder, and a link of theirs in place of one file.
+function linkToOwn(project, rel, linkedFile) {
+  const theirs = fs.mkdtempSync(path.join(tmp, 'theirs-'));
+  if (fs.existsSync(at(project, rel))) fs.cpSync(at(project, rel), theirs, { recursive: true });
+  fs.writeFileSync(path.join(theirs, 'notes.md'), 'YOUR_NAME stays\n');
+  if (linkedFile) {
+    const target = path.join(tmp, `kept-${path.basename(theirs)}`);
+    fs.writeFileSync(target, 'their linked file\n');
+    fs.rmSync(path.join(theirs, linkedFile), { force: true });
+    fs.symlinkSync(target, path.join(theirs, linkedFile));
+  }
+  fs.rmSync(at(project, rel), { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(at(project, rel)), { recursive: true });
+  fs.symlinkSync(theirs, at(project, rel), 'junction');
+  return theirs;
+}
+
+for (const [rel, linkedFile] of [
+  ['skills/tdd', 'SKILL.md'],
+  ['skills/implement/reference', 'test-rules.md'],
+  ['skills/tdd/my-extra', null],
+  ['hooks/lib', 'walk.js'],
+]) {
+  test(`AC30 a linked ${rel} is named and left as it is, by --update, --check and a second install`, () => {
+    const project = install('solo', 'local', 'none', ['--name', 'Test Person']);
+    const theirs = linkToOwn(project, rel, linkedFile);
+    const m = manifest(project);
+    write(project, '.harness-manifest.json', JSON.stringify({ ...m, installedFiles: [...m.installedFiles, `${rel}/notes.md`] }));
+    const before = entries(theirs);
+    const out = update(project);
+    assert.match(out, new RegExp(`linked folder, left alone: ${rel}/`));
+    assert.match(out, /Updated: /);
+    assert.deepStrictEqual(entries(theirs), before);
+    assert.ok(fs.lstatSync(at(project, rel)).isSymbolicLink(), 'the link is gone');
+    assert.deepStrictEqual(check(project).drifted.filter((f) => f.startsWith(`${rel}/`)), []);
+    ok(['--yes', '--project', project, '--local', REPO, '--tracker', 'local', '--name', 'Test Person']);
+    assert.deepStrictEqual(entries(theirs), before);
+  });
+}
+
+test('AC30 a file at a renamed path inside a linked folder is not moved', () => {
+  const project = install('solo', 'local', 'none');
+  // The folder a rename left behind. Assembled: a repo check forbids the old path in one piece.
+  const old = ['skills', 'local-test', 'examples', 'local-test-dotnet.ps1'];
+  write(project, old.join('/'), read(project, 'skills/local-test/templates/local-test-dotnet.ps1'));
+  const theirs = linkToOwn(project, 'skills/local-test', null);
+  update(project);
+  assert.ok(fs.existsSync(path.join(theirs, ...old.slice(2))), 'their file was removed');
+});
+
 // ── F: nothing to backfill ───────────────────────────────────────────────────
 
 test('AC29 --backfill where there is no harness install says so and exits 1', () => {

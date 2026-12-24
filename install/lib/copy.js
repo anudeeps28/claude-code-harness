@@ -4,12 +4,25 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { walk } = require('../../hooks/lib/walk.js');
+const { isLink, throughLink } = require('./substitution.js');
 
 const IS_WINDOWS = process.platform === 'win32';
 
 // A linked file is replaced, never written through.
 function unlinkIfLink(dest) {
-  if (fs.lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) fs.unlinkSync(dest);
+  if (isLink(dest)) fs.unlinkSync(dest);
+}
+
+// Copies a source folder into `dest`, leaving every linked folder below `root` as it is.
+function copyFolder(src, dest, root) {
+  // A folder of the source whose place here is a link.
+  const linkedPlace = (from, to) => isLink(to) && fs.statSync(from).isDirectory();
+  if (linkedPlace(src, dest)) return;
+  for (const f of walk(src, { match: () => true })) {
+    const to = path.join(dest, path.relative(src, f));
+    if (!throughLink(root, to)) unlinkIfLink(to);
+  }
+  fs.cpSync(src, dest, { recursive: true, force: true, filter: (from, to) => !linkedPlace(from, to) });
 }
 
 function copyDirsWithLog(srcRoot, destRoot, label, skipSet = null) {
@@ -24,10 +37,8 @@ function copyDirsWithLog(srcRoot, destRoot, label, skipSet = null) {
     const destPath = path.join(destRoot, entry.name);
     const existed = fs.existsSync(destPath);
     console.log(`    ${existed ? 'Updating:  ' : 'Installing:'} ${label}/${entry.name}`);
-    const srcPath = path.join(srcRoot, entry.name);
-    for (const f of walk(srcPath, { match: () => true })) unlinkIfLink(path.join(destPath, path.relative(srcPath, f)));
-    fs.cpSync(srcPath, destPath, { recursive: true, force: true });
-    const files = walk(destPath, { match: () => true });
+    copyFolder(path.join(srcRoot, entry.name), destPath, destRoot);
+    const files = walk(destPath, { match: () => true }).filter((f) => !throughLink(destRoot, f));
     for (const f of files) installed.push(`${label}/${path.relative(destRoot, f).split(path.sep).join('/')}`);
   }
   return installed;

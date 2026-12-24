@@ -93,13 +93,14 @@ function cutQuestion(line, cap) {
   return free.length === 1 ? `${cut(line.slice(0, free[0]), cap)}${line.slice(free[0])}` : line;
 }
 
-// A decision's reason is the part in parentheses at its end, after something that stays. A line whose
-// answer cannot be told apart is left whole.
+// A decision's reason is the "(reversible…)" part at its end, after something that stays; any other bracket
+// is part of the answer. A line whose answer cannot be told apart is left whole.
 function cutReason(line, cap) {
   const { outside, free } = arrows(line);
   if (outside.length && free.length !== 1) return line;
   const from = free.length ? free[0] + ' → '.length : '- '.length;
-  const reason = parenSpans(line).find((s) => s.end === line.length && line[s.start - 1] === ' ');
+  const reason = parenSpans(line)
+    .find((s) => s.end === line.length && line[s.start - 1] === ' ' && line.startsWith('(reversible', s.start));
   if (!reason || reason.start - 1 <= from) return line;
   return `${line.slice(0, reason.start + 1)}${cut(line.slice(reason.start + 1, -1), cap)})`;
 }

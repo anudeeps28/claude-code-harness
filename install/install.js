@@ -14,13 +14,14 @@ const { copyDirsWithLog, copyFilesWithLog, copyGlob, copyTemplatesNoClobber, chm
 const {
   toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile,
   buildSettings, buildManifest, subsFromManifest,
-  ADO_VALUES, adoValuesUsed, adoValueProblem,
+  ADO_VALUES, adoValuesUsed, adoValueProblem, isLink,
 } = require('./lib/substitution.js');
 const {
   isHarnessHook, reconcileSettings, verifyInstall, reportUnfilled, printDryRun,
   runCheck: runCheckImpl, runUpdate: runUpdateImpl,
   runSwitchTracker: runSwitchTrackerImpl, backfillManifest: backfillManifestImpl,
   HARNESS_HOOK_SCRIPTS, ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS, removeRetired, removeRenamed, withoutRenamedOld, warnRetiredElsewhere,
+  linkedDirs, linkedInside,
 } = require('./lib/updater.js');
 const { DEFAULT_REPO_URL, hideUserInfo } = require('./lib/source.js');
 
@@ -644,6 +645,7 @@ async function main() {
   for (const d of ['skills', 'agents', 'hooks', 'rules', 'trackers/active', 'code-platform/active']) {
     fs.mkdirSync(path.join(target, d), { recursive: true });
   }
+  for (const d of linkedInside(target, linkedDirs(target))) console.log(`  linked folder, left alone: ${d}/`);
 
   console.log('  Copying skills...');
   const skillSkip = workflowPack === 'solo' ? ENTERPRISE_ONLY_SKILLS : null;
@@ -688,7 +690,7 @@ async function main() {
   console.log('  Copying hooks...');
   installedFiles.push(...copyFilesWithLog(path.join(REPO_DIR, 'hooks'), path.join(target, 'hooks'), null, 'hooks', /* filesOnly */ true));
   const hooksLibSrc = path.join(REPO_DIR, 'hooks/lib');
-  if (fs.existsSync(hooksLibSrc)) {
+  if (fs.existsSync(hooksLibSrc) && !isLink(path.join(target, 'hooks/lib'))) {
     fs.mkdirSync(path.join(target, 'hooks/lib'), { recursive: true });
     installedFiles.push(...copyGlob(hooksLibSrc, path.join(target, 'hooks/lib'), /\.js$/, 'hooks/lib'));
     console.log('    Installed: hooks/lib/');

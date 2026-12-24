@@ -252,6 +252,17 @@ test('RunReportSize_AReasonIsCutBeforeTheAnswer', () => {
   }
 });
 
+// Only "(reversible…)" is a reason: any other bracket at the end is part of the answer.
+test('RunReportSize_AnAnswersOwnBracket_IsNeverCut', () => {
+  const answered = many('B', 200, `Drop? → yes (but only the test rows, ${'and nothing else, '.repeat(30)}ever)`);
+  const out = report([...answered, ...many('C', 100, `Which? → this (reversible; ${'why '.repeat(300)})`)]);
+  assert.ok(size(out) <= 65536 - 5000, `over the ceiling: ${size(out)}`);
+  const printed = out.split('\n').filter((l) => l.startsWith('- B'));
+  assert.ok(printed.length > 0, 'companion: decisions with a bracket are printed');
+  printed.forEach((line, i) => assert.strictEqual(line, `- ${answered[i]}`));
+  for (const line of out.split('\n').filter((l) => l.startsWith('- C'))) assert.match(line, /→ this \(reversible; .*…\)$/);
+});
+
 test('RunReportSize_ATagInsideCode_IsNotOpen', () => {
   const out = report(many('H', 100, `Keep \`<details>\` and \`<!--\` in the page as they are, after-the-tags? ${LONG.repeat(2)}→ yes`));
   assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
