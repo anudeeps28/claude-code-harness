@@ -117,6 +117,35 @@ test('RunReportSize_AReason_IsDotsAtItsShortest', () => {
   assert.match(out, /decisions? more, from the end, left out/);
 });
 
+// A cut moves back to before an address, which here would leave nothing of the question.
+test('RunReportSize_AQuestionACutWouldEmpty_IsLeftWhole', () => {
+  const asked = (id) => `https://example.test/${id}/${'deep/'.repeat(30)}page → no`;
+  const answered = `[plan-gate] ${asked('Q')}`;
+  const out = report([answered, ...times(400, (i) => asked(tag('D', i)))]);
+  assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
+  assert.doesNotMatch(out, /^- *(\[plan-gate\])?…/m, 'the question is gone');
+  assert.ok(out.includes(`- ${answered}\n`), answered);
+  assert.ok(out.includes(`- ${asked('D0000')}\n`), 'the first decision is whole');
+  assert.match(out, /decisions? more, from the end, left out/);
+});
+
+// Only the logged form of a reason is one: any other bracket may narrow what the answer says.
+test('RunReportSize_ABracketThatIsNotAReason_IsNotCut', () => {
+  const narrowed = [
+    'Which files go? → delete the temp files (reversible ones only, never the uploads)',
+    `Which files go? → delete the temp files (reversible ones only, ${'never the uploads, '.repeat(30)}ever)`,
+  ];
+  const kept = times(20, (i) => `${tag('Z', i)} ${narrowed[i % 2]}`);
+  const out = report([
+    ...kept,
+    ...times(100, (i) => `${tag('C', i)} Which? → this (reversible; ${'why '.repeat(300)})`),
+    ...times(100, (i) => `${tag('B', i)} Which? → this (reversible)`),
+  ]);
+  assert.ok(size(out) <= BUDGET, `over budget: ${size(out)}`);
+  for (const line of kept) assert.ok(out.includes(`- ${line}\n`), line);
+  for (let i = 0; i < 100; i++) assert.match(lineWith(out, tag('C', i)), /→ this \(reversible; why .*…\)$/);
+});
+
 // Brackets that are all there is after the arrow are the answer, not its reason.
 test('RunReportSize_ADecisionThatIsAllBrackets_IsNotCut', () => {
   const logged = times(60, (i) => `${tag('D', i)} Which? → (${'keep every row of it, '.repeat(20)}all)`);

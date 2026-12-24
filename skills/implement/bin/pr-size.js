@@ -18,6 +18,11 @@ const REPEATED = { answers: " (the person's answer at the plan gate)", pauses: "
 // A Markdown link or a bare address.
 const LINK = /\[[^\]]*\]\([^)\s]*\)|<?https?:\/\/[^\s<>]+>?/g;
 
+// What a log line opens with before its question: the dash, the mark of a person's answer, a story id.
+const OPENING = /^- (?:\[(?:plan-gate|pause-\d+)\] )?(?:(?:Story )?#[\w.-]+: )?/;
+// How the one bracket that may be shortened starts.
+const REASON = /^\(reversible[;)]/;
+
 const sizeOf = (text) => [...text].length;
 
 const without = (line, ending) => (ending && line.endsWith(ending) ? line.slice(0, -ending.length) : line);
@@ -88,19 +93,24 @@ function arrows(line) {
   return { outside, free: outside.filter((at) => !inside(brackets, at)) };
 }
 
+// A cut can move back to before an address or a tag. Where that leaves only the line's opening, so nothing
+// of the question, the line stays whole.
 function cutQuestion(line, cap) {
   const { free } = arrows(line);
-  return free.length === 1 ? `${cut(line.slice(0, free[0]), cap)}${line.slice(free[0])}` : line;
+  if (free.length !== 1) return line;
+  const question = cut(line.slice(0, free[0]), cap);
+  const kept = question.replace(/…`*$/, '');
+  return kept.length > line.match(OPENING)[0].trimEnd().length ? `${question}${line.slice(free[0])}` : line;
 }
 
-// A decision's reason is the "(reversible…)" part at its end, after something that stays; any other bracket
-// is part of the answer. A line whose answer cannot be told apart is left whole.
+// A decision's reason is the "(reversible; …)" or "(reversible)" part at its end, after something that
+// stays; any other bracket is part of the answer. A line whose answer cannot be told apart is left whole.
 function cutReason(line, cap) {
   const { outside, free } = arrows(line);
   if (outside.length && free.length !== 1) return line;
   const from = free.length ? free[0] + ' → '.length : '- '.length;
   const reason = parenSpans(line)
-    .find((s) => s.end === line.length && line[s.start - 1] === ' ' && line.startsWith('(reversible', s.start));
+    .find((s) => s.end === line.length && line[s.start - 1] === ' ' && REASON.test(line.slice(s.start)));
   if (!reason || reason.start - 1 <= from) return line;
   return `${line.slice(0, reason.start + 1)}${cut(line.slice(reason.start + 1, -1), cap)})`;
 }
