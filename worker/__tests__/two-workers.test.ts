@@ -53,7 +53,7 @@ test('AC11 a start on a worker that was already up ends what a crashed worker le
     assert.equal(rig.stub.runs().length, 1, 'the start carried nothing on');
     const reply = await request(second.port, 'POST', RESUME);
     assert.equal(reply.status, 202, reply.text);
-    const next = await waitFor(() => rig.stub.runs().find((r) => r.pid !== first.pid), 10000, 'the new run');
+    const next = await waitFor(() => rig.stub.runs([first.pid])[0], 10000, 'the new run');
     assert.deepEqual(saved(rig.home).map((r) => [r.pid, r.state]), [[next.pid, 'running']]);
   } finally {
     await second?.stop();

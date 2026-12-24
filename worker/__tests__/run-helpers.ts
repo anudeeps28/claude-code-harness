@@ -116,17 +116,17 @@ export async function startRig(options: RigOptions = {}): Promise<Rig> {
     projects: Object.values(projects),
     start,
     started: async (project, fid) => {
-      const before = new Set(stub.runs().map((r) => r.pid));
+      const before = stub.runs().map((r) => r.pid);
       const reply = await start(project, fid);
       assert.equal(reply.status, 202, `start is accepted: ${reply.text}`);
       const position = (reply.json as { position?: unknown }).position;
       assert.ok(Number.isInteger(position) && (position as number) >= 1, `the answer gives the position in Up next: ${reply.text}`);
-      const mine = () => stub.runs().find((r) => !before.has(r.pid) && r.cwd === projects[project] && stub.stdin(r.pid).includes(`/implement --resume ${fid}"`));
+      const mine = () => stub.runs(before).find((r) => r.cwd === projects[project] && stub.stdin(r).includes(`/implement --resume ${fid}"`));
       const record = await waitFor(mine, 20000, `no claude was started for ${project}/${fid}`);
       const flag = record.argv.includes('--resume') ? '--resume' : '--session-id';
       const run = record.argv[record.argv.indexOf(flag) + 1];
       assert.ok(typeof run === 'string' && run !== '', `the program is given a session id: ${record.argv.join(' ')}`);
-      assert.equal(stub.runs().length, before.size + 1, 'exactly one program per start');
+      assert.equal(stub.runs().length, before.length + 1, 'exactly one program per start');
       return { run, record };
     },
     stream: (project, fid) => openEvents(worker.port, `/api/features/${project}/${fid}/stream`),

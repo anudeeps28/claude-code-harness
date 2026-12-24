@@ -15,6 +15,11 @@ const endedFile = (pid) => path.join(dir, `ended-${pid}`);
 const at = (name) => path.join(dir, name);
 const config = fs.existsSync(at('stub.json')) ? JSON.parse(fs.readFileSync(at('stub.json'), 'utf8')) : {};
 const args = process.argv.slice(2);
+// `pid` in stub.json is recorded in place of the real id, so that a test can give two runs one id.
+const PID = config.pid ?? process.pid;
+// How many runs had this id before: a run's files are named <pid>.<nth>, so a reused id never touches an ended run's.
+const NTH = fs.readdirSync(dir).filter((name) => name.startsWith(`run-${PID}.`) && name.endsWith('.json')).length;
+const ID = `${PID}.${NTH}`;
 
 // A stub never outlives its test by much.
 const LIFETIME_MS = 60000;
@@ -36,11 +41,10 @@ function head() {
 
 // The other recorded runs whose program is still there.
 function othersAlive() {
-  return fs
-    .readdirSync(dir)
-    .filter((name) => /^run-\d+\.json$/.test(name))
-    .map((name) => Number(name.slice(4, -5)))
+  const names = fs.readdirSync(dir).filter((name) => /^run-\d+\.\d+\.json$/.test(name));
+  return [...new Set(names.map((name) => Number(name.split(/[-.]/)[1])))]
     .filter((pid) => {
+      if (pid === PID) return false;
       if (WINDOWS && fs.existsSync(endedFile(pid))) return false;
       try {
         process.kill(pid, 0);
@@ -65,10 +69,11 @@ function run() {
   if (config.stubborn) process.on('SIGTERM', () => {});
   if (config.witness) witness();
   const grandchild = config.grandchild ? spawn(process.execPath, ['-e', stay()], childOptions()) : null;
-  // With `deep`, a child that starts a child of its own; their ids are written to deep-<pid>.json.
+  // With `deep`, a child that starts a child of its own; their ids are written to deep-<pid>.<nth>.txt.
   if (config.deep) deep();
   const record = {
-    pid: process.pid,
+    pid: PID,
+    nth: NTH,
     ppid: process.ppid,
     script,
     argv: args,
@@ -83,8 +88,8 @@ function run() {
     grandchildPid: grandchild?.pid ?? null,
     ...atStart,
   };
-  fs.writeFileSync(at(`run-${process.pid}.tmp`), JSON.stringify(record));
-  fs.renameSync(at(`run-${process.pid}.tmp`), at(`run-${process.pid}.json`));
+  fs.writeFileSync(at(`run-${ID}.tmp`), JSON.stringify(record));
+  fs.renameSync(at(`run-${ID}.tmp`), at(`run-${ID}.json`));
 
   let input = '';
   let began = false;
@@ -99,7 +104,7 @@ function run() {
   process.stdout.on('error', () => {});
   process.stdin.on('error', () => {});
   process.stdin.on('data', (chunk) => {
-    fs.appendFileSync(at(`stdin-${process.pid}.txt`), chunk);
+    fs.appendFileSync(at(`stdin-${ID}.txt`), chunk);
     input += chunk;
     if (!began && input.includes('\n')) {
       began = true;
@@ -113,7 +118,7 @@ function run() {
   });
   process.stdin.on('end', () => {
     inputEnded = true;
-    fs.writeFileSync(at(`closed-${process.pid}`), '');
+    fs.writeFileSync(at(`closed-${ID}.txt`), '');
     maybeExit();
   });
 }
@@ -135,15 +140,15 @@ const c = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.st
 fs.writeFileSync(process.argv[1] + '.tmp', JSON.stringify([process.pid, c.pid]));
 fs.renameSync(process.argv[1] + '.tmp', process.argv[1]);
 ${stay()}`;
-  spawn(process.execPath, ['-e', middle, at(`deep-${process.pid}.json`)], childOptions());
+  spawn(process.execPath, ['-e', middle, at(`deep-${ID}.txt`)], childOptions());
 }
 
-// With `witness`, what the progress log held when the program was asked to end is kept in term-<pid>.txt. Windows ends
+// With `witness`, what the progress log held when the program was asked to end is kept in term-<pid>.<nth>.txt. Windows ends
 // a program without asking.
 function witness() {
   process.on('SIGTERM', () => {
     const log = path.resolve('tasks', 'features', fid, 'progress.log');
-    fs.writeFileSync(at(`term-${process.pid}.txt`), fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
+    fs.writeFileSync(at(`term-${ID}.txt`), fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '');
     process.exit(0);
   });
 }
@@ -151,7 +156,7 @@ function witness() {
 const featureState = () => path.resolve('.claude', 'skills', 'implement', 'bin', 'feature-state.js');
 
 // What /implement does first: claims the Feature for this run's session with the project's own feature-state.js.
-// What it printed (free, or busy) is kept in claim-<pid>.txt.
+// What it printed (free, or busy) is kept in claim-<pid>.<nth>.txt.
 function claim() {
   const session = args[args.indexOf(args.includes('--resume') ? '--resume' : '--session-id') + 1];
   let said;
@@ -160,8 +165,8 @@ function claim() {
   } catch (error) {
     said = `${error.stdout}${error.stderr}`;
   }
-  fs.writeFileSync(at(`claim-${process.pid}.tmp`), said);
-  fs.renameSync(at(`claim-${process.pid}.tmp`), at(`claim-${process.pid}.txt`));
+  fs.writeFileSync(at(`claim-${ID}.tmp`), said);
+  fs.renameSync(at(`claim-${ID}.tmp`), at(`claim-${ID}.txt`));
 }
 
 async function gate(name) {

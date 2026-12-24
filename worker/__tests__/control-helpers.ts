@@ -74,8 +74,8 @@ export async function until(port: number, fid: string, wanted: string, status?: 
 export async function newRun(rig: Rig, fid: string, before: readonly number[] = []): Promise<StubRun> {
   return eventually(
     () => {
-      const mine = rig.stub.runs().find((r) => !before.includes(r.pid) && rig.stub.stdin(r.pid).includes(`/implement --resume ${fid}"`));
-      return mine !== undefined && rig.stub.claimOutput(mine.pid) !== '' ? mine : undefined;
+      const mine = rig.stub.runs(before).find((r) => rig.stub.stdin(r).includes(`/implement --resume ${fid}"`));
+      return mine !== undefined && rig.stub.claimOutput(mine) !== '' ? mine : undefined;
     },
     `a build of ${fid} is started and claims it`,
   );
@@ -102,7 +102,7 @@ export const sessionOf = (run: StubRun): string =>
 
 // The one message the program was sent, as it received it.
 export function messageOf(rig: Rig, run: StubRun): string {
-  const line = rig.stub.stdin(run.pid).split('\n')[0] as string;
+  const line = rig.stub.stdin(run).split('\n')[0] as string;
   return (JSON.parse(line) as { message: { content: string } }).message.content;
 }
 
