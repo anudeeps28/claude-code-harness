@@ -5,10 +5,10 @@ import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { claudeAdapter } from '../lib/agents/claude.js';
 import type { AgentEvent } from '../lib/agents/events.js';
-import { commandLineOf, endTree, startOf, startProcess } from '../lib/spawn.js';
+import { bootId, commandLineOf, endTree, exitOf, groupInTable, startOf, startProcess, taskkill, trackTree } from '../lib/spawn.js';
 import { cleanup, pathWithoutClaude, tempDir } from './helpers.js';
 import { waitFor } from './sse.js';
-import { isAlive, killQuietly, makeStub } from './stub.js';
+import { isAlive, killQuietly, makeStub, noteStarted } from './stub.js';
 
 // A program that starts one child, prints that child's process id and stays.
 const PARENT = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' });
@@ -26,6 +26,7 @@ test('startProcess, commandLineOf and endTree: the program runs, is read, and en
   let grandchild = 0;
   try {
     grandchild = await printedPid(child);
+    for (const id of [pid, grandchild]) noteStarted(id, Date.now());
     const found = await commandLineOf(pid);
     assert.ok(found !== null && JSON.stringify(found).includes('marker-3f9c'), `the command line is read: ${JSON.stringify(found)}`);
     assert.ok(isAlive(pid) && isAlive(grandchild), 'both run before the end');
@@ -49,6 +50,92 @@ test('startOf reads the start time of process 1', { skip: process.platform === '
   assert.equal(found.state, 'read', JSON.stringify(found));
 });
 
+test('bootId names this start of the computer the same each time; on Windows it is not known', async () => {
+  const [first, second] = [await bootId(), await bootId()];
+  if (process.platform === 'win32') assert.equal(first, undefined);
+  else assert.match(String(first), /^[0-9a-f-]{36}$/i);
+  assert.equal(second, first);
+});
+
+const NO_GROUPS = { skip: process.platform === 'win32' ? 'Windows has no process groups' : false };
+
+test('groupInTable finds a group that this user may not signal, and none that the table does not show', NO_GROUPS, async () => {
+  const child = startProcess(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {});
+  const pid = child.pid as number;
+  const code = (name: string) => Object.assign(new Error(name), { code: name });
+  const kill = mock.method(process, 'kill', () => {
+    throw code('EPERM');
+  });
+  try {
+    assert.equal(await groupInTable(pid), true, 'its leader is in the real table');
+    const others = [{ pid: pid + 1, ppid: 1, pgid: pid + 1, started: 5 }];
+    assert.equal(await groupInTable(pid, async () => others), false);
+    assert.equal(await groupInTable(pid, async () => null), true, 'a table that cannot be read does not show that none is left');
+    kill.mock.mockImplementation(() => {
+      throw code('ESRCH');
+    });
+    assert.equal(await groupInTable(pid, async () => null), false, 'the system says that there is no such group');
+  } finally {
+    kill.mock.restore();
+    child.kill('SIGKILL');
+  }
+});
+
+const WINDOWS_ONLY = { skip: process.platform === 'win32' ? false : 'taskkill is on Windows only' };
+
+test('taskkill ends the process that has both the id and the start, and says which ids it held', WINDOWS_ONLY, async () => {
+  const child = startProcess(process.execPath, ['-e', PARENT], {});
+  const pid = child.pid as number;
+  let grandchild = 0;
+  try {
+    grandchild = await printedPid(child);
+    for (const id of [pid, grandchild]) noteStarted(id, Date.now());
+    const start = await startOf(pid);
+    assert.ok(start.started !== undefined, JSON.stringify(start));
+    // As if the id had been another process's when the table was read, a minute earlier.
+    const other = await taskkill([{ pid, started: start.started - 60 * 10000000 }]);
+    assert.deepEqual([other.held, isAlive(pid), isAlive(grandchild)], [[], true, true], other.stderr);
+    assert.match(other.stderr, new RegExp(`process ${pid} is not held: .*another time`));
+    assert.ok(other.table?.some((p) => p.pid === pid), 'and the whole table was read');
+
+    // The child was not named: it is found in the table read while the id of its parent is kept.
+    const own = await taskkill([{ pid, started: start.started }]);
+    assert.deepEqual(own.held, [pid], own.stderr);
+    assert.equal(own.table?.find((p) => p.pid === grandchild)?.ppid, pid);
+    await waitFor(() => (isAlive(pid) ? undefined : true), 10000, 'the process is gone');
+    assert.ok(isAlive(grandchild), 'and only that one');
+
+    const none = await taskkill([{ pid, started: start.started }]);
+    assert.deepEqual(none.held, []);
+    assert.match(none.stderr, new RegExp(`process ${pid} is not held: \\S`), 'it says why, also for one that has gone');
+  } finally {
+    killQuietly(pid);
+    if (grandchild > 0) killQuietly(grandchild);
+  }
+});
+
+// The same, but it ends once its child is on. On Windows only a detached child outlives a Node parent.
+const PASSING = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore', windowsHide: true, detached: process.platform === 'win32' });
+c.unref(); console.log(c.pid);`;
+
+test('what a program that has ended left behind is ended: on Windows it still names the ended one as its parent', async () => {
+  const before = Date.now();
+  const child = startProcess(process.execPath, ['-e', PASSING], {});
+  const ended = new Promise((resolve) => child.once('exit', resolve));
+  const tree = trackTree(child.pid as number, exitOf(child), before);
+  let orphan = 0;
+  try {
+    orphan = await printedPid(child);
+    noteStarted(orphan, Date.now());
+    await ended;
+    assert.ok(isAlive(orphan), 'companion: it outlives its parent');
+    assert.equal(await tree.end(), null);
+    await waitFor(() => (isAlive(orphan) ? undefined : true), 10000, 'the orphan is gone');
+  } finally {
+    if (orphan > 0) killQuietly(orphan);
+  }
+});
+
 test('endTree signals nothing for process 1 or lower', async () => {
   // Mocked, so that a broken guard reaches no real process.
   const kill = mock.method(process, 'kill', () => true);
@@ -66,7 +153,7 @@ function withDeadKill<T>(work: () => Promise<T>): Promise<T> {
   const spawn = childProcess.spawn;
   process.kill = ((pid: number, signal?: string | number) => (pid < 0 && signal !== 0 ? true : kill(pid, signal))) as typeof process.kill;
   childProcess.spawn = ((program: string, args: string[], options: object) =>
-    /taskkill\.exe$/.test(program) ? spawn(process.execPath, ['-e', 'process.exit(1)'], options) : spawn(program, args, options)) as typeof spawn;
+    [program, ...args].some((part) => /taskkill\.exe/.test(part)) ? spawn(process.execPath, ['-e', 'process.exit(1)'], options) : spawn(program, args, options)) as typeof spawn;
   syncBuiltinESMExports();
   return work().finally(() => {
     process.kill = kill;

@@ -65,9 +65,11 @@ test('ps: the bound allows for start times in whole seconds, so a child started 
 
 test('Windows: the bound is in the units of its creation times', () => {
   const fileTime = (ms: number): number => (ms + 11644473600000) * 10000;
-  const table = readCim(`700 ${ROOT} ${fileTime(SPAWNED + 5)}\n800 ${ROOT} ${fileTime(SPAWNED - 60000)}\n`);
+  // The system's clock ticks every 16 ms or so: a program can seem to have started just before it was spawned.
+  const at = [[700, 5], [701, -15], [800, -60000], [801, -100]] as const;
+  const table = readCim(at.map(([pid, after]) => `${pid} ${ROOT} ${fileTime(SPAWNED + after)}\n`).join(''));
   const found = familyOf([WORKER, ...table], ROOT, new Map(), SELF, boundOf('cim', SPAWNED)).members;
-  assert.deepEqual(found.map((p) => p.pid), [700]);
+  assert.deepEqual(found.map((p) => p.pid), [700, 701]);
 });
 
 test('/proc: the bound is the start the root\'s own stat line gives, also once it has ended', () => {
@@ -75,6 +77,39 @@ test('/proc: the bound is the start the root\'s own stat line gives, also once i
   assert.equal(statStarted(stat('Z', 777)), 777);
   const table = [WORKER, proc(700, 1, ROOT, 778), proc(800, ROOT, 800, 700)];
   assert.deepEqual(familyOf(table, ROOT, new Map(), SELF, statStarted(stat('S', 777))).members.map((p) => p.pid), [700]);
+});
+
+// Windows: no groups, a dead parent's id stays on its children, and an id is given away as soon as it is free.
+const win = (pid: number, ppid: number, started: number): Proc => ({ pid, ppid, started });
+const RUNNING = [win(SELF, 1, 1), win(ROOT, SELF, 10)];
+const names = (procs: readonly Proc[]) => procs.map((p) => p.pid);
+
+test('Windows: an app whose launcher had the id of a member that has ended is no member, nor at the next look', () => {
+  const first = familyOf([...RUNNING, win(200, ROOT, 20)], ROOT, new Map(), SELF);
+  assert.deepEqual(names(first.members), [ROOT, 200], 'companion: the shell is a member while it is on');
+  // Between two looks the shell ended, a launcher got its id, started the app and ended.
+  const second = familyOf([...RUNNING, win(300, 200, 90)], ROOT, first.seen, SELF);
+  assert.deepEqual([names(second.members), names(second.unsure)], [[ROOT], [300]]);
+  assert.deepEqual(names(familyOf([...RUNNING, win(300, 200, 90)], ROOT, second.seen, SELF).members), [ROOT]);
+});
+
+test('Windows: what a member started before it ended stays a member, and so does what that starts', () => {
+  const first = familyOf([...RUNNING, win(200, ROOT, 20), win(201, 200, 21)], ROOT, new Map(), SELF);
+  const second = familyOf([...RUNNING, win(201, 200, 21), win(202, 201, 95)], ROOT, first.seen, SELF);
+  assert.deepEqual(names(second.members), [ROOT, 201, 202]);
+});
+
+test('Windows: once the program has ended, only what was started while it had its id is taken', () => {
+  const { seen } = familyOf(RUNNING, ROOT, new Map(), SELF);
+  const table = [win(SELF, 1, 1), win(400, ROOT, 50), win(401, ROOT, 51)];
+  assert.deepEqual(names(familyOf(table, ROOT, seen, SELF, undefined, { until: 50 }).members), [400]);
+  assert.deepEqual(names(familyOf(table, ROOT, seen, SELF).members), [400, 401], 'nobody else can have the id while its exit is not known');
+});
+
+test('Windows: a child of an ended member whose id was kept is a member', () => {
+  const { seen } = familyOf([...RUNNING, win(200, ROOT, 20)], ROOT, new Map(), SELF);
+  const table = [...RUNNING, win(300, 200, 90), win(301, 200, 19)];
+  assert.deepEqual(names(familyOf(table, ROOT, seen, SELF, undefined, { held: [200] }).members), [ROOT, 300]);
 });
 
 test('the worker itself and process 1 are never members', () => {

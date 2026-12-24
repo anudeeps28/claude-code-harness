@@ -17,6 +17,10 @@ export interface RunEntry {
   // The session id the program was started with.
   readonly run: string;
   readonly pid: number;
+  // A moment, in ms, by which that program had started.
+  readonly startedBy?: number;
+  // Which start of the computer that was in, where the system names it (`bootId` in lib/spawn.ts).
+  readonly boot?: string;
   // The process id of the worker that owns the run.
   readonly owner?: number;
   // When that worker started, as the system reports it.
@@ -65,6 +69,8 @@ function isEntry(value: unknown): value is RunEntry {
     typeof entry.fid === 'string' && ID_PATTERN.test(entry.fid) &&
     typeof entry.run === 'string' && SESSION_ID.test(entry.run) &&
     typeof entry.pid === 'number' && Number.isInteger(entry.pid) && entry.pid > 1 &&
+    (entry.startedBy === undefined || typeof entry.startedBy === 'number') &&
+    (entry.boot === undefined || typeof entry.boot === 'string') &&
     (entry.owner === undefined || Number.isInteger(entry.owner)) &&
     (entry.ownerStart === undefined || typeof entry.ownerStart === 'string') &&
     (entry.queued === undefined || typeof entry.queued === 'string') &&

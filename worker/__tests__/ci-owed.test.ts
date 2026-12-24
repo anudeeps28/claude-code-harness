@@ -40,7 +40,7 @@ test('a run that waits for CI after its PR is not ended until it has finished', 
     useToken(server.port, home);
     const start = async (fid: string) => {
       assert.equal((await request(server.port, 'POST', `/api/features/proj/${fid}/start`)).status, 202);
-      return eventually(() => stub.runs().find((r) => stub.stdin(r.pid).includes(`/implement --resume ${fid}"`)), `${fid} is built`);
+      return eventually(() => stub.runs().find((r) => stub.stdin(r).includes(`/implement --resume ${fid}"`)), `${fid} is built`);
     };
     const closed = (pid: number) => eventually(() => (stub.inputClosed(pid) ? true : undefined), 'the input is closed');
     const waits = await start('F1');

@@ -10,7 +10,8 @@ process.kill = (pid, signal) => {
 
 const realSpawn = childProcess.spawn;
 childProcess.spawn = (program, args, options) => {
-  if (/taskkill\.exe$/.test(program)) throw new Error('broken kill');
+  // On Windows taskkill runs inside a PowerShell script.
+  if ([program, ...args].some((part) => /taskkill\.exe/.test(part))) throw new Error('broken kill');
   return realSpawn(program, args, options);
 };
 syncBuiltinESMExports();

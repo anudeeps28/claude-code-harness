@@ -14,7 +14,7 @@ import { cleanup, request, tempHome, useToken } from './helpers.js';
 import { runProject } from './run-helpers.js';
 import { board, cardOf, cardSaying, eventually } from './queue-helpers.js';
 import { featureState, openEvents, RUNNING_S1, writeProjectsFile } from './sse.js';
-import { isAlive, makeStub } from './stub.js';
+import { aliveOf, makeStub } from './stub.js';
 import type { StubRun } from './stub.js';
 import {
   agentStarted, backgroundTasks, commandEnded, commandOfHelper, commandStarted, emit, helperCommandStarted, helpersListed, taskNotification, taskStarted, taskUpdated, INIT, LIMIT_STATUS, limitResult, rateLimit, result, RETRY, said, sessionState, STAY, turnEndingWith,
@@ -57,7 +57,7 @@ async function shortLimit(fids: readonly string[], waits?: Waits) {
       fs.writeFileSync(path.join(stub.dir, 'stub.json'), JSON.stringify({ script }));
       const reply = await request(server.port, 'POST', `/api/features/proj/${fid}/start`);
       assert.equal(reply.status, 202, reply.text);
-      return eventually(() => stub.runs().find((r) => stub.stdin(r.pid).includes(`/implement --resume ${fid}"`)), `a build of ${fid} is started`);
+      return eventually(() => stub.runs().find((r) => stub.stdin(r).includes(`/implement --resume ${fid}"`)), `a build of ${fid} is started`);
     },
     dispose: async () => {
       await server.close();
@@ -106,7 +106,7 @@ test('AC2 a silent run is stuck after the limit; a changed feature-state.md, a r
     const quiet = Date.now() - fs.statSync(path.join(worker.project, 'last-step')).mtimeMs;
     assert.ok(quiet >= LIMIT_MS - 100, `stuck only once the limit has passed since the last step, not ${quiet} ms after it`);
     assert.deepEqual([stuck.column, stuck.dot, stuck.lastMessage], ['needsYou', 'stuck', null]);
-    assert.ok(isAlive(silent.pid), 'the program of the stuck run is alive');
+    assert.deepEqual(await aliveOf([silent.pid]), [silent.pid], 'the program of the stuck run is alive');
     assert.equal(worker.stub.inputClosed(silent.pid), false, 'and may still be told more');
     await eventually(
       () => events.parser.frames.find((f) => f.event === 'feature' && STUCK.test((f.data as { card: StuckCard }).card.status)),
@@ -174,7 +174,7 @@ test('AC4 a turn that ended on the usage limit waits for the reset, and only the
     const waiting: StuckCard = await cardSaying(worker.port, 'proj', 'F1', 'Waiting on you');
     assert.ok(Date.now() >= resetsAt - 100, 'not before the limit has reset');
     assert.deepEqual([waiting.column, waiting.dot, waiting.lastMessage], ['needsYou', 'ask', text]);
-    assert.ok(isAlive(run.pid), 'the program is alive');
+    assert.deepEqual(await aliveOf([run.pid]), [run.pid], 'the program is alive');
     assert.equal(worker.stub.inputClosed(run.pid), false, 'and may still be told more');
     await eventually(
       () => events.parser.frames.find((f) => f.event === 'feature' && (f.data as { card: StuckCard }).card.status === 'Waiting on you'),
@@ -209,7 +209,7 @@ test('AC2 only a shell command left after the turn: neither waiting nor stuck fo
     const waited = Date.now() - turnOverAt;
     assert.ok(waited >= WINDOW_MS - 100, `only after the shell wait, not ${waited} ms after the turn`);
     assert.deepEqual([waiting.column, waiting.lastMessage], ['needsYou', text]);
-    assert.ok(isAlive(run.pid), 'the program is alive');
+    assert.deepEqual(await aliveOf([run.pid]), [run.pid], 'the program is alive');
     assert.equal(worker.stub.inputClosed(run.pid), false, 'its input is not closed');
     assert.deepEqual((await board(worker.port)).slots, { inUse: 2, total: 5 });
   } finally {

@@ -221,6 +221,7 @@ test('AC2 two workers on one home start one build for the last free slot', async
   const project = runProject('proj', features('F1', 'F2'));
   const rig = await startRig({ stub: { script: finishingScript() }, settings: { slots: 1 }, projects: { proj: project } });
   let other: Awaited<ReturnType<Rig['again']>> | undefined;
+  rig.stub.noteOthers();
   try {
     other = await rig.again();
     const replies = await Promise.all([

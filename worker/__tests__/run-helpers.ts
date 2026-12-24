@@ -45,8 +45,9 @@ export function saveFirstRun(home: string, entry: RunEntry): void {
 }
 
 // Puts one process, the same on every system, in the place of what a crashed worker left behind: on Windows a crash
-// leaves nothing (see runs.test.ts). Its command line carries the run's id, as the program's own does, so a worker that
-// can read it ends it.
+// leaves nothing (see runs.test.ts). Its command line carries the run's id, as the program's own does, but it starts
+// after the run was saved: a worker that can read when it started may take it for a later process and leave it on. So it
+// is for workers that cannot read it (fixtures/unread-command-line.cjs).
 export function standInLeftover(home: string, record: StubRun): { readonly pid: number; stop(): void } {
   for (const pid of [record.pid, record.grandchildPid]) if (pid !== null) killQuietly(pid);
   const file = path.join(home, 'runs.json');
@@ -54,10 +55,11 @@ export function standInLeftover(home: string, record: StubRun): { readonly pid: 
   const run = saved.runs.find((entry) => entry.pid === record.pid);
   assert.ok(run, 'the run is saved with the id of its program');
   const script = 'setInterval(() => {}, 1000); setTimeout(() => process.exit(0), 60000);';
-  const { pid } = spawn(process.execPath, ['-e', script, run.run], { stdio: 'ignore', detached: process.platform !== 'win32' });
+  const child = spawn(process.execPath, ['-e', script, run.run], { stdio: 'ignore', detached: process.platform !== 'win32' });
+  const { pid } = child;
   assert.ok(pid !== undefined, 'the stand-in has started');
   fs.writeFileSync(file, JSON.stringify({ ...saved, runs: saved.runs.map((entry) => (entry === run ? { ...entry, pid } : entry)) }));
-  return { pid, stop: () => killQuietly(pid) };
+  return { pid, stop: () => void child.kill('SIGKILL') };
 }
 
 // A project as the installer leaves it: a clean checkout of main, with the harness's own /implement scripts under

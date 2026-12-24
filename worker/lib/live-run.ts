@@ -50,6 +50,8 @@ export interface Launch {
   // The Feature's saved entry as it was read, before this start.
   readonly seen: RunEntry | undefined;
   readonly ownerStart: string | undefined;
+  // As `bootId` in lib/spawn.ts gives it.
+  readonly boot: string | undefined;
   // The id of the Up next entry this start is from.
   readonly queued: string | undefined;
   // Whether the saved runs still leave a slot, asked as the run is saved.
@@ -94,9 +96,10 @@ function stamperOf(options: LiveOptions, project: Project, fid: string, { adapte
   };
 }
 
-function entryOf({ project, fid, prepared, ownerStart, queued, planning }: Launch, pid: number): RunEntry {
+function entryOf({ project, fid, prepared, ownerStart, boot, queued, planning }: Launch, pid: number): RunEntry {
   return {
-    project: project.id, fid, run: prepared.request.sessionId, pid, owner: process.pid, state: 'running',
+    project: project.id, fid, run: prepared.request.sessionId, pid, startedBy: Date.now(), owner: process.pid, state: 'running',
+    ...(boot === undefined ? {} : { boot }),
     ...(planning === undefined ? {} : { kind: 'plan' as const, asked: planning.asked }),
     ...(ownerStart === undefined ? {} : { ownerStart }),
     ...(queued === undefined ? {} : { queued }),

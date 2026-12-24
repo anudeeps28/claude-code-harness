@@ -75,6 +75,7 @@ function fake(over: Partial<Launch> = {}, start?: () => never): Fake {
       prepared: { adapter, request: { cwd: project, sessionId: RUN, resume: false, env: {} }, settings: {} as never },
       seen: undefined,
       ownerStart: undefined,
+      boot: 'boot-1',
       queued: undefined,
       room: () => true,
       forget: () => void (made.forgot += 1),
@@ -121,7 +122,11 @@ test('AC2 a start whose Feature was saved by another meanwhile starts no program
 test('AC2 the program is started in the one hold of runs.json that checks and saves it', () => {
   const made = fake();
   try {
+    const before = Date.now();
     launchRun(made.options, made.launch);
+    const by = made.saved()?.startedBy ?? 0;
+    assert.ok(by >= before && by <= Date.now(), `the moment is saved with it, to tell a later process with its id apart: ${by}`);
+    assert.equal(made.saved()?.boot, 'boot-1', 'and which start of the computer that was in');
     assert.equal(made.lockedAtStart, true);
     assert.equal(made.saved()?.pid, PID);
     assert.equal(fs.existsSync(path.join(made.home, 'runs.json.lock')), false);

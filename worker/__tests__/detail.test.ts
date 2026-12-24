@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { allGone } from './control-helpers.js';
 import { addQuestion, atGate, question } from './gate-helpers.js';
 import { git, makeFolder, tempDir, tempHome, request, cleanup } from './helpers.js';
 import { startOn, getDetail, featureDir, cleanAll } from './detail-helpers.js';
@@ -11,7 +12,7 @@ import { runEvents, runProject, startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { built, cardSaying, eventually, queue, STOPPED } from './queue-helpers.js';
 import { RUNNING_S1 } from './sse.js';
-import { isAlive, recordedLines } from './stub.js';
+import { recordedLines } from './stub.js';
 import { emit, INIT, MODEL, result, said, sessionState, STAY, subAgentSaid } from './turn-helpers.js';
 import { featureDetail } from '../lib/detail.js';
 
@@ -449,7 +450,7 @@ test('AC3 context used is the latest count of the orchestrator over its window, 
     // The program has gone: the last counts stay, until the worker restarts.
     const run = await built(rig, 'F1');
     process.kill(run.pid, 'SIGKILL');
-    await eventually(() => (isAlive(run.pid) ? undefined : true), 'the program is gone');
+    await allGone([run.pid], 'the program is gone');
     await cardSaying(rig.worker.port, 'proj', 'F1', STOPPED);
     assert.deepEqual(await contextOf(rig), { percent: 65, tokens: 130000, window: 200000 });
     await rig.worker.stop();
