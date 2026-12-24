@@ -25,13 +25,13 @@ const {
 } = require('./lib/updater.js');
 const { isVersion } = require('./lib/source.js');
 const { DEFAULT_REPO_URL, NO_LOGIN_HELP, cleanRepoUrl, shown } = require('./lib/repo-url.js');
-const { TRACKERS, CODE_PLATFORMS, PACKS, fail } = require('./lib/manifest.js');
+const { TRACKERS, CODE_PLATFORMS, PACKS, fail, takeOldLogin } = require('./lib/manifest.js');
 const { checkBeforeRun } = require('./lib/preflight.js');
 const { writeManagedGitignore } = require('./lib/gitignore.js');
 const { backUpSettings } = require('./lib/settings.js');
 const { isInstalled, printPlan: printUninstallPlan, removeInstall } = require('./lib/uninstall.js');
 const { blockedForInstall } = require('./lib/links.js');
-const { BACKUP, recordIn, withFiles, fingerprint } = require('./lib/record.js');
+const { BACKUP, isManaged, recordIn, withFiles, fingerprint } = require('./lib/record.js');
 const { createKeeper } = require('./lib/keeper.js');
 
 // Build the fetch-on-demand update config from CLI flags. Default: latest from
@@ -383,11 +383,11 @@ async function main() {
   // ── Update mode ────────────────────────────────────────────────────────────
   if (updateMode) {
     if (dryRun) {
-      previewUpdate(target);
-      if (mode === 'project') writeManagedGitignore(projectDir, { dryRun: true });
+      const goesThrough = previewUpdate(target);
+      if (goesThrough && mode === 'project') writeManagedGitignore(projectDir, { dryRun: true });
       const refreshed = mode === 'project' ? 'the installed files and the managed .gitignore block' : 'the installed files';
       const added = mode === 'project' && !hasSelfCheck(projectDir) ? ' and add docs/self-check.md' : '';
-      console.log(`  Dry run: --update would refresh ${refreshed}${added}. Nothing was written.`);
+      console.log(`  Dry run: ${goesThrough ? `--update would refresh ${refreshed}${added}. Nothing` : 'nothing'} was written.`);
     } else {
       runUpdate(target);
       // An update refreshes the managed block too, so an older install gains new entries (tasks/features/).
@@ -620,6 +620,7 @@ async function main() {
   const keepSettings = () => { if (fs.existsSync(settingsFile)) keeper.keepIfTheirs('settings.json', settings); };
   if (dryRun) {
     printDryRun({ mode, target, workflowPack, tracker, codePlatform, userName, projectName, adoProject, adoRepo, adoOrgPath, workRoot, projectDir }, REPO_DIR);
+    takeOldLogin(target, { dryRun, newUrl: update.repoUrl });
     place(keeper);
     ensureCommonJs(target, keeper);
     keepSettings();
@@ -642,6 +643,9 @@ async function main() {
     console.log('');
     if (go !== 'y') { console.log('  Aborted.'); if (rl) rl.close(); return; }
   }
+
+  // An old install may hold a login: it goes before any file is kept a copy of.
+  takeOldLogin(target, { newUrl: update.repoUrl });
 
   // ── Copy files ─────────────────────────────────────────────────────────────
   for (const d of ['skills', 'agents', 'hooks', 'rules', 'trackers/active', 'code-platform/active']) {
@@ -777,7 +781,7 @@ async function main() {
   const now = new Date().toISOString();
   const files = [...installed, 'settings.json'];
   // A file an earlier install wrote and this one does not stays on record, so the next --update can remove it.
-  const earlier = withoutRenamedOld([...keeper.record.prints.keys()]).filter((rel) => keeper.record.lists(rel)
+  const earlier = withoutRenamedOld([...keeper.record.files]).filter((rel) => isManaged(rel)
     && !files.includes(rel) && fs.existsSync(path.join(target, ...rel.split('/'))));
   const manifest = withFiles(buildManifest({
     harnessVersion,
@@ -801,6 +805,7 @@ async function main() {
   const manifestFile = path.join(target, '.harness-manifest.json');
   fs.writeFileSync(manifestFile, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
   console.log('  Wrote .harness-manifest.json');
+  if (earlier.length) console.log(`  ${earlier.length} file(s) an earlier install recorded and this one does not install are still there: the next --update removes the harness's own.`);
 
   // ── Managed gitignore block (D4) ──────────────────────────────────────────
   if (mode === 'project') {
@@ -816,7 +821,7 @@ async function main() {
   }
 
   // ── Verify ─────────────────────────────────────────────────────────────────
-  const verifyFailures = verifyInstall(target, sedDirs, workflowPack, new Set([...files, ...keeper.record.files]));
+  const verifyFailures = verifyInstall(target, sedDirs, workflowPack, new Set(files));
 
   // ── Done ───────────────────────────────────────────────────────────────────
   if (verifyFailures > 0) {
@@ -861,6 +866,7 @@ async function runUninstall(target, preview) {
     return;
   }
   printUninstallPlan(target);
+  takeOldLogin(target, { dryRun: preview, careful: true });
   if (preview) { console.log('  Dry run: nothing was removed.'); return; }
   const go = nonInteractive ? 'y' : (await ask('  Continue? [y/N]: ')).trim().toLowerCase();
   if (go !== 'y') { console.log('  Cancelled.'); return; }

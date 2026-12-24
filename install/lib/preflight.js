@@ -7,12 +7,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { hasSelfCheck } = require('./copy.js');
-const { fail } = require('./manifest.js');
+const { fail, isWritable } = require('./manifest.js');
 const { LINKABLE_DIRS } = require('./links.js');
 const { entryAt, isLink } = require('./substitution.js');
 const { leadOutside } = require('./top-files.js');
 
 const TOP = ['settings.json', 'settings.json.bak', 'package.json', '.harness-manifest.json', 'harness-roles.json', 'harness-roles.new.json'];
+// The files written through a link in their place, so what the link leads to has to be writable.
+const WRITTEN_THROUGH = new Set(['settings.json', 'package.json', '.harness-manifest.json', '.gitignore']);
 const TASK_FOLDERS = ['tasks', 'tasks/issues'];
 
 // Whether the manifest says how the task list is kept. Until it does, an update moves tasks/todo.md aside.
@@ -43,10 +45,6 @@ function writesOf(kind, { target, projectDir, sourceDir, interactive }) {
   };
 }
 
-const isWritable = (file) => {
-  try { fs.accessSync(file, fs.constants.W_OK); return true; } catch { return false; }
-};
-
 // The first thing of the wrong kind at or above `file`, below `root`, as a message; null when there is none.
 function wrongKind(root, file, isFolder) {
   const parts = path.relative(root, file).split(path.sep);
@@ -57,7 +55,7 @@ function wrongKind(root, file, isFolder) {
     const wantsFolder = n < parts.length || isFolder;
     if (wantsFolder && !stat.isDirectory()) return `${at} is a file, and the harness has a folder there. Move it, then run again.`;
     if (!wantsFolder && stat.isDirectory()) return `${at} is a folder, and the harness has a file there. Move it, then run again.`;
-    if (!wantsFolder && !isLink(at) && !isWritable(at)) return `${at} cannot be written: it is read-only. Change that, then run again.`;
+    if (!wantsFolder && (!isLink(at) || WRITTEN_THROUGH.has(path.relative(root, at).replace(/^\.claude[\\/]/, ''))) && !isWritable(at)) return `${at} cannot be written: it is read-only. Change that, then run again.`;
   }
   return null;
 }
@@ -90,8 +88,10 @@ function checkBeforeRun(kind, { mode, target, projectDir, sourceDir, interactive
     projectDir, target, top: writes.top.filter((name) => name !== 'settings.json.bak'), inProject: [...writes.files, ...writes.folders],
   });
   if (!outside.length) return;
+  const tasks = outside.some(([file]) => file === path.join(projectDir, 'tasks'))
+    ? '\n  A tasks/ link may lead only to the tasks/ folder of another worktree of this repository.' : '';
   fail(`these are links that lead outside the project, so nothing was changed:\n${outside
-    .map(([file, to]) => `    ${file} -> ${to}`).join('\n')}\n  Replace each with a real file, or remove it, then run again.`);
+    .map(([file, to]) => `    ${file} -> ${to}`).join('\n')}\n  Replace each with a real file or folder, or remove it, then run again.${tasks}`);
 }
 
 module.exports = { checkBeforeRun, misplaced };

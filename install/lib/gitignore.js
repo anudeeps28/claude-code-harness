@@ -33,15 +33,19 @@ const ENTRIES = [
   'operator-state.md',
 ];
 
-// The last end marker with a start marker above it, and the nearest start marker above that. A start marker whose
-// end is gone is no block: what follows it can be the person's. Null when there is no block.
+// The last block: an end marker, and the nearest start marker above it with no end marker between them. A marker
+// without the other is no block: the lines around it can be the person's. Null when there is no block.
 function findBlock(lines) {
-  const is = (marker) => (line) => line.trim() === marker;
-  for (let end = lines.findLastIndex(is(END)); end > 0; end = lines.slice(0, end).findLastIndex(is(END))) {
-    const start = lines.slice(0, end).findLastIndex(is(START));
-    if (start !== -1) return { start, end };
-  }
-  return null;
+  let block = null;
+  let start = -1;
+  lines.forEach((line, i) => {
+    const text = line.trim();
+    if (text === START) start = i;
+    if (text !== END || start === -1) return;
+    block = { start, end: i };
+    start = -1;
+  });
+  return block;
 }
 
 /**

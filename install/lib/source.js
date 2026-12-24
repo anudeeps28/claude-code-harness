@@ -61,6 +61,33 @@ function pinnedRefCandidates(version) {
 // A version tag, and nothing git could read as an option or that could be a URL.
 const isVersion = (text) => /^\w[\w.+/-]*$/.test(text);
 
+// Whether a path in a source leads out of it. What is not there leads nowhere.
+function leadsOutside(root, rel) {
+  const file = path.join(root, ...rel.split('/'));
+  if (!fs.existsSync(file)) return false;
+  const real = path.relative(fs.realpathSync(root), fs.realpathSync(file));
+  return real === '..' || real.startsWith(`..${path.sep}`) || path.isAbsolute(real);
+}
+
+const childrenOf = (dir, rel) => (fs.existsSync(path.join(dir, rel)) ? fs.readdirSync(path.join(dir, rel)).map((name) => `${rel}/${name}`) : []);
+
+// What is opened by name in a harness source. Links below these are not followed.
+const OPENED = ['VERSION', 'CHANGELOG.md', 'skills', 'skills/implement/templates/self-check.md', 'agents', 'hooks', 'hooks/lib', 'rules',
+  'trackers', 'code-platform', 'templates'];
+
+/**
+ * Throws when a file or folder that is read from a harness source is a link that leads outside it: a source that is
+ * not what it seems could take the person's own files into .claude. The source itself may be reached through a link.
+ */
+function checkSource(dir) {
+  const root = fs.realpathSync(dir);
+  const check = (rel) => {
+    if (leadsOutside(root, rel)) throw new Error(`${rel} leads outside the harness source, so nothing was taken from it.`);
+  };
+  OPENED.forEach(check);
+  ['trackers', 'code-platform', 'templates'].flatMap((rel) => childrenOf(root, rel)).forEach(check);
+}
+
 // Resolve a usable harness source directory from the update config.
 // Returns { dir, cleanup, ephemeral, channel }. Callers MUST invoke cleanup()
 // (a no-op for the local channel) when done — use try/finally.
@@ -78,6 +105,7 @@ function resolveSource(update, opts = {}) {
       throw new Error(`Local harness source not found at ${cfg.localPath} (no VERSION file). `
         + 'Fix update.localPath in the manifest, or switch to --latest.');
     }
+    checkSource(cfg.localPath);
     return { dir: cfg.localPath, cleanup: () => {}, ephemeral: false, channel: 'local' };
   }
 
@@ -100,6 +128,7 @@ function resolveSource(update, opts = {}) {
     args.push(cfg.repoUrl, tmp);
     const res = runGit(args, { timeout: opts.timeout || 60000 });
     if (res && res.status === 0 && fs.existsSync(path.join(tmp, 'VERSION'))) {
+      try { checkSource(tmp); } catch (e) { rmTemp(tmp); throw e; }
       return { dir: tmp, cleanup: () => rmTemp(tmp), ephemeral: true, channel: cfg.channel };
     }
     lastErr = (res && res.stderr ? res.stderr.toString().trim() : '') || lastErr;
@@ -154,6 +183,8 @@ module.exports = {
   normalizeUpdateConfig,
   pinnedRefCandidates,
   resolveSource,
+  checkSource,
+  leadsOutside,
   isVersion,
   migrateUpdateConfig,
 };

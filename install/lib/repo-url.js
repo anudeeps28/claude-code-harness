@@ -11,6 +11,9 @@ const DEFAULT_REPO_URL = 'https://github.com/anudeeps28/claude-code-harness';
 const NO_LOGIN_HELP = 'Give a URL without a login, and write an @ in its path as %40. '
   + 'For a private repo, use git\'s own login (a credential helper) or --local <path>.';
 
+// The longest URL or path that is read: longer ones are nobody's, and take long to look through.
+const MAX_LENGTH = 4096;
+
 // A host with an optional port.
 const isHost = (text) => /^(\[[0-9a-f:.]+\]|[^:@[\]\s'"]+)(:\d*)?$/i.test(text);
 // A host that is unlikely to be the first part of a token: it has a dot, or is this machine.
@@ -56,6 +59,7 @@ function cleanPath(text) {
  */
 function cleanRepoUrl(url) {
   const text = String(url).trim();
+  if (text.length > MAX_LENGTH) return null;
   const helper = /^([a-z0-9-]+::)(.*)$/is.exec(text);
   const isCodecommit = /^codecommit:/i.test(text);
   if (helper && !isCodecommit) {
@@ -74,15 +78,18 @@ function cleanRepoUrl(url) {
 // The text with the user-info part of every URL removed, for a message that is not ours. A token may hold an
 // unencoded slash or quote, so everything up to the last @ goes, even when a path has one.
 function hideUserInfo(text) {
-  return String(text).replace(/([a-z][a-z0-9+.-]*:\/\/)\S*@/gi, '$1');
+  const all = String(text);
+  // Cut between words, so no part of a login is left without its @.
+  const read = all.length > MAX_LENGTH ? all.slice(0, MAX_LENGTH).replace(/\S*$/, '') : all;
+  return read.replace(/([a-z][a-z0-9+.-]*:\/\/)\S*@/gi, '$1');
 }
 
 // A value given where a folder or a name belongs, as it may be printed: a URL there can hold a login.
 const shown = (value) => (/@|:\/\//.test(String(value)) ? '(not shown: it may hold a login)' : String(value));
 
 // Whether a recorded --local path is really a URL, which can hold a login.
-const isUrlAsPath = (value) => typeof value === 'string'
-  && /:[\\/]|:.*@/.test(value.replace(/^[a-z]:(?=[\\/])/i, '')) && !fs.existsSync(value);
+const isUrlAsPath = (value) => typeof value === 'string' && (value.length > MAX_LENGTH
+  || (/:[\\/]|:.*@/.test(value.replace(/^[a-z]:(?=[\\/])/i, '')) && !fs.existsSync(value)));
 
 /**
  * What a manifest's `update` block holds of a login: `update` without it, `replaced` as [old text, new text] for

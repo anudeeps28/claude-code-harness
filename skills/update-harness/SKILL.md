@@ -96,7 +96,7 @@ node "<sourceDir>/install/install.js" --check --project "<projectDir>" --source 
 ```
 
 Parse the JSON output. Handle `error` first if present (`no-manifest`, `invalid-manifest`,
-`invalid-source`, `fetch-failed`) — narrate it and stop.
+`invalid-source`, `fetch-failed`, `unclear-repo-url`) — narrate it and stop.
 
 Otherwise narrate the result:
 - **Version**: `<currentVersion>` → `<latestVersion>`  (channel: `<channel>`)
@@ -205,7 +205,7 @@ Then report:
 Update complete: v<old> → v<new>  (channel: <channel>)
 Tracker: <tracker>
 
-To restore the previous version:
+To restore the previous version (on Windows, in Git Bash):
   cp -R "<snapshot-path>/." "<target>/" && rm "<target>/.harness-snapshot.json"
 ```
 

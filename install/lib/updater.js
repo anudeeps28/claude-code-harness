@@ -10,7 +10,7 @@ const {
   substituteText, buildManifest, subsFromManifest, entryAt, isFile, throughLink,
 } = require('./substitution.js');
 const {
-  DEFAULT_REPO_URL, normalizeUpdateConfig, resolveSource, migrateUpdateConfig,
+  DEFAULT_REPO_URL, normalizeUpdateConfig, resolveSource, checkSource, leadsOutside, migrateUpdateConfig,
 } = require('./source.js');
 const { readUpdateLogin, shown } = require('./repo-url.js');
 const {
@@ -122,18 +122,30 @@ const RENAMED = [
   ['hooks/SECURITY.md', 'hooks/README.md', '29839468d9f8ac9b5565374bc5b8a8a776396329dcd49e424a93cbfc1d0cf106'],
 ];
 
+// What earlier releases (v3.0 on) shipped at a renamed path, where that was not what is there now, as sha256: these
+// are the harness's own files too.
+const RETIRED_CONTENT = [
+  ['skills/plan-features/references/story-template.md', ['672793c0a406990013027ac6c9dc8d2eddba47b1b16dd504b9d84f8cfbdf8cff']],
+  ['skills/ralph-prd/ralph.sh', ['27441318e98dfb0e6333f9025af5f6724409f579ea8fcb84c27a9903526dfe69']],
+  ['skills/ralph-prd/ralph.ps1', ['2e7472c632b0161bcb094b987b0846c1c7d732dc7172ec08aa0817232daa02ec']],
+  ['hooks/SECURITY.md', [
+    'ede230b1638183807138b40dbc8893cf0f1e819d1284f14f7071f153260f468a', '908c69d16d0e5ebfb48ef976432c8cd6dd9eaa84d146cfe10567e45a820e1e3a',
+    '7a085838aa6711cfe7c6a3c834775f07983757ab9a3d3874c0e16a7186af8ee7', '549ac97b1d16a66a4e241c3f73d6a342c3b9db48203723ff83d5cbcc0c52d34a',
+  ]],
+];
+
 // A recorded old path is not the harness's own once it has been renamed: it is never written into a manifest.
 const isRenamedOld = (rel) => RENAMED.some(([old]) => rel === old || rel.startsWith(`${old}/`));
 const withoutRenamedOld = (files) => files.filter((f) => !isRenamedOld(f));
 
 /**
  * Remove what a rename left behind: each old file that is the harness's own content (byte-equal to the
- * source's copy at the new path with the installer's placeholder values filled in (`subs`), or to the base release's file when there is no new copy), never through
- * a link, then the old folders that are left empty. An edited file stays, with a note naming it; a manifest
+ * source's copy at the new path with the installer's placeholder values filled in (`subs`), to the base release's file
+ * when there is no new copy, or to what an earlier release shipped (`shipped`)), never through a link, then the old folders that are left empty. An edited file stays, with a note naming it; a manifest
  * is not consulted, so a backfilled one removes the same files. Prints `moved: <old> -> <new>` per file.
  * Returns the old files it removed.
  */
-function removeRenamed(target, sourceDir = path.resolve(__dirname, '..', '..'), subs = [], renamed = RENAMED, { dryRun = false } = {}) {
+function removeRenamed(target, sourceDir = path.resolve(__dirname, '..', '..'), subs = [], renamed = RENAMED, { dryRun = false, shipped = RETIRED_CONTENT } = {}) {
   const removed = [];
   const linked = linkedDirs(target);
   const filesUnder = (abs, rel) => {
@@ -141,10 +153,11 @@ function removeRenamed(target, sourceDir = path.resolve(__dirname, '..', '..'), 
     if (!st.isDirectory()) return [rel];
     return fs.readdirSync(abs).sort().flatMap((n) => filesUnder(path.join(abs, n), `${rel}/${n}`));
   };
-  const isOurs = (abs, newPath, sha) => {
+  const isOurs = (abs, rel, newPath, sha) => {
     try {
       if (fs.lstatSync(abs).isSymbolicLink()) return false;
       const content = fs.readFileSync(abs);
+      if (shipped.some(([old, prints]) => old === rel && prints.includes(fingerprint(content)))) return true;
       if (sha) return fingerprint(content) === sha;
       // The installer fills placeholders into the copy it installs, so compare with the source as installed.
       const srcFile = path.join(sourceDir, ...newPath.split('/'));
@@ -161,7 +174,7 @@ function removeRenamed(target, sourceDir = path.resolve(__dirname, '..', '..'), 
     for (const rel of filesUnder(oldAbs, oldRel)) {
       const abs = path.join(target, ...rel.split('/'));
       const newPath = `${newRel}${rel.slice(oldRel.length)}`;
-      if (!isOurs(abs, newPath, sha)) {
+      if (!isOurs(abs, rel, newPath, sha)) {
         console.log(`    Renamed: left ${rel} in place, it is not the harness's own content (remove it yourself if you do not want it)`);
         continue;
       }
@@ -447,7 +460,7 @@ function runCheck(target, opts = {}) {
       if (isUnderLinked(rel, linked) || throughLink(target, path.join(target, rel))) continue;
       const installedPath = path.join(target, rel);
       const sourcePath = path.join(src.dir, rel);
-      if (!isFile(installedPath) || !isFile(sourcePath)) continue;
+      if (!isFile(installedPath) || !isFile(sourcePath) || leadsOutside(src.dir, rel)) continue;
       if (fingerprint(fs.readFileSync(installedPath)) !== fingerprint(filledContent(sourcePath, subs))) drifted.push(rel);
     }
 
@@ -511,6 +524,7 @@ function handleModeCrossing(manifest, target, nonInteractive) {
 function openSource(update, sourceDir) {
   if (!sourceDir) return resolveSource(update);
   if (!fs.existsSync(path.join(sourceDir, 'VERSION'))) throw new Error(`--source ${shown(sourceDir)} is not a harness checkout (no VERSION file).`);
+  checkSource(sourceDir);
   return { dir: sourceDir, cleanup: () => {}, ephemeral: false, channel: update.channel };
 }
 
@@ -620,7 +634,7 @@ function printUpdateResult(target, before, { updated, failures, snapshotDir }) {
     console.log('  ══════════════════════════════════════════════════════════════');
   }
   console.log(`\n  Updated: ${before.harnessVersion} → ${updated.harnessVersion}`);
-  console.log(`  Restore: ${restoreCommand(snapshotDir, target)}`);
+  console.log(`  Restore${process.platform === 'win32' ? ' (in Git Bash)' : ''}: ${restoreCommand(snapshotDir, target)}`);
   noteMissingAdoValues(updated);
   if (!updated.tracker) {
     console.log('');
@@ -660,26 +674,27 @@ function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = n
 }
 
 // Names what an update would keep, copy or remove, and writes nothing. An install with no manifest has
-// nothing to say, and a source that cannot be fetched is said so.
+// nothing to say, and a source that cannot be fetched is said so. Returns whether the update would go through.
 function previewUpdate(target, { sourceDir = null, channelOverride = null, givenAnswers = {} } = {}) {
-  if (!fs.existsSync(path.join(target, '.harness-manifest.json'))) return;
+  if (!fs.existsSync(path.join(target, '.harness-manifest.json'))) return true;
   const { raw, m: recorded } = readManifestOrExit(target, '', { dryRun: true, newUrl: channelOverride?.repoUrl });
   const m = channelOverride ? { ...recorded, update: { ...recorded.update, ...channelOverride } } : recorded;
   let src;
   try { src = openSource(normalizeUpdateConfig(m.update), sourceDir); } catch (e) {
     console.log(`  The files it would keep or copy are not listed: ${e.message}`);
-    return;
+    return true;
   }
   try {
     const context = updateContext(target, m, raw, { givenAnswers, sourceDir: src.dir, dryRun: true });
     const problem = blockedPlace(context);
-    if (problem) { console.log(`  The update would stop: ${problem}`); return; }
+    if (problem) { console.log(`  The update would stop: ${problem}`); return false; }
     const { installed } = placeHarness(context);
     ensureCommonJs(target, context.keeper);
     removeOrphans({ target, keeper: context.keeper, installed, blocked: context.blocked });
     updateSettings(target, context.m, context.keeper);
     if (!('trackerMirror' in context.m)) archiveTodo(path.dirname(target), true);
     context.keeper.report();
+    return true;
   } finally {
     src.cleanup();
   }
@@ -734,7 +749,7 @@ module.exports = {
   isHarnessHook, reconcileSettings, verifyInstall, reportUnfilled, printDryRun,
   runCheck, runUpdate, runSwitchTracker, backfillManifest,
   HARNESS_HOOK_SCRIPTS, ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS,
-  RETIRED_SKILLS, RETIRED_AGENTS, RETIRED_HOOKS, removeRetired, removeRenamed, RENAMED, withoutRenamedOld, warnRetiredElsewhere, HARNESS_TEXT,
+  RETIRED_SKILLS, RETIRED_AGENTS, RETIRED_HOOKS, removeRetired, removeRenamed, RENAMED, RETIRED_CONTENT, withoutRenamedOld, warnRetiredElsewhere, HARNESS_TEXT,
   linkedDirs, linkedInside, copiedRoots, LINKABLE_DIRS,
   placeHarness, blockedPlace, previewUpdate, sessionStartText, settingsText,
 };

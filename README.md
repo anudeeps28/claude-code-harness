@@ -333,7 +333,7 @@ Updates are safe:
 - `--update --dry-run` names what it would keep, and writes nothing
 - **settings.json** is surgically reconciled — your permissions, env vars, MCP config, and custom hooks keep their values. If you changed one of the harness's own hooks in it, a copy is kept before that hook is set back
 - **Orphaned files** (removed from the harness source) are cleaned up automatically, an edited one after a copy is kept
-- **Rollback** in one command, which the update prints: `cp -R "<snapshot-path>/." "<target>/" && rm "<target>/.harness-snapshot.json"`
+- **Rollback** in one command, which the update prints (on Windows, run it in Git Bash): `cp -R "<snapshot-path>/." "<target>/" && rm "<target>/.harness-snapshot.json"`
 
 Installs created before the `update` block gains it automatically on the first update (the old
 `answers.harnessRepoPath` clone pointer is dropped). Installs created before v2.1 also run a one-time

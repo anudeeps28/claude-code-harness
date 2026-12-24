@@ -52,8 +52,11 @@ function sandbox() {
     return r.stdout;
   };
   const project = (name = 'app') => {
-    const dir = path.join(home, name);
-    fs.mkdirSync(path.join(dir, '.git'), { recursive: true });
+    fs.mkdirSync(path.join(home, name, '.git'), { recursive: true });
+    return projectAt(path.join(home, name));
+  };
+  // The helper for a folder that is there.
+  const projectAt = (dir) => {
     const at = (rel) => path.join(dir, '.claude', ...rel.split('/'));
     const p = {
       dir, at,
@@ -71,7 +74,7 @@ function sandbox() {
   };
   // The copies the installer kept, as [path below the safe place, text].
   const kept = () => tree(path.join(home, '.claude', '.harness-kept'));
-  return { home, project, kept, keptAs: (rel) => kept().filter(([f]) => f.endsWith(`/${rel}`)).map(([, text]) => text) };
+  return { home, project, at: projectAt, kept, keptAs: (rel) => kept().filter(([f]) => f.endsWith(`/${rel}`)).map(([, text]) => text) };
 }
 
 // A small harness release holding only these files.

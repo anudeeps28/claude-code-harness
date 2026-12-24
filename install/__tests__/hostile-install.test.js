@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const { REPO, put, tree, sandbox, release, withoutFingerprints } = require('./sandbox.js');
+const { REPO, put, tree, sandbox, run, release, withoutFingerprints } = require('./sandbox.js');
 
 const IS_WINDOWS = process.platform === 'win32';
 const link = (to, at) => { fs.rmSync(at, { force: true }); fs.mkdirSync(path.dirname(at), { recursive: true }); fs.symlinkSync(to, at); };
@@ -180,3 +180,132 @@ test('a file whose name changed only in case, and was not edited, is not called 
   assert.deepStrictEqual(box.keptAs('agents/NAME.md'), ['my edit\n']);
   return undefined;
 });
+
+// ── What is read from the harness source ─────────────────────────────────────
+
+const SOURCE_LINKS = [
+  ['skills', 'folder'], ['agents', 'folder'], ['hooks/lib', 'folder'], ['trackers/local', 'folder'], ['code-platform/lib', 'folder'],
+  ['templates/harness-roles.solo.json', 'file'], ['VERSION', 'file'], ['CHANGELOG.md', 'file'], ['skills/implement/templates/self-check.md', 'file'],
+];
+for (const [rel, kind] of SOURCE_LINKS) {
+  test(`a harness source whose ${rel} is a link that leads outside it is refused, and nothing is changed`, () => {
+    const box = sandbox();
+    const p = box.project();
+    p.install();
+    const args = release({ 'agents/a.md': 'a\n' });
+    const outside = path.join(box.home, 'outside');
+    if (kind === 'folder') put(path.join(outside, 'secret.md'), 'secret\n'); else fs.writeFileSync(outside, '99.0.0 secret\n');
+    const at = path.join(args[1], ...rel.split('/'));
+    fs.rmSync(at, { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(at), { recursive: true });
+    fs.symlinkSync(outside, at, kind === 'folder' ? 'junction' : 'file');
+    const before = JSON.stringify(tree(box.home));
+    for (const mode of [['--check', '--source', args[1]], ['--update', ...args], ['--update', '--local', args[1]], ['--update', '--dry-run', ...args]]) {
+      const r = p.try(mode);
+      const out = r.stdout + r.stderr;
+      assert.ok(/leads outside the harness source/.test(out) && out.includes(path.basename(rel)), `${mode.join(' ')}: ${out}`);
+      assert.ok(!out.includes('secret'), out);
+    }
+    p.editManifest((m) => ({ ...m, update: { ...m.update, localPath: args[1] } }));
+    const now = JSON.stringify(tree(box.home));
+    assert.match(p.try(['--switch-tracker', 'github']).stderr, /leads outside the harness source/);
+    assert.strictEqual(JSON.stringify(tree(box.home)), now);
+    assert.strictEqual(now.length > 0 && before.length > 0, true);
+  });
+}
+
+test('a harness source that is itself reached through a link, or holds links that stay inside it, works', () => {
+  const box = sandbox();
+  const p = box.project();
+  p.install();
+  const args = release({ 'real/a.md': 'a\n', 'rules/r.md': 'r\n' });
+  fs.symlinkSync(path.join(args[1], 'real'), path.join(args[1], 'agents'), 'junction');
+  const linked = path.join(box.home, 'linked-source');
+  fs.symlinkSync(args[1], linked, 'junction');
+  p.update(['--local', linked]);
+  assert.strictEqual(p.read('agents/a.md'), 'a\n');
+});
+
+// ── .git, links to read-only files, odd names ────────────────────────────────
+
+test('a link into the project\'s own .git counts as one that leads outside', () => {
+  const p = sandbox().project();
+  p.install();
+  const hook = path.join(p.dir, '.git', 'hooks', 'pre-commit');
+  for (const rel of ['.gitignore', '.claude/settings.json']) {
+    put(hook, 'theirs\n');
+    const at = path.join(p.dir, ...rel.split('/'));
+    const text = fs.readFileSync(at);
+    link(hook, at);
+    assert.strictEqual(p.try(['--update']).status, 1, rel);
+    assert.strictEqual(fs.readFileSync(hook, 'utf8'), 'theirs\n');
+    fs.rmSync(at);
+    fs.writeFileSync(at, text);
+  }
+});
+
+test('a linked settings.json that is read-only stops an update, a global one too, before anything is changed', (t) => {
+  const box = sandbox();
+  const p = box.project();
+  p.install();
+  const runs = [[p, path.join(p.dir, 'real.json')], [box.at(box.home), path.join(box.home, 'dotfiles.json')]];
+  fs.cpSync(p.at(''), path.join(box.home, '.claude'), { recursive: true });
+  runs[1][0].editManifest((m) => ({ ...m, installMode: 'global' }));
+  for (const [q, real] of runs) {
+    fs.copyFileSync(q.at('settings.json'), real);
+    link(real, q.at('settings.json'));
+    fs.chmodSync(real, 0o444);
+    try { fs.accessSync(real, fs.constants.W_OK); return t.skip('this user writes read-only files'); } catch { /* as it should be */ }
+    const before = JSON.stringify(tree(box.home));
+    const r = q === p ? p.try(['--update']) : run(box.home, ['--update', '--global']);
+    assert.match(r.stderr, /cannot be written/);
+    assert.strictEqual(JSON.stringify(tree(box.home)), before);
+    fs.chmodSync(real, 0o644);
+  }
+  return undefined;
+});
+
+for (const event of ['constructor', '__proto__', 'toString']) {
+  test(`an event named ${event} in settings.json does not crash an update, and stays`, () => {
+    const p = sandbox().project();
+    p.install();
+    const own = '[{"matcher":"*","hooks":[{"type":"command","command":"mine"}]}]';
+    p.write('settings.json', p.read('settings.json').replace('"hooks": {', `"hooks": { "${event}": ${own},`));
+    p.update();
+    assert.ok(p.read('settings.json').replace(/\s/g, '').includes(`"${event}":${own}`));
+  });
+}
+
+test('.gitignore with 40,000 end markers does not hang an update', () => {
+  const p = sandbox().project();
+  p.install();
+  fs.writeFileSync(path.join(p.dir, '.gitignore'), '# <<< claude-code-harness managed <<<\n'.repeat(40000));
+  const start = Date.now();
+  p.update();
+  assert.ok(Date.now() - start < 10000, `it took ${Date.now() - start} ms`);
+});
+
+test('.gitignore: a stray second end marker takes no line of the person\'s with it', () => {
+  const p = sandbox().project();
+  p.install();
+  const file = path.join(p.dir, '.gitignore');
+  const text = `${fs.readFileSync(file, 'utf8')}mine/\n# <<< claude-code-harness managed <<<\n`;
+  fs.writeFileSync(file, text);
+  p.update();
+  assert.strictEqual(fs.readFileSync(file, 'utf8'), text);
+});
+
+for (const rel of ['code-platform', 'code-platform/active', 'rules']) {
+  test(`--uninstall works when ${rel} is a file, and says where the backup is before it removes anything`, () => {
+    const p = sandbox().project();
+    p.install(['--code-platform', 'github']);
+    fs.rmSync(p.at(rel), { recursive: true });
+    p.write(rel, 'mine\n');
+    const r = p.try(['--uninstall', '--yes']);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.ok(r.stdout.indexOf('Backup saved to:') !== -1 && r.stdout.indexOf('Backup saved to:') < r.stdout.indexOf('Removed:'), r.stdout);
+    const backup = fs.readdirSync(p.dir).find((name) => name.startsWith('claude-code-harness-backup-'));
+    assert.strictEqual(fs.readFileSync(path.join(p.dir, backup, ...rel.split('/')), 'utf8'), 'mine\n');
+    assert.ok(!p.has('skills'));
+  });
+}

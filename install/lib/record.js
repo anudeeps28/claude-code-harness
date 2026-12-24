@@ -55,7 +55,9 @@ function readRecord(manifest, { installed = false } = {}) {
     if (rel === BACKUP) return prints?.get(BACKUP) === fingerprint(content) ? 'unchanged' : 'own';
     // An older --switch-tracker did not record the scripts it wrote.
     if (!files.has(rel)) return manifest && !prints && rel.startsWith('trackers/active/') ? 'doubt' : 'own';
-    if (!prints) return 'doubt';
+    // An older installer listed it, and a tracker switch since recorded only its own scripts. Its settings.json holds
+    // the person's settings too.
+    if (!prints?.has(rel)) return prints && rel === 'settings.json' ? 'edited' : 'doubt';
     return fingerprint(content) === prints.get(rel) ? 'unchanged' : 'edited';
   }
   return { doubtful, files, prints: prints || new Map(), lists: (rel) => files.has(rel), stateOf };

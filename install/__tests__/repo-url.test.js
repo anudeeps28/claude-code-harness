@@ -8,7 +8,7 @@ const assert = require('node:assert');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { cleanRepoUrl } = require('../lib/repo-url.js');
+const { cleanRepoUrl, hideUserInfo, readUpdateLogin } = require('../lib/repo-url.js');
 const { REPO, tree, sandbox, run } = require('./sandbox.js');
 
 const token = () => `tok${crypto.randomBytes(9).toString('hex')}`;
@@ -144,4 +144,79 @@ test('--update --latest keeps fetching from the recorded repo, not from the defa
   p.install(['--repo-url', 'https://127.0.0.1:1/fork']);
   const r = p.try(['--update', '--latest']);
   assert.match(r.stderr, /127\.0\.0\.1:1\/fork/);
+});
+
+for (const clear of [true, false]) {
+  test(`a second install takes an old ${clear ? 'login' : 'URL with an unclear login'} out of the skill before it copies anything`, () => {
+    const secret = token();
+    const box = sandbox();
+    const p = box.project();
+    p.install();
+    const raw = clear ? `https://user:${secret}@example.test/h.git` : `https://to/${secret}@h.test/r`;
+    p.editManifest(({ fingerprints: _f, fingerprintsAt: _a, ...m }) => ({ ...m, update: { ...m.update, repoUrl: raw } }));
+    p.write(SKILL, `The repo is at ${raw}\n`);
+    const before = JSON.stringify(tree(box.home));
+    assert.match(p.install(['--dry-run']), /Would take the login out/);
+    assert.strictEqual(JSON.stringify(tree(box.home)), before);
+    const out = p.install();
+    assert.match(out, /replace the token/);
+    assert.ok(!(out + everything(box)).includes(secret), 'the login is still somewhere');
+  });
+
+  test(`--uninstall takes an old ${clear ? 'login' : 'URL with an unclear login'} out before it makes its backup`, () => {
+    const secret = token();
+    const box = sandbox();
+    const p = box.project();
+    p.install();
+    const raw = clear ? `https://user:${secret}@example.test/h.git` : `https://to/${secret}@h.test/r`;
+    p.editManifest((m) => ({ ...m, update: { ...m.update, repoUrl: raw } }));
+    p.write(SKILL, `The repo is at ${raw}\n`);
+    const r = p.try(['--uninstall', '--yes']);
+    assert.strictEqual(r.status, 0, r.stderr);
+    assert.match(r.stdout, /replace the token/);
+    assert.ok(!(r.stdout + everything(box)).includes(secret), 'the login is still somewhere');
+  });
+}
+
+test('an unclear login in a global install names --global in what to run', () => {
+  const box = sandbox();
+  const p = box.at(box.home);
+  p.write('.harness-manifest.json', JSON.stringify({ installMode: 'global', workflowPack: 'solo', installedFiles: [], update: { repoUrl: 'https://u:a/b@h.test/a@v2' } }));
+  for (const mode of ['--check', '--update']) {
+    const r = run(box.home, [mode, '--global']);
+    assert.match(r.stdout + r.stderr, /--update --global --repo-url/);
+    assert.doesNotMatch(r.stdout + r.stderr, /--project/);
+  }
+});
+
+test('a URL or path of more than 4096 characters is unclear, and does not hang', () => {
+  for (const text of [':'.repeat(50000), `https://${'a:'.repeat(30000)}`, `/x${'/a:b'.repeat(20000)}`]) {
+    const start = process.hrtime.bigint();
+    assert.strictEqual(cleanRepoUrl(text), null);
+    assert.strictEqual(readUpdateLogin({ localPath: text }).update.localPath, null);
+    assert.ok(process.hrtime.bigint() - start < 500_000_000n, 'it took over half a second');
+  }
+});
+
+test('--uninstall leaves a manifest that is a link as it is, and says it still holds a login', () => {
+  const secret = token();
+  const box = sandbox();
+  const p = box.project();
+  p.install();
+  p.editManifest((m) => ({ ...m, update: { ...m.update, repoUrl: `https://user:${secret}@example.test/h.git` } }));
+  const real = path.join(box.home, 'theirs.json');
+  fs.renameSync(p.at('.harness-manifest.json'), real);
+  fs.symlinkSync(real, p.at('.harness-manifest.json'), 'file');
+  const before = fs.readFileSync(real, 'utf8');
+  const r = p.try(['--uninstall', '--yes']);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /still holds a login/);
+  assert.ok(!r.stdout.includes(secret));
+  assert.strictEqual(fs.readFileSync(real, 'utf8'), before);
+});
+
+test('a long message that is cut leaves no part of a login in it', () => {
+  const secret = token();
+  const text = hideUserInfo(`${'x'.repeat(4080)} https://user:${secret}@h.test/r`);
+  assert.ok(!text.includes('user'), text.slice(-60));
 });

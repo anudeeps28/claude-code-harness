@@ -3,9 +3,10 @@
 // Reading and writing the manifest of an install, for the commands that change one.
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { listedFiles } = require('./record.js');
-const { NO_LOGIN_HELP, readUpdateLogin } = require('./repo-url.js');
+const { DEFAULT_REPO_URL, NO_LOGIN_HELP, readUpdateLogin } = require('./repo-url.js');
 const { migrateUpdateConfig } = require('./source.js');
 const { isFile, isLink, throughLink } = require('./substitution.js');
 
@@ -31,7 +32,7 @@ function manifestProblem(manifest) {
 }
 
 const unclearLogin = (target) => 'The repo URL in .harness-manifest.json may hold a login, and it is not clear which part, so it is not used or shown. '
-  + `Set a new one in the harness folder: node install/install.js --update --project "${path.dirname(target)}" --repo-url <url>. ${NO_LOGIN_HELP}`;
+  + `Set a new one in the harness folder: node install/install.js --update ${target === path.join(os.homedir(), '.claude') ? '--global' : `--project "${path.dirname(target)}"`} --repo-url <url>. ${NO_LOGIN_HELP}`;
 
 // The files that hold the repo URL as an old installer wrote it (YOUR_HARNESS_REPO_PATH, in a skill): of those the
 // harness installed, never through a link.
@@ -43,14 +44,15 @@ function filesHolding(target, manifest, text) {
 }
 
 // Puts the clean text in place of the old one in the installed files, before anything copies them.
-function takeLoginOut(target, manifest, replaced, dryRun) {
+function takeLoginOut(target, manifest, replaced, { dryRun, leaveManifest }) {
   for (const [old, clean] of replaced) {
     for (const file of filesHolding(target, manifest, old)) {
       if (!dryRun) fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split(old).join(clean), 'utf8');
       console.log(`  ${dryRun ? 'Would take' : 'Took'} the login out of ${path.relative(target, file).split(path.sep).join('/')}.`);
     }
   }
-  console.log(`  ${dryRun ? 'Would take' : 'Took'} the login out of the repo URL in .harness-manifest.json. If that file was ever committed, replace the token: it is still in the git history. Older snapshots in ~/.claude/.harness-backups may still hold it.`);
+  console.log(`  ${leaveManifest ? 'The repo URL in .harness-manifest.json still holds a login: the file is a link or read-only, so take it out yourself.'
+    : `${dryRun ? 'Would take' : 'Took'} the login out of the repo URL in .harness-manifest.json.`} If that file was ever committed, replace the token: it is still in the git history. Older snapshots in ~/.claude/.harness-backups may still hold it.`);
 }
 
 /**
@@ -65,7 +67,10 @@ function readManifestOrExit(target, missing, { dryRun = false, newUrl = null } =
   try { onDisk = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(`Cannot parse .harness-manifest.json: ${e.message}`); }
   const problem = manifestProblem(onDisk);
   if (problem) fail(problem);
+  return withoutLogin(target, onDisk, { dryRun, newUrl });
+}
 
+function withoutLogin(target, onDisk, { dryRun, newUrl, leaveManifest = false }) {
   const { manifest, changed } = migrateUpdateConfig(onDisk);
   const login = readUpdateLogin(manifest.update);
   if (login.unclear && !newUrl) fail(unclearLogin(target));
@@ -74,15 +79,31 @@ function readManifestOrExit(target, missing, { dryRun = false, newUrl = null } =
   const m = replaced.length ? { ...manifest, update } : manifest;
   const raw = replaced.length && !changed ? { ...onDisk, update } : onDisk;
   if (raw !== onDisk) {
-    if (!dryRun) writeManifest(target, raw);
-    takeLoginOut(target, onDisk, replaced, dryRun);
+    if (!dryRun && !leaveManifest) writeManifest(target, raw);
+    takeLoginOut(target, onDisk, replaced, { dryRun, leaveManifest });
   }
   return { raw, changed, m };
 }
+
+/**
+ * Takes the login an old installer wrote out of an install, before its files are copied anywhere. Whatever else is
+ * wrong with the manifest is no reason to stop. A manifest that is a link or read-only is left as it is with `careful`.
+ */
+function takeOldLogin(target, { dryRun = false, newUrl = DEFAULT_REPO_URL, careful = false } = {}) {
+  const file = path.join(target, '.harness-manifest.json');
+  let onDisk;
+  try { onDisk = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return; }
+  if (!onDisk || typeof onDisk !== 'object' || Array.isArray(onDisk)) return;
+  withoutLogin(target, onDisk, { dryRun, newUrl, leaveManifest: careful && (isLink(file) || !isWritable(file)) });
+}
+
+const isWritable = (file) => {
+  try { fs.accessSync(file, fs.constants.W_OK); return true; } catch { return false; }
+};
 
 const writeManifest = (target, manifest) => fs
   .writeFileSync(path.join(target, '.harness-manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 
 module.exports = {
-  TRACKERS, CODE_PLATFORMS, PACKS, fail, manifestProblem, unclearLogin, readManifestOrExit, writeManifest,
+  TRACKERS, CODE_PLATFORMS, PACKS, fail, manifestProblem, unclearLogin, readManifestOrExit, takeOldLogin, isWritable, writeManifest,
 };

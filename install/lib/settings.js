@@ -29,6 +29,8 @@ const START_ECHO = 'echo "SESSION START:';
 
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const isSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// An event may have any name, `constructor` too.
+const ownValue = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined);
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
 // The harness script a command runs from an installed hooks folder, or null. The project may have moved since, so
@@ -73,7 +75,7 @@ function reconcileSettings(existingSettings, newHarnessSettings) {
   const newHooks = newHarnessSettings.hooks || {};
   const events = [...new Set([...Object.keys(existingHooks), ...Object.keys(newHooks)])];
   const hooks = Object.fromEntries(events
-    .map((event) => [event, mergeGroups(newHooks[event] || [], ownGroups(existingHooks[event]))])
+    .map((event) => [event, mergeGroups(ownValue(newHooks, event) || [], ownGroups(existingHooks[event]))])
     .filter(([, groups]) => groups.length > 0));
   return { ...existingSettings, hooks };
 }
@@ -83,7 +85,7 @@ function losesSomething(existing, merged) {
   if (existing.hooks === undefined) return false;
   if (!isObject(existing.hooks)) return true;
   return Object.entries(existing.hooks).some(([event, groups]) => !Array.isArray(groups)
-    || groups.some((group) => losesInGroup(event, group, listOf(merged.hooks[event]))));
+    || groups.some((group) => losesInGroup(event, group, listOf(ownValue(merged.hooks, event)))));
 }
 
 function losesInGroup(event, group, after) {
