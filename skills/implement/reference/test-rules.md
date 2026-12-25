@@ -10,8 +10,18 @@ proves and carries its criterion id (AC1, AC2, ...). Where the story adds a new 
 write the test that the wrong person is refused, now, not later. Run them and show them failing. A test
 that passes before the code exists is testing the wrong thing; fix it before going on.
 
-**A criterion about a screen also gets an end-to-end test that drives the screen**, when the project has
-an end-to-end test command. A unit test of the code behind the screen does not show the screen works.
+**A criterion about a screen is proven by a test of that screen**, and by an end-to-end test only when it
+is a critical journey (`rules/test-philosophy.md`, "Three Levels of Testing"). The screen test drives the
+screen on its own, with what is behind it faked. A unit test of the code behind the screen does not show
+the screen works.
+
+**Nothing is tested twice.** Each behaviour is tested once, at the lowest level that can prove it: a unit
+test for a business rule, an edge or an error case; an integration test only where parts meet; an
+end-to-end test only for a critical journey (`rules/test-philosophy.md`, "Three Levels of Testing", has
+the table).
+
+**A unit test runs in milliseconds.** Over 1 second is a problem to fix, never a reason for more time.
+The same section says where a project sets its own limit.
 
 **A red test must fail on its assertion.** A test that does not compile, or that stops on a missing
 type or method, has not failed yet: it has not run. Add the smallest stub the test needs to compile

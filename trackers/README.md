@@ -159,7 +159,7 @@ Requires:
 - `az devops` extension: `az extension add --name azure-devops`
 - Default org configured: `az devops configure --defaults organization=https://dev.azure.com/YOUR_ORG`
 
-The installer fills in `YOUR_ADO_PROJECT`, `YOUR_ADO_REPO`, and `YOUR_ADO_ORG_PATH` automatically. If you need to change them later, they are at the top of each script in `.claude/trackers/active/`.
+The installer fills in `YOUR_ADO_PROJECT` and `YOUR_ADO_ORG_PATH` in these scripts (`YOUR_ADO_REPO` is in the `code-platform/azure-repos` scripts only). To set or change them later, run `node install/install.js --update --project <project folder> --ado-project "..." --ado-org-path "..."`; they are at the top of each script in `.claude/trackers/active/`.
 
 ### Environment overrides on item creation
 

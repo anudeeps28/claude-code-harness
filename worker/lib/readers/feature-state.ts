@@ -20,6 +20,10 @@ export interface FeatureState {
   readonly warnings: readonly string[];
 }
 
+// The plan gate is shown and waits for its approval.
+export const atGate = (header: FeatureState['header']): boolean =>
+  header['gate-shown'] === 'yes' && header['plan-approved'] !== 'yes';
+
 const STORY_LINE = /^story\s+(\S+?):\s*(.*)$/;
 const HEADER_LINE = /^([A-Za-z][A-Za-z0-9_-]*):\s?(.*)$/;
 

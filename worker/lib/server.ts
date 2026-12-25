@@ -4,13 +4,32 @@ import type { AddressInfo } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
+import type { Waits } from './agents/claude.js';
+import { allows, HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
 import { recentActivity } from './activity.js';
 import { buildBoard } from './board.js';
-import type { BoardOptions } from './board-types.js';
+import type { Board, BoardCard } from './board-types.js';
+import { controlRoute } from './control-routes.js';
+import { createGateRoutes } from './gate-routes.js';
+import { entryOf, readRuns } from './runs-file.js';
 import { ID_PATTERN } from './common.js';
 import type { Project } from './projects.js';
-import { addProject, readProjects, removeProject } from './projects.js';
+import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.js';
+import { dropWaitingLookups, keepMergedAnswersFor } from './merged-prs.js';
+import { queueRoute } from './queue-routes.js';
+import { featureOf, runRoute } from './run-routes.js';
+import { createScheduler } from './scheduler.js';
+import { endTrees } from './spawn.js';
+import type { Scheduler } from './scheduler.js';
+import { createRunStreams } from './run-stream.js';
+import type { RunStreams } from './run-stream.js';
+import { cleanHistory } from './retention.js';
+import { readHistoryDays } from './settings.js';
+import { createSteps } from './steps.js';
+import type { Steps } from './steps.js';
+import { createRuns } from './runs.js';
+import type { Runs } from './runs.js';
+import { ensureToken, tokenMatches } from './token.js';
 import { createEventHub } from './events.js';
 import type { EventHub } from './events.js';
 import { featureDetail } from './detail.js';
@@ -20,10 +39,13 @@ import type { ProjectWatcher } from './watch.js';
 import { parseKnown } from './need-ids.js';
 
 interface Live {
-  // How many Features may build at once.
-  readonly slots: number | undefined;
   readonly hub: EventHub;
   readonly watcher: ProjectWatcher;
+  readonly runs: Runs;
+  readonly scheduler: Scheduler;
+  readonly gates: ReturnType<typeof createGateRoutes>;
+  readonly streams: RunStreams;
+  readonly steps: Steps;
 }
 
 export interface RunningServer {
@@ -40,6 +62,9 @@ const BODY_LIMIT = 64 * 1024;
 const HEADER_LIMIT = 128 * 1024;
 const PROJECT_PREFIX = '/api/projects/';
 const FEATURE_PREFIX = '/api/features/';
+// The last events get this long to leave. A fixed wait, not one for each client to have read them: a client that
+// stops reading must not hold up the stop.
+const FLUSH_MS = 50;
 
 export function packageVersion(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -67,10 +92,12 @@ function letAppRead(req: IncomingMessage, res: ServerResponse): void {
   res.setHeader('vary', 'Origin');
 }
 
-// No run registry yet: every run is read-only ("started in a terminal").
-function boardOptions(slots: number | undefined): BoardOptions {
-  return { now: new Date(), workerRuns: new Set(), ...(slots === undefined ? {} : { slots }) };
-}
+// The board as it is now, with what the worker knows of its own runs and of Up next.
+const liveBoard = (projects: readonly Project[], { runs, scheduler }: Pick<Live, 'runs' | 'scheduler'>, only?: string): Promise<Board> =>
+  buildBoard(projects, {
+    now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views(),
+    ...(only === undefined ? {} : { only }),
+  });
 
 // ?project=<id> is checked against the id pattern before it is compared to the registered projects. `id` is null
 // when all projects are asked for.
@@ -84,9 +111,9 @@ function askedFor(home: string, query: URLSearchParams): { readonly projects: re
   return { projects, id };
 }
 
-async function sendBoard(res: ServerResponse, home: string, slots: number | undefined, query: URLSearchParams): Promise<void> {
+async function sendBoard(res: ServerResponse, home: string, query: URLSearchParams, live: Live): Promise<void> {
   const { projects, id } = askedFor(home, query);
-  sendJson(res, 200, await buildBoard(projects, { ...boardOptions(slots), ...(id === null ? {} : { only: id }) }));
+  sendJson(res, 200, await liveBoard(projects, live, id ?? undefined));
 }
 
 function sendActivity(res: ServerResponse, home: string, query: URLSearchParams): void {
@@ -96,15 +123,17 @@ function sendActivity(res: ServerResponse, home: string, query: URLSearchParams)
 
 // GET /api/features/<project>/<fid>. The ids come from the raw request path (a URL parser would drop `..`) and are
 // checked against the id pattern before anything is looked up or any path is built.
-async function sendFeature(res: ServerResponse, home: string, rawPath: string): Promise<void> {
+async function sendFeature(res: ServerResponse, home: string, rawPath: string, runs: Runs): Promise<void> {
   const parts = rawPath.slice(FEATURE_PREFIX.length).split('/').map((p) => decodeURIComponent(p));
   const [projectId, fid] = parts;
   if (parts.length !== 2 || !ID_PATTERN.test(projectId ?? '') || !ID_PATTERN.test(fid ?? '')) {
     throw new HttpError(400, 'the path must be /api/features/<project id>/<feature id>');
   }
-  const project = readProjects(home).find((p) => p.id === projectId);
-  if (project === undefined) throw new HttpError(404, `unknown project: ${projectId}`);
-  sendJson(res, 200, await featureDetail(project, fid as string));
+  // A Feature with no folder is let through: featureDetail answers its 404.
+  const project = featureOf(home, projectId as string, fid as string, () => true);
+  const context = runs.contextUsed(project.id, fid as string);
+  const saved = entryOf(readRuns(home), { project: project.id, fid: fid as string });
+  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context, saved));
 }
 
 async function openStream(res: ServerResponse, hub: EventHub, query: URLSearchParams): Promise<void> {
@@ -130,14 +159,6 @@ interface Request {
   readonly rawPath: string;
 }
 
-// True when the method is allowed; otherwise the 405 is already sent.
-function allows(request: Request, ...methods: string[]): boolean {
-  if (methods.includes(request.method)) return true;
-  request.res.setHeader('allow', methods.join(', '));
-  sendError(request.res, 405, `method ${request.method} is not allowed here`);
-  return false;
-}
-
 function parseRequest(req: IncomingMessage, res: ServerResponse, home: string): Request {
   const method = req.method ?? 'GET';
   const target = req.url ?? '/';
@@ -154,7 +175,7 @@ function parseRequest(req: IncomingMessage, res: ServerResponse, home: string): 
 const queryOf = (request: Request): URLSearchParams => new URL(request.target, 'http://127.0.0.1').searchParams;
 
 async function projectsRoute(request: Request, live: Live): Promise<void> {
-  if (!allows(request, 'GET', 'POST')) return;
+  if (!allows(request.res, request.method, 'GET', 'POST')) return;
   const { req, res, home } = request;
   if (request.method === 'GET') return sendJson(res, 200, readProjects(home));
   const body = (await readJsonBody(req, BODY_LIMIT)) as { path?: unknown } | null;
@@ -166,34 +187,65 @@ async function projectsRoute(request: Request, live: Live): Promise<void> {
     live.hub.notify({ project: added.id, relPath: TASKS_ROOT_PATH });
     void syncProject(added);
   }
-  sendJson(res, 201, added);
+  sendJson(res, 201, { ...added, note: TRUST_NOTE });
 }
 
 function removeRoute(request: Request, live: Live): void {
-  if (!allows(request, 'DELETE')) return;
+  if (!allows(request.res, request.method, 'DELETE')) return;
   const id = decodeURIComponent(request.pathname.slice(PROJECT_PREFIX.length));
-  removeProject(request.home, id);
+  live.runs.removeIfIdle(id, () => removeProject(request.home, id));
   live.watcher.remove(id);
   live.hub.notify({ project: id, relPath: TASKS_ROOT_PATH });
+  try {
+    live.scheduler.drop(id);
+  } catch (error) {
+    // The project is removed; its entries stay, and are never started.
+    console.warn(`up next: the entries of ${id} were not dropped: ${(error as Error).message}`);
+  }
   request.res.writeHead(204);
   request.res.end();
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, home: string, version: string, live: Live): Promise<void> {
+async function featureRoutes(request: Request, live: Live): Promise<void> {
+  const { res, home, method, rawPath } = request;
+  const asked = { res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query: queryOf(request) };
+  if (await runRoute(asked, live.scheduler, live.streams)) return;
+  if (await live.gates(asked, request.req)) return;
+  if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(live, project, fid) })) return;
+  if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live.runs);
+}
+
+async function cardOf(live: Live, project: Project, fid: string): Promise<BoardCard | undefined> {
+  const board = await liveBoard([project], live);
+  return [...Object.values(board.columns).flat(), ...board.completed].find((card) => card.fid === fid);
+}
+
+interface Server {
+  readonly home: string;
+  readonly version: string;
+  readonly token: string;
+  readonly live: Live;
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, { home, version, token, live }: Server): Promise<void> {
   const request = parseRequest(req, res, home);
   const { pathname, rawPath } = request;
   if (pathname === '/api/health') {
-    if (allows(request, 'GET')) sendJson(res, 200, { ok: true, version });
+    if (allows(res, request.method, 'GET')) sendJson(res, 200, { ok: true, version });
+  } else if (!tokenMatches(req.headers.authorization, token)) {
+    sendError(res, 401, 'the header Authorization: Bearer <token> is needed, with the token in the worker home');
   } else if (pathname === '/api/projects') {
     await projectsRoute(request, live);
   } else if (pathname === '/api/events') {
-    if (allows(request, 'GET')) await openStream(res, live.hub, queryOf(request));
+    if (allows(res, request.method, 'GET')) await openStream(res, live.hub, queryOf(request));
   } else if (rawPath.startsWith(FEATURE_PREFIX)) {
-    if (allows(request, 'GET')) await sendFeature(res, home, rawPath);
+    await featureRoutes(request, live);
   } else if (pathname === '/api/board') {
-    if (allows(request, 'GET')) await sendBoard(res, home, live.slots, queryOf(request));
+    if (allows(res, request.method, 'GET')) await sendBoard(res, home, queryOf(request), live);
   } else if (pathname === '/api/activity') {
-    if (allows(request, 'GET')) sendActivity(res, home, queryOf(request));
+    if (allows(res, request.method, 'GET')) sendActivity(res, home, queryOf(request));
+  } else if (pathname === '/api/queue') {
+    await queueRoute(request, live.scheduler, BODY_LIMIT);
   } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
     removeRoute(request, live);
   } else {
@@ -210,46 +262,127 @@ function sendFailure(res: ServerResponse, error: unknown): void {
   }
 }
 
-interface ServerOptions {
-  readonly home: string;
-  readonly slots?: number;
-  // The watcher's, for tests; see WatchOptions.
-  readonly catchUpMs?: readonly number[];
+// The parts of the live worker the runs work with. The scheduler and the watcher are made after the runs, so each is
+// asked for when it is needed.
+interface Around {
+  readonly streams: RunStreams;
+  readonly steps: Steps;
+  // The Feature's card may have changed.
+  readonly changed: (project: string, fid: string) => void;
+  readonly scheduler: () => Scheduler;
+  readonly watcher: () => ProjectWatcher;
+}
+
+function workerRuns(home: string, timings: Timings, { streams, steps, changed, scheduler, watcher }: Around): Runs {
+  return createRuns({
+    home,
+    publish: streams.publish,
+    recorder: steps.forRun,
+    changed: (project, fid) => {
+      changed(project, fid);
+      scheduler().wake();
+    },
+    // A run that ended may have freed a slot.
+    ended: () => scheduler().runEnded(),
+    subscribe: (listener) => watcher().subscribe(listener),
+    ...(timings.waits === undefined ? {} : { waits: timings.waits }),
+    ...(timings.watchdogMs === undefined ? {} : { watchdogMs: timings.watchdogMs }),
+    ...(timings.gateMs === undefined ? {} : { gateMs: timings.gateMs }),
+  });
 }
 
 // Starts the watcher and the plan-version sync; returns what a caller needs to stop them.
-function startLive(options: ServerOptions, hub: EventHub): { readonly live: Live; readonly teardown: () => void } {
+function startLive(home: string, timings: Timings): { readonly live: Live; readonly teardown: () => void } {
+  if (timings.mergeKeptMs !== undefined) keepMergedAnswersFor(timings.mergeKeptMs);
   let initial: readonly Project[] = [];
   try {
-    initial = readProjects(options.home);
+    initial = readProjects(home);
   } catch (error) {
     console.warn(`watch: projects cannot be read: ${(error as Error).message}`);
   }
-  const watching = options.catchUpMs === undefined ? {} : { catchUpMs: options.catchUpMs };
-  const watcher = watchProjects(initial, (change) => hub.notify(change), watching);
+  // The board the stream is built from asks the registry, which tells the stream of each start and end.
+  const hub: EventHub = createEventHub({ board: () => liveBoard(readProjects(home), { runs, scheduler }) });
+  const streams = createRunStreams();
+  const steps = createSteps(streams.step);
+  const changed = (project: string, fid: string): void => hub.notify({ project, relPath: `tasks/features/${fid}/` });
+  const runs: Runs = workerRuns(home, timings, { streams, steps, changed, scheduler: () => scheduler, watcher: () => watcher });
+  const scheduler: Scheduler = createScheduler({ home, runs, changed, ...(timings.tickMs === undefined ? {} : { tickMs: timings.tickMs }) });
+  const watcher = watchProjects(initial, (change) => {
+    hub.notify(change);
+    scheduler.wake();
+  }, timings.catchUpMs === undefined ? {} : { catchUpMs: timings.catchUpMs });
   // Plan versions (S20): one pass over every Feature now (edits made while the worker was off), then on each change.
   const stopPlanSync = hookPlanSync(watcher, () => {
     try {
-      return readProjects(options.home);
+      return readProjects(home);
     } catch {
       return [];
     }
   });
   for (const project of initial) void syncProject(project);
   return {
-    live: { hub, watcher, slots: options.slots },
+    live: { hub, watcher, runs, scheduler, gates: createGateRoutes({ home, runs, scheduler }, BODY_LIMIT), streams, steps },
     teardown: () => {
       stopPlanSync();
       watcher.close();
       hub.close();
+      streams.close();
     },
   };
 }
 
-export function startServer(options: ServerOptions & { port: number }): Promise<RunningServer> {
+// Ends the runs first, so their last events still reach the clients.
+async function closeServer(server: http.Server, live: Live, teardown: () => void): Promise<void> {
+  // First, so that the ends of the runs start nothing. It is closed at once, so ending the scripts that are on,
+  // which it may be waiting for, starts nothing either.
+  const scheduled = live.scheduler.stop();
+  // Before the scripts are ended, so that no waiting lookup takes the turn of one of them.
+  dropWaitingLookups();
+  await endTrees();
+  await scheduled;
+  await live.runs.stopAll();
+  await live.steps.drain();
+  teardown();
+  await new Promise((resolve) => setTimeout(resolve, FLUSH_MS));
+  await new Promise<void>((done) => {
+    server.close(() => done());
+    server.closeAllConnections();
+  });
+  // A request that was still being answered may have started a lookup since.
+  dropWaitingLookups();
+  await endTrees();
+}
+
+// Old history goes once per start. It runs beside the requests, and a failure stops nothing.
+async function cleanUpHistory(home: string, runs: Runs): Promise<void> {
+  try {
+    const days = readHistoryDays(home);
+    await cleanHistory({ projects: readProjects(home), days, active: runs.active });
+  } catch (error) {
+    console.warn(`history: nothing was cleaned up: ${(error as Error).message}`);
+  }
+}
+
+// The waits a test shortens. None of them is a setting of the person's.
+export interface Timings {
+  // How long an answer of the merge check is kept, and how often Up next looks again.
+  readonly mergeKeptMs?: number;
+  readonly tickMs?: number;
+  // How long a run's input stays open after its last turn.
+  readonly waits?: Waits;
+  // How long a run may go without a new step, instead of the setting `watchdogMinutes`.
+  readonly watchdogMs?: number;
+  // How long a planning run whose turn goes on is left after the plan gate was shown.
+  readonly gateMs?: number;
+  // The watcher's; see WatchOptions.
+  readonly catchUpMs?: readonly number[];
+}
+
+export function startServer(options: { home: string; port: number; timings?: Timings }): Promise<RunningServer> {
   const version = packageVersion();
-  const hub = createEventHub({ board: () => buildBoard(readProjects(options.home), boardOptions(options.slots)) });
-  const { live, teardown } = startLive(options, hub);
+  const token = ensureToken(options.home);
+  const { live, teardown } = startLive(options.home, options.timings ?? {});
+  const context: Server = { home: options.home, version, token, live };
   return new Promise((resolve, reject) => {
     const server = http.createServer({ maxHeaderSize: HEADER_LIMIT }, (req, res) => {
       letAppRead(req, res);
@@ -258,7 +391,7 @@ export function startServer(options: ServerOptions & { port: number }): Promise<
         sendError(res, 403, refused);
         return;
       }
-      route(req, res, options.home, version, live).catch((error: unknown) => sendFailure(res, error));
+      route(req, res, context).catch((error: unknown) => sendFailure(res, error));
     });
     server.once('error', (error) => {
       teardown();
@@ -266,16 +399,14 @@ export function startServer(options: ServerOptions & { port: number }): Promise<
     });
     server.listen(options.port, LOOPBACK_HOST, () => {
       const port = (server.address() as AddressInfo).port;
-      resolve({
-        url: `http://${LOOPBACK_HOST}:${port}`,
-        port,
-        close: () =>
-          new Promise<void>((done) => {
-            teardown();
-            server.close(() => done());
-            server.closeAllConnections();
-          }),
-      });
+      // Only now: a second worker that cannot listen must not end the first one's runs.
+      const running = { url: `http://${LOOPBACK_HOST}:${port}`, port, close: () => closeServer(server, live, teardown) };
+      live.runs.cleanUp().then(() => {
+        resolve(running);
+        live.scheduler.start();
+        // After the leftovers are ended, so that their Features count as idle.
+        void cleanUpHistory(options.home, live.runs);
+      }, reject);
     });
   });
 }

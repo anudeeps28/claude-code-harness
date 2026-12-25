@@ -72,7 +72,8 @@ test("passwords, keys, patches and quoted file text are left out of the worker's
     openai: `sk-${mark('oa')}${pad}`,
     slack: `xoxb-${mark('sl')}-${pad}`,
     aws: ['AKIA', 'ZQAWSPLANTED1234'].join(''),
-    access: mark('accesskey'),
+    // The worker starts only with a token of 64 hex characters.
+    access: 'facade'.repeat(11).slice(0, 64),
   };
   let quoted = '';
   try {
@@ -83,7 +84,7 @@ test("passwords, keys, patches and quoted file text are left out of the worker's
   assert.ok(quoted.includes(mark('file').slice(0, 6)), `companion: the JSON error quotes the text: ${quoted}`);
   const home = tempHome();
   fs.mkdirSync(home, { recursive: true });
-  fs.writeFileSync(path.join(home, 'token'), mark('accesskey'));
+  fs.writeFileSync(path.join(home, 'token'), secrets['access']!);
   const message = [
     'harmless-crash-mark', ...Object.values(secrets), quoted,
     ['-----BEGIN ', 'PRIVATE KEY-----'].join(''), mark('block'), ['-----END ', 'PRIVATE KEY-----'].join(''),
@@ -102,8 +103,8 @@ test("passwords, keys, patches and quoted file text are left out of the worker's
     const text = logText(home);
     assert.ok(text.includes('harmless-crash-mark'), `companion: the crash is in the log: ${text}`);
     assert.ok(text.includes('[left out]'), 'what is left out is said to be');
-    const planted = ['pw', 'tk', 'sc', 'ky', 'url', 'gh', 'an', 'oa', 'sl', 'accesskey', 'block', 'removed', 'added',
-      'bearer', 'property', 'environment'].map(mark).concat('ZQAWSPLANTED', 'zqfile');
+    const planted = ['pw', 'tk', 'sc', 'ky', 'url', 'gh', 'an', 'oa', 'sl', 'block', 'removed', 'added',
+      'bearer', 'property', 'environment'].map(mark).concat('facade', 'ZQAWSPLANTED', 'zqfile');
     for (const name of fs.readdirSync(path.join(home, 'logs'))) {
       const file = fs.readFileSync(path.join(home, 'logs', name), 'utf8');
       assert.deepEqual(planted.filter((part) => file.includes(part)), [], `${name}: ${file}`);

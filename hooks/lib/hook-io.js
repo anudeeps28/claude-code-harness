@@ -135,9 +135,14 @@ function pruneOldRotations(filePath, keep) {
 }
 
 // PreToolUse deny — exit 2 + JSON on stdout. Prevents the tool call outright.
+// Claude Code shows an exit-2 refusal from stderr, so the reason goes there too, on one line. writeSync is
+// done before the exit. A failed write is ignored: throwing here would let runHook fail open.
 function deny(reason, rule) {
   recordMetric({ decision: 'deny', rule });
   process.stdout.write(JSON.stringify({ decision: 'deny', reason }));
+  try {
+    fs.writeSync(2, `${currentHookName}: refused: ${String(reason).replace(/\s+/g, ' ').trim()}\n`);
+  } catch { /* the refusal stands without its stderr line */ }
   process.exit(2);
 }
 

@@ -14,6 +14,7 @@ import { APP_ORIGIN, registerScheme, serveScheme } from './scheme.js';
 import { createSystemPings } from './system-pings.js';
 import { startedFromTerminal } from './worker-env.js';
 import { createWorkerKeeper, type KeeperState, type WorkerKeeper } from './worker-keeper.js';
+import { keyFile, readKey, withKey } from './worker-key.js';
 import { appWorkerPort } from './worker-port.js';
 import { probeWorker } from './worker-probe.js';
 import { createWorkerProcess, spawnProgram } from './worker-process.js';
@@ -62,10 +63,19 @@ function refuseEveryPermission(): void {
   defaultSession.setDevicePermissionHandler(() => false);
 }
 
+const workerAddress = () => (state.state === 'ready' ? state.address : null);
+const workerKey = () => readKey(keyFile(process.env, os.homedir()));
+
 function refuseOtherRequests(): void {
   session.defaultSession.webRequest.onBeforeRequest((details, decide) => {
-    const worker = state.state === 'ready' ? state.address : null;
-    decide({ cancel: !mayRequest(details.url, worker) });
+    decide({ cancel: !mayRequest(details.url, workerAddress()) });
+  });
+}
+
+// Added below the page, which never sees the key and whose request stays one the worker answers without asking first.
+function sendWorkerKey(): void {
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, send) => {
+    send({ requestHeaders: { ...withKey(details.url, workerAddress(), details.requestHeaders, workerKey) } });
   });
 }
 
@@ -199,10 +209,11 @@ function run(): void {
     .then(() => {
       refuseEveryPermission();
       refuseOtherRequests();
+      sendWorkerKey();
       serveScheme();
       const opening = openWindow();
       // The screenshot command's window may run beside the app, and announces nothing.
-      if (!app.commandLine.hasSwitch(NEVER_START_SWITCH)) pings = createSystemPings(openCard);
+      if (!app.commandLine.hasSwitch(NEVER_START_SWITCH)) pings = createSystemPings(openCard, workerKey);
       keeper = keepWorker();
       keeper.start();
       return opening;

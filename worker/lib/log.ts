@@ -3,6 +3,7 @@
 // its own log in the same line form; neither module may import the other.
 import fs from 'node:fs';
 import path from 'node:path';
+import { OWNER_FILE, OWNER_FOLDER } from './common.js';
 import { clean, errorText } from './log-filter.js';
 
 export type LogFacts = Readonly<Record<string, string | number>>;
@@ -84,10 +85,10 @@ export function createLog({ folder, version, now }: LogOptions): WorkerLog {
   const append = (event: string, rest: string, at: number) => {
     const entry = limited(`${new Date(at).toISOString()} ${WRITER} ${version} ${event}${rest}\n`);
     try {
-      fs.mkdirSync(folder, { recursive: true });
+      fs.mkdirSync(folder, { recursive: true, mode: OWNER_FOLDER });
       const size = sizeOf(file);
       if (size > 0 && size + Buffer.byteLength(entry) > FILE_LIMIT) rotate(folder);
-      fs.appendFileSync(file, entry);
+      fs.appendFileSync(file, entry, { mode: OWNER_FILE });
     } catch (error) {
       if (!said) console.log(`the log cannot be written: ${file}: ${(error as Error).message}`);
       said = true;

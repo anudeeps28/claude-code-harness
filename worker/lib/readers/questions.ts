@@ -4,6 +4,8 @@ import { stripBom } from '../common.js';
 
 export interface Question {
   readonly id: string;
+  // As it is written, one the worker does not know included; null when there is none.
+  readonly kind: string | null;
   readonly text: string;
   readonly answer: unknown;
   readonly options: readonly unknown[];
@@ -19,6 +21,7 @@ function toQuestion(raw: unknown): Question | null {
   const q = raw as Record<string, unknown>;
   return {
     id: typeof q['id'] === 'string' ? q['id'] : '',
+    kind: typeof q['kind'] === 'string' ? q['kind'] : null,
     text: typeof q['text'] === 'string' ? q['text'] : '',
     answer: q['answer'] ?? null,
     options: Array.isArray(q['options']) ? q['options'] : [],

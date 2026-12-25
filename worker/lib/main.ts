@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { errorText } from './log-filter.js';
 import { createLog } from './log.js';
-import { harnessHome, readSettings } from './settings.js';
+import { harnessHome, readHistoryDays, readRunSettings, readSettings } from './settings.js';
 import { packageVersion, startServer } from './server.js';
 
 // The desktop app sets these for the worker it starts. They are read once and removed, so that no program
@@ -32,20 +32,24 @@ process.on('uncaughtException', die);
 process.on('unhandledRejection', die);
 
 async function main(): Promise<void> {
-  const { port, slots } = readSettings(home, process.env);
+  const { port } = readSettings(home, process.env);
+  // Checked at start, so that a wrong setting is said here and not at the first build.
+  readRunSettings(home);
+  readHistoryDays(home);
   try {
-    const server = await startServer({ home, port, slots });
+    const server = await startServer({ home, port });
+    // Once: a second signal must not cut off the ending of the runs.
     let stopping = false;
     const stop = () => {
       if (stopping) return;
       stopping = true;
-      void server.close().then(() => {
+      server.close().then(() => {
         log.write('worker-stopped', { pid: process.pid });
         process.exit(0);
-      });
+      }).catch(die);
     };
-    process.on('SIGINT', stop);
-    process.on('SIGTERM', stop);
+    // A run leads its own process group, so a closed terminal reaches the worker only: SIGHUP ends the runs too.
+    for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, stop);
     // A pipe from the app closes when the app ends, however it ends.
     if (stopOnStdinEnd) process.stdin.on('end', stop).on('error', stop).resume();
     log.write('worker-started', { address: server.url, pid: process.pid, system: process.platform });

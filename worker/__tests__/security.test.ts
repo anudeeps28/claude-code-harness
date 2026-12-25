@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
-import { spawnWorker, request, tempHome, cleanup } from './helpers.js';
+import { spawnWorker, request, tempHome, tokenFor, cleanup } from './helpers.js';
 
 test('a foreign Host or Origin is refused and no CORS header is sent (AC5)', async () => {
   const home = tempHome();
@@ -44,7 +44,7 @@ const APP = 'app://harness';
 // The status and headers of the event stream, which never ends by itself.
 function streamHead(port: number, origin?: string): Promise<{ status: number; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
-    const headers: Record<string, string> = origin === undefined ? {} : { Origin: origin };
+    const headers = { Authorization: `Bearer ${tokenFor(port) ?? ''}`, ...(origin === undefined ? {} : { Origin: origin }) };
     const req = http.get({ host: '127.0.0.1', port, path: '/api/events', headers }, (res) => {
       resolve({ status: res.statusCode ?? 0, headers: res.headers });
       req.destroy();

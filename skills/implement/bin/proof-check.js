@@ -93,6 +93,9 @@ function checkSections(sections) {
   return { problems, people };
 }
 
+// The kind a criterion's Proof line starts with, bold and backticks aside; '' when it has none.
+const proofKind = (proof) => String(proof || '').replace(/[*`]/g, '').trim().split(/\s+[—–-]\s+|\s+/)[0].toLowerCase();
+
 function checkList(text, prefix, where) {
   const criteria = parseCriteria(text);
   if (!criteria) return { problems: [`${prefix}no "${HEADING}" list in ${where}`], people: [] };
@@ -106,7 +109,7 @@ function checkList(text, prefix, where) {
       else if (PLACEHOLDER.test(c.fields[f].trim())) problems.push(`${label}: "${f}:" is empty or a placeholder`);
     }
     if ('Proof' in c.fields) {
-      const kind = c.fields.Proof.split(/\s+[—–-]\s+|\s+/)[0].toLowerCase();
+      const kind = proofKind(c.fields.Proof);
       if (!PROOF_KINDS.includes(kind)) {
         problems.push(`${label}: proof kind "${kind}" is not one of ${PROOF_KINDS.join(', ')}`);
       } else if (kind === 'sign-off') {
@@ -138,4 +141,4 @@ function main(argv) {
 
 if (require.main === module) main(process.argv.slice(2));
 
-module.exports = { PROOF_KINDS, parseCriteria, check, storySections };
+module.exports = { PROOF_KINDS, parseCriteria, check, proofKind, storySections };

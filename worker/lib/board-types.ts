@@ -1,5 +1,7 @@
 // The /api/board shape of worker/README.md's Interface.
 import type { Project } from './projects.js';
+import type { UpNextView } from './up-next-view.js';
+import type { LiveView } from './watchdog.js';
 
 export type Dot = 'ask' | 'live' | 'stuck' | 'pr' | 'hollow' | 'done';
 export type Bar = 'done' | 'inProgress' | 'question' | 'stuck' | 'empty';
@@ -29,6 +31,12 @@ export interface BoardCard {
   readonly waitsOn: WaitsOn | null;
   readonly need: Need | null;
   readonly [NEEDS_READ]?: boolean;
+  // The number in Up next, from 1; null for a card that has none.
+  readonly position: number | null;
+  // null for a card no control has touched; a run that ended by itself and whose processes will not stop is `pausing`.
+  readonly control: 'pausing' | 'paused' | 'parked' | null;
+  // The run's last message on a "Waiting on you" card.
+  readonly lastMessage: string | null;
 }
 
 export type Lane = 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
@@ -81,7 +89,7 @@ export interface Board {
     readonly inPr: readonly BoardCard[];
     readonly merged: readonly BoardCard[];
   };
-  // Features merged more than a day before `now`.
+  // Features merged more than a day before `now`, and those finished without a PR whose task is closed.
   readonly completed: readonly BoardCard[];
   readonly counts: {
     readonly needsYou: number;
@@ -95,10 +103,12 @@ export interface Board {
 
 export interface BoardOptions {
   readonly now: Date;
-  // Feature ids the worker itself started; every other run is read-only ("started in a terminal").
+  // `<project>/<fid>` of each run the worker itself started; every other run is read-only ("started in a terminal").
   readonly workerRuns: ReadonlySet<string>;
-  // How many Features may build at once.
-  readonly slots?: number;
   // Show only this project; the slots in use are still counted over all of them.
   readonly only?: string;
+  // What a run of the worker shows beyond its files, by `<project>/<fid>`.
+  readonly live?: ReadonlyMap<string, LiveView>;
+  // What waits and what holds a slot; without it nothing waits, and the slots in use are the started Features.
+  readonly upNext?: UpNextView;
 }

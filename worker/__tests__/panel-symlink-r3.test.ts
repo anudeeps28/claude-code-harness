@@ -29,12 +29,26 @@ function link(t: TestContext, target: string, at: string, type?: 'dir' | 'file')
   }
 }
 
+// Windows refuses to move a folder while a program has something in it open, as the worker or a virus scanner may for
+// a moment.
+function move(from: string, to: string): void {
+  const until = Date.now() + 5000;
+  for (;;) {
+    try {
+      return fs.renameSync(from, to);
+    } catch (error) {
+      if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM' || Date.now() >= until) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
 // Moves folder/<rel> to outside/<rel> and puts a symlink in its place. false when the link cannot be made.
 function redirect(t: TestContext, folder: string, outside: string, rel: readonly string[]): boolean {
   const from = path.join(folder, ...rel);
   const to = path.join(outside, ...rel);
   fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.renameSync(from, to);
+  move(from, to);
   return link(t, to, from, 'dir');
 }
 

@@ -20,6 +20,14 @@ export function sendError(res: ServerResponse, status: number, message: string):
   sendJson(res, status, { error: message });
 }
 
+// True when the method is allowed; otherwise the 405 is already sent.
+export function allows(res: ServerResponse, method: string, ...methods: string[]): boolean {
+  if (methods.includes(method)) return true;
+  res.setHeader('allow', methods.join(', '));
+  sendError(res, 405, `method ${method} is not allowed here`);
+  return false;
+}
+
 // Reads the whole body as JSON. Over the limit (declared or running) it stops keeping data and rejects with 413;
 // the caller answers, and the server closes the connection after the reply.
 export function readJsonBody(req: IncomingMessage, limit: number): Promise<unknown> {

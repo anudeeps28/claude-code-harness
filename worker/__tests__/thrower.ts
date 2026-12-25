@@ -3,7 +3,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tempDir, workerDir } from './helpers.js';
+import { tempDir, workerCommand } from './helpers.js';
 
 export interface Crash {
   // 'thrown' and 'rejected': once asked to, nobody catches it. 'at-start': the start itself fails.
@@ -51,19 +51,17 @@ export interface Running {
 const START_LIMIT_MS = 15_000;
 
 // Settles when it prints its start line, or ends without one.
-export async function startCrashable(home: string, crash?: Crash, extra: NodeJS.ProcessEnv = {}): Promise<Running> {
+export async function startCrashable(home: string, crash?: Crash, extra: Readonly<Record<string, string>> = {}): Promise<Running> {
   const folder = tempDir('worker-thrower-');
   const script = path.join(folder, 'thrower.cjs');
   const planFile = path.join(folder, 'plan.json');
   const now = path.join(folder, 'now');
   fs.writeFileSync(script, THROWER);
   if (crash) fs.writeFileSync(planFile, JSON.stringify(crash));
-  const env = {
-    ...process.env, HARNESS_HOME: home, HARNESS_WORKER_PORT: '0', HARNESS_STOP_ON_STDIN_END: '1',
-    THROW_PLAN: planFile, THROW_NOW: now, ...extra,
-  };
-  const args = [...(crash ? ['--require', script] : []), path.join(workerDir, 'dist', 'lib', 'main.js')];
-  const child = spawn(process.execPath, args, { env, stdio: 'pipe' });
+  const { file, cwd, env } = workerCommand({
+    home, env: { HARNESS_STOP_ON_STDIN_END: '1', THROW_PLAN: planFile, THROW_NOW: now, ...extra },
+  });
+  const child = spawn(process.execPath, [...(crash ? ['--require', script] : []), file], { cwd, env, stdio: 'pipe' });
   let stdout = '';
   let stderr = '';
   child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });

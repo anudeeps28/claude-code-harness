@@ -89,10 +89,13 @@ with dozens of pre-existing modified files. Comparing the raw `git status` again
 then flags every one of them, so a rule meant to catch a rare scope violation instead orders a
 **stop after every step of every run in a dirty tree**.
 
-Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, or one the
+Every *newly* changed path should be one a builder reported or the story's `**Files:**` names, a
+`docs/self-check.md` this run created (its `self-check-created:` line, `skills/implement/SKILL.md`, "Interface"), a
+`.gitleaksignore` line added on the person's answer to a password find, a file of a small repair of a red test
+(made after the story's commit), or one the
 docs freshness job (step 6b) edited: `CONTEXT.md`, the Interface blocks of the story's touched modules and the
 `## Interface` block of a module listed in the story's `## Interface gaps` are allowed paths for that 6b job, and for a Feature's docs check over the whole branch, only (a builder never edits a gap module). A path
-that appears here but is named by **neither** means an agent edited outside its scope. Surface it
+that appears here but is named by **none** of these means an agent edited outside its scope. Surface it
 loudly, name the file, and **stop**: it will otherwise ship inside the story's diff unnoticed. Ignore
 paths that are gitignored and the story workspace (`tasks/stories/<id>/`); a leftover lock directory
 under `verify-lock: global` is not a stray edit: do not report it, and **never remove the global lock by
@@ -103,7 +106,8 @@ empty ownerless one; a lock held by a live owner is waited on.
 
 The loop commits by path, never `git add -A`. Before every commit, `git diff --cached --name-only`
 must hold only that story's paths: anything else in the index (a stuck story's leftovers, someone
-else's staging) is a stop, never committed.
+else's staging) is a stop, never committed. The one exception is the merge from the base branch
+(`worktree.js catch-up` and `catch-up-finish`), which holds what the base branch brought in.
 
 ---
 

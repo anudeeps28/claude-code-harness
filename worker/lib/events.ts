@@ -7,6 +7,7 @@ import { createNeedTracker } from './events-need.js';
 import { boardFrame, frame, keysOf, locate, owedAfter } from './events-owed.js';
 import type { Target } from './events-owed.js';
 import { createSent, startRecheck } from './events-recheck.js';
+import { onMergedAnswer } from './merged-prs.js';
 import type { WatchChange } from './watch.js';
 
 export const DEFAULT_DEBOUNCE_MS = 150;
@@ -153,6 +154,8 @@ export function createEventHub(options: EventHubOptions): EventHub {
   });
   const ping = startPing(fanout, options.pingMs ?? DEFAULT_PING_MS);
   const recheck = startRecheck(check);
+  // The board does not wait for a merge check, so its answer is a change of its own.
+  const stopAnswers = onMergedAnswer((project) => debouncer.notify({ kind: 'project', project }));
 
   const addClient = async (client: Writable, known: readonly string[] | null = null): Promise<void> => {
     joining += 1;
@@ -179,6 +182,7 @@ export function createEventHub(options: EventHubOptions): EventHub {
       closed = true;
       clearInterval(ping);
       clearInterval(recheck);
+      stopAnswers();
       debouncer.clear();
       fanout.close();
     },

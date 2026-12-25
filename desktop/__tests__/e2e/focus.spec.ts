@@ -2,7 +2,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { openApp, packaged } from './support/launch.js';
+import { askWorker, openApp, packaged } from './support/launch.js';
 import {
   desktopDir, HOSTILE_TITLE, removeDir, tempDir, writeBoardWorld, writeFeature,
 } from './support/world.js';
@@ -35,15 +35,12 @@ async function onFocus(write: (home: string) => void, run: (page: Page) => Promi
   }
 }
 
-const address = (page: Page) =>
-  page.evaluate(() => new URLSearchParams(window.location.hash.slice(1)).get('worker'));
-
 test('three decisions, one at a time (AC1)', async () => {
   await onFocus(writeBoardWorld, async (page) => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Three things need you. The rest is moving.');
-    const board = (await (await fetch(`${await address(page)}/api/board`)).json()) as {
+    const board = await askWorker<{
       columns: { needsYou: { project: string; title: string; need: { text: string } }[] };
-    };
+    }>(page, '/api/board');
     const needs = board.columns.needsYou;
     expect(needs).toHaveLength(3);
     expect(new Set(needs.map((n) => n.title)).size, 'three different titles').toBe(3);
@@ -144,7 +141,7 @@ test('Since you left lists what happened, with times (AC3)', async () => {
     await expect(since(page), 'the ninth is left out').not.toContainText('Usage billing started story 1');
     await expect(page.locator('main img'), 'no element was made of a title').toHaveCount(0);
 
-    const reply = (await (await fetch(`${await address(page)}/api/activity`)).json()) as { events: { text: string }[] };
+    const reply = await askWorker<{ events: { text: string }[] }>(page, '/api/activity');
     console.log('GET /api/activity:', JSON.stringify(reply));
     expect(reply.events.map((e) => e.text)).toEqual(newest.map(([text]) => text));
     await picture(page, 'since-you-left');

@@ -8,7 +8,7 @@ const APP_ID = 'dev.harness.desktop';
 
 const log = (line: string) => console.log(line);
 
-export function createSystemPings(open: (card: string) => void): Pings {
+export function createSystemPings(open: (card: string) => void, key: () => string | null): Pings {
   if (process.platform === 'win32') {
     // From the repo the program is Electron's own, which Windows knows by its file.
     app.setAppUserModelId(app.isPackaged ? APP_ID : process.execPath);
@@ -24,5 +24,6 @@ export function createSystemPings(open: (card: string) => void): Pings {
     },
     open,
     log,
+    key,
   });
 }

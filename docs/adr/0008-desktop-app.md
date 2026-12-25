@@ -59,8 +59,9 @@ The Feature's later stories build the parts about the worker and notifications.
   (the Mac package is signed ad hoc).
 - Two workers can still run at once in two rare cases: the app's worker sits on a free port because another
   program held the configured one, that program ends and a person then starts a worker there; or a worker that was
-  already frozen holds the port when the app opens, and cannot be told from another program. A worker only reads
-  projects today; this is settled before the worker starts builds (#6jFR2939GVWGq4M2).
+  already frozen holds the port when the app opens, and cannot be told from another program. Workers now
+  start builds too ([ADR-0009](0009-worker-starts-and-owns-runs.md)): two on one home save their runs and the queue
+  under a lock and leave each other's live runs alone. What is left of this is tracked in #6jFR2939GVWGq4M2.
 - The TypeScript is not read by boundary checks 1, 5 and 6, so the map's **Depends on** column does not show that
   `desktop` depends on `worker`; the Interface and the map row say it.
 

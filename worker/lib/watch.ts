@@ -12,6 +12,10 @@ export interface WatchChange {
 
 export type WatchListener = (change: WatchChange) => void;
 
+// Whether a change can be one of this Feature's files; `tasks/` alone stands for any of them.
+export const touchesFeature = (relPath: string, fid: string): boolean =>
+  relPath === 'tasks/' || relPath.startsWith(`tasks/features/${fid}/`);
+
 export interface ProjectWatcher {
   add(project: Project): void;
   remove(id: string): void;
@@ -26,7 +30,8 @@ export const REARM_START_MS = 250;
 export const REARM_MAX_MS = 30000;
 // A watcher that ran this long without an error was healthy: the next error starts the back-off over.
 export const HEALTHY_MS = 60000;
-// The synthetic change sent when a project's tasks/ comes (back): "everything under tasks/ may have changed".
+// The synthetic change: "everything under tasks/ may have changed". Sent for every watched project a while after the set of
+// armed watchers changes, and at once for one whose tasks/ has just come (back) or that is re-armed after an error.
 export const TASKS_ROOT_PATH = 'tasks/';
 // macOS does not say when a watch is live, and arming or closing one rebuilds the stream that all watches share, so a
 // change made just then is never reported. After either, every watched project is refreshed, this long afterwards.
@@ -82,8 +87,10 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
       if (entry.watcher !== null) emit({ project: id, relPath: TASKS_ROOT_PATH });
     }
   };
+  // One pending set, started over each time, and none while nothing is watched.
   const catchUp = (): void => {
     cancelCatchUps();
+    if (![...entries.values()].some((entry) => entry.watcher !== null)) return;
     catchUps = (options.catchUpMs ?? CATCH_UP_MS).map((ms) => {
       const timer = setTimeout(refreshAll, ms);
       timer.unref();
@@ -99,12 +106,14 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
   };
 
   // Starts the watcher, or a retry loop while tasks/ cannot be watched; both are dropped when the entry leaves the map.
-  // `recovered`: tasks/ was watched before or is being retried, so the hub is told to refresh once it is armed.
+  // `recovered`: tasks/ was watched before or is being retried, so the listeners are told to refresh once it is armed.
+  // Not left to the later refreshes: a watcher that errors again before they fire would be skipped each time.
   const start = (project: Project, entry: Entry, recovered: boolean, again = false): void => {
     const live = () => entries.get(project.id) === entry;
     const tasksDir = path.join(project.path, 'tasks');
     const lost = (): void => {
       stop(entry);
+      catchUp();
       if (live()) start(project, entry, true);
     };
     // The watcher errored: re-arm after a growing wait, so one that fails at once cannot spin.

@@ -10,14 +10,16 @@ updated: YYYY-MM-DDTHH:MM:SSZ
 gate-shown: no
 plan-approved: no
 tests: [passed]/[passed+failed]   (a standalone run only; written at the commit step)
+ci-owed: [suite] = [check name]   (only for a suite left to CI, one line each)
 
 <!-- `step` is the step in flight, the one `/implement --resume` starts again: understand, goal, plan,
      interface, tests, red, code, green, review,
      commit, local-test, panel, e2e-gate, pr, and done once the PR
-     is open (interface runs only with an approved Interface change). While `step` is review,
+     is open and CI owes nothing (interface runs only with an approved Interface change). While `step` is review,
      a `round: <n>` line says which review round (1 to 5). There is no per-task table: the story is
      the unit. The orchestrator overwrites the header at every step boundary, keeping `gate-shown`,
-     `plan-approved` and `tests` as they are (only the plan gate, `feature-state.js approve` and the commit step write them). -->
+     `plan-approved` and `tests` as they are (only the plan gate, `feature-state.js approve` and the commit step write them),
+     and keeping every `ci-owed:` and `self-check-created:` line. -->
 
 ## Red evidence
 

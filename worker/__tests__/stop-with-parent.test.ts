@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { cleanup, request, tempDir, tempGitProject, tempHome, workerDir } from './helpers.js';
+import { cleanup, pathWithoutClaude, request, tempDir, tempGitProject, tempHome, useToken, workerCommand } from './helpers.js';
 
 const START_TIMEOUT_MS = 15000;
 
@@ -18,11 +18,9 @@ interface Started {
 }
 
 // helpers.ts gives its workers no standard input, so this file starts its own.
-function start(asked: string | null, home = tempHome(), extra: NodeJS.ProcessEnv = {}): Promise<Started> {
-  const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_HOME: home, HARNESS_WORKER_PORT: '0', ...extra };
-  if (asked === null) delete env['HARNESS_STOP_ON_STDIN_END'];
-  else env['HARNESS_STOP_ON_STDIN_END'] = asked;
-  const child = spawn(process.execPath, [path.join(workerDir, 'dist', 'lib', 'main.js')], { env, stdio: 'pipe' });
+function start(asked: string | null, home = tempHome(), extra: Readonly<Record<string, string>> = {}): Promise<Started> {
+  const { file, cwd, env } = workerCommand({ home, env: { ...extra, HARNESS_STOP_ON_STDIN_END: asked } });
+  const child = spawn(process.execPath, [file], { cwd, env, stdio: 'pipe' });
   const exited = new Promise<number | null>((done) => child.once('exit', (code) => done(code)));
   return new Promise((resolve, reject) => {
     let output = '';
@@ -33,6 +31,7 @@ function start(asked: string | null, home = tempHome(), extra: NodeJS.ProcessEnv
       const line = /worker listening on http:\/\/127\.0\.0\.1:(\d+)/.exec(output);
       if (line) {
         clearTimeout(timer);
+        useToken(Number(line[1]), home);
         resolve({ child, port: Number(line[1]), home, exited });
       }
     });
@@ -100,9 +99,9 @@ test('what the worker runs does not inherit the two variables the app set for it
   try {
     worker = await start('1', home, {
       ELECTRON_RUN_AS_NODE: '1',
-      PATH: `${bin}${path.delimiter}${process.env['PATH'] ?? ''}`,
+      PATH: `${bin}${path.delimiter}${pathWithoutClaude()}`,
     });
-    await request(worker.port, 'GET', '/api/features/proj/f1');
+    assert.equal((await request(worker.port, 'GET', '/api/features/proj/f1')).status, 200);
     await until(() => fs.existsSync(seen), 'the worker ran the stand-in git');
     const names = fs.readFileSync(seen, 'utf8').split('\n').map((line) => line.split('=')[0]);
     assert.ok(names.includes('HARNESS_HOME'), 'companion: the record holds what git was given');

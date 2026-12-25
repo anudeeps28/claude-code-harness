@@ -6,7 +6,7 @@ import path from 'node:path';
 import { HttpError } from '../lib/http-json.js';
 import { readProjects } from '../lib/projects.js';
 import { readSettings, writeFileAtomic } from '../lib/settings.js';
-import { spawnWorker, request, tempHome, cleanup, workerDir } from './helpers.js';
+import { spawnWorker, request, tempHome, cleanup, workerDir, tokenFor } from './helpers.js';
 
 const BOM = '﻿';
 
@@ -59,7 +59,7 @@ test('readSettings: a BOM is stripped and bad JSON is named plainly (finding 3, 
   const bom = homeWith('settings.json', `${BOM}{"port": 4555}`);
   const bad = homeWith('settings.json', '{nope');
   try {
-    assert.deepEqual(readSettings(bom, {}), { port: 4555, slots: 5 });
+    assert.deepEqual(readSettings(bom, {}), { port: 4555 });
     const file = path.join(bad, 'settings.json');
     assert.throws(() => readSettings(bad, {}), (error: unknown) => (error as Error).message === `${file} is not valid JSON`);
   } finally {
@@ -115,14 +115,15 @@ test('a declared body over the limit gets 413 at once (finding 7)', async () => 
   const home = tempHome();
   const worker = await spawnWorker({ home });
   try {
-    const head = `POST /api/projects HTTP/1.1\r\nHost: 127.0.0.1:${worker.port}\r\ncontent-type: application/json\r\ncontent-length: 10000000\r\nconnection: close\r\n\r\n`;
+    const auth = `Authorization: Bearer ${tokenFor(worker.port)}`;
+    const head = `POST /api/projects HTTP/1.1\r\nHost: 127.0.0.1:${worker.port}\r\n${auth}\r\ncontent-type: application/json\r\ncontent-length: 10000000\r\nconnection: close\r\n\r\n`;
     const out = await raw(worker.port, head);
     assert.match(out, /^HTTP\/1\.1 413/, out);
     // A chunked body that grows past the limit is cut off with 413 too.
     const chunk = 'x'.repeat(8192);
     let body = '';
     for (let i = 0; i < 16; i++) body += `${chunk.length.toString(16)}\r\n${chunk}\r\n`;
-    const chunked = `POST /api/projects HTTP/1.1\r\nHost: 127.0.0.1:${worker.port}\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n${body}`;
+    const chunked = `POST /api/projects HTTP/1.1\r\nHost: 127.0.0.1:${worker.port}\r\n${auth}\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n${body}`;
     assert.match(await raw(worker.port, chunked), /^HTTP\/1\.1 413/);
   } finally {
     await worker.stop();

@@ -21,7 +21,8 @@ export function summarize(placed: readonly Placed[]): Summary {
   };
 }
 
-// A started, unfinished Feature holds a slot; the number may be above the total.
+// For a board made without the worker's own count (up-next-view.ts): a started, unfinished Feature holds a slot. The
+// number may be above the total.
 export function slotsInUse(placed: readonly Placed[]): number {
   return placed.filter((p) => p.card.lane === 'running').length;
 }

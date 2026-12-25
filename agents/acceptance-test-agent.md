@@ -9,7 +9,7 @@ owner: implement
 ## Interface
 
 **Inputs:** Your brief must contain: the story id or branch name, the plan path (`tasks/stories/<id>/plan.md`) and the Goal path (the story's `brief.md` Goal heading, or the Feature's `test-strategy.md`). It may also carry the work folder, state folder and base ref (ADR-0004), a `Test lock:` prefix, the `Source requirements` ticket, and, for a Feature panel, the Feature id, the Feature plan and the scripts folder (`<skill-dir>/bin`).
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then PASS, FAIL or PARTIAL per criterion in its report template. It writes the same report to `tasks/stories/<id>/acceptance.md`, and nowhere else.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then PASS, FAIL or PARTIAL per criterion in its report template, with the result and duration in seconds of each whole suite it ran, or `did not run: <reason>`. It writes the same report to `tasks/stories/<id>/acceptance.md`, and nowhere else.
 **Callable parts:** none
 **Never breaks:** it verifies and never fixes code. A criterion is PASS only when a test that exercises it passes. It never declares PASS on a criterion that needs a human ruling.
 
@@ -94,8 +94,11 @@ Record:
 - Tests passed
 - Tests failed (with names and error messages)
 - Any new tests that were added as part of this feature
+- Per whole suite, its result and its duration in seconds
 
 If tests fail, record them but continue — you still need to check acceptance criteria.
+
+A suite this machine cannot run is `did not run: <reason>`, naming what is missing. A criterion whose only proof did not run is never PASS: mark it AWAITING SIGN-OFF, with that line as its evidence.
 
 ---
 
@@ -129,7 +132,7 @@ Rate each criterion:
 - **PASS** — Test exists, test passes, behavior matches
 - **FAIL** — Test missing, test fails, behavior doesn't match, or the modality's harness/probe wasn't built
 - **PARTIAL** — Test exists but doesn't fully cover the criterion
-- **AWAITING SIGN-OFF** — No machine oracle (structured-human-acceptance modality): actual behavior surfaced via the observability plan, ready for a human ruling — show the evidence and state exactly what to judge
+- **AWAITING SIGN-OFF** — No machine oracle (structured-human-acceptance modality), or its only proof did not run: actual behavior surfaced via the observability plan, ready for a human ruling — show the evidence and state exactly what to judge
 - **UNTESTABLE** — Cannot be verified automatically or by inspection (requires manual testing) — describe what to test manually
 
 In a Feature panel the same statuses are read as **met** (PASS), **partly met** (PARTIAL) and **not
@@ -191,18 +194,20 @@ Also report, each in its own list:
 
 ## Step 5 — Check integration points
 
-For each integration scenario in the test strategy:
+An integration test is needed only at a real boundary, where parts meet (a database, a file, another
+process or service), and it never repeats what a unit test proves (`rules/test-philosophy.md`, "Three Levels
+of Testing"). For each integration scenario in the test strategy:
 
-1. Identify the components that interact
-2. Check if integration tests exist that exercise the interaction
+1. Identify the components that interact, and whether a real boundary lies between them
+2. At a real boundary, check if integration tests exist that exercise the interaction
 3. Read the integration test code to confirm it tests the right scenario
 4. Check that the interaction handles failure cases (timeouts, errors, missing data)
 
 Rate each integration point:
 - **COVERED** — Integration test exists and covers the interaction
 - **PARTIAL** — Test exists but doesn't cover all scenarios
-- **MISSING** — No integration test for this interaction
-- **N/A** — Not applicable (single-component change)
+- **MISSING** — No integration test for an interaction at a real boundary
+- **N/A** — No real boundary (a unit test proves it), or a single-component change
 
 ---
 
@@ -225,6 +230,8 @@ Rate each guardrail:
 
 Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, `STATUS: BLOCKED` or `STATUS: NEEDS_CONTEXT` (`rules/agent-handoff.md`).
 
+A suite that crashed after it started is counted with at least 1 failed, and its line says `crashed`.
+
 Then output in this exact format:
 
 ---
@@ -233,7 +240,7 @@ Then output in this exact format:
 
 **Branch:** [branch name]
 **Test strategy:** [path to test strategy file]
-**Test suite results:** [X passed, Y failed, Z new tests added]
+**Test suite results:** [per whole suite: name, X passed, Y failed, K skipped, duration in seconds, or `did not run: <reason>`; then Z new tests added]
 
 ---
 
@@ -285,7 +292,7 @@ otherwise. A carried-over criterion keeps the reference of the strategy it is li
 
 **Feature acceptance:**
 - **ACCEPTED** — All criteria PASS (machine-green), integration covered, no regressions
-- **AWAITING HUMAN SIGN-OFF** — No machine oracle; actual behavior surfaced and ready for a human ruling against the criteria (the gate is satisfied by human acceptance, not skipped)
+- **AWAITING HUMAN SIGN-OFF** — No machine oracle, or its only proof did not run; actual behavior surfaced and ready for a human ruling against the criteria (the gate is satisfied by human acceptance, not skipped)
 - **ACCEPTED WITH GAPS** — Core criteria pass but some gaps exist (list them)
 - **NOT ACCEPTED** — Critical criteria FAIL or regressions detected
 

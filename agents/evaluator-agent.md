@@ -12,7 +12,7 @@ owner: shared
 - `/implement` (its review of a story and of a Feature): the story ID, the plan path, the source requirements path (or "none"), the scope (`quick` under 5 files changed, else `full`), the Goal (the story's `brief.md` under "Goal", or the Feature's `test-strategy.md`), the `Test lock:` line, and in a Feature the work folder, state folder, base ref and the part.
 - `/evaluate` (Step 2): the story ID or branch name, the plan path or "none", and the scope (`full` or `quick`).
 
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then the evaluation report: the hard gates (build, tests, source lines) with a verdict, then tiered findings with file, line and confidence. With a part given it reports only that part. It writes no file; the caller saves it (`tasks/stories/<id>/evaluation.md` in a standalone `/implement` run).
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then the evaluation report: the hard gates (build, tests with the duration in seconds of each whole suite it ran or `did not run: <reason>`, source lines) with a verdict, then tiered findings with file, line and confidence. With a part given it reports only that part. It writes no file; the caller saves it (`tasks/stories/<id>/evaluation.md` in a standalone `/implement` run).
 **Callable parts:** none
 **Never breaks:** it never fixes code. It never downplays a failure, and reports every finding at 50% confidence or more. A source requirement line the diff does not deliver in full fails the Source lines hard gate, in every scope and every part.
 
@@ -105,11 +105,15 @@ Run the project tests. Check `tasks/lessons.md` for the exact test command. If n
 # Go: go test ./... 2>&1 || true
 ```
 
+For each whole suite you run, record its result and its duration in seconds, for the report's Tests row.
+
 If tests fail:
 - Record every failing test (name, error message, stack trace first line)
 - Set `test_status = FAIL`
 
 If tests pass: set `test_status = PASS`
+
+A suite this machine cannot run is `did not run: <reason>`, naming what is missing. A hard gate never passes on a suite that did not run: the Tests row reads `did not run: <reason>` and the verdict is BLOCKED.
 
 If build failed in Step 2, tests will likely also fail — still run them and report both.
 
@@ -263,7 +267,7 @@ Then output in this exact format:
 | Gate | Status | Details |
 |---|---|---|
 | Build | ✅ PASS / ❌ FAIL | [error count if failed] |
-| Tests | ✅ PASS / ❌ FAIL | [N passed, M failed] |
+| Tests | ✅ PASS / ❌ FAIL / did not run: <reason> | [per whole suite: name, N passed, M failed, K skipped, duration in seconds] |
 | Source lines | ✅ PASS / ❌ FAIL / — none given | [each id not delivered in full, and what is missing] |
 
 **Verdict:** [BLOCKED — must fix build/test/source-line failures before PR] or [CLEAR — hard gates passed]
@@ -271,6 +275,8 @@ Then output in this exact format:
 With a part given, no build ran: the Build and Tests rows read `not run (panel)`, and the verdict line
 is `CLEAR — <part> found nothing` or `FINDINGS — <part>: <n> findings`, never "hard gates passed". A
 Source lines row that fails still reads BLOCKED. Without a part, this table and verdict are unchanged.
+
+A suite that crashed after it started is counted with at least 1 failed, and its line says `crashed`.
 
 [If any failures, list each one:]
 

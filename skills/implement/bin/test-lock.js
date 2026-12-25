@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // test-lock.js — one lock for the builds, tests and Observe commands of several sessions (F73 #82).
+// `questions.js` uses the same lock code for `questions.json.lock`.
 // Under `verify-lock: global`, Features built side by side share a port, a database, Docker or a global
 // cache, so their test commands take turns.
 //

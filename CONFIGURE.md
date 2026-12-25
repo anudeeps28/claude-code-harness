@@ -2,7 +2,7 @@
 
 The installer (`install/install.js`) handles all of this automatically. Use this doc only if you need to change values after install, or if the installer didn't fill something in.
 
-> **Tip:** You rarely need to edit by hand. Every value below can be passed to the installer as a flag (e.g. `--name`, `--project-name`, `--org`), which works with `--yes` for a fully non-interactive install. Run `node install/install.js --help` for the full list, or just re-run the installer — it prints the exact command needed to fill any remaining placeholders.
+> **Tip:** You rarely need to edit by hand. Every value below can be passed to the installer as a flag (e.g. `--name`, `--project-name`, `--org`), which works with `--yes` for a fully non-interactive install. Run `node install/install.js --help` for the full list. The installer names the flags of any values left as placeholders; for missing Azure DevOps values it also prints the `--update` command that sets them. Running the installer again for any other value needs every flag you used before as well.
 
 ---
 
@@ -97,9 +97,9 @@ The **Flag** column is what to pass to the installer (paired with `--yes` for no
 | `YOUR_NAME` | `--name` | Your first name (e.g. `Alex`) | Both |
 | `YOUR_PROJECT_NAME` | `--project-name` | Human-readable project name (e.g. `my-api`) | Both |
 | `YOUR_PROJECT_ROOT` | _(auto)_ | Absolute path to your project — derived from `--project` | Both |
-| `YOUR_ADO_PROJECT` | `--ado-project` | Your ADO project name | Enterprise (ADO only) |
-| `YOUR_ADO_REPO` | `--ado-repo` | Your ADO repository name | Enterprise (ADO only) |
-| `YOUR_ADO_ORG_PATH` | `--ado-org-path` | Sprint IterationPath prefix (e.g. `MyProject`) | Enterprise (ADO only) |
+| `YOUR_ADO_PROJECT` | `--ado-project` | Your ADO project name | Both (ADO tracker or Azure Repos) |
+| `YOUR_ADO_REPO` | `--ado-repo` | Your ADO repository name | Both (Azure Repos) |
+| `YOUR_ADO_ORG_PATH` | `--ado-org-path` | Sprint IterationPath prefix (e.g. `MyProject`). Like the two above, it cannot hold `"`, `$`, a backtick, a line break or `YOUR_`, or end with a backslash | Both (ADO tracker) |
 | `YOUR_TODOIST_PROJECT` | `--todoist-project` | Your Todoist project name | Todoist tracker |
 | `YOUR_ORG` | `--org` | Org / company short name (used in skill prompts as "the X codebase") | Enterprise |
 | `YOUR_LEAD_DEV` | `--lead-dev` | Lead developer name (for blockers) | Enterprise |
@@ -207,11 +207,13 @@ Written automatically by the installer at `<target>/.claude/.harness-manifest.js
 | `prdMode` | `string` | PRD output mode (`file`, `tracker`, `both-file-canonical`, `both-tracker-canonical`) |
 | `answers` | `object` | All personalization values collected during install |
 | `update` | `object` | Fetch-on-demand update config (schemaVersion 2+). Replaces the old `answers.harnessRepoPath` clone pointer. |
-| `update.repoUrl` | `string` | Where to fetch the harness from (a fork URL for forks) |
+| `update.repoUrl` | `string` | Where to fetch the harness from (a fork URL for forks). Never holds a login: the installer takes one out. The user name of an ssh URL (`ssh://name@host/…`, `name@host:…`) stays, so never put a token there |
 | `update.channel` | `"latest"` \| `"pinned"` \| `"local"` | How `/update-harness` resolves the source |
 | `update.pinnedVersion` | `string` \| `null` | The version tag when `channel` is `"pinned"` |
 | `update.localPath` | `string` \| `null` | A local clone path when `channel` is `"local"` (harness development / offline) |
-| `installedFiles` | `string[]` | Relative paths of every file copied during install |
+| `installedFiles` | `string[]` | Relative paths of every file the harness wrote. Your own files are never listed |
+| `fingerprints` | `object` | The sha256 of each of those files, and of `settings.json.bak`, as it was written. A file that no longer matches is one you edited: an update keeps a copy of it in `~/.claude/.harness-kept/` before replacing it |
+| `fingerprintsAt` | `string` | The `updatedAt` the fingerprints belong to. When the two differ, an older installer changed the files and the fingerprints are not trusted |
 | `installedAt` | `string` | ISO timestamp of first install |
 | `updatedAt` | `string` | ISO timestamp of most recent update |
 
@@ -221,7 +223,10 @@ The manifest is the **only** home for tracker mode and code platform flags. `tas
 **Update channel.** `/update-harness` keeps **no persistent clone**. It reads `update`, fetches the
 source on demand (shallow clone to a temp dir, discarded after), applies, and cleans up. Default is
 `latest` (newest `main`). Pin a version with `--pin <version>`, return to latest with `--latest`, or
-point at a local clone with `--local <path>` — at install time or with `--update`.
+point at a local clone with `--local <path>` — at install time or with `--update`. For a private fork, log in with
+git's own login (a credential helper, or `gh auth setup-git`); a token in `--repo-url` is neither used nor stored, except in the
+user name of an ssh URL, where it cannot be told from a name: never put one there. Write an `@` in the path of a URL as
+`%40` when the installer says it may be a login. `--pin`, `--latest` and `--local` keep the recorded repo URL.
 
 To manually edit after install (e.g. switch to a pinned version):
 

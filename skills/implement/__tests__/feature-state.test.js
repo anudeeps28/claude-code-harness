@@ -960,7 +960,8 @@ test('Claim_TestLockHeartbeat_KeepsTheFeatureActive', () => {
   fs.utimesSync(beat, at, at);
   const r = claim(dir, 's2');
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /^busy 123: session s1, last activity 10m ago \(test lock\)/m);
+  // The same heartbeat is written while a session waits for CI, so the message names both.
+  assert.match(r.out, /^busy 123: session s1, last activity 10m ago \(test lock or CI wait\)/m);
   // Companion: an old heartbeat does not hold the claim.
   const old = new Date('2026-11-04T09:00:00Z');
   fs.utimesSync(beat, old, old);
@@ -1104,6 +1105,25 @@ test('Approve_OneUnanswered_Exit1NamesQuestionNothingChanges', () => {
   assert.equal(lines(r.out).some((l) => l.startsWith('unanswered: q1')), false, 'the answered q1 is not listed');
   assert.deepEqual(snapshot(dir), before, 'every byte of the root is as it was: feature-state.md, plan.md, progress.log, questions.json, no decisions-log.md');
   assert.equal(fs.existsSync(stub.record), false, 'the tracker was never called');
+});
+
+// Story #6j2VR4rpGGvvPPgR: opening a PR with a suite that did not run is only ever the person's own answer.
+test('Approve_TakeRecommended_NeverAnswersDidNotRun (AC3)', () => {
+  const didNotRun = { ...question('pause-1', 'The e2e suite cannot run. What now?', ['open-pr', 'install'], null), kind: 'did-not-run', suite: 'e2e' };
+  const dir = gateFeature({ questions: [Q2(null), didNotRun] });
+  const stub = stubAdapter();
+  const before = snapshot(dir);
+  const refused = approve(dir, '--take-recommended', '--tracker-dir', stub.folder);
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.out, /\bpause-1\b/, 'the refusal names the question');
+  assert.doesNotMatch(refused.out, /\bq2\b/, 'the other question is still taken as recommended');
+  assert.deepEqual(snapshot(dir), before, 'nothing is written');
+
+  answerQuestion(dir, 'pause-1', 'install');
+  const ok = approve(dir, '--take-recommended', '--tracker-dir', stub.folder);
+  assert.equal(ok.code, 0, ok.out);
+  const saved = JSON.parse(readText(featureFolder(dir), 'questions.json'));
+  assert.deepEqual(saved.map((q) => q.answer), ['nearest', 'install']);
 });
 
 test('Approve_AllAnswered_ApprovedTrackerMovedRunStarted', () => {
@@ -1316,6 +1336,22 @@ test('Approve_NoQuestionsFile_WritesNoAnswersHeading', () => {
   assert.equal(approve(dir, '--tracker-dir', stubAdapter().folder).code, 0);
   assert.doesNotMatch(readText(featureFolder(dir), 'plan.md'), /^## Answers$/m, 'no questions: no empty Answers section');
   assert.equal(fs.existsSync(path.join(featureFolder(dir), 'decisions-log.md')), false);
+});
+
+test('Approve_RunStartedByPlanning_FirstApprovalStillMovesCardOnce (AC7)', () => {
+  const dir = gateFeature({ q1: 'orders', q2: 'nearest' });
+  const planned = '[harness] ts=2026-12-14T09:00:00Z feature=123 event=run-started phase=planning detail="2 stories"\n';
+  fs.writeFileSync(path.join(featureFolder(dir), 'progress.log'), planned);
+  const stub = stubAdapter();
+  const first = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(first.code, 0, first.out);
+  assert.equal(fs.existsSync(stub.record), true, 'the first approval moves the card, whatever the log holds');
+  assert.equal(readText(stub.record), '123 in-progress\n');
+  const started = lines(readText(featureFolder(dir), 'progress.log')).filter((l) => l.includes('event=run-started'));
+  assert.deepEqual(started, [planned.trimEnd()], 'the run-started line is still written only once');
+  const second = approve(dir, '--tracker-dir', stub.folder);
+  assert.equal(second.code, 0, second.out);
+  assert.equal(readText(stub.record), '123 in-progress\n', 'a second approval moves nothing');
 });
 
 // A progress.log nobody can append to: the run-started line cannot be written.
@@ -1535,4 +1571,187 @@ test('Set_TestsKey_OnStoryLineAndChecked (AC2)', () => {
     assert.match(r.out, /bad tests value/, bad);
     assert.equal(fs.readFileSync(file, 'utf8').replace(/^updated:.*$/m, ''), before.replace(/^updated:.*$/m, ''), `${bad} changed the file`);
   }
+});
+
+// ── Pause needs the step-finished line (story 6j2Vj97wM9MgP5PR) ─────
+
+const stepLines = (dir) => {
+  const file = path.join(dir, 'tasks', 'features', '123', 'progress.log');
+  if (!fs.existsSync(file)) return [];
+  return fs.readFileSync(file, 'utf8').split('\n').filter((l) => / event=step /.test(l));
+};
+
+test('AC6 Set_ANewStepWritesOneLineNamingTheFinishedStep_TheSameStepWritesNone', () => {
+  const dir = home(AB);
+  init(dir);
+  const set = (...pairs) => {
+    const r = run(dir, 'set', '--feature', '123', '--story', '201', ...pairs);
+    assert.equal(r.code, 0, r.out);
+  };
+  // The story has a step before anything is counted.
+  set('status=running', 'step=code');
+  const before = stepLines(dir).length;
+
+  set('step=green');
+  const lines = stepLines(dir).slice(before);
+  assert.equal(lines.length, 1, `exactly one step line: ${JSON.stringify(stepLines(dir))}`);
+  assert.match(lines[0], /^\[harness\] ts=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z feature=123 story=201 event=step phase=(planning|coding|testing|reviewing|shipping) detail="[^"]*code[^"]*"$/);
+
+  set('step=green');
+  set('findings=2');
+  assert.equal(stepLines(dir).length, before + 1, 'saving the same step again, or another key, writes none');
+
+  set('step=review');
+  const next = stepLines(dir).slice(before + 1);
+  assert.equal(next.length, 1, 'one more for the next change');
+  assert.match(next[0], / story=201 .*detail="[^"]*(green|run the tests)[^"]*"$/, 'it names the step that finished');
+
+  // A story that is done again has finished no step.
+  set('step=done');
+  const done = stepLines(dir).length;
+  set('step=tests');
+  assert.equal(stepLines(dir).length, done, `no line from done: ${JSON.stringify(stepLines(dir))}`);
+});
+
+const logText = (dir) => fs.readFileSync(path.join(dir, 'tasks', 'features', '123', 'progress.log'), 'utf8');
+
+const writeLine = (dir, sid, event) => {
+  const script = path.join(__dirname, '..', 'bin', 'progress.js');
+  const r = spawnSync(process.execPath, [script, '--root', dir, '--feature', '123', sid, event, 'coding', 'x'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+};
+
+test('Resume_ACommittedStoryWithNoStoryCommittedLine_GetsItOnce_AndTheSequenceIsRight', () => {
+  const dir = home(AB);
+  init(dir);
+  const set = (...pairs) => assert.equal(run(dir, 'set', '--feature', '123', '--story', '201', ...pairs).code, 0);
+  set('status=running', 'step=commit');
+  writeLine(dir, '201', 'story-started');
+  // As a run that was ended right after it saved the commit.
+  set('status=committed', 'commit=abc1234', 'finished=2026-12-23T10:00:00Z', 'step=done');
+
+  const first = run(dir, 'resume', '--feature', '123');
+  assert.equal(first.code, 0, first.out);
+  assert.match(first.out, /^logged 201: /m);
+  assert.match(logText(dir), /^\[harness\] ts=2026-12-23T10:00:00Z feature=123 story=201 event=story-committed phase=shipping /m);
+
+  const written = logText(dir);
+  const second = run(dir, 'resume', '--feature', '123');
+  assert.doesNotMatch(second.out, /^logged /m);
+  assert.equal(logText(dir), written, 'a second resume writes nothing');
+
+  writeLine(dir, '202', 'story-started');
+  assert.equal(run(dir, 'sequence', '--feature', '123').out.trim(), 'ok');
+});
+
+// Story #6jFMG2jhrRmmHXr2.
+const PROGRESS = path.join(__dirname, '..', 'bin', 'progress.js');
+const owedLines = (out) => out.split(/\r?\n/).filter((l) => l.startsWith('ci-owed:')).sort();
+const E2E_OWED = 'ci-owed: e2e = E2E (Node 20)';
+const WIN_OWED = 'ci-owed: e2e-windows = Windows';
+
+// Logs a CI event, to a Feature's log (`who` = ['--feature', '123', '-']) or a standalone run's (['42']).
+function ciEvent(dir, who, event, detail) {
+  const r = spawnSync(process.execPath, [PROGRESS, '--root', dir, ...who, event, 'testing', detail], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+// Records a suite run, as the run does it: `scope` is ['--feature', '123'] or ['--story', '42'].
+function suiteRecord(dir, scope, ...args) {
+  const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'suite-runs.js'), 'record', '--root', dir, ...scope,
+    '--suite', 'e2e', '--seconds', '0', ...args], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
+// Recorded as did not run, the suite is owed no longer; --ci or a new wait owes it again.
+function ranNowhere(dir, who, scope, owed) {
+  const ciRecord = ['--ci', 'E2E (Node 20)'];
+  const didNotRun = () => suiteRecord(dir, scope, '--did-not-run', 'the CI check ran nothing');
+  didNotRun();
+  assert.deepEqual(owed(), [], 'recorded as did not run');
+  ciEvent(dir, who, 'ci-result', 'e2e; ran nothing; E2E (Node 20)');
+  assert.deepEqual(owed(), [], 'a later result that did not pass changes nothing about that');
+  suiteRecord(dir, scope, ...ciRecord);
+  assert.deepEqual(owed(), [E2E_OWED], 'left to CI again');
+  didNotRun();
+  ciEvent(dir, who, 'ci-waiting', 'e2e; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'waiting again');
+  ciEvent(dir, who, 'ci-result', 'e2e; passed; E2E (Node 20)');
+  suiteRecord(dir, scope, ...ciRecord);
+  assert.deepEqual(owed(), [], 'recording --ci after the pass keeps it passed');
+}
+
+// Owed, then each result in turn; `owed()` reads what a resume prints.
+function followsCi(dir, who, owed) {
+  assert.deepEqual(owed(), [E2E_OWED, WIN_OWED], 'both suites are owed');
+  ciEvent(dir, who, 'ci-waiting', 'e2e; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED, WIN_OWED], 'still owed while waiting');
+  ciEvent(dir, who, 'ci-result', 'e2e-windows; passed; Windows');
+  assert.deepEqual(owed(), [E2E_OWED], 'the longer-named suite passing does not clear e2e');
+  ciEvent(dir, who, 'ci-result', 'e2e; failed; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'a failed result clears nothing');
+  ciEvent(dir, who, 'ci-result', 'e2e; ran nothing; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'nor does a run of nothing');
+  ciEvent(dir, who, 'ci-result', 'e2e; passed; E2E (Node 20)');
+  assert.deepEqual(owed(), [], 'gone once CI passed');
+  ciEvent(dir, who, 'ci-waiting', 'e2e; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'waiting again after a new push: the earlier pass no longer counts');
+  ciEvent(dir, who, 'ci-result', 'e2e; passed; E2E (Node 20)');
+  assert.deepEqual(owed(), [], 'the new run passed');
+  ciEvent(dir, who, 'ci-result', 'e2e; failed; E2E (Node 20)');
+  assert.deepEqual(owed(), [E2E_OWED], 'a later failed result owes it again');
+}
+
+test('Resume_PrintsWhatCiOwes (AC3)', () => {
+  const dir = home(AB);
+  init(dir);
+  forceApproved(dir);
+  const owed = () => {
+    const r = run(dir, 'resume', '--feature', '123');
+    assert.equal(r.code, 0, r.out);
+    return owedLines(r.out);
+  };
+  assert.deepEqual(owed(), [], 'nothing is owed until it is written');
+  for (const line of [E2E_OWED, WIN_OWED]) {
+    const r = run(dir, 'set', '--feature', '123', line.replace('ci-owed: ', 'ci-owed='));
+    assert.equal(r.code, 0, r.out);
+  }
+  followsCi(dir, ['--feature', '123', '-'], owed);
+  ciEvent(dir, ['--feature', '123', '-'], 'ci-result', 'e2e; passed; E2E (Node 20)');
+  ciEvent(dir, ['--feature', '123', '-'], 'ci-waiting', 'e2e; E2E (Node 20)');
+  ranNowhere(dir, ['--feature', '123', '-'], ['--feature', '123'], owed);
+});
+
+test('Set_CiOwed_OneLinePerSuite (AC3)', () => {
+  const dir = home(AB);
+  init(dir);
+  const set = (pair) => run(dir, 'set', '--feature', '123', pair);
+  for (const pair of ['ci-owed=e2e = Old', 'ci-owed=e2e-windows = Windows', 'ci-owed=E2E = New']) assert.equal(set(pair).code, 0);
+  const lines = () => fs.readFileSync(path.join(dir, 'tasks', 'features', '123', 'feature-state.md'), 'utf8')
+    .split(/\r?\n/).filter((l) => l.startsWith('ci-owed:')).sort();
+  assert.deepEqual(lines(), ['ci-owed: E2E = New', 'ci-owed: e2e-windows = Windows'], 'the second line of a suite replaces the first');
+});
+
+test('Resume_PrintsWhatCiOwes_Standalone (AC3)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fstate-ci-'));
+  const folder = path.join(dir, 'tasks', 'stories', '42');
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, 'executor-state.md'), `# Executor state — story 42\n\nstep: done\n${E2E_OWED}\n${WIN_OWED}\n`);
+  const owed = () => {
+    const r = run(dir, 'resume', '--story', '42');
+    assert.equal(r.code, 0, r.out);
+    return owedLines(r.out);
+  };
+  followsCi(dir, ['42'], owed);
+  ciEvent(dir, ['42'], 'ci-waiting', 'e2e; E2E (Node 20)');
+  ranNowhere(dir, ['42'], ['--story', '42'], owed);
+});
+
+// run-report.js splits a decisions line at its " → ", so approve writes only that one.
+test('Approve_AnArrowInAQuestionOrAnswer_IsStoredAsAHyphenArrow', () => {
+  const dir = gateFeature({ questions: [{ ...Q1({ custom: 'rename total → amount' }), text: 'Map old→new how?' }] });
+  assert.equal(approve(dir, '--tracker-dir', stubAdapter().folder).code, 0);
+  assert.ok(lines(readText(featureFolder(dir), 'decisions-log.md'))
+    .includes("- [plan-gate] Map old->new how? → rename total -> amount (the person's answer at the plan gate)"));
+  assert.ok(lines(readText(featureFolder(dir), 'plan.md')).includes('- q1 Map old->new how? → rename total -> amount'));
 });

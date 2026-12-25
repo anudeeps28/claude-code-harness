@@ -161,13 +161,16 @@ test('the patch cap counts bytes, not UTF-16 units (AC6)', async () => {
   }
 });
 
-// numstat output past the 5 MB buffer is cut mid-line. The paths are put in the index directly, so no files are written.
+// numstat output past the 5 MB buffer is cut mid-line. Long paths get it there with few files. They exist only in the
+// index and in trees: nothing is checked out, so no file system has to hold them.
 const BUFFER_BYTES = 5 * 1024 * 1024;
 const ROW_PREFIX = '1\t0\t'.length;
+// Every file sits in this one deepest folder, so there are only a few tree objects. Each part is under 255 bytes.
+const SHARED_DIR = ['a', 'b', 'c', 'd'].map((c) => c.repeat(200)).join('/');
 
 // A path length for which every numstat row has the same size and the buffer ends well inside a row.
 function pathLengthCutMidRow(): number {
-  for (let n = 200; ; n += 1) {
+  for (let n = 900; ; n += 1) {
     const row = ROW_PREFIX + n + 1;
     const cut = BUFFER_BYTES % row;
     if (cut > ROW_PREFIX + 20 && cut < row - 20) return n;
@@ -181,17 +184,19 @@ test('a numstat cut off by the buffer keeps no half-line as a file, and is flagg
     fs.writeFileSync(path.join(folder, 'a.txt'), 'one\n');
     git(folder, ['add', '-A']);
     git(folder, ['commit', '-q', '-m', 'base']);
-    git(folder, ['checkout', '-q', '-b', 'feature/many']);
     const blob = git(folder, ['hash-object', '-w', 'a.txt']);
     const length = pathLengthCutMidRow();
     const rowBytes = ROW_PREFIX + length + 1;
     const count = Math.ceil((BUFFER_BYTES * 1.2) / rowBytes);
-    const names = Array.from({ length: count }, (_, i) => `dir/f${String(i).padStart(6, '0')}`.padEnd(length, 'x'));
+    const names = Array.from({ length: count }, (_, i) => `${SHARED_DIR}/f${String(i).padStart(6, '0')}`.padEnd(length, 'x'));
     // Hyphen-free fixed-width names: every complete row is exactly rowBytes long and every path exactly `length`.
     const entries = names.map((n) => `100644 ${blob}\t${n}\n`).join('');
     execFileSync('git', ['-C', folder, ...NO_AUTO_MAINTENANCE, 'update-index', '--add', '--index-info'], { input: entries });
-    git(folder, ['-c', 'user.name=test', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', 'many files']);
-    git(folder, ['checkout', '-q', '-f', 'main']);
+    // The branch is made from the index alone (`commit` and `checkout` would look for the paths on disk).
+    const tree = git(folder, ['write-tree']);
+    const commit = git(folder, ['-c', 'user.name=test', '-c', 'user.email=t@example.invalid', 'commit-tree', tree, '-p', 'main', '-m', 'many files']);
+    git(folder, ['update-ref', 'refs/heads/feature/many', commit]);
+    git(folder, ['read-tree', 'main']);
     const result = await branchChanges(folder, 'main', 'feature/many');
     assert.ok(result.changes, 'the branch gives changes');
     assert.equal(result.changes.truncated, true, 'a cut-off list is flagged truncated');

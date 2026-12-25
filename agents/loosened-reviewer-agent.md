@@ -46,7 +46,7 @@ node "<scripts folder>/loosened-scan.js" --base <base> --path "<work folder>"
 ```
 
 It prints one `loosened:` line per relaxed check it can see (a test skipped, a lint or type check
-switched off, a gate bypassed, a baseline changed), with the reason written beside it or `reason:
+switched off, a gate bypassed, a baseline changed, a password find ignored), with the reason written beside it or `reason:
 none`, and one `ops:` line per new schedule, cloud resource, pipeline, container or infrastructure file.
 
 A pattern cannot see everything. Then read `git diff <base>...HEAD` for what it misses:
@@ -55,6 +55,7 @@ A pattern cannot see everything. Then read `git diff <base>...HEAD` for what it 
 - a lowered retry count, a raised timeout, a widened tolerance or a relaxed comparison in a test;
 - an exemption list or allowlist that grew (a path added to a lint ignore, a rule added to an allowlist,
   a file added to a coverage exclusion);
+- a `.gitleaks.toml` that does not extend the default rules;
 - a rule file or settings file whose rule was softened (`error` to `warn`, `required` to `optional`).
 
 ## Step 2 — Each one: reason, owner, re-check

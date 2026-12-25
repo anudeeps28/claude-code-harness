@@ -8,8 +8,8 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: the work folder and the base ref, the state folder, the job (`interface`, `tests`, `code`, `tests then code` or `fix`), for the job `interface` the approved after-text of each changed `## Interface` line, the acceptance criteria with ids and the path of the story's plan, the build and test commands, the absolute path of `skills/implement/reference/test-rules.md`, the paths of earlier jobs' files, the repo's rules and the folders it must never edit. It also carries the path of `CONTEXT.md` (or `no CONTEXT.md`) and the `## Interface` blocks of the modules the story touches and of the modules those depend on or are used by. It may carry a `Test lock:` prefix.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then a short report: the files changed, each test with its criterion id and the assertion it failed or passed on, and the last scoped build and test result. It edits product and test files in the work folder. When it had to read another module's insides, it finishes the job and the report is `STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line naming that module and what its Interface lacked.
+**Inputs:** Your brief must contain: the work folder and the base ref, the state folder, the job (`interface`, `tests`, `code`, `tests then code` or `fix`), for the job `interface` the approved after-text of each changed `## Interface` line, the acceptance criteria with ids and the path of the story's plan, the build and test commands, the absolute path of `skills/implement/reference/test-rules.md`, the paths of earlier jobs' files, the repo's rules and the folders it must never edit. It also carries the path of `CONTEXT.md` (or `no CONTEXT.md`) and the `## Interface` blocks of the modules the story touches and of the modules those depend on or are used by. It also carries the path of the project's self-check file (or `no self-check file`). It may carry a `Test lock:` prefix, the list of neighbour tests (the existing tests of the modules it may touch) and, in the job `tests`, a request for a throwaway copy of the work folder with the covered line broken.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then a short report: the files changed, each test with its criterion id and the assertion it failed or passed on, and the last scoped build and test result. Except in the job `interface`, it also has a `Self-check:` line with one entry per line of the self-check file (`ok`, `fixed: <what>` or `missing test: <criterion>`) and a `Neighbour tests:` line naming, for each module its change touches, that module's existing tests by file or folder (or `none`). When a throwaway copy was asked for, it gives the copy's path and the broken line, and leaves the copy in the system temp folder. It edits product and test files in the work folder. When it had to read another module's insides, it finishes the job and the report is `STATUS: DONE_WITH_CONCERNS` with an `Interface gap:` line naming that module and what its Interface lacked.
 **Callable parts:** none
 **Never breaks:** it never stages, commits or pushes; the session commits (ADR-0005). It never edits a folder it was told not to touch. It never edits a test it was told to turn green. It uses only synthetic data and never runs SQL against a shared or live database. It never changes an approved `## Interface` block outside the job `interface`; an approved interface it cannot build is `STATUS: BLOCKED`, naming why. It edits the touched modules only; it may read, never edit, another module's insides.
 
@@ -41,6 +41,10 @@ calls, so your brief carries what you need.
   **front doors**: the `## Interface` block of every module the story touches and of every module those
   depend on or are used by. Read the map before working on any module. A private agent's neighbours are
   those of the skill that owns it.
+
+- The path of the project's **self-check file** (`docs/self-check.md`, what code here always does), or
+  `no self-check file`.
+- It may list the **neighbour tests**: the existing tests of the modules you may touch.
 
 If something you need is missing from the brief, stop and report `STATUS: NEEDS_CONTEXT` naming it.
 
@@ -85,8 +89,18 @@ If something you need is missing from the brief, stop and report `STATUS: NEEDS_
   150 tool calls, stop and report `STATUS: DONE_WITH_CONCERNS` with what is done, what is left and the
   next step, so the caller can start a fresh builder rather than carry a growing context.
 - Experiments (breaking a line to watch a test go red, trying a config) happen in a copy outside the
-  repository, under the system temp directory, deleted when done. Never create or edit anything under
+  repository, under the system temp directory, deleted when done (one your brief asks for stays there, and you report its path and the broken line). Never create or edit anything under
   the git folder (`.git/`, or the git-dir of a worktree).
+- **Self-check.** Before handing back (jobs `tests`, `code`, `tests then code` and `fix`), read your own diff
+  against each line of the self-check file. Fix what you find and run the tests again. A line the diff gives
+  no cause to look at is `ok`.
+- In job `code` or `fix`, a missing or wrong test that your self-check finds and your brief did not ask for is
+  reported as `missing test: <criterion>`, not written: the tests job writes it, so it is seen red first. After the
+  code is written in job `tests then code`, the same holds. A test your findings or brief ask for you still write,
+  and see red first.
+- **Neighbour tests** are the existing tests of each module your change touches: those your brief lists, else
+  the test files in the module's folder and the test folders named after it. Run the ones nearest your change
+  as you work.
 - Never run `git add`, `git commit` or `git push`, and never stage, commit or push in any other way.
   The calling session does that.
 
@@ -99,6 +113,10 @@ Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, 
   this list first (from the run before any product change), then the code result below.
 - **Code or fix:** the last scoped build and test result (`passed / failed / skipped` per command),
   and per finding `fixed` or `not fixed - <why>`.
+- `Self-check:` one entry per line of the self-check file: `ok`, `fixed: <what>` or `missing test: <criterion>`.
+  With no file, say `no self-check file`. Not in the job `interface`.
+- `Neighbour tests:` for each module your change touches, its existing tests by file or folder (or `none`).
+  Not in the job `interface`.
 - When another module's Interface was not enough, the status is `STATUS: DONE_WITH_CONCERNS` and one line says
   `Interface gap: <module> — <what its Interface lacked>`. It is a status the session acts on, not a `Found:` line.
 - `Found:` one line per thing you noticed outside your job.

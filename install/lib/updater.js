@@ -3,47 +3,35 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { walk } = require('../../hooks/lib/walk.js');
-const { copyDirsWithLog, copyFilesWithLog, copyGlob, chmodExecutables, ensureCommonJs } = require('./copy.js');
+const { listFiles, ensureCommonJs, seedSelfCheck } = require('./copy.js');
 const {
-  toUnixPath, substituteInTree, substituteText, buildSettings,
-  buildManifest, subsFromManifest,
+  substituteText, buildManifest, subsFromManifest, entryAt, isFile, throughLink,
 } = require('./substitution.js');
 const {
-  DEFAULT_REPO_URL, normalizeUpdateConfig, resolveSource, migrateUpdateConfig,
+  DEFAULT_REPO_URL, normalizeUpdateConfig, resolveSource, checkSource, leadsOutside, migrateUpdateConfig,
 } = require('./source.js');
-
-const HARNESS_HOOK_SCRIPTS = new Set([
-  'safety-check.js',
-  'catalog-trigger.js',
-  'drift-check.js',
-  'plan-lint-check.js',
-  'inventory-check.js',
-  'pre-compact.js',
-  'session-start-msg.js',
-  'session-context.js',
-  'session-router.js',
-  'session-log.js',
-  'tracker-sync.js',
-]);
-
-// Agents only the enterprise pack's skills spawn. The story-understand / -pr
-// agents are NOT here: /implement (in both packs) spawns them by name, so
-// skipping them in solo left it pointing at agents that were never installed.
-const ENTERPRISE_ONLY_AGENTS = new Set([
-  'sprint-plan-gap-analyzer.md',
-  'sprint-plan-docs-reader.md',
-  'sprint-plan-tracker-reader.md',
-]);
-
-// Skills that only exist in the enterprise pack. Previously every skill was copied
-// to every install, so solo users got /sprint-plan — which spawns the
-// enterprise-only agents above and cannot work in a solo install.
-const ENTERPRISE_ONLY_SKILLS = new Set([
-  'sprint-plan',
-]);
+const { readUpdateLogin, shown } = require('./repo-url.js');
+const {
+  HARNESS_HOOK_SCRIPTS, isHarnessHook, reconcileSettings, sessionStartText, settingsText, updateSettings,
+} = require('./settings.js');
+const { fail, manifestProblem, unclearLogin, readManifestOrExit, writeManifest } = require('./manifest.js');
+const { runSwitchTracker } = require('./switch.js');
+const { reportUnfilled, noteMissingAdoValues, printDryRun } = require('./notices.js');
+const { installedTracker, installedCodePlatform, leftUnnamed, answersWithScriptValues } = require('./adapters.js');
+const {
+  LINKABLE_DIRS, linkedDirs, isUnderLinked, isFolderLink, linkedInside, copiedRoots, blockedForUpdate,
+} = require('./links.js');
+const {
+  ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS, ROSTER, harnessFiles, filesBelow, sameFile, placeFiles, placeRoster,
+  filledContent,
+} = require('./payload.js');
+const { fingerprint, listedFiles, isManaged, readRecord, recordIn, withFiles } = require('./record.js');
+const { misplaced } = require('./preflight.js');
+const { archiveTodo } = require('./tasks.js');
+const { takeSnapshot, restoreCommand } = require('./snapshots.js');
+const { createKeeper } = require('./keeper.js');
 
 // Retired by F7 (ADR-0001): /implement is the one build skill, and /implement --resume
 // replaced /run-tasks. An upgrade removes them from an install that still has them, in
@@ -79,59 +67,44 @@ const HARNESS_TEXT = {
   'hooks/lib/plan-lint.js': /Lints a <tasks> XML plan/,
 };
 
-// The files the previous install recorded (relative, forward slashes), from the target's manifest. A
-// backfilled manifest (backfillManifest lists whatever it finds, whoever wrote it) records nothing
-// about who installed a file, so it is not trusted: those items must carry the harness's own text.
-function recordedFiles(target) {
-  try {
-    const m = JSON.parse(fs.readFileSync(path.join(target, '.harness-manifest.json'), 'utf8'));
-    if (m.backfilled === true) return [];
-    return Array.isArray(m.installedFiles) ? m.installedFiles : [];
-  } catch { return []; }
+// The harness's own files among those of a retired item: the ones the install recorded, and the item's main
+// file when it carries the harness's own text. In an install whose record says nothing, that text speaks for
+// the whole item.
+function harnessOwn(target, rel, files, record) {
+  const main = files.length === 1 && files[0] === rel ? rel : `${rel}/SKILL.md`;
+  let worded = false;
+  try { worded = Boolean(HARNESS_TEXT[rel]?.test(fs.readFileSync(path.join(target, ...main.split('/')), 'utf8'))); } catch { /* no main file */ }
+  return files.filter((f) => record.lists(f) || (worded && (f === main || record.doubtful)));
 }
 
 /**
- * Remove retired skills, agents and hooks from an install, only those that are the harness's own: the
- * previous install recorded them, or they carry the harness's own text. Anything else is left, with a
- * note naming it. Only paths inside the target are touched, never through a symlink that leads
- * elsewhere. Returns the names it removed.
+ * Remove retired skills, agents and hooks from an install, only what is the harness's own: the previous
+ * install recorded it, or it carries the harness's own text. A file of the person's own is left, with a
+ * note naming it, and an edited one is copied to the safe place first (keeper.js). Never through a link.
+ * Returns the names it removed.
  */
-function removeRetired(target) {
+function removeRetired(target, keeper = createKeeper({ target, record: recordIn(target) })) {
   const removed = [];
-  const recorded = recordedFiles(target);
-  const isOurs = (rel, p, st) => {
-    if (recorded.some((f) => f === rel || f.startsWith(`${rel}/`))) return true;
-    const pattern = HARNESS_TEXT[rel];
-    if (!pattern) return false;
-    try {
-      const file = st.isDirectory() ? path.join(p, 'SKILL.md') : p;
-      return pattern.test(fs.readFileSync(file, 'utf8'));
-    } catch { return false; }
-  };
-  const inside = (p) => {
-    try {
-      const real = fs.realpathSync(path.dirname(p));
-      return real === fs.realpathSync(target) || real.startsWith(fs.realpathSync(target) + path.sep);
-    } catch { return false; }
-  };
-  const drop = (p, label, rel) => {
-    let st;
-    try { st = fs.lstatSync(p); } catch { return; }
-    if (!inside(p)) return;
-    if (!isOurs(rel, p, st)) {
-      console.log(`    Retired: left ${rel} in place, it is not this harness's own (remove it yourself if you do not want it)`);
-      return;
+  const drop = (rel, label) => {
+    const abs = path.join(target, ...rel.split('/'));
+    const stat = entryAt(abs);
+    if (!stat || throughLink(target, abs) || isFolderLink(abs)) return;
+    const files = stat.isDirectory() ? filesBelow(abs).map((f) => `${rel}/${f}`) : [rel];
+    const ours = harnessOwn(target, rel, files, keeper.record);
+    const theirs = files.filter((f) => !ours.includes(f));
+    for (const file of ours) keeper.remove(file);
+    if (ours.length) removed.push(label);
+    if (theirs.length) {
+      const what = ours.length ? theirs.join(', ') : rel;
+      console.log(`    Retired: left ${what} in place, it is not this harness's own (remove it yourself if you do not want it)`);
     }
-    if (st.isSymbolicLink() || st.isFile()) fs.unlinkSync(p);
-    else fs.rmSync(p, { recursive: true, force: true });
-    removed.push(label);
   };
-  for (const skill of RETIRED_SKILLS) drop(path.join(target, 'skills', skill), `/${skill}`, `skills/${skill}`);
-  for (const agent of RETIRED_AGENTS) drop(path.join(target, 'agents', agent), agent.replace(/\.md$/, ''), `agents/${agent}`);
-  for (const hook of RETIRED_HOOKS) drop(path.join(target, 'hooks', ...hook.split('/')), hook, `hooks/${hook}`);
+  for (const skill of RETIRED_SKILLS) drop(`skills/${skill}`, `/${skill}`);
+  for (const agent of RETIRED_AGENTS) drop(`agents/${agent}`, agent.replace(/\.md$/, ''));
+  for (const hook of RETIRED_HOOKS) drop(`hooks/${hook}`, hook);
   if (removed.length) {
     const replaced = RETIRED_SKILLS.filter((s) => removed.includes(`/${s}`)).map((s) => `/${s} → ${REPLACED_BY[s]}`);
-    console.log(`    Retired: removed ${removed.join(', ')}${replaced.length ? ` (${replaced.join(', ')})` : ''}`);
+    console.log(`    Retired: ${keeper.dryRun ? 'would remove' : 'removed'} ${removed.join(', ')}${replaced.length ? ` (${replaced.join(', ')})` : ''}`);
   }
   return removed;
 }
@@ -149,18 +122,30 @@ const RENAMED = [
   ['hooks/SECURITY.md', 'hooks/README.md', '29839468d9f8ac9b5565374bc5b8a8a776396329dcd49e424a93cbfc1d0cf106'],
 ];
 
+// What earlier releases (v3.0 on) shipped at a renamed path, where that was not what is there now, as sha256: these
+// are the harness's own files too.
+const RETIRED_CONTENT = [
+  ['skills/plan-features/references/story-template.md', ['672793c0a406990013027ac6c9dc8d2eddba47b1b16dd504b9d84f8cfbdf8cff']],
+  ['skills/ralph-prd/ralph.sh', ['27441318e98dfb0e6333f9025af5f6724409f579ea8fcb84c27a9903526dfe69']],
+  ['skills/ralph-prd/ralph.ps1', ['2e7472c632b0161bcb094b987b0846c1c7d732dc7172ec08aa0817232daa02ec']],
+  ['hooks/SECURITY.md', [
+    'ede230b1638183807138b40dbc8893cf0f1e819d1284f14f7071f153260f468a', '908c69d16d0e5ebfb48ef976432c8cd6dd9eaa84d146cfe10567e45a820e1e3a',
+    '7a085838aa6711cfe7c6a3c834775f07983757ab9a3d3874c0e16a7186af8ee7', '549ac97b1d16a66a4e241c3f73d6a342c3b9db48203723ff83d5cbcc0c52d34a',
+  ]],
+];
+
 // A recorded old path is not the harness's own once it has been renamed: it is never written into a manifest.
 const isRenamedOld = (rel) => RENAMED.some(([old]) => rel === old || rel.startsWith(`${old}/`));
 const withoutRenamedOld = (files) => files.filter((f) => !isRenamedOld(f));
 
 /**
  * Remove what a rename left behind: each old file that is the harness's own content (byte-equal to the
- * source's copy at the new path with the installer's placeholder values filled in (`subs`), or to the base release's file when there is no new copy), never through
- * a link, then the old folders that are left empty. An edited file stays, with a note naming it; a manifest
+ * source's copy at the new path with the installer's placeholder values filled in (`subs`), to the base release's file
+ * when there is no new copy, or to what an earlier release shipped (`shipped`)), never through a link, then the old folders that are left empty. An edited file stays, with a note naming it; a manifest
  * is not consulted, so a backfilled one removes the same files. Prints `moved: <old> -> <new>` per file.
  * Returns the old files it removed.
  */
-function removeRenamed(target, sourceDir = path.resolve(__dirname, '..', '..'), subs = [], renamed = RENAMED) {
+function removeRenamed(target, sourceDir = path.resolve(__dirname, '..', '..'), subs = [], renamed = RENAMED, { dryRun = false, shipped = RETIRED_CONTENT } = {}) {
   const removed = [];
   const linked = linkedDirs(target);
   const filesUnder = (abs, rel) => {
@@ -168,34 +153,36 @@ function removeRenamed(target, sourceDir = path.resolve(__dirname, '..', '..'), 
     if (!st.isDirectory()) return [rel];
     return fs.readdirSync(abs).sort().flatMap((n) => filesUnder(path.join(abs, n), `${rel}/${n}`));
   };
-  const isOurs = (abs, newPath, sha) => {
+  const isOurs = (abs, rel, newPath, sha) => {
     try {
       if (fs.lstatSync(abs).isSymbolicLink()) return false;
       const content = fs.readFileSync(abs);
-      if (sha) return crypto.createHash('sha256').update(content).digest('hex') === sha;
+      if (shipped.some(([old, prints]) => old === rel && prints.includes(fingerprint(content)))) return true;
+      if (sha) return fingerprint(content) === sha;
       // The installer fills placeholders into the copy it installs, so compare with the source as installed.
       const srcFile = path.join(sourceDir, ...newPath.split('/'));
       const expected = substituteText(srcFile, fs.readFileSync(srcFile, 'utf8'), subs);
-      return content.equals(Buffer.from(expected, 'utf8'));
+      return fingerprint(content) === fingerprint(expected);
     } catch { return false; }
   };
   for (const [oldRel, newRel, sha] of renamed) {
     const oldAbs = path.join(target, ...oldRel.split('/'));
     let isDir;
     try { isDir = fs.lstatSync(oldAbs).isDirectory(); } catch { continue; }
-    if (isUnderLinked(oldRel, linked)) continue; // a link serves the source; never delete through it
+    // A link serves the source or the person's own folder; never delete through it.
+    if (isUnderLinked(oldRel, linked) || throughLink(target, oldAbs)) continue;
     for (const rel of filesUnder(oldAbs, oldRel)) {
       const abs = path.join(target, ...rel.split('/'));
       const newPath = `${newRel}${rel.slice(oldRel.length)}`;
-      if (!isOurs(abs, newPath, sha)) {
+      if (!isOurs(abs, rel, newPath, sha)) {
         console.log(`    Renamed: left ${rel} in place, it is not the harness's own content (remove it yourself if you do not want it)`);
         continue;
       }
-      fs.rmSync(abs, { force: true });
+      if (!dryRun) fs.rmSync(abs, { force: true });
       removed.push(rel);
-      console.log(`    moved: ${rel} → ${newPath}`);
+      console.log(`    ${dryRun ? 'would move' : 'moved'}: ${rel} → ${newPath}`);
     }
-    if (isDir) pruneEmpty(oldAbs);
+    if (isDir && !dryRun) pruneEmpty(oldAbs);
   }
   return removed;
 }
@@ -207,53 +194,6 @@ function pruneEmpty(dir) {
     if (fs.lstatSync(sub).isDirectory()) pruneEmpty(sub);
   }
   if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
-}
-
-// The dirs an install manages that a linked install (`npm run dogfood`, scripts/dogfood-links.js)
-// may point back into the harness source.
-const LINKABLE_DIRS = [
-  'skills', 'agents', 'hooks', 'rules',
-  'trackers/active', 'trackers/lib', 'code-platform/active', 'code-platform/lib',
-];
-const COPY_ROOTS = ['skills', 'agents', 'hooks', 'rules', 'trackers', 'code-platform'];
-
-/**
- * The managed dirs of `target` reached through a symlink or junction, as relative paths. A linked dir
- * IS the source, so an update must never copy, substitute, prune or snapshot through it: copying a
- * source dir onto itself throws, and the substitution and orphan removal that follow would rewrite or
- * delete the harness's own source files. Resolved by realpath, so a linked parent counts too.
- */
-function linkedDirs(target) {
-  const linked = new Set();
-  let realTarget;
-  try { realTarget = fs.realpathSync(target); } catch { return linked; }
-  for (const rel of LINKABLE_DIRS) {
-    const parts = rel.split('/');
-    let real;
-    try { real = fs.realpathSync(path.join(target, ...parts)); } catch { continue; }
-    if (real !== path.join(realTarget, ...parts)) linked.add(rel);
-  }
-  return linked;
-}
-
-function isUnderLinked(rel, linked) {
-  for (const d of linked) if (rel === d || rel.startsWith(`${d}/`)) return true;
-  return false;
-}
-
-/**
- * The relative dirs of `target` that hold real copies: each copy root, or, when some of its children
- * are linked, only its children that are not. These are what an update may substitute in and snapshot.
- */
-function copiedRoots(target, linked) {
-  const roots = [];
-  for (const top of COPY_ROOTS) {
-    if (linked.has(top)) continue;
-    const kids = LINKABLE_DIRS.filter((d) => d.startsWith(`${top}/`));
-    if (kids.some((k) => linked.has(k))) roots.push(...kids.filter((k) => !linked.has(k)));
-    else roots.push(top);
-  }
-  return roots.filter((rel) => fs.existsSync(path.join(target, ...rel.split('/'))));
 }
 
 /**
@@ -272,57 +212,10 @@ function warnRetiredElsewhere(target, home = os.homedir()) {
   return left;
 }
 
-function isHarnessHook(hookEntry) {
-  const cmd = hookEntry.command || '';
-  if (cmd.startsWith('echo "SESSION START:')) return true;
-  for (const script of HARNESS_HOOK_SCRIPTS) {
-    if (cmd.includes(script)) return true;
-  }
-  return false;
-}
-
-function reconcileSettings(existingSettings, newHarnessSettings) {
-  const result = { ...existingSettings };
-  const existingHooks = existingSettings.hooks || {};
-  const newHooks = newHarnessSettings.hooks || {};
-  const reconciledHooks = {};
-
-  const allEvents = new Set([...Object.keys(existingHooks), ...Object.keys(newHooks)]);
-
-  for (const event of allEvents) {
-    const existingGroups = existingHooks[event] || [];
-    const newGroups = newHooks[event] || [];
-
-    const userGroups = [];
-    for (const group of existingGroups) {
-      const userHooksInGroup = (group.hooks || []).filter((h) => !isHarnessHook(h));
-      if (userHooksInGroup.length > 0) {
-        userGroups.push({ ...group, hooks: userHooksInGroup });
-      }
-    }
-
-    const merged = [...newGroups];
-    for (const userGroup of userGroups) {
-      const matchingNew = merged.find((g) => g.matcher === userGroup.matcher);
-      if (matchingNew) {
-        matchingNew.hooks = [...matchingNew.hooks, ...userGroup.hooks];
-      } else {
-        merged.push(userGroup);
-      }
-    }
-
-    if (merged.length > 0) {
-      reconciledHooks[event] = merged;
-    }
-  }
-
-  result.hooks = reconciledHooks;
-  return result;
-}
-
 // Placeholder tokens that are intentional runtime sentinels (compared against as
 // literals in code), not unfilled template values — excluded from the scan below.
-const SENTINEL_PLACEHOLDERS = ['YOUR_TODOIST_PROJECT'];
+// `YOUR_ADO_*` is the pattern the ADO and Azure Repos guards compare with.
+const SENTINEL_PLACEHOLDERS = ['YOUR_TODOIST_PROJECT', 'YOUR_ADO_*'];
 
 // Returns null if `rel` (relative to `target`) is a present, non-empty regular file;
 // otherwise a short reason string ('missing', 'empty', 'not a file') for the caller to
@@ -348,9 +241,14 @@ function isCommonJsMarker(file) {
   } catch { return false; }
 }
 
-function verifyInstall(target, sedDirs, workflowPack = 'enterprise') {
+// `installed` is the files the harness installed, when the caller knows them: a skill or a placeholder word that
+// is the person's own is then no problem.
+function verifyInstall(target, sedDirs, workflowPack = 'enterprise', installed = null) {
   console.log('  Verifying installation...');
   let fail = 0;
+  const isHarnessSkill = (skill) => fs.existsSync(path.join(target, 'skills', skill))
+    && (!installed || [...installed].some((f) => f.startsWith(`skills/${skill}/`)));
+  const isInstalled = (file) => !installed || installed.has(path.relative(target, file).split(path.sep).join('/'));
   const required = [
     // The one build skill, in both packs (ADR-0001).
     'skills/implement/SKILL.md',
@@ -447,14 +345,14 @@ function verifyInstall(target, sedDirs, workflowPack = 'enterprise') {
   // A linked skills dir is the source, which holds every pack's skills by design: not a pack leak.
   if (workflowPack === 'solo' && !linkedDirs(target).has('skills')) {
     for (const skill of ENTERPRISE_ONLY_SKILLS) {
-      if (fs.existsSync(path.join(target, 'skills', skill))) {
+      if (isHarnessSkill(skill)) {
         console.log(`  [PACK]    skills/${skill} — enterprise-only skill in a solo install`);
         fail++;
       }
     }
   }
   for (const skill of RETIRED_SKILLS) {
-    if (fs.existsSync(path.join(target, 'skills', skill))) {
+    if (isHarnessSkill(skill)) {
       console.log(`  [RETIRED] skills/${skill} — retired; ${REPLACED_BY[skill]} replaces it`);
       fail++;
     }
@@ -465,7 +363,7 @@ function verifyInstall(target, sedDirs, workflowPack = 'enterprise') {
   let orphans = 0;
   const scanExt = /\.(md|sh|js|json|yaml|yml)$/i;
   for (const dir of sedDirs) {
-    const files = walk(dir, { match: (full) => scanExt.test(full) });
+    const files = walk(dir, { match: (full) => scanExt.test(full) && isInstalled(full) });
     for (const file of files) {
       if (orphans >= 20) break;
       let text;
@@ -496,84 +394,6 @@ function verifyInstall(target, sedDirs, workflowPack = 'enterprise') {
   return fail;
 }
 
-// Maps each personalization placeholder to the CLI flag that fills it, so the
-// installer can print an exact re-run command instead of a dead-end warning.
-const PLACEHOLDER_FLAGS = {
-  YOUR_NAME: '--name',
-  YOUR_PROJECT_NAME: '--project-name',
-  YOUR_ADO_PROJECT: '--ado-project',
-  YOUR_ADO_REPO: '--ado-repo',
-  YOUR_ADO_ORG_PATH: '--ado-org-path',
-  YOUR_ORG: '--org',
-  YOUR_LEAD_DEV: '--lead-dev',
-  YOUR_INFRA_PERSON: '--infra-person',
-  YOUR_DEVOPS_PERSON: '--devops-person',
-  YOUR_QA_PERSON: '--qa-person',
-};
-
-function reportUnfilled(opts) {
-  const unfilled = [];
-  if (opts.userName === 'YOUR_NAME') unfilled.push('YOUR_NAME');
-  if (opts.projectName === 'YOUR_PROJECT_NAME') unfilled.push('YOUR_PROJECT_NAME');
-  if (opts.tracker === 'ado') {
-    if (opts.adoProject === 'YOUR_ADO_PROJECT') unfilled.push('YOUR_ADO_PROJECT');
-    if (opts.adoRepo === 'YOUR_ADO_REPO') unfilled.push('YOUR_ADO_REPO');
-    if (opts.adoOrgPath === 'YOUR_ADO_ORG_PATH') unfilled.push('YOUR_ADO_ORG_PATH');
-  }
-  if (opts.workflowPack === 'enterprise') {
-    if (opts.orgName === 'YOUR_ORG') unfilled.push('YOUR_ORG');
-    if (opts.leadDev === 'YOUR_LEAD_DEV') unfilled.push('YOUR_LEAD_DEV');
-    if (opts.infraPerson === 'YOUR_INFRA_PERSON') unfilled.push('YOUR_INFRA_PERSON');
-    if (opts.devopsPerson === 'YOUR_DEVOPS_PERSON') unfilled.push('YOUR_DEVOPS_PERSON');
-    if (opts.qaPerson === 'YOUR_QA_PERSON') unfilled.push('YOUR_QA_PERSON');
-  }
-  if (!unfilled.length) return;
-
-  console.log(`  Note: Some values were left at their defaults: ${unfilled.join(' ')}`);
-  const targetFlag = opts.mode === 'global' ? '--global' : `--project ${opts.projectDir || '<path>'}`;
-  const flagArgs = unfilled.map((p) => `${PLACEHOLDER_FLAGS[p]} "..."`).join(' ');
-  console.log('  Fill them in non-interactively by re-running with:');
-  console.log(`    node install/install.js --yes ${targetFlag} ${flagArgs}`);
-  console.log('  Or edit the files manually — see CONFIGURE.md.\n');
-}
-
-function printDryRun(ctx, repoDir) {
-  console.log('  ── DRY RUN (no files will be modified) ──\n');
-  console.log(`  Mode:          ${ctx.mode}`);
-  console.log(`  Target:        ${ctx.target}`);
-  console.log(`  Workflow pack: ${ctx.workflowPack}`);
-  console.log(`  Tracker:       ${ctx.tracker}`);
-  console.log(`  User:          ${ctx.userName}`);
-  console.log(`  Project name:  ${ctx.projectName}`);
-  if (ctx.tracker === 'ado') {
-    console.log(`  ADO project:   ${ctx.adoProject}`);
-    console.log(`  ADO repo:      ${ctx.adoRepo}`);
-    console.log(`  ADO org path:  ${ctx.adoOrgPath}`);
-  }
-  if (ctx.mode === 'global') console.log(`  Work root:     ${ctx.workRoot}`);
-  console.log('');
-  const count = (p, m = () => true) => {
-    if (!fs.existsSync(p)) return 0;
-    return fs.readdirSync(p, { withFileTypes: true }).filter(m).length;
-  };
-  const skillCount   = count(path.join(repoDir, 'skills'),  (e) => e.isDirectory());
-  const agentCount   = count(path.join(repoDir, 'agents'),  (e) => e.isFile() && e.name.endsWith('.md'));
-  const hookCount    = count(path.join(repoDir, 'hooks'),   (e) => e.isFile());
-  const ruleCount    = count(path.join(repoDir, 'rules'),   (e) => e.isFile() && e.name.endsWith('.md'));
-  const trackerCount = count(path.join(repoDir, 'trackers', ctx.tracker), (e) => e.isFile() && e.name.endsWith('.sh'));
-  console.log('  Would copy:');
-  console.log(`    ${skillCount} skills → ${ctx.target}/skills/`);
-  console.log(`    ${agentCount} agents → ${ctx.target}/agents/`);
-  console.log(`    ${hookCount} hooks → ${ctx.target}/hooks/`);
-  console.log(`    ${ruleCount} rules → ${ctx.target}/rules/`);
-  console.log(`    ${trackerCount} tracker scripts (${ctx.tracker}) → ${ctx.target}/trackers/active/`);
-  if (ctx.mode === 'project') console.log(`    task templates → ${ctx.projectDir}/tasks/`);
-  console.log('');
-  console.log(`  Would generate: ${ctx.target}/settings.json`);
-  console.log('  Would replace placeholders: YOUR_NAME, YOUR_PROJECT_NAME, YOUR_ADO_*\n');
-  console.log('  Run without --dry-run to install.');
-}
-
 function runCheck(target, opts = {}) {
   const manifestPath = path.join(target, '.harness-manifest.json');
   if (!fs.existsSync(manifestPath)) {
@@ -587,26 +407,21 @@ function runCheck(target, opts = {}) {
     return { error: 'invalid-manifest', message: `Cannot parse .harness-manifest.json: ${e.message}` };
   }
 
+  const problem = manifestProblem(manifest);
+  if (problem) return { error: 'invalid-manifest', message: problem };
+
   // Migrate the legacy persistent-clone shape in memory. The change is persisted
   // on the next --update, not during a read-only check.
   const { manifest: m } = migrateUpdateConfig(manifest);
+  if (readUpdateLogin(m.update).unclear) return { error: 'unclear-repo-url', message: unclearLogin(target) };
   const update = normalizeUpdateConfig(m.update);
 
   // Resolve the harness source: a caller-supplied --source dir (already materialized,
   // e.g. by the update-harness skill) is used as-is; otherwise fetch on demand.
   // Always cleaned up before returning.
   let src;
-  if (opts.sourceDir) {
-    if (!fs.existsSync(path.join(opts.sourceDir, 'VERSION'))) {
-      return { error: 'invalid-source', message: `--source ${opts.sourceDir} is not a harness checkout (no VERSION file).` };
-    }
-    src = { dir: opts.sourceDir, cleanup: () => {}, ephemeral: false, channel: update.channel };
-  } else {
-    try {
-      src = resolveSource(update);
-    } catch (e) {
-      return { error: 'fetch-failed', message: e.message, channel: update.channel };
-    }
+  try { src = openSource(update, opts.sourceDir); } catch (e) {
+    return { error: opts.sourceDir ? 'invalid-source' : 'fetch-failed', message: e.message, ...(opts.sourceDir ? {} : { channel: update.channel }) };
   }
 
   try {
@@ -625,39 +440,28 @@ function runCheck(target, opts = {}) {
     // A file reached through a link is the source itself: it cannot drift and is never an orphan.
     const linked = linkedDirs(target);
     const orphans = [];
-    const sourceFiles = new Set();
-    for (const dir of ['skills', 'agents', 'hooks', 'rules']) {
-      const srcDir = path.join(src.dir, dir);
-      if (!fs.existsSync(srcDir)) continue;
-      const files = walk(srcDir, { match: () => true });
-      for (const f of files) sourceFiles.add(`${dir}/${path.relative(srcDir, f).split(path.sep).join('/')}`);
-    }
-    for (const installed of (m.installedFiles || [])) {
+    const sourceFiles = new Set(listFiles(src.dir, ['skills', 'agents', 'hooks', 'rules']));
+    // A backfilled list is what was found, not what the harness installed: nothing on it is an orphan.
+    const record = readRecord(m);
+    for (const installed of record.files) {
       if (installed === 'settings.json') continue;
-      if (installed === 'harness-roles.json') continue; // generated by the installer, not copied from a source dir
+      if (installed.startsWith('harness-roles.')) continue; // generated by the installer, not copied from a source dir
       if (installed.startsWith('trackers/')) continue;
       if (installed.startsWith('code-platform/')) continue;
-      if (isUnderLinked(installed, linked)) continue;
-      if (!sourceFiles.has(installed)) orphans.push(installed);
+      if (isUnderLinked(installed, linked) || throughLink(target, path.join(target, installed))) continue;
+      if (!isManaged(installed) || !isFile(path.join(target, installed))) continue;
+      if (!sourceFiles.has(installed) && !maybeTheirs(installed, record, [...sourceFiles])) orphans.push(installed);
     }
 
     const subs = subsFromManifest(m, target);
     const drifted = [];
-    for (const rel of (m.installedFiles || [])) {
-      if (rel === 'settings.json') continue;
-      if (isUnderLinked(rel, linked)) continue;
+    for (const rel of listedFiles(m)) {
+      if (!isManaged(rel)) continue;
+      if (isUnderLinked(rel, linked) || throughLink(target, path.join(target, rel))) continue;
       const installedPath = path.join(target, rel);
       const sourcePath = path.join(src.dir, rel);
-      if (!fs.existsSync(installedPath) || !fs.existsSync(sourcePath)) continue;
-      const installedHash = crypto.createHash('sha256').update(fs.readFileSync(installedPath)).digest('hex');
-      let sourceContent = fs.readFileSync(sourcePath);
-      if (/\.(md|sh|js|json|yaml|yml)$/i.test(rel)) {
-        let text = sourceContent.toString('utf8');
-        for (const [key, value] of subs) text = text.split(key).join(value);
-        sourceContent = Buffer.from(text, 'utf8');
-      }
-      const sourceHash = crypto.createHash('sha256').update(sourceContent).digest('hex');
-      if (installedHash !== sourceHash) drifted.push(rel);
+      if (!isFile(installedPath) || !isFile(sourcePath) || leadsOutside(src.dir, rel)) continue;
+      if (fingerprint(fs.readFileSync(installedPath)) !== fingerprint(filledContent(sourcePath, subs))) drifted.push(rel);
     }
 
     return {
@@ -670,31 +474,23 @@ function runCheck(target, opts = {}) {
 }
 
 // D22-D24: Handle the first update crossing into the modes era.
-// Mutates manifest in place with the new fields; caller writes it later.
+// Returns the manifest with the new fields; the caller writes it later.
 function handleModeCrossing(manifest, target, nonInteractive) {
   const projectRoot = path.dirname(target);
 
   // D22: Record mode. Non-interactive defaults to "both" (existing tracker + mirror).
   if (nonInteractive) {
-    manifest.trackerMirror = true;
     console.log('  Mode crossing: defaulting to "both" mode (tracker + local mirror).');
   } else {
     // In interactive mode we'd ask, but runUpdate is currently synchronous.
     // Default to "both" for the existing tracker (preserves old behavior where
     // todo.md was hand-written alongside an external tracker).
-    manifest.trackerMirror = true;
     console.log('  Mode crossing: setting trackerMirror=true (existing tracker + local mirror).');
     console.log('  To change later, re-run the installer with --switch-tracker.');
   }
 
   // D23: Archive old hand-written todo.md before regeneration overwrites it.
-  const todoPath = path.join(projectRoot, 'tasks', 'todo.md');
-  const backupPath = path.join(projectRoot, 'tasks', 'todo-manual-backup.md');
-  if (fs.existsSync(todoPath) && !fs.existsSync(backupPath)) {
-    fs.renameSync(todoPath, backupPath);
-    console.log('  Archived: tasks/todo.md → tasks/todo-manual-backup.md');
-    console.log('  The next session will offer assisted item-by-item conversion.');
-  }
+  if (archiveTodo(projectRoot, false)) console.log('  The next session will offer assisted item-by-item conversion.');
 
   // D24: Detect committed task files and report (never mutate git index).
   const managedPatterns = [
@@ -721,350 +517,186 @@ function handleModeCrossing(manifest, target, nonInteractive) {
       }
     }
   } catch { /* non-critical — skip if git not available */ }
+  return { ...manifest, trackerMirror: true };
 }
 
-function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = null } = {}) {
-  const manifestPath = path.join(target, '.harness-manifest.json');
-  if (!fs.existsSync(manifestPath)) {
-    console.error('  Error: No .harness-manifest.json found at ' + target);
-    console.error('  Run the installer first, or use /update-harness to backfill.');
-    process.exit(1);
-  }
+// The harness source to update from: a --source folder as it is, else fetched. A failure throws.
+function openSource(update, sourceDir) {
+  if (!sourceDir) return resolveSource(update);
+  if (!fs.existsSync(path.join(sourceDir, 'VERSION'))) throw new Error(`--source ${shown(sourceDir)} is not a harness checkout (no VERSION file).`);
+  checkSource(sourceDir);
+  return { dir: sourceDir, cleanup: () => {}, ephemeral: false, channel: update.channel };
+}
 
-  let manifest;
-  try {
-    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  } catch (e) {
-    console.error(`  Error: Cannot parse .harness-manifest.json: ${e.message}`);
-    process.exit(1);
-  }
+/**
+ * Puts the harness's files in place, for an install, an update and the dry run of either: writes them with their
+ * placeholders filled in, and removes what was retired or renamed. Returns the paths of the files it installed and
+ * `prints`, their fingerprints.
+ */
+function placeHarness({ target, sourceDir, choices, subs, keeper, blocked }) {
+  const { files, skipped } = harnessFiles({ sourceDir, ...choices });
+  const placed = placeFiles({ target, files, skipped, subs, keeper, blocked });
+  const roster = placeRoster({ target, sourceDir, workflowPack: choices.workflowPack, keeper });
+  removeRetired(target, keeper);
+  removeRenamed(target, sourceDir, subs, RENAMED, { dryRun: keeper.dryRun });
+  const prints = new Map([...keeper.written, ...(roster.kept ? [[ROSTER, roster.kept]] : [])]);
+  return { installed: withoutRenamedOld([...placed, ...roster.files]), prints };
+}
 
-  // Migrate the legacy persistent-clone shape; persisted when we write the manifest below.
-  const migration = migrateUpdateConfig(manifest);
-  const m = migration.manifest;
-  if (migration.changed) {
-    console.log('  Migrated update config → fetch-on-demand channel "latest" (no local clone needed).');
-  }
-  // A --pin / --latest / --local flag re-points the channel as part of this update.
-  if (channelOverride) {
-    m.update = channelOverride;
-    console.log(`  Update channel set to "${channelOverride.channel}"${channelOverride.channel === 'pinned' ? ` (${channelOverride.pinnedVersion})` : ''}.`);
-  }
-  const update = normalizeUpdateConfig(m.update);
+// The recorded files this version no longer installs and that are still there.
+function orphansOf(target, record, installed, blocked) {
+  const current = new Set(installed);
+  const byLower = new Map(installed.map((f) => [f.toLowerCase(), f]));
+  const at = (rel) => path.join(target, ...rel.split('/'));
+  // On a disk that ignores case, a file whose name changed only in case is the one just written.
+  const justWritten = (rel) => byLower.has(rel.toLowerCase()) && sameFile(at(rel), at(byLower.get(rel.toLowerCase())));
+  return [...record.files].filter((rel) => isManaged(rel) && !current.has(rel) && !isRenamedOld(rel)
+    && !blocked(rel) && entryAt(at(rel)) && !justWritten(rel));
+}
 
-  // Resolve the harness source BEFORE any mutation, so a fetch failure aborts before
-  // we touch the install. A caller-supplied --source dir is used as-is (no fetch,
-  // no cleanup); otherwise fetch on demand and remove it in the finally.
-  let src;
-  if (sourceDir) {
-    if (!fs.existsSync(path.join(sourceDir, 'VERSION'))) {
-      console.error(`  Error: --source ${sourceDir} is not a harness checkout (no VERSION file).`);
-      process.exit(1);
-    }
-    src = { dir: sourceDir, cleanup: () => {}, ephemeral: false, channel: update.channel };
-  } else {
-    try {
-      src = resolveSource(update);
-    } catch (e) {
-      console.error('  Error: ' + e.message);
-      process.exit(1);
-    }
-  }
-  console.log(src.ephemeral
-    ? `  Fetched harness source (channel: ${src.channel})`
-    : `  Using local harness source: ${src.dir}`);
+// An older installer listed every file it found in a skill's folder, the person's own included. Without a
+// fingerprint nobody can tell them from the harness's, so inside a skill that is still installed they stay.
+const maybeTheirs = (rel, record, installed) => {
+  const skill = /^skills\/[^/]+\//.exec(rel)?.[0];
+  return Boolean(skill) && !record.prints.has(rel) && installed.some((f) => f.startsWith(skill));
+};
 
-  try {
-  // A linked install (`npm run dogfood`) is served straight from the source: nothing is copied,
-  // substituted, pruned or snapshotted through a link. Decided before anything is touched.
-  const linked = linkedDirs(target);
-  for (const d of linked) {
+function removeOrphans({ target, keeper, installed, blocked }) {
+  let count = 0;
+  for (const rel of orphansOf(target, keeper.record, installed, blocked)) {
+    if (maybeTheirs(rel, keeper.record, installed)) { keeper.leaveInPlace(); continue; }
+    if (!keeper.remove(rel)) continue;
+    console.log(`    ${keeper.dryRun ? 'Would remove' : 'Removed'} orphan: ${rel}`);
+    count++;
+  }
+  if (count > 0) console.log(`  ${keeper.dryRun ? 'Would remove' : 'Removed'} ${count} orphaned file(s)`);
+}
+
+// What an update works from: who wrote what, which folders it leaves alone, and the values to fill in.
+function updateContext(target, m, raw, { givenAnswers, sourceDir, dryRun }) {
+  const links = linkedDirs(target);
+  for (const d of links) {
     console.log(`    Linked:     ${d}/ → ${fs.realpathSync(path.join(target, ...d.split('/')))} (served from source, left as is)`);
   }
-  const unlessLinked = (rel, copy) => (linked.has(rel) ? [] : copy());
+  for (const d of linkedInside(target, links)) console.log(`    linked folder, left alone: ${d}/`);
+  const linked = new Set([...links, ...leftUnnamed(m)]);
+  // Read before anything changes: the values typed into the adapter scripts. Values given now beat both.
+  const filled = { ...m, answers: answersWithScriptValues(m.answers, target, givenAnswers) };
+  const { workflowPack, tracker } = filled;
+  const blocked = blockedForUpdate(target, linked);
+  // With an unknown code platform the PR scripts an old install has in trackers/active/ have not moved anywhere.
+  const oldPrScript = (rel) => m.codePlatform === null && /^trackers\/active\/.*-pr-/.test(rel);
+  return {
+    target, sourceDir, linked, m: filled, before: raw,
+    choices: { workflowPack, tracker, codePlatform: filled.codePlatform || 'none' },
+    subs: subsFromManifest(filled, target),
+    keeper: createKeeper({ target, record: readRecord(raw), dryRun }),
+    blocked: (rel) => blocked(rel) || oldPrScript(rel),
+  };
+}
 
-  const backupsDir = path.join(os.homedir(), '.claude', '.harness-backups');
-  fs.mkdirSync(backupsDir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 15);
-  const snapshotDir = path.join(backupsDir, stamp);
-  fs.mkdirSync(snapshotDir, { recursive: true });
-  for (const rel of copiedRoots(target, linked)) {
-    const parts = rel.split('/');
-    fs.cpSync(path.join(target, ...parts), path.join(snapshotDir, ...parts), { recursive: true });
-  }
-  const settingsFile = path.join(target, 'settings.json');
-  if (fs.existsSync(settingsFile)) fs.copyFileSync(settingsFile, path.join(snapshotDir, 'settings.json'));
-  fs.copyFileSync(manifestPath, path.join(snapshotDir, '.harness-manifest.json'));
+// Copies, removes and rewrites the files of an install. The order matters: tasks/todo.md is moved last, so an
+// update that fails part-way has not archived the person's board already.
+function applyUpdate(context, cliArgs) {
+  const { target, sourceDir, linked, m, before, keeper, blocked } = context;
+  const snapshotDir = takeSnapshot({ target, roots: copiedRoots(target, linked), manifest: before });
   console.log(`  Snapshot saved to: ${snapshotDir}`);
-
-  const allSnapshots = fs.readdirSync(backupsDir).sort();
-  while (allSnapshots.length > 3) {
-    const old = allSnapshots.shift();
-    fs.rmSync(path.join(backupsDir, old), { recursive: true, force: true });
-  }
-
-  // No git pull here: a fetched shallow clone is already at the target ref, and the
-  // local channel intentionally uses the working tree as-is (dogfood development).
-
-  const installedFiles = [];
-  const { workflowPack, tracker } = m;
-  const codePlatform = m.codePlatform || 'none';
   for (const d of ['skills', 'agents', 'hooks', 'rules', 'trackers/active', 'code-platform/active']) {
     fs.mkdirSync(path.join(target, d), { recursive: true });
   }
-
-  const skillSkip = workflowPack === 'solo' ? ENTERPRISE_ONLY_SKILLS : null;
-  installedFiles.push(...unlessLinked('skills', () => copyDirsWithLog(path.join(src.dir, 'skills'), path.join(target, 'skills'), 'skills', skillSkip)));
-
-  // Migrate: installs made before skills were pack-filtered carry enterprise-only
-  // skill directories. Per-file orphan removal empties them but leaves the dir, so
-  // prune the whole directory. Harness-managed path only; the snapshot backs it up.
-  // Never through a link: that would delete the source's own skill.
-  if (skillSkip && !linked.has('skills')) {
-    for (const skill of skillSkip) {
-      const skillDir = path.join(target, 'skills', skill);
-      if (fs.existsSync(skillDir)) {
-        fs.rmSync(skillDir, { recursive: true, force: true });
-        console.log(`    Migrated: removed skills/${skill} (enterprise-only)`);
-      }
-    }
-  }
-  removeRetired(target);
-  ensureCommonJs(target);
-  removeRenamed(target, src.dir, subsFromManifest(m, target));
+  const { installed, prints } = placeHarness(context);
+  ensureCommonJs(target, keeper);
   warnRetiredElsewhere(target);
-  installedFiles.push(...unlessLinked('trackers/active', () => {
-    const copied = copyGlob(path.join(src.dir, 'trackers', tracker || 'github'), path.join(target, 'trackers/active'), /\.sh$/, 'trackers/active');
-    chmodExecutables(path.join(target, 'trackers/active'));
-    return copied;
-  }));
+  if ((m.installMode || 'project') === 'project') seedSelfCheck(path.dirname(target), sourceDir);
+  removeOrphans({ target, keeper, installed, blocked });
+  const settingsPrints = updateSettings(target, m, keeper);
+  keeper.report();
+  const files = [...installed, 'settings.json'];
+  const scanned = copiedRoots(target, linked).map((rel) => path.join(target, ...rel.split('/')));
+  const failures = verifyInstall(target, scanned, m.workflowPack, new Set(files));
+  const crossed = 'trackerMirror' in m ? m : handleModeCrossing(m, target, cliArgs.includes('--yes') || cliArgs.includes('-y'));
 
-  const trackerLibSrc = path.join(src.dir, 'trackers/lib');
-  if (fs.existsSync(trackerLibSrc) && !linked.has('trackers/lib')) {
-    fs.mkdirSync(path.join(target, 'trackers/lib'), { recursive: true });
-    installedFiles.push(...copyGlob(trackerLibSrc, path.join(target, 'trackers/lib'), /\.sh$/, 'trackers/lib'));
+  // This update's list is real, so the manifest stops being a backfilled one. With no tracker recorded it
+  // stays marked, so a later update still leaves the adapter scripts alone.
+  const { backfilled: _backfilled, ...real } = crossed;
+  const harnessVersion = fs.readFileSync(path.join(sourceDir, 'VERSION'), 'utf8').trim();
+  const updated = withFiles({ ...(m.tracker === null ? crossed : real), harnessVersion }, files,
+    new Map([...prints, ...settingsPrints]), new Date().toISOString());
+  writeManifest(target, updated);
+  return { updated, failures, snapshotDir };
+}
+
+function printUpdateResult(target, before, { updated, failures, snapshotDir }) {
+  if (failures > 0) {
+    console.log('');
+    console.log('  ══════════════════════════════════════════════════════════════');
+    console.log(`  ⚠ install verification FAILED — ${failures} problem(s) above`);
+    console.log('  ══════════════════════════════════════════════════════════════');
   }
-
-  // Migrate: remove old PR scripts from trackers/active/ (now in code-platform/)
-  const oldPrScripts = linked.has('trackers/active')
-    ? []
-    : ['get-pr-review-threads.sh', 'reply-pr-thread.sh', 'resolve-pr-thread.sh'];
-  for (const script of oldPrScripts) {
-    const oldPath = path.join(target, 'trackers/active', script);
-    if (fs.existsSync(oldPath)) {
-      fs.rmSync(oldPath, { force: true });
-      console.log(`    Migrated: removed trackers/active/${script} (now in code-platform/)`);
-    }
-  }
-
-  // Copy code-platform adapter
-  const codePlatformSrcDir = path.join(src.dir, 'code-platform', codePlatform);
-  if (fs.existsSync(codePlatformSrcDir) && !linked.has('code-platform/active')) {
-    installedFiles.push(...copyGlob(codePlatformSrcDir, path.join(target, 'code-platform/active'), /\.sh$/, 'code-platform/active'));
-    chmodExecutables(path.join(target, 'code-platform/active'));
-  }
-
-  const codePlatformLibSrc = path.join(src.dir, 'code-platform/lib');
-  if (fs.existsSync(codePlatformLibSrc) && !linked.has('code-platform/lib')) {
-    fs.mkdirSync(path.join(target, 'code-platform/lib'), { recursive: true });
-    installedFiles.push(...copyGlob(codePlatformLibSrc, path.join(target, 'code-platform/lib'), /\.sh$/, 'code-platform/lib'));
-  }
-
-  const agentSkip = workflowPack === 'solo' ? ENTERPRISE_ONLY_AGENTS : null;
-  installedFiles.push(...unlessLinked('agents', () => copyFilesWithLog(path.join(src.dir, 'agents'), path.join(target, 'agents'), /\.md$/, 'agents', false, agentSkip)));
-
-  const rosterSrc = path.join(src.dir, `templates/harness-roles.${workflowPack}.json`);
-  if (fs.existsSync(rosterSrc)) {
-    fs.copyFileSync(rosterSrc, path.join(target, 'harness-roles.json'));
-    installedFiles.push('harness-roles.json');
-    console.log('    Updated:   harness-roles.json');
-  }
-
-  installedFiles.push(...unlessLinked('hooks', () => {
-    const copied = copyFilesWithLog(path.join(src.dir, 'hooks'), path.join(target, 'hooks'), null, 'hooks', true);
-    const hooksLibSrc = path.join(src.dir, 'hooks/lib');
-    if (fs.existsSync(hooksLibSrc)) {
-      fs.mkdirSync(path.join(target, 'hooks/lib'), { recursive: true });
-      copied.push(...copyGlob(hooksLibSrc, path.join(target, 'hooks/lib'), /\.js$/, 'hooks/lib'));
-    }
-    return copied;
-  }));
-
-  installedFiles.push(...unlessLinked('rules', () => copyFilesWithLog(path.join(src.dir, 'rules'), path.join(target, 'rules'), /\.md$/, 'rules')));
-
-  const mode = m.installMode || 'project';
-  const substitutions = subsFromManifest(m, target);
-  // Real copies only: substituting through a link would write the person's values into the source.
-  const sedDirs = copiedRoots(target, linked).map((rel) => path.join(target, ...rel.split('/')));
-  for (const dir of sedDirs) substituteInTree(dir, substitutions);
-
-  const oldFiles = new Set(m.installedFiles || []);
-  const newFiles = new Set(installedFiles);
-  let orphansRemoved = 0;
-  for (const old of oldFiles) {
-    if (old === 'settings.json') continue;
-    if (newFiles.has(old)) continue;
-    if (isUnderLinked(old, linked)) continue; // a link serves the source; never delete through it
-    const fullPath = path.join(target, old);
-    if (fs.existsSync(fullPath)) {
-      fs.rmSync(fullPath, { force: true });
-      console.log(`    Removed orphan: ${old}`);
-      orphansRemoved++;
-    }
-  }
-  if (orphansRemoved > 0) console.log(`  Removed ${orphansRemoved} orphaned file(s)`);
-
-  const hooksUnix = mode === 'global'
-    ? `${os.homedir().replace(/\\/g, '/')}/.claude/hooks`
-    : toUnixPath(path.join(target, 'hooks'));
-  const sessionStartMsg = workflowPack === 'solo'
-    ? 'SESSION START: Before doing anything else — read tasks/notes.md and tasks/todo.md'
-    : 'SESSION START: Before doing anything else — read tasks/lessons.md, todo.md, pr-queue.md, and flags-and-notes.md';
-  const newHarnessSettings = buildSettings({
-    hooksUnix, workflowPack: workflowPack || 'solo', sessionStartMsg,
-    workRoot: m.answers?.workRoot || '', isGlobal: mode === 'global',
-  });
-
-  if (fs.existsSync(settingsFile)) {
-    fs.copyFileSync(settingsFile, `${settingsFile}.bak`);
-    let existingSettings;
-    try { existingSettings = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { existingSettings = {}; }
-    const reconciled = reconcileSettings(existingSettings, newHarnessSettings);
-    fs.writeFileSync(settingsFile, JSON.stringify(reconciled, null, 2) + '\n', 'utf8');
-    console.log('  Settings reconciled (backup: settings.json.bak)');
-  } else {
-    fs.writeFileSync(settingsFile, JSON.stringify(newHarnessSettings, null, 2) + '\n', 'utf8');
-    console.log('  Generated settings.json');
-  }
-  installedFiles.push('settings.json');
-
-  const verifyFailures = verifyInstall(target, sedDirs, workflowPack);
-
-  // ── Mode crossing (D22-D24): first update into the modes era ──────────────
-  // Last, after every copy has succeeded: it moves tasks/todo.md, so an update that fails part-way
-  // must not have archived the person's board already.
-  const nonInteractive = cliArgs.includes('--yes') || cliArgs.includes('-y');
-  if (!('trackerMirror' in m)) {
-    handleModeCrossing(m, target, nonInteractive);
-  }
-
-    const newVersion = fs.readFileSync(path.join(src.dir, 'VERSION'), 'utf8').trim();
-    const updatedManifest = {
-      ...m,
-      harnessVersion: newVersion,
-      installedFiles: withoutRenamedOld(installedFiles).sort(),
-      updatedAt: new Date().toISOString(),
-    };
-    fs.writeFileSync(manifestPath, JSON.stringify(updatedManifest, null, 2) + '\n', 'utf8');
-
-    if (verifyFailures > 0) {
-      console.log('');
-      console.log('  ══════════════════════════════════════════════════════════════');
-      console.log(`  ⚠ install verification FAILED — ${verifyFailures} problem(s) above`);
-      console.log('  ══════════════════════════════════════════════════════════════');
-    }
-
-    console.log(`\n  Updated: ${m.harnessVersion} → ${newVersion}`);
-    console.log(`  Restore: cp -r "${snapshotDir}/"* "${target}/"`);
-
-    if (!updatedManifest.tracker) {
-      console.log('');
-      console.log('  ⚠ Tracker not configured for this project.');
-      console.log('  Set it with: node install/install.js --switch-tracker <github|todoist|ado> --project ' + path.dirname(target));
-    }
-  } finally {
-    src.cleanup();
+  console.log(`\n  Updated: ${before.harnessVersion} → ${updated.harnessVersion}`);
+  console.log(`  Restore${process.platform === 'win32' ? ' (in Git Bash)' : ''}: ${restoreCommand(snapshotDir, target)}`);
+  noteMissingAdoValues(updated);
+  if (!updated.tracker) {
+    console.log('');
+    console.log('  ⚠ Tracker not configured for this project.');
+    console.log('  Set it with: node install/install.js --switch-tracker <github|todoist|ado> --project ' + path.dirname(target));
   }
 }
 
-function runSwitchTracker(target, tracker) {
-  const VALID_TRACKERS = new Set(['github', 'todoist', 'ado', 'local', 'none']);
-  if (!VALID_TRACKERS.has(tracker)) {
-    console.error(`  Error: Invalid tracker "${tracker}". Choose: github, todoist, ado, local, none`);
-    process.exit(1);
+// The first file of this version that a folder or a file in the wrong place keeps out, as a message, or null.
+const blockedPlace = ({ target, sourceDir, choices, blocked }) => misplaced(target,
+  harnessFiles({ sourceDir, ...choices }).files.map((f) => f.rel).filter((rel) => !blocked(rel)));
+
+function runUpdate(target, { cliArgs = [], sourceDir = null, channelOverride = null, givenAnswers = {} } = {}) {
+  const { raw, changed, m: recorded } = readManifestOrExit(target,
+    `No .harness-manifest.json found at ${target}\n  Run the installer first, or use /update-harness to backfill.`, { newUrl: channelOverride?.repoUrl });
+  if (changed) console.log('  Migrated update config → fetch-on-demand channel "latest" (no local clone needed).');
+  // A --pin / --latest / --local flag re-points the channel as part of this update. The repo stays, unless given.
+  const m = channelOverride ? { ...recorded, update: { ...recorded.update, ...channelOverride } } : recorded;
+  if (channelOverride) {
+    console.log(`  Update channel set to "${channelOverride.channel}"${channelOverride.channel === 'pinned' ? ` (${channelOverride.pinnedVersion})` : ''}.`);
   }
-
-  const manifestPath = path.join(target, '.harness-manifest.json');
-  if (!fs.existsSync(manifestPath)) {
-    console.error('  Error: No .harness-manifest.json found. Run the installer first.');
-    process.exit(1);
+  // Resolved before anything changes, so a fetch that fails leaves the install as it was.
+  let src;
+  try { src = openSource(normalizeUpdateConfig(m.update), sourceDir); } catch (e) { fail(e.message); }
+  console.log(src.ephemeral ? `  Fetched harness source (channel: ${src.channel})` : `  Using local harness source: ${src.dir}`);
+  let context;
+  let problem = null;
+  try {
+    context = updateContext(target, m, raw, { givenAnswers, sourceDir: src.dir, dryRun: false });
+    problem = blockedPlace(context);
+    if (!problem) printUpdateResult(target, m, applyUpdate(context, cliArgs));
+  } finally {
+    context?.keeper.report();
+    src.cleanup();
   }
+  if (problem) fail(problem);
+}
 
-  let manifest;
-  try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch (e) {
-    console.error(`  Error: Cannot parse manifest: ${e.message}`);
-    process.exit(1);
+// Names what an update would keep, copy or remove, and writes nothing. An install with no manifest has
+// nothing to say, and a source that cannot be fetched is said so. Returns whether the update would go through.
+function previewUpdate(target, { sourceDir = null, channelOverride = null, givenAnswers = {} } = {}) {
+  if (!fs.existsSync(path.join(target, '.harness-manifest.json'))) return true;
+  const { raw, m: recorded } = readManifestOrExit(target, '', { dryRun: true, newUrl: channelOverride?.repoUrl });
+  const m = channelOverride ? { ...recorded, update: { ...recorded.update, ...channelOverride } } : recorded;
+  let src;
+  try { src = openSource(normalizeUpdateConfig(m.update), sourceDir); } catch (e) {
+    console.log(`  The files it would keep or copy are not listed: ${e.message}`);
+    return true;
   }
-
-  // Migrate legacy shape so the tracker switch also persists the fetch-on-demand config.
-  const { manifest: m } = migrateUpdateConfig(manifest);
-  const oldTracker = m.tracker || '(none)';
-
-  if (tracker !== 'none') {
-    // Adapter scripts come from the harness source, fetched on demand.
-    const src = resolveSource(normalizeUpdateConfig(m.update));
-    try {
-      const trackerSrcDir = path.join(src.dir, 'trackers', tracker);
-      if (!fs.existsSync(trackerSrcDir)) {
-        console.error(`  Error: Tracker adapter source not found at ${trackerSrcDir}`);
-        process.exit(1);
-      }
-
-      const activeDir = path.join(target, 'trackers', 'active');
-      fs.mkdirSync(activeDir, { recursive: true });
-      for (const f of fs.readdirSync(activeDir)) {
-        if (f.endsWith('.sh')) fs.rmSync(path.join(activeDir, f), { force: true });
-      }
-
-      copyGlob(trackerSrcDir, activeDir, /\.sh$/, 'trackers/active');
-      chmodExecutables(activeDir);
-      console.log(`  Copied ${tracker} adapter scripts to trackers/active/`);
-
-      const libSrc = path.join(src.dir, 'trackers', 'lib');
-      if (fs.existsSync(libSrc)) {
-        const libDest = path.join(target, 'trackers', 'lib');
-        fs.mkdirSync(libDest, { recursive: true });
-        copyGlob(libSrc, libDest, /\.sh$/);
-      }
-    } finally {
-      src.cleanup();
-    }
-  }
-
-  m.tracker = tracker === 'none' ? null : tracker;
-  // Switching to local clears mirror; switching to external preserves it
-  if (tracker === 'local') m.trackerMirror = false;
-  m.updatedAt = new Date().toISOString();
-  fs.writeFileSync(manifestPath, JSON.stringify(m, null, 2) + '\n', 'utf8');
-
-  console.log(`  Tracker switched: ${oldTracker} → ${tracker}`);
-
-  // D25: mode-switch reuses archive flow — archive old todo.md for assisted conversion
-  const projectRoot = path.dirname(target);
-  const todoPath = path.join(projectRoot, 'tasks', 'todo.md');
-  const backupPath = path.join(projectRoot, 'tasks', 'todo-manual-backup.md');
-  if (fs.existsSync(todoPath) && !fs.existsSync(backupPath)) {
-    fs.renameSync(todoPath, backupPath);
-    console.log('  Archived: tasks/todo.md → tasks/todo-manual-backup.md');
-    console.log('  Use /sync-tracker --import-backup to convert items to the new tracker.');
-  }
-
-  // Create tasks/issues/ for local mode
-  if (tracker === 'local') {
-    const issuesDir = path.join(projectRoot, 'tasks', 'issues');
-    fs.mkdirSync(issuesDir, { recursive: true });
-    console.log('  Created: tasks/issues/');
-  }
-
-  const trackerConfigPath = path.join(projectRoot, 'tasks', 'tracker-config.md');
-  if (fs.existsSync(trackerConfigPath)) {
-    try {
-      let content = fs.readFileSync(trackerConfigPath, 'utf8');
-      const label = tracker === 'todoist' ? 'Todoist' : tracker === 'ado' ? 'ADO' : tracker === 'local' ? 'Local' : 'GitHub';
-      content = content.replace(/\*\*Type:\*\*\s*\[?[^\]\n]*/i, `**Type:** ${label}`);
-      fs.writeFileSync(trackerConfigPath, content, 'utf8');
-      console.log('  Updated tasks/tracker-config.md');
-    } catch { /* non-critical */ }
+  try {
+    const context = updateContext(target, m, raw, { givenAnswers, sourceDir: src.dir, dryRun: true });
+    const problem = blockedPlace(context);
+    if (problem) { console.log(`  The update would stop: ${problem}`); return false; }
+    const { installed } = placeHarness(context);
+    ensureCommonJs(target, context.keeper);
+    removeOrphans({ target, keeper: context.keeper, installed, blocked: context.blocked });
+    updateSettings(target, context.m, context.keeper);
+    if (!('trackerMirror' in context.m)) archiveTodo(path.dirname(target), true);
+    context.keeper.report();
+    return true;
+  } finally {
+    src.cleanup();
   }
 }
 
@@ -1077,48 +709,16 @@ function backfillManifest(target, opts = {}) {
     if (agents.some(a => ENTERPRISE_ONLY_AGENTS.has(a) || ENTERPRISE_MARKER_AGENTS.has(a))) workflowPack = 'enterprise';
   }
 
-  let tracker = null;
-  const projectRoot = path.dirname(target);
-  try {
-    const configPath = path.join(projectRoot, 'tasks', 'tracker-config.md');
-    if (fs.existsSync(configPath)) {
-      const configContent = fs.readFileSync(configPath, 'utf8');
-      const m = configContent.match(/\*\*Type:\*\*\s*\[?\s*(GitHub|Todoist|ADO|Azure DevOps)\s*\]?/i);
-      if (m) {
-        const raw = m[1].toLowerCase();
-        if (raw === 'todoist') tracker = 'todoist';
-        else if (raw === 'ado' || raw === 'azure devops') tracker = 'ado';
-        else tracker = 'github';
-      }
-    }
-  } catch { /* fail-open */ }
+  const tracker = installedTracker(target);
 
-  if (!tracker) {
-    tracker = 'github';
-    const trackerDir = path.join(target, 'trackers/active');
-    if (fs.existsSync(trackerDir)) {
-      const scripts = fs.readdirSync(trackerDir).filter(f => f.endsWith('.sh'));
-      for (const script of scripts) {
-        const content = fs.readFileSync(path.join(trackerDir, script), 'utf8');
-        if (content.includes('az boards')) { tracker = 'ado'; break; }
-        if (/\btd\s/.test(content)) { tracker = 'todoist'; break; }
-      }
-    }
-  }
-
-  const installedFiles = [];
-  for (const dir of ['skills', 'agents', 'hooks', 'rules', 'trackers']) {
-    const fullDir = path.join(target, dir);
-    if (!fs.existsSync(fullDir)) continue;
-    const files = walk(fullDir, { match: () => true });
-    for (const f of files) installedFiles.push(`${dir}/${path.relative(fullDir, f).split(path.sep).join('/')}`);
-  }
-  if (fs.existsSync(path.join(target, 'settings.json'))) installedFiles.push('settings.json');
+  const installedFiles = listFiles(target, ['skills', 'agents', 'hooks', 'rules', 'trackers'])
+    .concat(fs.existsSync(path.join(target, 'settings.json')) ? ['settings.json'] : []);
 
   const harnessVersion = opts.harnessVersion || 'unknown';
   const prdMode = opts.prdMode || 'file';
 
   const now = new Date().toISOString();
+  const codePlatform = installedCodePlatform(target);
   const manifest = buildManifest({
     harnessVersion,
     installMode: opts.installMode || (target === path.join(os.homedir(), '.claude') ? 'global' : 'project'),
@@ -1135,17 +735,21 @@ function backfillManifest(target, opts = {}) {
     now,
   });
   manifest.backfilled = true; // it lists what was found, not what the harness installed
+  // null stays null: buildManifest would turn an unknown code platform into 'none'.
+  manifest.codePlatform = codePlatform;
+  manifest.tracker = tracker;
 
   const manifestPath = path.join(target, '.harness-manifest.json');
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 
-  return { manifest, manifestPath, detected: { workflowPack, tracker } };
+  return { manifest, manifestPath, detected: { workflowPack, tracker, codePlatform } };
 }
 
 module.exports = {
   isHarnessHook, reconcileSettings, verifyInstall, reportUnfilled, printDryRun,
   runCheck, runUpdate, runSwitchTracker, backfillManifest,
   HARNESS_HOOK_SCRIPTS, ENTERPRISE_ONLY_AGENTS, ENTERPRISE_ONLY_SKILLS,
-  RETIRED_SKILLS, RETIRED_AGENTS, RETIRED_HOOKS, removeRetired, removeRenamed, RENAMED, withoutRenamedOld, warnRetiredElsewhere, HARNESS_TEXT,
-  linkedDirs, copiedRoots, LINKABLE_DIRS,
+  RETIRED_SKILLS, RETIRED_AGENTS, RETIRED_HOOKS, removeRetired, removeRenamed, RENAMED, RETIRED_CONTENT, withoutRenamedOld, warnRetiredElsewhere, HARNESS_TEXT,
+  linkedDirs, linkedInside, copiedRoots, LINKABLE_DIRS,
+  placeHarness, blockedPlace, previewUpdate, sessionStartText, settingsText,
 };

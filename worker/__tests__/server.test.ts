@@ -76,7 +76,7 @@ test('health answers on 127.0.0.1 and the network address refuses (AC1)', async 
 
 test('settings.json is created with port 4000 and the env port wins (AC4)', async () => {
   const home = tempHome();
-  const first = await spawnWorker({ home });
+  const first = await spawnWorker({ home, settings: false });
   let second: Awaited<ReturnType<typeof spawnWorkerExpectExit>> | undefined;
   try {
     const settings = JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')) as unknown;

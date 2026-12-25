@@ -194,7 +194,9 @@ test('nothing planted in the project, the environment or the error is in the log
     fs.writeFileSync(path.join(feature, 'plan.md'), `# ${mark('plan')}\n`);
     fs.writeFileSync(path.join(feature, 'feature-state.md'), 'status: planned\n');
     fs.writeFileSync(path.join(project, 'source.ts'), `// ${mark('source')}\n`);
-    fs.writeFileSync(path.join(home, 'token'), mark('accesskey'));
+    // The worker starts only with a key of 64 hex characters.
+    const accessKey = 'facade'.repeat(11).slice(0, 64);
+    fs.writeFileSync(path.join(home, 'token'), accessKey);
     const copy = copyApp(false);
     copy.addCrashingWorker();
     const opened = await openApp({ home, port, appDir: copy.appDir, env: { HARNESS_SAMPLE_SECRET: mark('environment') } });
@@ -203,7 +205,7 @@ test('nothing planted in the project, the environment or the error is in the log
       await expectLogged(home, 'worker-started');
       orderCrash(home, {
         message: [
-          `harmless-crash-mark password=${password} ${githubKey} ${mark('accesskey')}`,
+          `harmless-crash-mark password=${password} ${githubKey} ${accessKey}`,
           '@@ -1 +1 @@',
           `-const ${mark('removed')} = 1;`,
           `+const ${mark('added')} = 2;`,
@@ -220,8 +222,8 @@ test('nothing planted in the project, the environment or the error is in the log
       const folder = path.join(home, 'logs');
       const files = fs.readdirSync(folder);
       expect(files, 'both logs are there').toEqual(expect.arrayContaining(['app.log', 'worker.log']));
-      const marks = ['plan', 'source', 'accesskey', 'environment', 'pw', 'gh', 'removed', 'added', 'bearer', 'property', 'title']
-        .map(mark).concat(CHATTER);
+      const marks = ['plan', 'source', 'environment', 'pw', 'gh', 'removed', 'added', 'bearer', 'property', 'title']
+        .map(mark).concat('facade', CHATTER);
       for (const name of ['app.log', 'worker.log']) {
         const text = fs.readFileSync(path.join(folder, name), 'utf8');
         expect(text, `${name}: companion, the crash is in it`).toContain('harmless-crash-mark');
@@ -274,7 +276,8 @@ test('with a file where the logs folder should be, the app still connects (AC6)'
       await opened.app.close();
       expect(about(), 'still only one').toHaveLength(1);
       expect(fs.readFileSync(path.join(home, 'logs'), 'utf8')).toBe('a file where the folder should be');
-      expect(fs.readdirSync(home).filter((name) => name !== 'settings.json'), 'written nowhere else').toEqual(['logs']);
+      // The settings and the key are the worker's own files.
+      expect(fs.readdirSync(home).filter((name) => name !== 'settings.json').sort(), 'written nowhere else').toEqual(['logs', 'token']);
     } finally {
       await opened.close();
     }

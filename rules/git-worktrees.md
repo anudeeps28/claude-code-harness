@@ -75,30 +75,31 @@ git worktree add <sibling-path> <existing-branch-name>
 
 ## Lifecycle: Auto-Detect Merged Branches at Session Start
 
-After the standard `git fetch --prune` at session start:
+After the standard `git fetch --prune` at session start (the script reads what that fetch left):
 
-1. Run `git worktree list` to see all active worktrees.
-2. For each worktree, check if its branch still exists on `origin`:
+1. A worktree is finished when **its PR is merged**. A missing branch on `origin` says nothing: a Feature's
+   branch is pushed only when its PR is opened, so every Feature being built is missing there.
+2. Run the list, from any folder:
    ```
-   git ls-remote --exit-code --heads origin <branch>
+   node "<skill-dir>/bin/merged-worktrees.js" --home "<home>"
    ```
-   Exit code 2 (or non-zero) means the branch is gone from origin — typically because the PR merged and the source branch was deleted.
-3. **Skip a Feature worktree that is being built right now.** A Feature's branch is pushed only when its PR
-   is opened, so "gone from origin" is the normal state of a live one. For a worktree named
-   `<repo>-f<fid>` on a branch `feature/<fid>-…` (or its `<repo>-f<fid>-prove` scratch copy), run
-   `node "<skill-dir>/bin/feature-state.js" live --feature <fid>` against the home folder (it reads `tasks/features/<fid>/`).
-   `<skill-dir>` is the /implement skill folder, `.claude/skills/implement` in an installed project.
-   When it prints `live` (activity within 30 minutes), say "Worktree `<path>`: Feature <fid> is in progress in another session, left alone",
-   and go to the next one. It is never offered for removal while it is live. A Feature that is not live
-   (it printed `idle`) is offered like any other worktree below.
-4. For each remaining worktree whose remote branch is gone, prompt the user:
-   > "Worktree `<path>` is on branch `<name>` which no longer exists on origin (likely merged). Remove it? [y/n]"
+   `<skill-dir>` is the /implement skill folder, `.claude/skills/implement` in an installed project. It changes
+   nothing and prints one line per worktree: `offer: <path> on <branch>: PR #<n> merged` or `left: <path>: <why>`.
+   It asks the code platform (`get-merged-pr.sh`) for the merged PR. A `<repo>-f<fid>-<suffix>` scratch copy
+   follows its Feature's branch.
+3. **A Feature being built right now is left.** For a worktree named `<repo>-f<fid>` on a branch
+   `feature/<fid>-…` (and its scratch copy) the script runs `feature-state.js live`; when that says `live`
+   (activity within 30 minutes) the line reads `Feature in progress`, even with a merged PR. It is never
+   offered for removal while it is live.
+4. Ask only for an `offer:` line, naming the merged PR:
+   > "Worktree `<path>` is on branch `<name>`, whose PR #<n> is merged. Remove it? [y/n]"
 
-   When it is a Feature worktree whose `tasks/features/<fid>/progress.log` has no `event=pr-opened` line (its
-   PR was never opened, so the branch was never pushed and removing it loses the only copy of its commits), say
-   "unfinished Feature, idle <n>m" in the question, with the `<n>` that `live` printed; when `live` printed
-   "no activity recorded" instead (no `<n>`), say "unfinished Feature, no activity recorded".
-5. On `y`: run `git worktree remove <path>` then `git branch -d <name>`.
+   Name the `left:` ones together in one information line, with their reasons, and ask nothing about them.
+   A lookup that failed, commits made after the merged PR, and a branch with no merged PR are all left. So is
+   a Feature whose PR was never opened (the line says `unfinished Feature, idle <n>m` and how many commits are
+   only on this computer): removing it would lose the only copy of them, so it is never offered.
+5. On `y`: run `git worktree remove <path>` then `git branch -d <name>` (not for a scratch copy, which has no
+   branch of its own). After a squash merge `-d` can refuse: say so and leave the branch.
 6. On `n`: leave it — ask again next session.
 
 **Never use `--force`.** If the worktree has uncommitted changes, git refuses to remove it. Surface that error and let the user decide; do not bypass.
@@ -135,6 +136,8 @@ confirmation: the person approved it when they approved the Feature plan (ADR-00
   setup** section below.
 - Every story is built in it, one after another, as one commit each. There is no worktree or branch
   per story.
+- **Scratch copies**, detached, with no branch, removed by the run that made them: `<repo>-f<fid>-prove` (Prove
+  it) and `<repo>-f<fid>-main` (a red test run on the base branch; `<repo>-<id>-main` in a standalone run).
 - State never lives in a worktree: every agent writes to the home folder's `tasks/` (its **state
   folder**, ADR-0004).
 

@@ -66,8 +66,10 @@ test('ProveIt_ProverOnSonnet_DiagnosisOnOpus', () => {
 test('Replacements_RosterAndInstallerKnowTheOneBuildSkill', () => {
   // Later retirements join the list (to-issues, 2026-10-06); story and run-tasks stay on it.
   mustMatch(UPDATER, /RETIRED_SKILLS = \['story', 'run-tasks'(, '[a-z-]+')*\]/, 'the updater lists the retired skills');
-  mustMatch(UPDATER, /removeRetired\(target\);/, 'an update removes them');
-  mustMatch(INSTALL, /removeRetired\(target\);/, 'an install over an old one removes them');
+  // One function places the files for both, and it removes them. What it leaves on disk is tested in
+  // non-interactive.test.js (an update) and keeps-files.test.js (an install over an old one).
+  mustMatch(UPDATER, /function placeHarness\([\s\S]*?removeRetired\(target, keeper\);[\s\S]*?\n}/, 'an update removes them');
+  mustMatch(INSTALL, /placeHarness\(\{/, 'an install over an old one removes them');
 });
 
 test('PlanLint_Retired', () => {

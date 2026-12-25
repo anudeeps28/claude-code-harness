@@ -250,7 +250,7 @@ test('ProveIt_RealSystemSecondCaseBreakOneLine_InAScratchCopy', () => {
 test('Gate_NoPRUntilPrGateOpens_OnlyAPersonDefers', () => {
   const gate = section(IMPLEMENT, '### The PR gate');
   assert.ok(gate, 'expected "### The PR gate"');
-  mustMatch(gate, /pr-gate\.js" --feature <fid>/, 'the gate runs pr-gate.js');
+  mustMatch(section(IMPLEMENT, '### The Feature\'s PR'), /pr-gate\.js" --feature <fid>/, 'the gate runs pr-gate.js');
   mustMatch(gate, /gate: open/, 'open leads to the PR');
   mustMatch(gate, /Only a person defers a criterion/, 'only a person defers');
   mustMatch(gate, /--autonomous` too this is a stop/, 'not self-answered');

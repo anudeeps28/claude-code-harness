@@ -1,19 +1,23 @@
-// Git for the Feature detail: argument arrays only, never a shell.
+// The worker's one git runner, and the Feature detail's git facts: argument arrays only, never a shell.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { childEnv } from './child-env.js';
 
 export interface GitRun {
   readonly code: number;
   readonly stdout: string;
   // The output passed the buffer and was cut off.
   readonly overflow?: boolean;
+  // What git said when it failed.
+  readonly stderr?: string;
 }
 
 interface GitBytes {
   readonly code: number;
   readonly stdout: Buffer;
   readonly overflow: boolean;
+  readonly stderr?: string;
 }
 
 export interface BranchFile {
@@ -25,6 +29,12 @@ export interface BranchFile {
 export interface BranchChanges {
   readonly changes: { readonly files: readonly BranchFile[]; readonly patch: string; readonly truncated: boolean } | null;
   readonly reason?: string;
+}
+
+export interface GitOptions {
+  readonly timeoutMs?: number;
+  // Added to the child environment.
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 const GIT_TIMEOUT_MS = 10000;
@@ -67,18 +77,23 @@ export function unwrapGitLauncher(candidate: string): string {
 
 // The absolute path of git in `pathValue`, or null. Empty and relative entries are skipped. Private to lib (tests use it).
 export function resolveGit(pathValue: string): string | null {
-  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  const found = findOnPath([process.platform === 'win32' ? 'git.exe' : 'git'], pathValue);
+  return found !== null && process.platform === 'win32' ? unwrapGitLauncher(found) : found;
+}
+
+// The first runnable file of one of `names` in the absolute entries of `pathValue`, or null. Private to lib.
+export function findOnPath(names: readonly string[], pathValue: string): string | null {
   for (const raw of pathValue.split(path.delimiter)) {
     const entry = raw.trim().replace(/^"(.*)"$/, '$1');
     if (entry === '' || !path.isAbsolute(entry)) continue;
-    const candidate = path.join(entry, name);
-    if (isRunnable(candidate)) return process.platform === 'win32' ? unwrapGitLauncher(candidate) : candidate;
+    const found = names.map((name) => path.join(entry, name)).find(isRunnable);
+    if (found !== undefined) return found;
   }
   return null;
 }
 
 let gitPath: string | null | undefined;
-function gitExecutable(): string | null {
+export function gitExecutable(): string | null {
   if (gitPath === undefined) gitPath = resolveGit(process.env.PATH ?? process.env.Path ?? '');
   return gitPath;
 }
@@ -91,7 +106,7 @@ export function resetGitPathCache(): void {
 // The promise settles only when the child has exited ('close'), so a run cut off by the buffer or the timeout is
 // over, not still running, when runGit returns. The callback fires first; 'close' follows once the child's output
 // is closed. If 'close' has not come EXIT_WAIT_MS after the callback, the run is given up on so a caller never hangs.
-function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
+function runGitBytes(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<GitBytes> {
   return new Promise((resolve) => {
     const executable = gitExecutable();
     // No git on PATH is the same failure a missing git gives: a code, never an exception.
@@ -108,13 +123,13 @@ function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
       resolve(result);
     };
     // fsmonitor is a project-config hook that runs a command; it is switched off for every call.
-    const child = execFile(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], { cwd: path.dirname(executable), timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
+    const child = execFile(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], { cwd: path.dirname(executable), env: { ...childEnv(), ...options.env }, timeout: options.timeoutMs ?? GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, encoding: 'buffer', windowsHide: true }, (error, stdout, stderr) => {
       if (error === null) result = { code: 0, stdout, overflow: false };
       else {
         const code = (error as { code?: unknown }).code;
         // Output past the buffer is cut off, not an error: the patch is capped anyway.
         if (code === MAX_BUFFER_CODE) result = { code: 0, stdout: stdout ?? Buffer.alloc(0), overflow: true };
-        else result = { code: typeof code === 'number' ? code : FAILED_CODE, stdout: Buffer.alloc(0), overflow: false };
+        else result = { code: typeof code === 'number' ? code : FAILED_CODE, stdout: Buffer.alloc(0), overflow: false, stderr: String(stderr) };
       }
       if (!closed) {
         fallback = setTimeout(() => {
@@ -133,9 +148,10 @@ function runGitBytes(cwd: string, args: readonly string[]): Promise<GitBytes> {
 }
 
 // Runs `git <args>` in `cwd` with no shell. A failure is a non-zero code, never an exception.
-export async function runGit(cwd: string, args: readonly string[]): Promise<GitRun> {
-  const run = await runGitBytes(cwd, args);
-  return { code: run.code, stdout: run.stdout.toString('utf8'), overflow: run.overflow };
+export async function runGit(cwd: string, args: readonly string[], options: GitOptions = {}): Promise<GitRun> {
+  const run = await runGitBytes(cwd, args, options);
+  const said = run.stderr === undefined ? {} : { stderr: run.stderr };
+  return { code: run.code, stdout: run.stdout.toString('utf8'), overflow: run.overflow, ...said };
 }
 
 // A name is a branch when git says so. One that starts with `-` would be read as an option, and `@{` would
@@ -165,6 +181,19 @@ function parseNumstat(text: string, cutOff: boolean): readonly BranchFile[] {
 
 const none = (reason: string): BranchChanges => ({ changes: null, reason });
 
+// The ref the branch's changes are measured from: `base`, or origin's `base` once the branch holds a merge of
+// it (the run merges it in before the PR while the local `base` may stay old, and what came in is not the branch's).
+export async function compareBase(dir: string, base: string, branch: string): Promise<string> {
+  const origin = `refs/remotes/origin/${base}`;
+  const merges = await runGit(dir, ['log', '--first-parent', '--merges', '--format=%P', '--end-of-options', `${base}..refs/heads/${branch}`, '--']);
+  if (merges.code !== 0) return base;
+  const brought = merges.stdout.split('\n').flatMap((line) => line.split(' ').slice(1));
+  for (const parent of brought) {
+    if ((await runGit(dir, ['merge-base', '--is-ancestor', parent, origin])).code === 0) return origin;
+  }
+  return base;
+}
+
 // What `branch` changed since it left `base` (`base...branch`), run in `dir`. The branch is read as
 // refs/heads/<branch>, so a tag of the same name cannot stand in for it.
 export async function branchChanges(dir: string, base: string, branch: string): Promise<BranchChanges> {
@@ -173,7 +202,7 @@ export async function branchChanges(dir: string, base: string, branch: string): 
   const ref = `refs/heads/${branch}`;
   const exists = await runGit(dir, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
   if (exists.code !== 0) return none(`branch ${branch} no longer exists`);
-  const range = `${base}...${ref}`;
+  const range = `${await compareBase(dir, base, branch)}...${ref}`;
   const numstat = await runGit(dir, ['-c', 'core.quotepath=off', 'diff', '--numstat', '--no-textconv', '--no-renames', '--end-of-options', range, '--']);
   const patch = await runGitBytes(dir, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--end-of-options', range, '--']);
   if (numstat.code !== 0 || patch.code !== 0) return none(`git could not compare ${base} and ${branch}`);

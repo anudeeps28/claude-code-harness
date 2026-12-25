@@ -2,7 +2,7 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { type OpenApp, openApp, packaged } from './support/launch.js';
+import { askWorker, type OpenApp, openApp, packaged } from './support/launch.js';
 import { control, copyApp } from './support/standins.js';
 import {
   desktopDir, HOSTILE_TITLE, removeDir, repoRoot, tempDir, writeBoardWorld, writeFeature, writeProject,
@@ -27,11 +27,14 @@ async function boardOpen(opened: OpenApp): Promise<Page> {
   return page;
 }
 
-// The app over a home with every state.
-async function withWorld(run: (page: Page, opened: OpenApp) => Promise<void>): Promise<void> {
+// The app over a home with every state, and what `add` puts there too.
+async function withWorld(
+  run: (page: Page, opened: OpenApp) => Promise<void>, add: (home: string) => void = () => undefined,
+): Promise<void> {
   const home = tempDir('harness-home-');
   try {
     writeBoardWorld(home);
+    add(home);
     const opened = await openApp({ home });
     try {
       await run(await boardOpen(opened), opened);
@@ -50,10 +53,7 @@ interface Board {
 }
 
 // What the worker the app is connected to says.
-async function workerBoard(page: Page): Promise<Board> {
-  const address = await page.evaluate(() => new URLSearchParams(window.location.hash.slice(1)).get('worker'));
-  return (await (await fetch(`${address}/api/board`)).json()) as Board;
-}
+const workerBoard = (page: Page): Promise<Board> => askWorker<Board>(page, '/api/board');
 
 test("a merged feature's card is faded (AC1)", async () => {
   await withWorld(async (page) => {
@@ -67,10 +67,19 @@ test("a merged feature's card is faded (AC1)", async () => {
   });
 });
 
+// Only the worker's own runs hold a slot: a paused one in two projects, one of them on a Feature added here.
+function addPausedRuns(home: string): void {
+  writeFeature(path.join(home, 'fixtures', 'queue'), 'held', { title: 'Held feature', stories: ['running:code', 'pending'] });
+  const paused = (project: string, fid: string, n: number) =>
+    ({ project, fid, run: `00000000-0000-4000-8000-00000000000${n}`, pid: 2 ** 30 + n, state: 'ended', control: 'paused' });
+  fs.writeFileSync(path.join(home, 'runs.json'),
+    JSON.stringify({ runs: [paused('alpha', 'building', 1), paused('queue', 'held', 2)] }));
+}
+
 test('clicking a project filters everything (AC2, AC6)', async () => {
   await withWorld(async (page) => {
     const rows: [string, string, string][] = [
-      ['All projects', 'stuck', '13'], ['alpha', 'stuck', '9'], ['shipping', 'pr', '1'], ['queue', 'working', '3'],
+      ['All projects', 'stuck', '14'], ['alpha', 'stuck', '9'], ['shipping', 'pr', '1'], ['queue', 'working', '4'],
     ];
     for (const [name, dot, open] of rows) {
       await expect(row(page, name).locator(`.dot-${dot}`), `${name}: its worst dot`).toHaveCount(1);
@@ -89,10 +98,10 @@ test('clicking a project filters everything (AC2, AC6)', async () => {
           .toBeVisible();
       }
       // Slots and the header's pill are the machine's, not the project's.
-      await expect(column(page, 'Running')).toContainText('7 of 5 slots in use');
+      await expect(column(page, 'Running')).toContainText('2 of 5 slots in use');
       await expect(page.locator('header')).toContainText('3 need you');
     };
-    const everything = () => shows('All projects', '7 running · 3 need you · 5 up next · 1 in PR', 3, [5, 7, 1, 1]);
+    const everything = () => shows('All projects', '8 running · 3 need you · 5 up next · 1 in PR', 3, [5, 8, 1, 1]);
     await everything();
     await picture(page, 'all-projects');
 
@@ -105,7 +114,7 @@ test('clicking a project filters everything (AC2, AC6)', async () => {
     await shows('alpha', '6 running · 3 need you · 3 up next · 0 in PR', 3, [3, 6, 0, 0]);
     await row(page, 'All projects').click();
     await everything();
-  });
+  }, addPausedRuns);
 });
 
 test("four columns with the design's wording (AC3, AC5, AC7, AC8)", async () => {
@@ -116,7 +125,7 @@ test("four columns with the design's wording (AC3, AC5, AC7, AC8)", async () => 
     console.log('the worker\'s lines:', lines);
     expect(lines).toMatchObject({
       writing: 'Writing its plan · plan gate next', gate: 'Plan ready · 1 question open',
-      ready: 'Ready · starts at the next free slot', building: 'Story 2 · writing code',
+      ready: 'Approved · not in Up next', building: 'Story 2 · writing code',
       panel: 'Review panel · 3 checks done', proving: 'Prove it', inpr: 'PR #102',
       waits: 'Starts after Base feature is merged',
     });
@@ -125,20 +134,20 @@ test("four columns with the design's wording (AC3, AC5, AC7, AC8)", async () => 
     expect(lines['question']).toMatch(/^Question on story 2 · \d+ min ago$/);
     expect(lines['stuck']).toBe('Stuck on story 2 · SAMPLE_KEY is missing from .env.test');
     expect(all.find((c) => c.fid === 'ready')!.title, 'raw in the worker\'s answer').toBe(HOSTILE_TITLE);
-    expect(board.slots).toEqual({ inUse: 7, total: 5 });
+    expect(board.slots).toEqual({ inUse: 0, total: 5 });
 
     const names: Record<string, string> = { upNext: 'Up next', running: 'Running', inPr: 'In PR', merged: 'Merged' };
     for (const c of all) {
       // A minute may pass between the app's answer and this one.
       const line = new RegExp(c.line!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
         .replace(/just now|\d+ min ago/, '(just now|\\d+ min ago)').replace(/for \d+ min/, 'for \\d+ min'));
-      const title = c.fid === 'twin' ? 'Ready' : c.title;
+      const title = c.fid === 'twin' ? 'Needs a plan' : c.title;
       await expect(card(page, names[c.lane!]!, title).filter({ hasText: c.title }).first(), `${c.fid}: its line`)
         .toContainText(line);
     }
     for (const [title, hint] of [
       ['Up next', 'In order. Hover one to see what it waits on'],
-      ['Running', '7 of 5 slots in use. One story at a time inside each'],
+      ['Running', '0 of 5 slots in use. One story at a time inside each'],
       ['In PR', 'Checked every 5 min until you merge'],
       ['Merged', 'Moves to Completed after a day'],
     ] as const) await expect(column(page, title)).toContainText(hint);

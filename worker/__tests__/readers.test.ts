@@ -63,6 +63,12 @@ test('questions: the array form and the {"questions": [...]} form both read (AC5
   }
 });
 
+test('AC4 questions: the kind of an entry is kept as it is written, also one no code names', () => {
+  const entry = (id: string, kind: string) => ({ id, kind, text: 'Which?', answer: null, options: [{ id: 'a', label: 'A', recommended: true }] });
+  const read = readQuestions(JSON.stringify([entry('m1', 'main-changed'), entry('x1', 'tide-table-7')]));
+  assert.deepEqual(read.questions.map((q) => (q as { kind?: unknown }).kind), ['main-changed', 'tide-table-7']);
+});
+
 test('questions: an unparsable file gives no questions and one warning (AC5)', () => {
   const read = readQuestions('{"questions": [');
   assert.deepEqual(read.questions, []);

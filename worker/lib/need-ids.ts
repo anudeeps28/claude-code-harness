@@ -1,10 +1,10 @@
 // The lasting ids of a Feature's needs (each open question, its plan gate, each stuck story), the sentence that
 // announces each one, and the ids a stream's client says it already knows.
 import { createHash } from 'node:crypto';
-import { atPlanGate } from './board-files.js';
 import type { FeatureFacts } from './board-files.js';
 import type { NeedItem } from './board-types.js';
 import { HttpError } from './http-json.js';
+import { atGate } from './readers/feature-state.js';
 
 const SENTENCE_LIMIT = 200;
 const MOST_KNOWN = 200;
@@ -38,7 +38,7 @@ export function needItems(
   const questions = facts.openQuestions.map((q): NeedItem => (
     { id: `${lead}question:${part(q.id || q.text)}`, kind: 'question', text: plainLine(`Question: ${q.text}`) }
   ));
-  const gate: readonly NeedItem[] = atPlanGate(facts.state)
+  const gate: readonly NeedItem[] = atGate(facts.state.header)
     ? [{ id: `${lead}planGate`, kind: 'planGate', text: 'The plan is ready for you to review' }]
     : [];
   const stuck = facts.state.stories.flatMap((story, at): NeedItem[] => {

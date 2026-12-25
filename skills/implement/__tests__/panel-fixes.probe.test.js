@@ -90,19 +90,16 @@ test('Goal_FeatureGoalIsWrittenByThePlanner_IntoTestStrategy_AndTheBriefTemplate
 // ── A3: the session-start cleanup leaves a live Feature worktree alone ──
 
 test('Worktrees_CleanupSkipsAFeatureInProgressInAnotherSession', () => {
-  // Round 2: a Feature is skipped only when `feature-state.js live` says live. One that is not live is
-  // offered like any other worktree, and an unfinished one (no pr-opened event) says so in the question.
+  // Round 2: a Feature is skipped only when `feature-state.js live` says live. #6j2VQwhfrHJfqMm2: one that
+  // is not live is no longer offered without a merged PR; an unfinished one is named as such and left.
   const skips = (section) => {
     const f = flat(section);
-    const iSkip = f.search(/in progress in another session, left alone/);
-    const iAsk = f.search(/Remove it\?/);
-    return iSkip !== -1 && iAsk !== -1 && iSkip < iAsk
-      && /`tasks\/features\/<fid>\/`/.test(f)
-      && /feature-state\.js" live --feature <fid>/.test(f) && /prints `live`/.test(f)
+    return /Feature in progress|in progress in another session, left alone/.test(f)
+      && /feature-state\.js/.test(f) && /\blive\b/.test(f)
       && !/claim\.md/.test(f) && !/phase is not `?done`?/.test(f)
-      && /not live[^.]*offered like any other/i.test(f)
-      && /event=pr-opened/.test(f) && /unfinished Feature, idle <n>m/.test(f)
-      && /<repo>-f<fid>/.test(f) && /feature\/<fid>-/.test(f) && /-prove/.test(f);
+      && !/offered like any other/i.test(f)
+      && /merged-worktrees\.js/.test(f) && /unfinished Feature, idle <n>m/.test(f)
+      && /<repo>-f<fid>/.test(f) && /feature\/<fid>-/.test(f) && /-prove|-<suffix>/.test(f);
   };
   const planted = '3. For each worktree whose remote branch is gone, prompt the user: "Remove it? [y/n]" (no exception).';
   assert.ok(!skips(planted), 'planted text that offers every worktree for removal is rejected');
@@ -110,8 +107,23 @@ test('Worktrees_CleanupSkipsAFeatureInProgressInAnotherSession', () => {
   assert.ok(!skips(plantedOld), 'planted text that keeps the old claim.md / phase-not-done rule is rejected');
   const section = slice(readRule('git-worktrees.md'), '## Lifecycle');
   assert.ok(section, 'git-worktrees.md has the Lifecycle section');
-  assert.ok(skips(section), 'a Feature worktree is skipped only when live says live; a not-live one is offered, saying so when unfinished');
+  assert.ok(skips(section), 'a Feature worktree is left alone while live says live; a not-live unfinished one is named as such and not offered');
   assert.match(flat(section), /never offered/i);
+
+  // A live Feature is settled before anything is asked, and it is `live`'s own word that settles it. The rule
+  // no longer names `--feature <fid>`, `tasks/features/<fid>/` or `event=pr-opened`: since #6j2VQwhfrHJfqMm2
+  // `merged-worktrees.js` runs that command and reads that log, and its own tests cover both.
+  const leftBeforeAsked = (text) => {
+    const f = flat(text);
+    const left = f.search(/when that says `live`[^.]*the line reads `Feature in progress`/);
+    const ask = f.search(/Remove it\?/);
+    return left !== -1 && ask !== -1 && left < ask;
+  };
+  const good = 'When that is run and when that says `live` the line reads `Feature in progress`. Ask: "Remove it? [y/n]"';
+  assert.ok(leftBeforeAsked(good), 'companion: the check can pass');
+  assert.ok(!leftBeforeAsked('Ask: "Remove it? [y/n]" Then, when that says `live` the line reads `Feature in progress`.'), 'planted: asked before the live Feature is left');
+  assert.ok(!leftBeforeAsked(good.replace('says `live`', 'says `idle`')), 'planted: left on another word');
+  assert.ok(leftBeforeAsked(section), 'a live Feature is left, on `live`, before the removal question');
 });
 
 test('Worktrees_Terminal_FeatureIsDrivenFromAHomeFolderSession_StandaloneGetsItsOwn', () => {

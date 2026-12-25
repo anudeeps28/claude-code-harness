@@ -74,6 +74,20 @@ test('runHook_BodyCallsDeny_Exit2WithReason', () => {
   assert.equal(out.reason, 'not allowed');
 });
 
+// Claude Code shows a PreToolUse refusal (exit 2) from stderr, not from stdout.
+test('deny_SaysTheReasonOnStderrOnOneLine', () => {
+  const r = runScript(`hi.runHook('test-hook', async () => { hi.deny('not allowed:\\nuse the other way', 'test-rule'); });`);
+  assert.equal(r.exitCode, 2);
+  assert.equal(r.stderr, 'test-hook: refused: not allowed: use the other way\n');
+  assert.equal(r.stdout, JSON.stringify({ decision: 'deny', reason: 'not allowed:\nuse the other way' }), 'stdout is unchanged');
+});
+
+test('deny_StderrCannotBeWritten_StillRefuses', () => {
+  const r = runScript(`hi.runHook('test-hook', async () => { require('node:fs').closeSync(2); hi.deny('not allowed', 'test-rule'); });`);
+  assert.equal(r.exitCode, 2, 'a refusal never turns into an allow');
+  assert.equal(JSON.parse(r.stdout).decision, 'deny');
+});
+
 test('runHook_UnhandledRejection_FailOpenExit0', () => {
   const r = runScript(
     `hi.runHook('test-hook', async () => { Promise.reject(new Error('rej')); await new Promise(r => setTimeout(r, 200)); });`

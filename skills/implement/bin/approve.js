@@ -49,8 +49,11 @@ function approvalRefusals(deps, root, scope, facts, takeRecommended) {
   if (list === null) return { refusals: ['questions.json: not valid JSON'], list };
   const problems = questions.checkFile(list);
   if (problems.length > 0) return { refusals: problems, list };
-  const open = takeRecommended ? [] : questions.unanswered(list).map((q) => unansweredLine(deps.clean, q));
-  return { refusals: open, list };
+  // Opening a PR with a suite that did not run is only ever the person's own answer, so a did-not-run
+  // question is never taken as recommended.
+  const open = questions.unanswered(list).filter((q) => !takeRecommended || q.kind === 'did-not-run');
+  const why = takeRecommended ? ' (never taken as recommended: the person answers it)' : '';
+  return { refusals: open.map((q) => `${unansweredLine(deps.clean, q)}${why}`), list };
 }
 
 function answerLabel(q) {
@@ -71,12 +74,15 @@ function appendText(file, text) {
   fs.writeFileSync(file, old + gap + text);
 }
 
+// "<question> → <answer>": the only " → " in the line, so run-report.js knows where the answer starts.
+const answerText = (deps, q) => [q.text, answerLabel(q)].map((t) => deps.clean(t).replace(/→/g, '->')).join(' → ');
+
 function writeAnswersToPlan(deps, scope, list) {
   if (list.length === 0) return;
   const file = path.join(scope.dir, 'plan.md');
   const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   if (/^## Answers$/m.test(old)) return;
-  const lines = list.map((q) => `- ${q.id} ${deps.clean(q.text)} → ${deps.clean(answerLabel(q))}`);
+  const lines = list.map((q) => `- ${q.id} ${answerText(deps, q)}`);
   // appendText adds the newline a file lacks at its end; a blank line sets the section apart from earlier text.
   appendText(file, `${old === '' ? '' : '\n'}## Answers\n\n${lines.join('\n')}\n`);
 }
@@ -87,7 +93,7 @@ const PLAN_GATE_MARKER = '[plan-gate] ';
 function writeAnswersToDecisions(deps, scope, list, takenIds) {
   const file = path.join(scope.dir, 'decisions-log.md');
   const have = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
-  const lines = list.map((q) => `- ${PLAN_GATE_MARKER}${deps.clean(q.text)} → ${deps.clean(answerLabel(q))} (${takenIds.has(q.id) ? 'recommended answer taken' : "the person's answer"} at the plan gate)`)
+  const lines = list.map((q) => `- ${PLAN_GATE_MARKER}${answerText(deps, q)} (${takenIds.has(q.id) ? 'recommended answer taken' : "the person's answer"} at the plan gate)`)
     .filter((l) => !have.includes(l));
   if (lines.length > 0) appendText(file, `${lines.join('\n')}\n`);
 }
@@ -133,25 +139,35 @@ function markApproved(deps, root, scope, facts) {
   fs.writeFileSync(file, next + text.slice(head.length));
 }
 
+// Writes the answers where an approval records them; returns why it cannot be approved, or nothing to say.
+function recordAnswers(deps, root, scope, facts, takeRecommended) {
+  const { refusals, list: stored } = approvalRefusals(deps, root, scope, facts, takeRecommended);
+  if (refusals.length > 0) return refusals;
+  const { list, takenIds } = takeRecommended ? withRecommended(stored) : { list: stored, takenIds: new Set() };
+  // questions.json goes last: a crash before it leaves the nulls, so a re-run still knows which answers were taken.
+  writeAnswersToPlan(deps, scope, list);
+  writeAnswersToDecisions(deps, scope, list, takenIds);
+  if (takenIds.size > 0) questions.writeQuestions(root, scope.qscope, list);
+  return [];
+}
+
 function cmdApprove(deps, root, opts) {
   const scope = scopeOf(root, opts);
   const facts = approvalFacts(deps, root, scope);
   if (!facts) return deps.fail(1, `no state for ${scope.isFeature ? 'Feature' : 'story'} #${scope.id}; nothing to approve`);
   if (facts.approved) { deps.out(`already approved ${scope.id}`); return 0; }
   const takeRecommended = opts['take-recommended'] === 'true';
-  const { refusals, list: stored } = approvalRefusals(deps, root, scope, facts, takeRecommended);
+  // Under the lock of questions.json, so that no answer or question saved meanwhile is written over. The card
+  // move below is left outside it: it talks to the network.
+  const refusals = questions.withQuestionsLock(root, scope.qscope, () => recordAnswers(deps, root, scope, facts, takeRecommended));
   if (refusals.length > 0) {
     refusals.forEach(deps.out);
     return 1;
   }
-  const { list, takenIds } = takeRecommended ? withRecommended(stored) : { list: stored, takenIds: new Set() };
-  // questions.json goes last: a crash before it leaves the nulls, so a re-run still knows which answers were taken.
-  writeAnswersToPlan(deps, scope, list);
-  writeAnswersToDecisions(deps, scope, list, takenIds);
-  if (takenIds.size > 0) questions.writeQuestions(root, scope.qscope, list);
   let started = null;
+  // Every first approval moves the card: planning may have written a run-started line already.
+  if (scope.isFeature) moveFeatureCard(deps, root, scope.id, opts['tracker-dir'] || path.join(root, '.claude', 'trackers', 'active'));
   if (scope.isFeature && !hasRunStarted(root, scope.id)) {
-    moveFeatureCard(deps, root, scope.id, opts['tracker-dir'] || path.join(root, '.claude', 'trackers', 'active'));
     started = progressLine(root, scope.id, 'run-started', `${facts.state.stories.length} stories`);
     if (started === null) return deps.fail(1, 'approve: the run-started line could not be written to progress.log; nothing is approved, fix it and run approve again');
   }

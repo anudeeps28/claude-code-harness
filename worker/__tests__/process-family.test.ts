@@ -1,0 +1,91 @@
+// lib/process-family.ts: which lines of the process table are one program's, on made-up tables, so that no real process
+// is at risk (story 6j2Vj97wM9MgP5PR: AC5).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { boundOf, familyOf, readCim, readPs, readStat, statStarted } from '../lib/process-family.js';
+import type { Proc } from '../lib/process-family.js';
+
+const ROOT = 100;
+const SELF = 50;
+const proc = (pid: number, ppid: number, pgid: number, started: number): Proc => ({ pid, ppid, pgid, started });
+
+const ids = (table: readonly Proc[], seen: ReadonlyMap<number, number> = new Map()) =>
+  familyOf(table, ROOT, seen, SELF).members.map((p) => p.pid).sort((a, b) => a - b);
+
+const WORKER = proc(SELF, 1, SELF, 1);
+const PROGRAM = proc(ROOT, SELF, ROOT, 10);
+// A shell in a group of its own, and what it runs.
+const SHELL = proc(200, ROOT, 200, 20);
+const SLEEP = proc(201, 200, 200, 21);
+const FOREIGN = proc(300, 1, 300, 30);
+
+test('the program, its children in groups of their own and theirs are one family; nothing else is', () => {
+  assert.deepEqual(ids([WORKER, PROGRAM, SHELL, SLEEP, FOREIGN]), [100, 200, 201]);
+});
+
+test('what was seen is still found once its parents have gone', () => {
+  const first = familyOf([WORKER, PROGRAM, SHELL], ROOT, new Map(), SELF);
+  // The program and the shell have gone; a process started since stands in the shell's group, with no parent left.
+  const orphan = proc(201, 1, 200, 21);
+  assert.deepEqual(ids([WORKER, orphan, FOREIGN], first.seen), [201]);
+});
+
+test('a later process with a reused id is never taken, nor what it started', () => {
+  const { seen } = familyOf([WORKER, PROGRAM, SHELL, SLEEP], ROOT, new Map(), SELF);
+  const reusedRoot = proc(ROOT, 1, ROOT, 900);
+  const reusedShell = proc(200, 1, 200, 901);
+  const theirs = [proc(400, ROOT, ROOT, 902), proc(401, 200, 200, 903)];
+  assert.deepEqual(ids([WORKER, reusedRoot, reusedShell, ...theirs], seen), []);
+});
+
+test('a child that is older than its parent was started by an earlier process with that id', () => {
+  assert.deepEqual(ids([WORKER, PROGRAM, proc(500, ROOT, 500, 5)]), [100]);
+});
+
+test('a program that ended before it was ever seen: only what stayed in its group or under it is taken', () => {
+  assert.deepEqual(ids([WORKER, proc(600, 1, ROOT, 40), FOREIGN], new Map([[ROOT, 0]])), [600]);
+});
+
+// Windows keeps a dead parent's id for good: these three are older than the program that now has the id.
+const OLD = [proc(700, ROOT, 700, 5), proc(701, 700, 700, 6)];
+
+test('a program never seen and gone takes no older process whose dead parent had its id', () => {
+  assert.deepEqual(familyOf([WORKER, ...OLD, FOREIGN], ROOT, new Map(), SELF).members, []);
+});
+
+const SPAWNED = Date.parse('2026-12-23T10:00:00.400Z');
+
+test('ps: the bound allows for start times in whole seconds, so a child started just after the root is found', () => {
+  const at = (second: string) => readPs(`  700   ${ROOT}   700 S    Wed Dec 23 ${second} 2026\n`)[0] as Proc;
+  const from = boundOf('ps', SPAWNED);
+  const found = (p: Proc) => familyOf([WORKER, p], ROOT, new Map(), SELF, from).members.length;
+  assert.equal(found(at('10:00:00')), 1, 'a child of the same second');
+  assert.equal(found(at('09:59:50')), 0, 'an orphan from before the spawn');
+});
+
+test('Windows: the bound is in the units of its creation times', () => {
+  const fileTime = (ms: number): number => (ms + 11644473600000) * 10000;
+  const table = readCim(`700 ${ROOT} ${fileTime(SPAWNED + 5)}\n800 ${ROOT} ${fileTime(SPAWNED - 60000)}\n`);
+  const found = familyOf([WORKER, ...table], ROOT, new Map(), SELF, boundOf('cim', SPAWNED)).members;
+  assert.deepEqual(found.map((p) => p.pid), [700]);
+});
+
+test('/proc: the bound is the start the root\'s own stat line gives, also once it has ended', () => {
+  const stat = (state: string, started: number) => `${ROOT} (node) ${state} 50 100 100 ${'0 '.repeat(15)}${started} 0`;
+  assert.equal(statStarted(stat('Z', 777)), 777);
+  const table = [WORKER, proc(700, 1, ROOT, 778), proc(800, ROOT, 800, 700)];
+  assert.deepEqual(familyOf(table, ROOT, new Map(), SELF, statStarted(stat('S', 777))).members.map((p) => p.pid), [700]);
+});
+
+test('the worker itself and process 1 are never members', () => {
+  assert.deepEqual(ids([proc(1, ROOT, 1, 50), proc(SELF, ROOT, SELF, 51), PROGRAM]), [100]);
+});
+
+test('the three tables are read: ps, /proc and the Windows query; a process that has ended is left out', () => {
+  const ps = '  200   100   200 S    Wed Dec 23 10:00:00 2026\n  201   200   200 Z    Wed Dec 23 10:00:01 2026\n';
+  assert.deepEqual(readPs(ps), [proc(200, 100, 200, Date.parse('2026-12-23T10:00:00Z'))]);
+  const stat = `200 (a (b) c) S 100 200 200 ${'0 '.repeat(15)}777 0`;
+  assert.deepEqual(readStat(200, stat), proc(200, 100, 200, 777));
+  assert.equal(readStat(201, stat.replace(') S ', ') Z ')), null);
+  assert.deepEqual(readCim('200 100 133000000000000000\r\n\r\n'), [{ pid: 200, ppid: 100, started: 133000000000000000 }]);
+});

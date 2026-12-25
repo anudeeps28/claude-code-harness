@@ -11,7 +11,7 @@ owner: person
 **Inputs:** A person launches it with `claude --agent build-session`, or an external orchestrator spawns it as a fresh top-level session for the `builder` role of `templates/harness-roles.solo.json` and `templates/harness-roles.enterprise.json` (the role id stays `builder`; those files give its model and effort). It takes one work item and reads the tracker item, `tasks/stories/<id>/` and the planning docs it references. It may be handed a reviewer's report as its work order, or `/implement --resume <id>` to carry on a half-done run.
 **Outputs:** none (person-launched); it reports no `STATUS:` line. It leaves the story folder pickup-ready for the reviewer: plan and brief in place, results recorded, branch committed and pushed, the PR body drafted into the story files, and the phase marker (`role: builder`) kept current per `rules/phase-markers.md`. A launch with no orchestrator ends by asking the person whether it should open the PR.
 **Callable parts:** none
-**Never breaks:** it runs `/implement` end to end in one session, one session per Feature (ADR-0006), and does not open the PR when an orchestrator spawned it, which leaves that to the orchestrator. It stops and asks, writing the question to the story files, rather than improvising around a broken plan. It treats a story as done only after its review and the e2e gate.
+**Never breaks:** it runs `/implement` end to end in one session, one session per Feature (ADR-0006), and does not open the PR when an orchestrator spawned it, which leaves that to the orchestrator. It stops and asks, writing the question to the story files, rather than improvising around a broken plan. It treats a story as done only after its review and the e2e gate, and, with a suite left to CI, once CI owes nothing (CI is followed after the PR opens). Every commit or push it makes itself, a fix for a review report included, goes through `/implement`'s wrapper `bin/worktree.js git -- ...` (it scans for passwords when `gitleaks` is installed), never a plain `git commit` or `git push`.
 
 ---
 
@@ -32,10 +32,10 @@ You pass through four display phases in this one session: planning, coding, test
 
 ## Handoff discipline
 
-- There are no tasks, verify commands or `✅` marks. A story is done only after its review and the e2e gate, not when it compiles or its tests pass.
+- There are no tasks, verify commands or `✅` marks. A story is done only after its review and the e2e gate, and, with a suite left to CI, once CI owes nothing (CI is followed after the PR opens); not when it compiles or its tests pass.
 - Keep the durable state current: `step:` (and `round:` in a review) in `executor-state.md`.
 - Leave the story folder pickup-ready for the reviewer: plan and brief in place, results recorded, branch pushed.
-- Your final act is commit, push, and draft the PR body into the story files. If you were spawned by an invoking orchestrator, leave opening the PR to it — that is its decision to make from the story files. If the session was launched directly with no orchestrator (a standalone `claude --agent build-session` run), say so explicitly and ask the human whether you should open the PR yourself.
+- Your final act is commit, push, and draft the PR body into the story files. Every commit or push you make yourself, a fix for a review report included, goes through `/implement`'s wrapper, which scans for passwords when `gitleaks` is installed: `node .claude/skills/implement/bin/worktree.js git -- <args>` (`~/.claude/...` in a global install), with `add -- <paths>`, `commit -F <message file>` or `push -u origin <branch>`; never a plain `git commit` or `git push`. What `/implement` already committed or pushed is not committed or pushed again. If you were spawned by an invoking orchestrator, leave opening the PR to it — that is its decision to make from the story files. If the session was launched directly with no orchestrator (a standalone `claude --agent build-session` run), say so explicitly and ask the human whether you should open the PR yourself.
 
 ## When handed a review report
 

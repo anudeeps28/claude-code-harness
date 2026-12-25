@@ -14,6 +14,7 @@
 // This script only converts the skills/agents/hooks/rules dirs into symlinks.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const { planLinks } = require('./dogfood-links');
@@ -30,6 +31,22 @@ function readManifest() {
   } catch {
     return {};
   }
+}
+
+// A real folder may hold the person's own files, so it is copied to where the installer keeps such files before a
+// link takes its place.
+function keepFolder(name, folder) {
+  const kept = path.join(os.homedir(), '.claude', '.harness-kept');
+  const dir = path.join(kept, `${path.basename(repoRoot)}-dogfood-${new Date().toISOString().replace(/[-:T.]/g, '')}`, ...name.split('/'));
+  try {
+    fs.mkdirSync(kept, { recursive: true });
+    fs.chmodSync(kept, 0o700);
+    fs.cpSync(folder, dir, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
+  } catch (err) {
+    console.error(`  Could not keep a copy of .claude/${name}, so it was left as it is: ${err.message}`);
+    process.exit(1);
+  }
+  console.log(`  Kept a copy of .claude/${name}: ${dir}`);
 }
 
 const LINKS = planLinks(readManifest());
@@ -67,6 +84,7 @@ for (const { from: name, to, relative } of LINKS) {
     /* linkPath doesn't exist yet — fall through to create it */
   }
 
+  if (fs.lstatSync(linkPath, { throwIfNoEntry: false })?.isDirectory()) keepFolder(name, linkPath);
   fs.rmSync(linkPath, { recursive: true, force: true });
 
   try {

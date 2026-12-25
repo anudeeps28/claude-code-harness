@@ -14,7 +14,7 @@ import type { Story } from './board-world.js';
 const NOW = new Date(T0 + 5 * MINUTE);
 const none: ReadonlySet<string> = new Set();
 const boardOf = (project: string, now = NOW): Promise<Board> =>
-  buildBoard([{ id: 'proj', path: project }], { now, workerRuns: none, slots: 5 });
+  buildBoard([{ id: 'proj', path: project }], { now, workerRuns: none });
 
 test("every state has the design's line and its lane (AC3)", async () => {
   const project = emptyProject('proj');
@@ -49,7 +49,7 @@ test("every state has the design's line and its lane (AC3)", async () => {
     const expected: readonly (readonly [string, string, string, string])[] = [
       ['writing', 'Writing its plan · plan gate next', 'upNext', 'upNext'],
       ['gate', 'Plan ready · 1 question open', 'upNext', 'needsYou'],
-      ['ready', 'Ready · starts at the next free slot', 'upNext', 'upNext'],
+      ['ready', 'Approved · not in Up next', 'upNext', 'upNext'],
       ['waits', 'Starts after Feature code is merged', 'upNext', 'upNext'],
       ['interface', 'Story 2 · writing the interface', 'running', 'running'],
       ['tests', 'Story 2 · writing tests', 'running', 'running'],
@@ -291,13 +291,44 @@ test('without a pr-opened line, a feature with a story left or a head not in the
   }
 });
 
-test('a feature that waited on one merged without a pr-opened line waits no more (AC3, AC4)', async () => {
+test('an open question or a live run of the worker keeps a feature with no pr-opened line out of Merged (AC3)', async () => {
+  const repo = tempRepoWithBranch({}, true);
+  try {
+    addFeature(repo.folder, 'asks', { stories: done(repo.sha), questions: [question('q1', 'Which?')] });
+    addFeature(repo.folder, 'live', { stories: done(repo.sha), phase: 'reviewing' });
+    addFeature(repo.folder, 'waits', { stories: done(repo.sha), phase: 'reviewing' });
+    addFeature(repo.folder, 'shipped', { stories: done(repo.sha), phase: 'shipping' });
+    const board = await buildBoard([{ id: 'proj', path: repo.folder }], {
+      now: NOW, workerRuns: new Set(['proj/live', 'proj/waits']),
+      live: new Map([['proj/live', { kind: 'busy' }], ['proj/waits', { kind: 'waiting', lastMessage: 'Shall I go on?' }]]),
+    });
+    assert.equal(columnOf(board, 'shipped'), 'merged', 'companion: with neither, git says it is merged');
+    assert.deepEqual(['asks', 'live', 'waits'].map((fid) => [columnOf(board, fid), cardOf(board, fid).lane]),
+      [['needsYou', 'running'], ['running', 'running'], ['needsYou', 'running']]);
+    assert.equal(cardOf(board, 'asks').need?.text, 'Which?');
+    assert.equal(cardOf(board, 'waits').lastMessage, 'Shall I go on?');
+  } finally {
+    cleanup(path.dirname(repo.folder));
+  }
+});
+
+// Merged on the board, but nothing is built on it before its task is closed: only a PR the platform calls merged counts.
+test('a feature that waited on one merged without a pr-opened line waits until its task is closed (AC3, AC4)', async () => {
   const repo = tempRepoWithBranch({}, true);
   try {
     addFeature(repo.folder, 'shipped', { stories: done(repo.sha), phase: 'shipping' });
     addIssue(repo.folder, 'next', 'Waiting feature', ['shipped']);
-    const card = cardOf(await boardOf(repo.folder), 'next');
-    assert.deepEqual([card.waitsOn, card.line], [null, 'Ready · starts at the next free slot']);
+    const board = await boardOf(repo.folder);
+    assert.equal(columnOf(board, 'shipped'), 'merged', 'companion: git says it is merged');
+    const waiting = cardOf(board, 'next');
+    assert.deepEqual([waiting.waitsOn, waiting.line],
+      [{ project: 'proj', fid: 'shipped', title: 'Feature shipped' }, 'Starts after Feature shipped is merged']);
+
+    addIssue(repo.folder, 'shipped', 'Feature shipped');
+    const task = path.join(repo.folder, 'tasks', 'issues', 'shipped.md');
+    fs.writeFileSync(task, fs.readFileSync(task, 'utf8').replace('state: open', 'state: closed'));
+    const free = cardOf(await boardOf(repo.folder), 'next');
+    assert.deepEqual([free.waitsOn, free.line], [null, 'Needs a plan']);
   } finally {
     cleanup(path.dirname(repo.folder));
   }
@@ -314,7 +345,7 @@ test('slots in use counts started features (AC3)', async () => {
     addFeature(project, 'ready', {});
     const inUse = async () => (await buildBoard(
       [{ id: 'proj', path: project }, { id: 'open', path: open.folder }, { id: 'done', path: merged.folder }],
-      { now: NOW, workerRuns: none, slots: 5 },
+      { now: NOW, workerRuns: none },
     )).slots;
     assert.deepEqual(await inUse(), { inUse: 0, total: 5 }, 'planning, a PR and a merged one use none');
     running(1);
@@ -337,13 +368,17 @@ test('GET /api/board gives the total from settings.json and counts every project
   // The spawned worker reads the real clock, so these have just taken a step.
   addFeature(alpha, 'one', { stories: atStep('code'), ts: Date.now() });
   addFeature(beta, 'two', { stories: atStep('code'), ts: Date.now() });
+  addFeature(alpha, 'terminal', { stories: atStep('code'), ts: Date.now() });
+  // Only the worker's own runs hold a slot; `terminal` is a build of a terminal session.
+  const paused = (project: string, fid: string, n: number) =>
+    ({ project, fid, run: `00000000-0000-4000-8000-00000000000${n}`, pid: 2 ** 30 + n, state: 'ended', control: 'paused' });
+  const runs = JSON.stringify({ runs: [paused('alpha', 'one', 1), paused('beta', 'two', 2)] });
   try {
     for (const [settings, total] of [[null, 5], ['{"slots":3}', 3]] as const) {
       const home = tempHome();
-      if (settings !== null) {
-        fs.mkdirSync(home, { recursive: true });
-        fs.writeFileSync(path.join(home, 'settings.json'), settings);
-      }
+      fs.mkdirSync(home, { recursive: true });
+      fs.writeFileSync(path.join(home, 'runs.json'), runs);
+      if (settings !== null) fs.writeFileSync(path.join(home, 'settings.json'), settings);
       const worker = await spawnWorker({ home });
       try {
         for (const folder of [alpha, beta]) assert.equal((await postJson(worker.port, '/api/projects', { path: folder })).status, 201);
@@ -351,7 +386,7 @@ test('GET /api/board gives the total from settings.json and counts every project
         assert.deepEqual(all.slots, { inUse: 2, total });
         const one = (await request(worker.port, 'GET', '/api/board?project=alpha')).json as Board;
         assert.deepEqual(one.slots, { inUse: 2, total }, 'slots stay machine-wide');
-        assert.equal(cardOf(one, 'one').line, 'Story 2 · writing code');
+        assert.equal(cardOf(one, 'terminal').line, 'Story 2 · writing code');
       } finally {
         await worker.stop();
         cleanup(path.dirname(home));

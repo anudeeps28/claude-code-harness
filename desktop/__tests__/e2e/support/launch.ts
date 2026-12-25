@@ -1,6 +1,6 @@
 // Opens the built app, or with HARNESS_APP=packaged the packaged one, with its own --user-data-dir and a
 // temp HARNESS_HOME, reads what it prints, and closes it again, with any worker it started.
-import { _electron, type ElectronApplication } from '@playwright/test';
+import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -64,6 +64,14 @@ export function appEnv(home: string, port: number): Record<string, string> {
   env['HARNESS_WORKER_PORT'] = String(port);
   return env;
 }
+
+// What the worker the app is connected to answers. Asked from the page, whose requests carry the worker's key.
+export const askWorker = <Reply>(page: Page, route: string): Promise<Reply> => page.evaluate(async (asked) => {
+  const address = new URLSearchParams(window.location.hash.slice(1)).get('worker');
+  const answer = await fetch(`${address}${asked}`);
+  if (!answer.ok) throw new Error(`${asked} answered ${answer.status}`);
+  return (await answer.json()) as Reply;
+}, route);
 
 // The process ids on the app's "worker started" lines.
 export const startedPids = (output: string): number[] => output.split('\n')

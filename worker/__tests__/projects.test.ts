@@ -49,7 +49,10 @@ test('a second folder with the same name gets the id with -2 (AC2)', async () =>
     assert.equal((await postJson(worker.port, '/api/projects', { path: one })).status, 201);
     const reply = await postJson(worker.port, '/api/projects', { path: two });
     assert.equal(reply.status, 201);
-    assert.deepEqual(reply.json, { id: 'app-2', path: two });
+    const added = reply.json as { id: string; path: string; note: string };
+    assert.deepEqual(Object.keys(added).sort(), ['id', 'note', 'path']);
+    assert.equal(added.id, 'app-2');
+    assert.equal(added.path, two);
   } finally {
     await worker.stop();
     cleanup(path.dirname(home), path.dirname(one), path.dirname(two));
@@ -94,6 +97,25 @@ test('bad project paths are refused (AC6)', async () => {
     const after = JSON.parse(readProjectsFile(home) ?? 'null') as { projects: unknown[] };
     assert.deepEqual(after.projects, []);
     assert.deepEqual((await request(worker.port, 'GET', '/api/projects')).json, []);
+  } finally {
+    await worker.stop();
+    cleanup(path.dirname(home), base);
+  }
+});
+
+// Only registered projects start runs, so adding one is the consent: the answer says what that lets run.
+test('AC8 adding a project answers with a note that builds there run its hooks and MCP servers', async () => {
+  const home = tempHome();
+  const base = tempDir();
+  const folder = makeFolder(base, 'alpha');
+  const worker = await spawnWorker({ home });
+  try {
+    const reply = await postJson(worker.port, '/api/projects', { path: folder });
+    assert.equal(reply.status, 201);
+    const added = reply.json as Record<string, unknown>;
+    assert.deepEqual([added['id'], added['path']], ['alpha', folder]);
+    const note = Object.values(added).find((v) => typeof v === 'string' && /hooks/i.test(v) && /\bMCP\b/i.test(v));
+    assert.ok(note, `a note names the hooks and MCP servers: ${reply.text}`);
   } finally {
     await worker.stop();
     cleanup(path.dirname(home), base);

@@ -86,7 +86,7 @@ test('a commit merged only on origin/main counts as merged when local main is be
   }
 });
 
-test('a Feature still being planned stays in Up next or Needs you, never Running (AC3, defect 3)', async () => {
+test('a Feature still being planned in a terminal stays in Up next or Needs you, never Running (AC3, defect 3)', async () => {
   const now = T0 + 5 * MINUTE;
   const fresh = iso(now - 2 * MINUTE);
   const folders: string[] = [];

@@ -11,7 +11,7 @@ import { createEventHub } from '../lib/events.js';
 import { startServer } from '../lib/server.js';
 import { addFeature, allCards, atStep, emptyProject, question } from './board-world.js';
 import type { Story } from './board-world.js';
-import { cleanup, tempHome } from './helpers.js';
+import { cleanup, postJson, tempHome, useToken } from './helpers.js';
 import { SseParser, now, openEvents, waitFor, writeProjectsFile } from './sse.js';
 import type { SseClient } from './sse.js';
 
@@ -73,11 +73,12 @@ async function inWorld(run: (world: World) => Promise<void>): Promise<void> {
       project,
       stop,
       serve: async () => {
-        server = await startServer({ home, port: 0, catchUpMs: [] });
+        server = await startServer({ home, port: 0, timings: { catchUpMs: [] } });
+        useToken(server.port, home);
         return server.port;
       },
       connect: async (port, query = '') => {
-        const client = await openEvents(port, query);
+        const client = await openEvents(port, `/api/events${query}`);
         clients.push(client);
         assert.equal(client.status, 200, `GET /api/events${query} must answer 200`);
         await waitFor(() => client.parser.frames.find((f) => f.event === 'board'), ARRIVES_MS, 'the board greeting');
@@ -245,7 +246,7 @@ test('more than 200 ids or a malformed value is 400 (AC3)', async () => {
     const port = await serve();
     const many = (count: number) => known(Array.from({ length: count }, (_, i) => `proj/asks/question:q${i}`));
     const statusOf = async (query: string) => {
-      const client = await openEvents(port, query);
+      const client = await openEvents(port, `/api/events${query}`);
       client.close();
       return client.status;
     };
@@ -397,7 +398,7 @@ test('a project registered while a client listens has its waiting need announced
       asks(second, 'waits', 'Pretend kite shop', question('q1', 'Which string?'));
       const port = await serve();
       const client = await connect(port);
-      const added = await fetch(`http://127.0.0.1:${port}/api/projects`, { method: 'POST', body: JSON.stringify({ path: second }) });
+      const added = await postJson(port, '/api/projects', { path: second });
       assert.equal(added.status, 201);
       await announced(client, 1, 'the need that waits in the new project');
       await pause(QUIET_MS);
@@ -405,6 +406,29 @@ test('a project registered while a client listens has its waiting need announced
     } finally {
       cleanup(path.dirname(second));
     }
+  });
+});
+
+test('a parked feature needs nobody, and its question is told once it is back in line (AC3)', async () => {
+  await inWorld(async ({ home, project, serve, connect }) => {
+    calm(project, 'calm', 'Pretend candle barn');
+    asks(project, 'later', 'Pretend umbrella rental', question('q1', 'Which colour?'));
+    asks(project, 'open', 'Pretend kite shop', question('q1', 'Which string?'));
+    // It has no task file, so nothing is ever started for it.
+    const queued = (parked: boolean) => fs.writeFileSync(path.join(home, 'queue.json'),
+      JSON.stringify({ items: [{ project: 'proj', fid: 'later', ...(parked ? { parked: true } : {}) }] }));
+    queued(true);
+    const client = await connect(await serve(), known([]));
+    await announced(client, 1, 'companion: the question of the feature that is not parked');
+    await pause(QUIET_MS);
+    const later = allCards(client.parser.frames[0]?.data as Board).find((c) => c.fid === 'later');
+    assert.deepEqual([later?.position, later?.need], [null, null]);
+    assert.deepEqual(fidsOf(needsOf(client)), ['open'], 'nothing for the parked one');
+
+    queued(false);
+    calm(project, 'calm', 'Pretend candle barn, renamed');
+    const [, told] = await announced(client, 2, 'the question of the feature that is back in line');
+    assert.deepEqual([told?.fid, told?.ids], ['later', ['proj/later/question:q1']]);
   });
 });
 

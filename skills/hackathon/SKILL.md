@@ -45,7 +45,8 @@ and offer to write it into that file — every later change in the queue needs i
 
 **The branch policy is the project's to decide, not this skill's.** Some repos are trunk-based and
 push straight to `main`; the harness default is a feature branch per change. Read the rule and follow
-it. Hackathon mode compresses *process*, and a branch is not the slow part.
+it; where it says to push to `main`, commit and give the person the push command to run, because the
+safety hook always blocks that push. Hackathon mode compresses *process*, and a branch is not the slow part.
 
 ---
 

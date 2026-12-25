@@ -1,5 +1,6 @@
 // The system's notification for each need the worker announces, on the main process's own stream.
 import { asNeed, createKnown, type EventStream, type NeedNews, openStream, type StreamEvent } from '../worker-client/index.js';
+import { keyHeader } from './worker-key.js';
 
 // The part of Electron's Notification that the pings use.
 export interface Ping {
@@ -15,6 +16,8 @@ export interface PingsOptions {
   readonly open: (card: string) => void;
   // One line on the app's standard output.
   readonly log: (line: string) => void;
+  // The worker's access key, asked for each connection: this stream does not go through the page's session.
+  readonly key?: () => string | null;
 }
 
 export interface Pings {
@@ -86,6 +89,7 @@ export function createPings(options: PingsOptions): Pings {
       // The stream opens itself again when it is lost.
       stream = openStream(
         address, { onEvent: (event) => onEvent(address, event), onLost: () => undefined }, undefined, known,
+        () => keyHeader(options.key?.() ?? null),
       );
     },
     stop,

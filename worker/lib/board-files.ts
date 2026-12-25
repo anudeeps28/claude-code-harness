@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ID_PATTERN } from './common.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
-import { readFeatureState } from './readers/feature-state.js';
+import { atGate, readFeatureState } from './readers/feature-state.js';
 import type { FeatureState } from './readers/feature-state.js';
 import { readPhaseMarker } from './readers/phase-marker.js';
 import type { PhaseMarker } from './readers/phase-marker.js';
@@ -26,7 +26,7 @@ export interface FeatureFacts {
   readonly state: FeatureState;
   readonly log: readonly ProgressLine[];
   readonly markers: readonly PhaseMarker[];
-  // Times (ms) of the other signs of life `feature-state.js live` counts: the test-lock heartbeat and the claim.
+  // Times (ms) of the other signs of life `feature-state.js live` counts: the session's heartbeat and the claim.
   readonly signals: readonly number[];
   readonly openQuestions: readonly Question[];
   // plan.md, read only while the Feature waits at the plan gate; null otherwise.
@@ -100,16 +100,18 @@ function storyMarkers(projectDir: string, projectId: string, fid: string, state:
   return { value: reads.flatMap((r) => r.value), warnings: reads.flatMap((r) => r.warnings) };
 }
 
-export function atPlanGate(state: FeatureState): boolean {
-  return state.header['gate-shown'] === 'yes' && state.header['plan-approved'] !== 'yes';
-}
-
 function openQuestionsOf(dir: string, label: string): Read<readonly Question[]> {
   const read = readText(path.join(dir, 'questions.json'), rel(label, 'questions.json'));
   if (read.value === null) return { value: [], warnings: read.warnings };
   const parsed = readQuestions(read.value);
   return { value: parsed.questions.filter((q) => q.answer === null), warnings: parsed.warnings.map((w) => rel(label, w)) };
 }
+
+// The facts of a Feature that has no folder yet.
+export const unmadeFacts = (fid: string, title: string): FeatureFacts => ({
+  fid, hasState: false, state: { ...EMPTY_STATE, header: { title } }, log: [], markers: [], signals: [], openQuestions: [],
+  plan: null, checksDone: 0, needsRead: false,
+});
 
 // Null (and a warning) when feature-state.md exists but cannot be read, or the folder is or lies behind a symlink;
 // a missing feature-state.md is a Feature still being planned.
@@ -127,7 +129,7 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
   const questions = openQuestionsOf(dir, label);
   const beat = heartbeatTime(dir, rel(label, 'heartbeat'));
   const claim = claimTime(dir, rel(label, 'claim.md'));
-  const plan = atPlanGate(state) ? readText(path.join(dir, 'plan.md'), rel(label, 'plan.md')) : { value: null, warnings: [] };
+  const plan = atGate(state.header) ? readText(path.join(dir, 'plan.md'), rel(label, 'plan.md')) : { value: null, warnings: [] };
   const review = readReviewStatus(dir, label);
   return {
     value: {

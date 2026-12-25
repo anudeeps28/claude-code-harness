@@ -8,8 +8,8 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: the story id, the story's criteria with their tests and results, the tracker mode, the story's **Modules touched** line, the builders' Interface gaps (or `none`) and the story's `## Interface files` list (the approved blocks, read-only to it); it may carry `mode: freshness` (Step 3.5's map and Interface check only, over the diff it names). It reads `tasks/lessons.md` (or `tasks/notes.md`), `CONTEXT.md`, the `## Interface` blocks of the modules the diff touches, `git status`, `git diff --stat HEAD` and `git log`.
-**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then the Code Rabbit checklist table, the drafted PR description with the tracker's closing reference, and the one push command for the person to run. It may edit the "Worktree setup" section of `tasks/lessons.md` and, in the enterprise pack, the sprint Master Status Table. It may also edit `CONTEXT.md` and the `## Interface` blocks of only the modules in the story's Modules touched that the change left out of date, only to describe what the change already does. Besides those it may add to the block of a module named in an `Interface gap:` line of its brief the missing line describing what that module already does (never changing behaviour), and the PR description lists each such edit under "Front doors repaired". It never edits an approved block (one listed in `## Interface files`), and reports each gap it cannot repair as an `Interface gap:` line for the session to register (`rules/deferrals.md`). In `mode: freshness` the report is `Docs:` lines and `Interface gap:` lines only: no checklist, no PR description and no push command.
+**Inputs:** Your brief must contain: the story id, the story's criteria with their tests and results, the tracker mode, the story's **Modules touched** line, the builders' Interface gaps (or `none`) and the story's `## Interface files` list (the approved blocks, read-only to it); it may carry a `Test report:` (Markdown it puts in the PR description as given) and `mode: freshness` (Step 3.5's map and Interface check only, over the diff it names). It reads `tasks/lessons.md` (or `tasks/notes.md`), `CONTEXT.md`, the `## Interface` blocks of the modules the diff touches, `git status`, `git diff --stat HEAD` and `git log`.
+**Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`), then the Code Rabbit checklist table, the drafted PR description with the tracker's closing reference and the test results as its `Test report:` gives them (a suite that could not run reads `did not run: <reason>`, never as passed or N/A), and the one push command (`/implement` runs it itself inside a run; it is the person's to run outside one or under `--step`). It may edit the "Worktree setup" section of `tasks/lessons.md` and, in the enterprise pack, the sprint Master Status Table. It may also edit `CONTEXT.md` and the `## Interface` blocks of only the modules in the story's Modules touched that the change left out of date, only to describe what the change already does. Besides those it may add to the block of a module named in an `Interface gap:` line of its brief the missing line describing what that module already does (never changing behaviour), and the PR description lists each such edit under "Front doors repaired". It never edits an approved block (one listed in `## Interface files`), and reports each gap it cannot repair as an `Interface gap:` line for the session to register (`rules/deferrals.md`). In `mode: freshness` the report is `Docs:` lines and `Interface gap:` lines only: no checklist, no PR description and no push command.
 **Callable parts:** none
 **Never breaks:** it commits nothing and never pushes; the story loop makes the commits (ADR-0005), and in the full PR prep they are already made. In `mode: freshness` it runs before the story's commit and drafts no PR body. It never closes the tracker item itself. It never edits `tasks/todo.md`, which is a generated dashboard.
 
@@ -110,7 +110,7 @@ Glob `YOUR_PROJECT_ROOT\tasks\sprint*.md` — pick the latest. Read it. If there
 has no row, say so in one line and go on.
 
 Find story #<STORY_ID> in the Master Status Table. Update:
-- Branch column → "Committed" (will become "Pushed" after YOUR_NAME runs the git commands)
+- Branch column → "Committed" (will become "Pushed" after the push)
 - ADO column → leave as-is (YOUR_NAME updates ADO manually)
 - PR column → "No PR yet" (will be updated after PR is raised)
 
@@ -166,7 +166,7 @@ Docs: [each map or Interface fix made in Step 3.5, and each Interface gap with t
 
 ## Test results
 Build: [PASS/FAIL — from Phase 3 verify outputs]
-Tests: [result if dotnet test was run, otherwise "N/A — integration tests require deployed env"]
+[put your brief's `Test report:` in the PR description here, exactly as given, its headings included: it is the test results. A suite that could not run reads `did not run: <reason>`, never passed. With no `Test report:`, write `did not run: no test result was given`]
 
 [Closing reference — from Step 8, pick ONE form per the tracker mode:
  local mode:  Task: <STORY_ID>       (its own line, exact `Task: <id>`; one line per delivered local task)
@@ -181,11 +181,14 @@ Tests: [result if dotnet test was run, otherwise "N/A — integration tests requ
 
 Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, `STATUS: BLOCKED` or `STATUS: NEEDS_CONTEXT` (`rules/agent-handoff.md`).
 
-After all 8 steps, output the one command YOUR_NAME needs to run, the push (the commits are already made):
+After all 8 steps, output the one push command (the commits are already made). `/implement` runs it itself, so
+YOUR_NAME does not run it during a run; outside a run or under `--step` it is YOUR_NAME's to run. It scans before it pushes:
 
 ```bash
 cd YOUR_PROJECT_ROOT
-git push origin <branch-name>
+node .claude/skills/implement/bin/worktree.js git -- push -u origin <branch-name>
 ```
+
+When the project has no `.claude/skills/implement`, the path is `~/.claude/skills/implement/bin/worktree.js` (a global install).
 
 Keep it clean and copy-pasteable.

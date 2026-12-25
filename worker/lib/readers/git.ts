@@ -28,6 +28,13 @@ export async function isAncestor(projectDir: string, sha: string, base: string):
   return (await refHolding(projectDir, sha, base)) !== null;
 }
 
+// Whether the history of `tip` holds `sha`, `tip` itself included. False when this clone cannot tell.
+export async function holdsCommit(projectDir: string, tip: string, sha: string): Promise<boolean> {
+  if (!SHA.test(sha) || !SHA.test(tip)) return false;
+  if (sha.length >= 7 && tip.startsWith(sha)) return true;
+  return (await run(projectDir, ['merge-base', '--is-ancestor', sha, tip])).code === 0;
+}
+
 function seconds(text: string): number | null {
   const first = text.split('\n').find((l) => /^\d+$/.test(l.trim()));
   return first === undefined ? null : Number(first.trim()) * 1000;

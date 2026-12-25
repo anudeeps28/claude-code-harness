@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { tempHome } from './helpers.js';
+import { tempHome, useToken } from './helpers.js';
 import type { Worker } from './helpers.js';
 import { startServer } from '../lib/server.js';
 import { waitFor, writeProjectsFile } from './sse.js';
@@ -53,7 +53,8 @@ async function watchingServer(folder: string, home: string): Promise<Worker> {
   process.env['GIT_CONFIG_GLOBAL'] = path.join(home, 'no-git-config');
   fs.writeFileSync(process.env['GIT_CONFIG_GLOBAL'], '');
   process.env['GIT_CONFIG_NOSYSTEM'] = '1';
-  const server = await startServer({ home, port: 0, catchUpMs: [] });
+  const server = await startServer({ home, port: 0, timings: { catchUpMs: [] } });
+  useToken(server.port, home);
   // Timing is the criterion: the OS watch needs a moment to be live, and with no refresh a write before that is lost.
   await pause(ARM_MS);
   const stop = async () => {

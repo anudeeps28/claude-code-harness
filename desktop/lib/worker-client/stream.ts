@@ -23,6 +23,8 @@ export interface EventStream {
   readonly close: () => void;
 }
 
+type StreamHeaders = Readonly<Record<string, string>>;
+
 const FIRST_WAIT_MS = 1_000;
 const LONGEST_WAIT_MS = 30_000;
 // The worker pings every 15 s: this long without a byte and the connection is dead.
@@ -37,9 +39,9 @@ const TIMERS: StreamClock = {
 
 // Reads one connection to its end; `heard` is told of every piece that arrives, pings too.
 async function read(
-  url: string, signal: AbortSignal, heard: () => void, onEvent: StreamListener['onEvent'],
+  url: string, headers: StreamHeaders, signal: AbortSignal, heard: () => void, onEvent: StreamListener['onEvent'],
 ): Promise<void> {
-  const response = await fetch(url, { signal });
+  const response = await fetch(url, { signal, headers });
   if (!response.ok || response.body === null) throw new Error(`the worker refused the stream (status ${response.status})`);
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -72,9 +74,11 @@ function noting(known: Known, askedWithout: boolean): (event: StreamEvent) => vo
   };
 }
 
-// `known` may be handed from one stream to the next, so that a new address is asked with the same ids.
+// `known` may be handed from one stream to the next, so that a new address is asked with the same ids. `headers` are
+// asked for each connection; the page gives none, as Electron adds what its requests need.
 export function openStream(
   address: string, listener: StreamListener, clock: StreamClock = TIMERS, known: Known = createKnown(),
+  headers: () => StreamHeaders = () => ({}),
 ): EventStream {
   const worker = checkAddress(address);
   let closed = false;
@@ -117,7 +121,7 @@ export function openStream(
       note(event);
       listener.onEvent(event);
     };
-    read(streamUrl(worker, ids), controller.signal, heard, onEvent).then(lose, (error: unknown) => {
+    read(streamUrl(worker, ids), headers(), controller.signal, heard, onEvent).then(lose, (error: unknown) => {
       if (!over) console.warn("The worker's event stream was lost:", error);
       lose();
     });
