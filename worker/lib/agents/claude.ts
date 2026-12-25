@@ -1,7 +1,7 @@
 // The Claude Code adapter: the only file that knows the program's arguments, input line and output format
 // (worker/docs/claude-cli.md).
 import { childEnv } from '../child-env.js';
-import { hasExited, runScript, startProcess, trackTree } from '../spawn.js';
+import { exitOf, runScript, startProcess, trackTree } from '../spawn.js';
 import type { Child } from '../spawn.js';
 import type { AgentAdapter, AgentRun, AgentStatus, RunRequest, ToolEffect } from './adapter.js';
 import { programOf } from './claude-program.js';
@@ -330,6 +330,7 @@ function start(claudePath: string, waits: Waits, request: RunRequest, onEvent: L
   const target = programOf(claudePath);
   if (target === null) throw new Error('claude was not found');
   const session = [request.resume ? '--resume' : '--session-id', request.sessionId];
+  const before = Date.now();
   const child = startProcess(target.program, [...target.prefix, ...FLAGS, ...session], { cwd: request.cwd, env: request.env });
   const pid = child.pid;
   if (pid === undefined) {
@@ -337,7 +338,7 @@ function start(claudePath: string, waits: Waits, request: RunRequest, onEvent: L
     child.on('error', (error) => console.warn(`claude could not be started: ${error.message}`));
     throw new Error('claude could not be started');
   }
-  const tree = trackTree(pid, () => hasExited(child));
+  const tree = trackTree(pid, exitOf(child), before);
   const orchestrator = createOrchestrator();
   const helpers = createHelpers();
   const translate = createTranslator(orchestrator, helpers);

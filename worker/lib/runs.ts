@@ -5,7 +5,7 @@ import { claimedSince, readClaim } from './claim.js';
 import type { Action } from './controls.js';
 import { typedAnswers } from './gate.js';
 import { HttpError } from './http-json.js';
-import { endLeftover, ownStart } from './leftovers.js';
+import { endLeftover, ownStart, recheckLeftOn } from './leftovers.js';
 import { endQuietly, launchRun } from './live-run.js';
 import type { LiveOptions, LiveRun } from './live-run.js';
 import type { Project } from './projects.js';
@@ -13,6 +13,7 @@ import { readProjects } from './projects.js';
 import { readQueue } from './queue.js';
 import { loadFeature } from './board-files.js';
 import { clearHangs, hideGate, takeClaim } from './implement-scripts.js';
+import { bootId } from './spawn.js';
 import { prepareRun, recheck } from './run-checks.js';
 import type { Prepared } from './run-checks.js';
 import { buildState, controlRun } from './run-control.js';
@@ -116,12 +117,12 @@ async function prepare(options: RunsOptions, { project, fid, from, resume }: Beg
   const kind = from === undefined ? saved?.kind : from.kind;
   const held = saved?.control !== undefined;
   const prepared = await prepareRun(options.home, project, fid, saved, { waits: options.waits, kind, resumes: resume === true || takesOver(saved) });
-  const ownerStart = await ownStart();
+  const [ownerStart, boot] = await Promise.all([ownStart(), bootId()]);
   await from?.prepare();
   // A deliberate pause is no hang.
   if (held) await clearHangs(project, fid);
   if (kind === 'plan') await hideGate(project, fid);
-  return { saved, prepared, ownerStart, kind };
+  return { saved, prepared, ownerStart, boot, kind };
 }
 
 // Takes the claim of the worker's ended run for the new one, before the new one is told to do anything.
@@ -143,7 +144,7 @@ const roomFor = (home: string, project: Project, from: StartFrom | undefined) =>
 async function begin(options: RunsOptions, registry: Registry, wanted: Begin): Promise<string> {
   const { project, fid, from } = wanted;
   await registry.cleaned;
-  const { saved, prepared, ownerStart, kind } = await prepare(options, wanted);
+  const { saved, prepared, ownerStart, boot, kind } = await prepare(options, wanted);
   // Nothing below waits until the program is on: what is checked here still holds when it starts.
   recheck(options.home, project, fid, prepared, kind);
   if (registry.closing) throw new HttpError(409, 'the worker is stopping');
@@ -160,7 +161,7 @@ async function begin(options: RunsOptions, registry: Registry, wanted: Begin): P
     if (answered) void carryOnOrSay(contextOf(options, registry), project, fid);
   };
   const room = roomFor(options.home, project, from);
-  const live = launchRun(options, { project, fid, prepared, seen: saved, ownerStart, queued: from?.queued, room, planning, forget });
+  const live = launchRun(options, { project, fid, prepared, seen: saved, ownerStart, boot, queued: from?.queued, room, planning, forget });
   registry.live = new Map([...registry.live, [key, live]]);
   options.changed(project.id, fid);
   if (prepared.takeOver === true) await handOver(options, wanted, prepared, live);
@@ -271,7 +272,9 @@ function contextUsed(registry: Registry, key: string): AgentStatus['context'] {
 
 function cleanUp(home: string, registry: Registry): Promise<void> {
   const leftovers = readRuns(home).filter((r) => r.state === 'running' && !registry.live.has(runKey(r.project, r.fid)));
-  registry.cleaned = Promise.all(leftovers.map((entry) => endLeftover(home, entry)))
+  // A note that could not be checked stays, and holds up nothing.
+  const checked = recheckLeftOn(home).catch((error: unknown) => console.warn(`runs: the programs left on could not be checked: ${(error as Error).message}`));
+  registry.cleaned = Promise.all([checked, ...leftovers.map((entry) => endLeftover(home, entry))])
     .then(() => finishParks(home))
     .catch((error: unknown) => console.warn(`runs: a leftover run could not be ended: ${(error as Error).message}`));
   return registry.cleaned.then(() => undefined);

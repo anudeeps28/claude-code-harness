@@ -8,7 +8,7 @@ import { cleanup, request, tempHome, useToken } from './helpers.js';
 import { runProject } from './run-helpers.js';
 import { cardSaying, eventually } from './queue-helpers.js';
 import { RUNNING_S1, writeProjectsFile } from './sse.js';
-import { isAlive, makeStub } from './stub.js';
+import { aliveOf, makeStub } from './stub.js';
 import { backgroundTasks, emit, INIT, result, said, sessionState, STAY } from './turn-helpers.js';
 
 const QUIET_MS = 1500;
@@ -40,7 +40,7 @@ test('AC2 the last shell command ends and no turn follows: "Waiting on you" afte
     const waited = Date.now() - fs.statSync(path.join(project, 'tasks', 'shell-ended')).mtimeMs;
     assert.ok(waited >= QUIET_MS - 100, `only after the quiet wait, not ${waited} ms after the shell ended`);
     assert.equal(card.column, 'needsYou');
-    assert.ok(isAlive(run.pid), 'the program is alive');
+    assert.deepEqual(await aliveOf([run.pid]), [run.pid], 'the program is alive');
     assert.equal(stub.inputClosed(run.pid), false, 'its input is not closed');
   } finally {
     await server.close();

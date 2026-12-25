@@ -12,6 +12,8 @@ import type { UpNextView } from './up-next-view.js';
 
 const NEEDS_PLAN = 'Needs a plan';
 const STARTING = 'Starting';
+// How many of the programs left on a card names.
+const NAMED = 5;
 
 const withCard = (placed: Placed, changes: Partial<BoardCard>): Placed => ({ ...placed, card: { ...placed.card, ...changes } });
 
@@ -54,6 +56,18 @@ function reworded(project: Project, placed: Placed, items: readonly TrackerItem[
   return note === undefined ? placed : withCard(placed, { status: `${placed.card.status} · ${note}` });
 }
 
+// The last run may have left programs on: said in every column, until the Feature is started again or a
+// starting worker finds them gone.
+function withLeftOn(project: Project, placed: Placed, view: UpNextView): Placed {
+  const leftOn = view.leftOn.get(runKey(project.id, placed.card.fid));
+  if (leftOn === undefined) return placed;
+  const more = leftOn.length > NAMED ? ` and ${leftOn.length - NAMED} more` : '';
+  const note = leftOn.length === 1
+    ? `This program may still be running: ${leftOn[0]}. It could not be proven to be part of this run, so it was left on.`
+    : `These programs may still be running: ${leftOn.slice(0, NAMED).join(', ')}${more}. They could not be proven to be part of this run, so they were left on.`;
+  return withCard(placed, { status: `${placed.card.status} · ${note}` });
+}
+
 function fromItem(project: Project, item: TrackerItem, items: readonly TrackerItem[]): Placed {
   const card: BoardCard = {
     project: project.id,
@@ -79,5 +93,5 @@ export function withTracker(project: Project, placed: readonly Placed[], items: 
   const fromTracker = items
     .filter((i) => i.type === 'Feature' && i.state !== 'closed' && !folderFids.has(i.id))
     .map((item) => fromItem(project, item, items));
-  return [...placed.map((p) => reworded(project, p, items, view)), ...fromTracker];
+  return [...placed.map((p) => reworded(project, p, items, view)), ...fromTracker].map((p) => withLeftOn(project, p, view));
 }

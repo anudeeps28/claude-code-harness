@@ -21,7 +21,7 @@ async function inProcess(project: string, config: StubConfig, timings: Timings) 
   fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ claudePath: stub.path }));
   const server = await startServer({ home, port: 0, timings });
   useToken(server.port, home);
-  const told = (fid: string) => stub.runs().find((r) => stub.stdin(r.pid).includes(`/implement --resume ${fid}"`));
+  const told = (fid: string) => stub.runs().find((r) => stub.stdin(r).includes(`/implement --resume ${fid}"`));
   return {
     stub,
     port: server.port,

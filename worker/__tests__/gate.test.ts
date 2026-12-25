@@ -15,7 +15,7 @@ import {
 import { built, cardSaying, eventually, finish, finishingScript, queue, queueFile, runOf } from './queue-helpers.js';
 import { runProject, startRig, writeTask } from './run-helpers.js';
 import { writeProjectsFile } from './sse.js';
-import { isAlive, makeStub } from './stub.js';
+import { aliveOf, makeStub } from './stub.js';
 import type { StubConfig } from './stub.js';
 
 // A worker in this process, the only way to shorten the wait after the gate.
@@ -54,7 +54,8 @@ test('AC1 the gate ends a session that stays in its turn and frees its slot', as
     await cardSaying(worker.port, 'proj', 'F1', WRITING);
     assert.deepEqual(await slotsOf(worker.port), { inUse: 1, total: 5 }, 'a planning run holds a slot');
     assert.doesNotMatch(queueFile(worker.home), /"F1"/, 'it leaves the list as it starts');
-    assert.ok(run.grandchildPid !== null && isAlive(run.pid), 'the program is on before the gate');
+    assert.ok(run.grandchildPid !== null);
+    assert.deepEqual(await aliveOf([run.pid]), [run.pid], 'the program is on before the gate');
 
     worker.stub.signal('show-F1');
     await gone(run.pid, run.grandchildPid);
@@ -78,7 +79,7 @@ test('AC1 a planning run that shows no gate stays open', async () => {
     // Started after F1 and ended at its gate: by then F1 has been on for longer than the wait.
     worker.stub.signal('show-F2');
     await gone(shown.pid);
-    assert.equal(isAlive(quiet.pid), true, 'no gate was shown for F1, so its program is left on');
+    assert.deepEqual(await aliveOf([quiet.pid]), [quiet.pid], 'no gate was shown for F1, so its program is left on');
     assert.equal(worker.stub.inputClosed(quiet.pid), false);
     await slotsBecome(worker.port, 1, 5);
   } finally {

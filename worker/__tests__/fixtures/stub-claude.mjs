@@ -6,12 +6,10 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stillThere } from './still-there.cjs';
 
 const script = fileURLToPath(import.meta.url);
 const dir = path.dirname(script);
-// Windows soon gives the id of a program that has ended to another one, so there a program that ends by itself says so.
-const WINDOWS = process.platform === 'win32';
-const endedFile = (pid) => path.join(dir, `ended-${pid}`);
 const at = (name) => path.join(dir, name);
 const config = fs.existsSync(at('stub.json')) ? JSON.parse(fs.readFileSync(at('stub.json'), 'utf8')) : {};
 const args = process.argv.slice(2);
@@ -39,20 +37,11 @@ function head() {
   }
 }
 
-// The other recorded runs whose program is still there.
+// The ids of the other recorded runs whose program is still there; asked for with `noteOthers`.
 function othersAlive() {
-  const names = fs.readdirSync(dir).filter((name) => /^run-\d+\.\d+\.json$/.test(name));
-  return [...new Set(names.map((name) => Number(name.split(/[-.]/)[1])))]
-    .filter((pid) => {
-      if (pid === PID) return false;
-      if (WINDOWS && fs.existsSync(endedFile(pid))) return false;
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch (error) {
-        return error.code === 'EPERM';
-      }
-    });
+  if (!fs.existsSync(at('note-others'))) return undefined;
+  const runs = fs.readdirSync(dir).filter((name) => /^run-\d+\.\d+\.json$/.test(name)).map((name) => JSON.parse(fs.readFileSync(at(name), 'utf8')));
+  return stillThere(runs.filter((run) => run.pid !== PID).map((run) => ({ pid: run.pid, at: run.recordedAt }))).map(({ pid }) => pid);
 }
 
 // The Feature named by the one message this run is sent; `$FID` in a script step stands for it.
@@ -61,10 +50,6 @@ const named = (text) => text.split('$FID').join(fid);
 
 function run() {
   const env = process.env;
-  if (WINDOWS) {
-    fs.rmSync(endedFile(process.pid), { force: true });
-    process.on('exit', () => fs.writeFileSync(endedFile(process.pid), ''));
-  }
   const atStart = { head: head(), alive: othersAlive() };
   if (config.stubborn) process.on('SIGTERM', () => {});
   if (config.witness) witness();
@@ -87,6 +72,7 @@ function run() {
     },
     grandchildPid: grandchild?.pid ?? null,
     ...atStart,
+    recordedAt: Date.now(),
   };
   fs.writeFileSync(at(`run-${ID}.tmp`), JSON.stringify(record));
   fs.renameSync(at(`run-${ID}.tmp`), at(`run-${ID}.json`));

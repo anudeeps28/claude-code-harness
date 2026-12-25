@@ -10,8 +10,8 @@ import { runProject } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { built, cardOf, eventually, queue } from './queue-helpers.js';
 import type { Card } from './queue-helpers.js';
-import { isAlive } from './stub.js';
-import type { StubConfig, StubRun } from './stub.js';
+import { aliveOf } from './stub.js';
+import type { RunRef, StubConfig, StubRun } from './stub.js';
 
 export const AT_CODE = 'story S1: status=running step=code title=First story blockers= attempts=1 started=2026-12-10T10:00:00Z';
 export const COMMITTED = 'story S1: status=committed title=First story blockers= commit=abc1234 attempts=1';
@@ -94,8 +94,19 @@ export async function running(rig: Rig, ...fids: readonly string[]): Promise<rea
   return runs;
 }
 
-export const gone = (...ids: readonly number[]) =>
-  eventually(() => (ids.some(isAlive) ? undefined : true), 'every process of the run is gone', () => `; alive: ${ids.filter(isAlive).join(', ')}`);
+export const gone = (...ids: readonly RunRef[]): Promise<void> => allGone(ids, 'every process of the run is gone');
+
+export async function allGone(ids: readonly RunRef[], what: string): Promise<void> {
+  let left = ids;
+  await eventually(
+    async () => {
+      left = await aliveOf(ids);
+      return left.length === 0 ? true : undefined;
+    },
+    what,
+    () => `; alive: ${left.map((ref) => (typeof ref === 'number' ? ref : ref.pid)).join(', ')}`,
+  );
+}
 
 export const sessionOf = (run: StubRun): string =>
   run.argv[run.argv.indexOf(run.argv.includes('--resume') ? '--resume' : '--session-id') + 1] as string;

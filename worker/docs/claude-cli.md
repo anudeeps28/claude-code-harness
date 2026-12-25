@@ -129,10 +129,23 @@ these is inherited from the worker's own environment.
 - **Mac and Linux:** `claude` leads its own process group. The worker sends the group and every process traced to it
   in the process table SIGTERM, then SIGKILL after 5 seconds. A program a tool started in a group of its own is found
   there and signalled too.
-- **Windows:** `taskkill /F /T`, naming each process of the tree. Killing the worker itself from outside gives it no chance to clean up.
+- **Windows:** `taskkill /F`, naming each process of the tree, inside a PowerShell script that first keeps each id from
+  being given to another process and checks its start time. There is no `/T`: it would also end what an earlier process
+  with the same id had started. A process whose parent ended between two looks at the process table (about 10 seconds
+  apart) may be the run's or another program's: when that shows, it and what it started are left on, and the card and
+  stderr name them (program name and process id, never the command line; the card names five at most). `runs.json`
+  keeps them as `leftOn` until the Feature starts again, or a worker finds them gone at its start. That is no failure:
+  the run is settled. Killing the worker itself from outside gives it no chance to clean up.
 - **After a crash:** at its next start the worker reads each saved process's command line (`/proc` on Linux, `ps`
-  on a Mac, PowerShell on Windows) and ends it only when it holds the saved session id. One that cannot be read
-  stays saved as running, and stderr says so.
+  on a Mac, PowerShell on Windows) and ends it only when it holds the saved session id. A process that started after
+  the run was saved is not the run's. Nor is one whose command line cannot be read and that belongs to another user
+  (Mac and Linux), or that is there after a restart of the computer (Mac and Linux, which name each start of the
+  computer; on Windows a changed clock would look the same). Such a process is left on, and the run is settled like one
+  whose program has gone. For any other that cannot be read, for one that holds the session id but belongs to another
+  user, and when the program has gone but processes of its group are still there, whoever they belong to (Mac and
+  Linux), the run stays saved as running, nothing is ended, and stderr says so. On Windows, when the program has gone,
+  what still names it as its parent, and what that started, is left on and named in the same way, unless the computer
+  has started since.
 - **Two workers on one home** (different ports): each saved run names its worker's process id, and a run whose
   worker is still there is neither ended nor started again. They take turns to write `runs.json` through
   `runs.json.lock`.
