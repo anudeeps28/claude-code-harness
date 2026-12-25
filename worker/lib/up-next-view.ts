@@ -52,6 +52,8 @@ export interface UpNextView {
   readonly planning: ReadonlySet<string>;
   // Features whose last planning run approved its own plan, which was taken back.
   readonly unapproved: ReadonlySet<string>;
+  // Features whose last run left programs on that could not be proven to be part of it.
+  readonly leftOn: ReadonlyMap<string, readonly string[]>;
   readonly warnings: readonly string[];
 }
 
@@ -67,6 +69,7 @@ export const EMPTY_UP_NEXT: UpNextView = {
   resumes: new Set(),
   planning: new Set(),
   unapproved: new Set(),
+  leftOn: new Map(),
   warnings: [],
 };
 
@@ -114,6 +117,7 @@ export function upNextView(home: string, said: Said): UpNextView {
       ...runs.filter((r) => r.kind === 'plan' && holders.has(runKey(r.project, r.fid))).map((r) => runKey(r.project, r.fid)),
     ]),
     unapproved: new Set(runs.filter((r) => r.unapproved === true).map((r) => runKey(r.project, r.fid))),
+    leftOn: new Map(runs.flatMap((r) => (r.leftOn === undefined || r.leftOn.length === 0 ? [] : [[runKey(r.project, r.fid), r.leftOn] as const]))),
     warnings: [...warnings, ...[problem, saved.problem].filter((why) => why !== undefined), ...unknownWarnings(saved)],
   };
 }

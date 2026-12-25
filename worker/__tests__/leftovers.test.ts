@@ -35,15 +35,17 @@ async function leftover(over: Partial<Probe>, entry: RunEntry = ENTRY) {
     groupInTable: async () => false,
     endTree: async (pid: number, of: Spawned) => {
       ended.push({ pid, started: of.started });
-      return null;
+      return { why: null, leftOn: [] };
     },
+    leftBy: async () => [],
     ...over,
   };
   try {
     saveFirstRun(home, entry);
     fs.utimesSync(path.join(home, 'runs.json'), new Date(SAVED), new Date(SAVED));
     const why = await endLeftover(home, entry, probe);
-    return { why, ended, state: readRuns(home)[0]?.state };
+    const [saved] = readRuns(home);
+    return { why, ended, state: saved?.state, ...(saved?.leftOn === undefined ? {} : { leftOn: saved.leftOn }) };
   } finally {
     cleanup(path.dirname(home));
   }
@@ -89,6 +91,26 @@ test('what a gone program left in its group keeps the run, also when this user m
   assert.deepEqual(await leftover({ ...over, bootId: async () => 'boot-2' }), SETTLED, 'after a restart the group is another one');
 });
 
+test('a program left on after a crash that may not be the run\'s is saved with it, and the run is settled', async () => {
+  const leftOn = ['node (process 1234)'];
+  const found = await leftover({ endTree: async () => ({ why: null, leftOn }) });
+  assert.deepEqual(found, { why: null, ended: [], state: 'ended', leftOn });
+
+  // The run's own program has gone, and its id may be another's: only what still names it as its parent can be told.
+  const asked: unknown[] = [];
+  const leftBy = async (...of: unknown[]) => {
+    asked.push(of);
+    return leftOn;
+  };
+  const other = async () => ({ state: 'read' as const, line: 'notepad.exe' });
+  for (const over of [{ commandLineOf: gone, startOf: gone }, { commandLineOf: other }, { startOf: async () => started(SAVED + HOUR) }]) {
+    assert.deepEqual(await leftover({ ...over, leftBy }), { ...SETTLED, leftOn });
+  }
+  assert.deepEqual(asked, [[PID, SAVED], [PID, SAVED], [PID, SAVED]]);
+  const kept = await leftover({ commandLineOf: unread, leftBy });
+  assert.deepEqual([kept.state, kept.leftOn], ['running', undefined], 'companion: a run that stays has no such word');
+});
+
 test('nothing of a run is left once the computer has been restarted, whatever has its id or its group', async () => {
   for (const over of UNKNOWN) assert.deepEqual(await leftover({ ...over, bootId: async () => 'boot-2' }), SETTLED);
   const owned = { ...ENTRY, owner: OWNER, ownerStart: 'then' };
@@ -132,13 +154,14 @@ test('a later process with the id of the owner is no worker that owns the run', 
   assert.match(String((await leftover({ startOf: startOf(SAVED - HOUR) }, entry)).why), /another worker/);
 });
 
-test('an entry whose moment is no number, or whose start of the computer is no text, is not understood, and is kept', () => {
+test('an entry with a moment that is no number, or another field of the wrong kind, is not understood, and is kept', () => {
   const home = tempHome();
   try {
     fs.mkdirSync(home, { recursive: true });
-    fs.writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ runs: [{ ...ENTRY, startedBy: 'noon' }, { ...ENTRY, fid: 'F2', boot: 7 }] }));
+    const wrong = [{ startedBy: 'noon' }, { boot: 7 }, { leftOn: 'node' }, { leftOn: [7] }].map((field, i) => ({ ...ENTRY, fid: `F${i}`, ...field }));
+    fs.writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ runs: [...wrong, { ...ENTRY, fid: 'F9', leftOn: ['node (process 7)'] }] }));
     const saved = readSavedRuns(home);
-    assert.deepEqual([saved.runs.length, saved.unknown.length], [0, 2]);
+    assert.deepEqual([saved.runs.map((r) => r.fid), saved.unknown.length], [['F9'], 4]);
   } finally {
     cleanup(path.dirname(home));
   }

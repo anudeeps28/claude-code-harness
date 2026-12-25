@@ -3,7 +3,9 @@
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { endTree, exitOf, trackTree } from '../lib/spawn.js';
+import os from 'node:os';
+import * as spawned from '../lib/spawn.js';
+import { exitOf, leftBy } from '../lib/spawn.js';
 import type { Child, System } from '../lib/spawn.js';
 import { killScript, readKilled, saidOf } from '../lib/windows-kill.js';
 import type { Target } from '../lib/windows-kill.js';
@@ -34,6 +36,13 @@ function standIn(windows: boolean, ...tables: (readonly Proc[] | null)[]) {
   };
   return { system, signalled, kills };
 }
+
+// Why the tree is not ended; what is left on besides is looked at in the last tests only.
+const endTree = async (...args: Parameters<typeof spawned.endTree>): Promise<string | null> => (await spawned.endTree(...args)).why;
+const trackTree = (...args: Parameters<typeof spawned.trackTree>) => {
+  const tree = spawned.trackTree(...args);
+  return { end: async (): Promise<string | null> => (await tree.end()).why };
+};
 
 const UNREAD = /process table could not be read/;
 
@@ -257,19 +266,79 @@ test('Windows: the kill script holds an id only by a handle it was given, says w
   assert.ok(language >= 0 && language < open && open < kill && kill < table && table < done, `in this order: ${[language, open, kill, table, done].join(', ')}`);
 });
 
-test('Windows: a process that may be somebody else\'s is left on, and stderr names it', async () => {
+test('Windows: a process that may be somebody else\'s is left on with all it started, which is said and is no failure', async () => {
   const program = { pid: PID, ppid: 1, started: 10 };
-  const app = { pid: PID + 2, ppid: PID + 1, started: 30 };
-  const { system, signalled } = standIn(true, [program, { pid: PID + 1, ppid: PID, started: 20 }], [program, app], [app]);
+  const app = { pid: PID + 2, ppid: PID + 1, started: 30, name: 'My App.exe' };
+  const helper = { pid: PID + 3, ppid: PID + 2, started: 40, name: 'node.exe' };
+  const last = { pid: PID + 4, ppid: PID + 3, started: 50 };
+  // The app has gone by the last look; what it started is still there, and somebody else's is too.
+  const other = { pid: PID + 5, ppid: 1, started: 60, name: 'other.exe' };
+  const { system, signalled } = standIn(true, [program, { pid: PID + 1, ppid: PID, started: 20 }], [program, app, helper, last, other], [helper, last, other]);
   const warn = mock.method(console, 'warn', () => undefined);
   try {
-    const tree = trackTree(PID, { exited: () => false }, Date.now(), system);
-    assert.equal(await tree.end(), null);
+    const tree = spawned.trackTree(PID, { exited: () => false }, Date.now(), system);
+    assert.deepEqual(await tree.end(), { why: null, leftOn: [`node (process ${PID + 3})`, `process ${PID + 4}`] });
     assert.deepEqual(signalled, [PID]);
-    assert.match(warn.mock.calls.map((c) => String(c.arguments[0])).join('\n'), new RegExp(`\\b${PID + 2}\\b.*left on`));
+    assert.match(warn.mock.calls.map((c) => String(c.arguments[0])).join('\n'), new RegExp(`\\b${PID + 3}\\b.*\\b${PID + 4}\\b.*left on`));
   } finally {
     warn.mock.restore();
   }
+});
+
+for (const windows of [false, true]) {
+  test(`${windows ? 'Windows' : 'POSIX'}: nothing is said to be left on when all of the tree is its own`, async () => {
+    const group = windows ? {} : { pgid: PID };
+    const table: readonly Proc[] = [{ pid: PID, ppid: 1, ...group, started: 10 }, { pid: PID + 1, ppid: PID, ...group, started: 20 }];
+    const { system, signalled } = standIn(windows, table, []);
+    assert.deepEqual(await spawned.endTree(PID, { exited: () => false }, system), { why: null, leftOn: [] });
+    assert.ok(signalled.length > 0, 'companion: it was ended');
+  });
+}
+
+test('Windows: what a program that ended in a crash may have left on is named, and nothing is ended', async () => {
+  const by = Date.parse('2026-12-23T10:00:00Z');
+  const at = (ms: number): number => (by + ms + 11644473600000) * 10000;
+  const child = { pid: PID + 1, ppid: PID, started: at(500), name: 'node.exe' };
+  const grandchild = { pid: PID + 2, ppid: PID + 1, started: at(600), name: 'esbuild.exe' };
+  const older = { pid: PID + 3, ppid: PID, started: at(-60000), name: 'older.exe' };
+  // The id has gone to another process since, which has started one too.
+  const later = { pid: PID, ppid: 1, started: at(9000), name: 'later.exe' };
+  const its = { pid: PID + 4, ppid: PID, started: at(9500), name: 'its.exe' };
+  const warn = mock.method(console, 'warn', () => undefined);
+  // How long the computer has been on, so that it started this long after `by`.
+  const startedAfter = (ms: number) => () => (Date.now() - by - ms) / 1000;
+  const uptime = mock.method(os, 'uptime', startedAfter(-60000));
+  try {
+    const expected = [`node (process ${PID + 1})`, `esbuild (process ${PID + 2})`];
+    for (const table of [[child, grandchild, older], [child, grandchild, older, later, its]]) {
+      const { system, signalled } = standIn(true, table);
+      assert.deepEqual(await leftBy(PID, by, system), expected);
+      assert.deepEqual(signalled, []);
+    }
+    assert.deepEqual(await leftBy(PID, by, standIn(false, [child]).system), [], 'elsewhere the group tells it');
+    assert.equal(warn.mock.callCount(), 2, 'companion: a table that is read gives no other word');
+    assert.deepEqual(await leftBy(PID, by, standIn(true, null).system), []);
+    assert.match(String(warn.mock.calls[2]?.arguments[0]), UNREAD);
+
+    // Nothing the program started outlives a restart of the computer.
+    uptime.mock.mockImplementation(startedAfter(60000));
+    assert.deepEqual(await leftBy(PID, by, standIn(true, [child, grandchild]).system), []);
+  } finally {
+    uptime.mock.restore();
+    warn.mock.restore();
+  }
+});
+
+test('Windows: the name of a program is asked for on one line and as UTF-8, and a system that refuses that still ends processes', () => {
+  const script = killScript([{ pid: 7, started: 10 }], 'taskkill.exe');
+  assert.match(script, /\(\$_\.Name -replace '\\s', ' '\)/);
+  const utf8 = script.split('\n').find((line) => line.includes('OutputEncoding')) ?? '';
+  assert.match(utf8, /^try \{ .*UTF8Encoding.* \} catch \{ .+ \}$/);
+  assert.ok(script.indexOf('LanguageMode') < script.indexOf(utf8) && script.indexOf(utf8) < script.indexOf('ParentProcessId'), 'after the check of the mode, before anything is printed');
+});
+
+test('Windows: a query that fails in the kill script prints only its message', () => {
+  assert.match(killScript([{ pid: 7, started: 10 }], 'taskkill.exe'), /^trap \{ \[Console\]::Error\.WriteLine\(\$_\.Exception\.Message\); exit 1 \}$/m);
 });
 
 test('POSIX: a later process group with the id of the program\'s is not waited for', async () => {

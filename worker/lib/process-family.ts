@@ -8,6 +8,8 @@ export interface Proc {
   readonly pgid?: number;
   // When it started, in the system's own unit: only compared with others of the same table.
   readonly started: number;
+  // The file name of its program; Windows only.
+  readonly name?: string;
 }
 
 // Each id seen as part of the family, with the start time of the process that had it.
@@ -69,6 +71,38 @@ export function familyOf(table: readonly Proc[], root: number, seen: Seen, self:
   return { members: [...members.values()], seen: remembered(members, root, seen), unsure };
 }
 
+// `unsure` and what those have started, and so on, without the members `ours`. One that has gone is kept while no other
+// process has its id, as its children still name it.
+export function withStarted(table: readonly Proc[], unsure: readonly Proc[], ours: ReadonlySet<number>, self: number = process.pid): readonly Proc[] {
+  const byPid = new Map(table.map((p) => [p.pid, p]));
+  const still = unsure.filter((u) => !ours.has(u.pid) && (byPid.get(u.pid)?.started ?? u.started) === u.started);
+  const found = new Map(still.map((u) => [u.pid, u]));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const p of table) {
+      const parent = found.get(p.ppid);
+      if (parent === undefined || p.started < parent.started || found.has(p.pid) || ours.has(p.pid) || p.pid <= 1 || p.pid === self) continue;
+      found.set(p.pid, p);
+      grew = true;
+    }
+  }
+  return [...found.values()];
+}
+
+// Windows: what was started, and what that started, under the id `pid` of a program that was on at `by` (ms) and has
+// ended. Not what a process that has the id now has started.
+export function startedUnder(table: readonly Proc[], pid: number, by: number, self: number = process.pid): readonly Proc[] {
+  const now = table.find((p) => p.pid === pid)?.started ?? Number.POSITIVE_INFINITY;
+  const program: Proc = { pid, ppid: 0, started: boundOf('cim', by - LATER_SLACK_MS) };
+  const others = table.filter((p) => p.pid !== pid && (p.ppid !== pid || p.started < now));
+  return withStarted(others, [program], new Set(), self).filter((p) => p !== program);
+}
+
+// What a person is told of a process: never its command line, which can hold a secret.
+export const titleOf = ({ pid, name }: Proc): string =>
+  name === undefined ? `process ${pid}` : `${name.replace(/\.exe$/i, '')} (process ${pid})`;
+
 function remembered(members: ReadonlyMap<number, Proc>, root: number, seen: Seen): Seen {
   const leaders = new Set([root, ...[...members.values()].flatMap((p) => (p.pgid === undefined ? [] : [p.pgid]))]);
   return new Map([
@@ -123,12 +157,12 @@ export function readStat(pid: number, text: string): Proc | null {
   return { pid, ppid: Number(fields[1]), pgid: Number(fields[2]), started: Number(fields[19]) };
 }
 
-// Lines of "<id> <parent id> <creation time>", as the Windows query in lib/spawn.ts prints them.
+// Lines of "<id> <parent id> <creation time> <name>", as the query in lib/windows-kill.ts prints them; the name may hold
+// spaces, or be missing.
 export function readCim(text: string): readonly Proc[] {
   return text.split('\n').flatMap((line) => {
-    const fields = line.trim().split(' ').map(Number);
-    const [pid, ppid, started] = fields;
-    if (fields.length !== 3 || pid === undefined || ppid === undefined || started === undefined || fields.some(Number.isNaN)) return [];
-    return [{ pid, ppid, started }];
+    const [, pid, ppid, started, name] = /^(\d+) (\d+) (\d+)(?: (.+))?$/.exec(line.trim()) ?? [];
+    if (pid === undefined) return [];
+    return [{ pid: Number(pid), ppid: Number(ppid), started: Number(started), ...(name === undefined ? {} : { name }) }];
   });
 }

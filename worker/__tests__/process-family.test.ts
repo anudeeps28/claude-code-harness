@@ -2,7 +2,7 @@
 // is at risk (story 6j2Vj97wM9MgP5PR: AC5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boundOf, familyOf, readCim, readPs, readStat, statStarted } from '../lib/process-family.js';
+import { boundOf, familyOf, readCim, readPs, readStat, statStarted, titleOf, withStarted } from '../lib/process-family.js';
 import type { Proc } from '../lib/process-family.js';
 
 const ROOT = 100;
@@ -123,4 +123,27 @@ test('the three tables are read: ps, /proc and the Windows query; a process that
   assert.deepEqual(readStat(200, stat), proc(200, 100, 200, 777));
   assert.equal(readStat(201, stat.replace(') S ', ') Z ')), null);
   assert.deepEqual(readCim('200 100 133000000000000000\r\n\r\n'), [{ pid: 200, ppid: 100, started: 133000000000000000 }]);
+});
+
+test('Windows: a process is read with the name of its program, which may hold spaces, and is called by it', () => {
+  const read = readCim('held 200\r\n200 100 133000000000000000 My 2 App.exe\r\n201 100 133000000000000000 \r\n202 x 133 a.exe\r\ndone\r\n');
+  assert.deepEqual(read, [
+    { pid: 200, ppid: 100, started: 133000000000000000, name: 'My 2 App.exe' },
+    { pid: 201, ppid: 100, started: 133000000000000000 },
+  ]);
+  assert.deepEqual(read.map(titleOf), ['My 2 App (process 200)', 'process 201']);
+});
+
+test('Windows: what an unsure process started is unsure too, unless it is a member, the worker or older than its parent', () => {
+  const unsure = win(300, 200, 90);
+  const table = [win(SELF, 300, 95), unsure, win(301, 300, 91), win(302, 301, 92), win(303, 300, 93), win(304, 300, 80), win(305, SELF, 96), win(400, 1, 97)];
+  assert.deepEqual(names(withStarted(table, [unsure], new Set([303]), SELF)), [300, 301, 302]);
+  assert.deepEqual(names(withStarted(table, [], new Set(), SELF)), [], 'companion: with none unsure there is nothing');
+});
+
+test('Windows: what an unsure process that has gone had started is still found, until its id is another\'s', () => {
+  const unsure = win(300, 200, 90);
+  const child = win(301, 300, 99);
+  assert.deepEqual(names(withStarted([child], [unsure], new Set(), SELF)), [300, 301]);
+  assert.deepEqual(names(withStarted([win(300, 1, 98), child], [unsure], new Set(), SELF)), []);
 });

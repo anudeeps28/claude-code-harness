@@ -53,8 +53,8 @@ export async function settlePlan(home: string, project: Project | undefined, ent
 }
 
 // A run that has opened its PR or finished is neither paused nor parked, and nor is a planning run at its gate. Any other is parked when that was asked for,
-// else paused: also one that a stop or a crash of the worker ended.
-export async function settleEnded(home: string, project: Project | undefined, of: RunEntry): Promise<void> {
+// else paused: also one that a stop or a crash of the worker ended. `leftOn`: as `Ended` in lib/spawn.ts gives it.
+export async function settleEnded(home: string, project: Project | undefined, of: RunEntry, leftOn: readonly string[]): Promise<void> {
   if (savedRun(home, of)?.state !== 'running') return;
   const reached = await settlePlan(home, project, of);
   const over = reached.reached === true || (project !== undefined && of.kind !== 'plan' && nothingLeft(project, of.fid));
@@ -63,5 +63,6 @@ export async function settleEnded(home: string, project: Project | undefined, of
   const now = savedRun(home, of);
   if (now?.state !== 'running') return;
   const control = over ? undefined : now.control === 'parking' && parked(home, now) ? 'parked' : 'paused';
-  updateRun(home, now, { ...reached, state: 'ended', control, locks: locks.length > 0 ? locks : undefined, finishing: undefined, left: undefined });
+  const found = { locks: locks.length > 0 ? locks : undefined, leftOn: leftOn.length > 0 ? leftOn : undefined };
+  updateRun(home, now, { ...reached, ...found, state: 'ended', control, finishing: undefined, left: undefined });
 }

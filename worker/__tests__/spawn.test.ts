@@ -3,9 +3,12 @@ import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
 import { claudeAdapter } from '../lib/agents/claude.js';
 import type { AgentEvent } from '../lib/agents/events.js';
-import { bootId, commandLineOf, endTree, exitOf, groupInTable, startOf, startProcess, taskkill, trackTree } from '../lib/spawn.js';
+import { bootId, commandLineOf, endTree, exitOf, groupInTable, runScript, startOf, startProcess, taskkill, titlesNow, trackTree } from '../lib/spawn.js';
+import { killScript, readKilled } from '../lib/windows-kill.js';
 import { cleanup, pathWithoutClaude, tempDir } from './helpers.js';
 import { waitFor } from './sse.js';
 import { isAlive, killQuietly, makeStub, noteStarted } from './stub.js';
@@ -103,7 +106,8 @@ test('taskkill ends the process that has both the id and the start, and says whi
     const own = await taskkill([{ pid, started: start.started }]);
     assert.deepEqual(own.held, [pid], own.stderr);
     assert.ok(own.table !== null, own.stderr);
-    assert.equal(own.table.find((p) => p.pid === grandchild)?.ppid, pid);
+    const left = own.table.find((p) => p.pid === grandchild);
+    assert.deepEqual([left?.ppid, left?.name?.toLowerCase()], [pid, path.basename(process.execPath).toLowerCase()]);
     await waitFor(() => (isAlive(pid) ? undefined : true), 10000, 'the process is gone');
     assert.ok(isAlive(grandchild), 'and only that one');
 
@@ -114,6 +118,38 @@ test('taskkill ends the process that has both the id and the start, and says whi
     killQuietly(pid);
     if (grandchild > 0) killQuietly(grandchild);
   }
+});
+
+test('the name of a program arrives whole, with its spaces and accents, from both queries', WINDOWS_ONLY, async () => {
+  const folder = tempDir('worker-names-');
+  const program = path.join(folder, 'Café 1.exe');
+  fs.copyFileSync(process.execPath, program);
+  const child = startProcess(program, ['-e', 'setTimeout(() => {}, 60000)'], {});
+  const ended = new Promise((resolve) => child.once('exit', resolve));
+  const pid = child.pid as number;
+  try {
+    noteStarted(pid, Date.now());
+    assert.ok((await titlesNow())?.has(`Café 1 (process ${pid})`), 'the query of the table');
+    // No process has this id, so nothing is ended.
+    const killed = await taskkill([{ pid: 2 ** 30, started: 10 }]);
+    assert.equal(killed.table?.find((p) => p.pid === pid)?.name, 'Café 1.exe', `the kill script: ${killed.stderr}`);
+  } finally {
+    killQuietly(pid);
+    await ended;
+    cleanup(folder);
+  }
+});
+
+test('a query that fails in the kill script prints only its message, never the script', WINDOWS_ONLY, async () => {
+  // No process has this id, and there is no such class.
+  const script = killScript([{ pid: 2 ** 30, started: 10 }], 'taskkill.exe').replaceAll('Win32_Process', 'Win32_NoSuchClass');
+  const shell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const run = await runScript(shell, ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 60000 });
+  assert.equal(run.code, 1, run.stderr);
+  const lines = run.stderr.trim().split(/\r?\n/);
+  assert.equal(lines.length, 2, `why the id is not held, then why the query failed: ${run.stderr}`);
+  assert.doesNotMatch(run.stderr, /Get-CimInstance|foreach|\$want/, 'no part of the script');
+  assert.equal(readKilled(run.stdout).table, null);
 });
 
 // The same, but it ends once its child is on. On Windows only a detached child outlives a Node parent.
@@ -131,7 +167,7 @@ test('what a program that has ended left behind is ended: on Windows it still na
     noteStarted(orphan, Date.now());
     await ended;
     assert.ok(isAlive(orphan), 'companion: it outlives its parent');
-    assert.equal(await tree.end(), null);
+    assert.deepEqual(await tree.end(), { why: null, leftOn: [] });
     await waitFor(() => (isAlive(orphan) ? undefined : true), 10000, 'the orphan is gone');
   } finally {
     if (orphan > 0) killQuietly(orphan);
@@ -142,7 +178,7 @@ test('endTree signals nothing for process 1 or lower', async () => {
   // Mocked, so that a broken guard reaches no real process.
   const kill = mock.method(process, 'kill', () => true);
   try {
-    for (const pid of [1, 0, -1]) assert.equal(await endTree(pid), null);
+    for (const pid of [1, 0, -1]) assert.deepEqual(await endTree(pid), { why: null, leftOn: [] });
     assert.equal(kill.mock.callCount(), 0);
   } finally {
     kill.mock.restore();
@@ -167,8 +203,8 @@ function withDeadKill<T>(work: () => Promise<T>): Promise<T> {
 test('endTree says why when the tree could not be ended', async () => {
   const child = startProcess(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], {});
   try {
-    const failed: unknown = await withDeadKill(() => endTree(child.pid as number));
-    assert.equal(typeof failed, 'string', 'the failure is reported');
+    const { why } = await withDeadKill(() => endTree(child.pid as number));
+    assert.equal(typeof why, 'string', 'the failure is reported');
   } finally {
     killQuietly(child.pid as number);
   }

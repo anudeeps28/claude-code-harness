@@ -48,6 +48,9 @@ export interface RunEntry {
   readonly finishing?: string | undefined;
   // Why a process of a pausing run is still there.
   readonly left?: string | undefined;
+  // Windows: programs that were there when the run was ended and could not be proven to be part of it, each as
+  // "<name> (process <id>)", never with a command line.
+  readonly leftOn?: readonly string[] | undefined;
   // The git lock files that stood when the run was ended.
   readonly locks?: readonly string[] | undefined;
 }
@@ -59,6 +62,8 @@ export const runKey = (project: string, fid: string): string => `${project}/${fi
 // The saved entry of a Feature, if there is one.
 export const entryOf = (runs: readonly RunEntry[], of: Pick<RunEntry, 'project' | 'fid'>): RunEntry | undefined =>
   runs.find((r) => runKey(r.project, r.fid) === runKey(of.project, of.fid));
+
+const areTexts = (value: unknown): boolean => value === undefined || (Array.isArray(value) && value.every((one) => typeof one === 'string'));
 
 // A process is ended on the strength of `run` and `pid`, so an entry without both in full is not understood: it is kept
 // as it is, holds a slot, and nothing is ended for it.
@@ -84,7 +89,8 @@ function isEntry(value: unknown): value is RunEntry {
     (entry.control === undefined || SAVED_CONTROLS.includes(entry.control)) &&
     (entry.finishing === undefined || typeof entry.finishing === 'string') &&
     (entry.left === undefined || typeof entry.left === 'string') &&
-    (entry.locks === undefined || (Array.isArray(entry.locks) && entry.locks.every((lock) => typeof lock === 'string')))
+    areTexts(entry.leftOn) &&
+    areTexts(entry.locks)
   );
 }
 

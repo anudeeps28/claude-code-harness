@@ -1,11 +1,12 @@
 // Long-running and one-off programs: argument arrays only, never a shell. With lib/git.ts, the only file that starts any.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { childEnv } from './child-env.js';
-import { boundOf, cimOf, CLOCK_STEP_MS, familyOf, msOfCim, readCim, readPs, readStat, statStarted } from './process-family.js';
+import { boundOf, cimOf, CLOCK_STEP_MS, familyOf, isLater, msOfCim, readCim, readPs, readStat, startedUnder, statStarted, titleOf, withStarted } from './process-family.js';
 import type { Proc, Seen } from './process-family.js';
-import { CIM_TABLE, killScript, readKilled, saidOf } from './windows-kill.js';
+import { CIM_TABLE, IN_UTF8, killScript, readKilled, saidOf } from './windows-kill.js';
 import type { Killed, Target } from './windows-kill.js';
 
 export type Child = ReturnType<typeof spawn>;
@@ -87,7 +88,7 @@ function startedSince(pid: number, before: number, windows: boolean = WINDOWS): 
 
 async function endAndSay(pid: number): Promise<void> {
   try {
-    const why = await endTree(pid, trees.get(pid));
+    const { why } = await endTree(pid, trees.get(pid));
     if (why !== null) console.warn(why);
   } catch (error) {
     console.warn(`process ${pid} could not be ended: ${(error as Error).message}`);
@@ -238,7 +239,7 @@ function procTable(): readonly Proc[] {
 
 async function queriedTable(): Promise<readonly Proc[]> {
   const run = WINDOWS
-    ? await runScript(POWERSHELL(), ['-NoProfile', '-NonInteractive', '-Command', CIM_TABLE], { timeoutMs: TOOL_TIMEOUT_MS })
+    ? await runScript(POWERSHELL(), ['-NoProfile', '-NonInteractive', '-Command', `${IN_UTF8}\n${CIM_TABLE}`], { timeoutMs: TOOL_TIMEOUT_MS })
     : await runScript('/bin/ps', ['-A', '-o', 'pid=,ppid=,pgid=,state=,lstart='], { timeoutMs: TOOL_TIMEOUT_MS, env: { ...childEnv(), LC_ALL: 'C', TZ: 'UTC' } });
   if (run.code !== 0) return [];
   return WINDOWS ? readCim(run.stdout) : readPs(run.stdout);
@@ -291,14 +292,16 @@ interface Watched {
   exited(): boolean;
   // Whether something is left in the program's own group, even if the table does not show it.
   groupLeft(): boolean;
-  // Processes still there that a member, or a later process with its id, had started.
-  unsure(): readonly number[];
+  // Processes still there that a member, or a later process with its id, had started, and what those have started.
+  unsure(): readonly Proc[];
 }
 
 function watched(pid: number, { since, started, exited, until }: Spawned, system: System): Watched {
   let seen: Seen = new Map(started === undefined ? [] : [[pid, started]]);
   let last: Promise<unknown> = Promise.resolve();
   let unsure: readonly Proc[] = [];
+  // Those, and the ones of them that have gone.
+  let maybe: readonly Proc[] = [];
   // Whether the id of the program's group is free for another one.
   let groupFree = false;
   const remember = (start: number): void => {
@@ -312,8 +315,8 @@ function watched(pid: number, { since, started, exited, until }: Spawned, system
     const family = familyOf(table, pid, seen, process.pid, since, known);
     seen = family.seen;
     const ours = new Set(family.members.map((p) => p.pid));
-    unsure = [...unsure, ...family.unsure].filter((u, i, all) =>
-      !ours.has(u.pid) && all.findIndex((o) => o.pid === u.pid) === i && table.some((p) => p.pid === u.pid && p.started === u.started));
+    maybe = withStarted(table, [...maybe, ...family.unsure], ours);
+    unsure = maybe.filter((u) => table.some((p) => p.pid === u.pid));
     // None in that group shows that its id can be given away; one that is not ours that it was, when it is known when
     // the program started.
     const inGroup = family.members.some((p) => p.pid === pid || p.pgid === pid);
@@ -343,7 +346,7 @@ function watched(pid: number, { since, started, exited, until }: Spawned, system
     look: () => next(read),
     after: ({ held, table }) => next(async () => (table === null ? null : take(table, exited(), held))),
     groupLeft: () => !groupFree && system.groupLeft(pid),
-    unsure: () => unsure.map((p) => p.pid),
+    unsure: () => unsure,
   };
 }
 
@@ -409,14 +412,44 @@ function saidBy(runs: readonly ScriptResult[]): string {
   return said.length === 0 ? '' : ` (${said.join('; ')})`;
 }
 
-// Ends the tree. What may be somebody else's is left on and named, so that a person can look.
-async function endWatched(tree: Watched): Promise<string | null> {
+// How the ending of a tree went.
+export interface Ended {
+  // Why a process of it is still there; null when none is.
+  readonly why: string | null;
+  // Windows: what may be the tree's or somebody else's and was left on, by name and id. No failure.
+  readonly leftOn: readonly string[];
+}
+
+const NOTHING_THERE: Ended = { why: null, leftOn: [] };
+
+// Names what is left on, so that a person can look.
+function named(pid: number, unsure: readonly Proc[]): readonly string[] {
+  const leftOn = unsure.map(titleOf);
+  if (leftOn.length > 0) console.warn(`${leftOn.join(', ')} may have been started by the run of process ${pid} or by another program, so it is left on`);
+  return leftOn;
+}
+
+async function endWatched(tree: Watched): Promise<Ended> {
   const why = await endAll(tree);
-  const unsure = tree.unsure();
-  if (why === null && unsure.length > 0) {
-    console.warn(`process ${unsure.join(', ')} may have been started by the run of process ${tree.pid} or by another program, so it is left on`);
-  }
-  return why;
+  return { why, leftOn: why === null ? named(tree.pid, tree.unsure()) : [] };
+}
+
+// Windows: what may have been started by the program that had the id `pid`, was on at `by` (ms) and has ended. It is
+// left on. Elsewhere nothing is unsure.
+export async function leftBy(pid: number, by: number, system: System = SYSTEM): Promise<readonly string[]> {
+  if (!system.windows || !signalable(pid)) return [];
+  // The computer has started since, so nothing of it is left. After a change of the clock this may be wrong, which only
+  // loses a note.
+  if (isLater(Date.now() - os.uptime() * 1000, by)) return [];
+  const table = await system.table();
+  if (table === null) console.warn(`the process table could not be read, so it is not known what process ${pid} has left on`);
+  return named(pid, startedUnder(table ?? [], pid, by));
+}
+
+// Every process there is now, worded as in `Ended.leftOn`; null when the process table could not be read.
+export async function titlesNow(): Promise<ReadonlySet<string> | null> {
+  const table = await processTable();
+  return table === null ? null : new Set(table.map(titleOf));
 }
 
 async function endAll(tree: Watched): Promise<string | null> {
@@ -436,15 +469,15 @@ const signalable = (pid: number): boolean => Number.isInteger(pid) && pid > 1;
 
 // Ends the program `pid` and everything it started; says why when it could not. `pid` must be one startProcess gave.
 // `of`: what the caller knows of it.
-export async function endTree(pid: number, of: Spawned = { exited: () => false }, system: System = SYSTEM): Promise<string | null> {
-  return signalable(pid) ? endWatched(watched(pid, of, system)) : null;
+export async function endTree(pid: number, of: Spawned = { exited: () => false }, system: System = SYSTEM): Promise<Ended> {
+  return signalable(pid) ? endWatched(watched(pid, of, system)) : NOTHING_THERE;
 }
 
 // A program whose processes are remembered while it is on, as those in groups of their own cannot be traced to it
 // once it has gone.
 export interface Tree {
   // As endTree.
-  end(): Promise<string | null>;
+  end(): Promise<Ended>;
 }
 
 // `pid` must be of a program spawned just now. `exit`: as `exitOf` gives it. `before`: the clock, in ms, as it stood
@@ -463,7 +496,7 @@ export function trackTree(pid: number, exit: Exit, before: number, system: Syste
     end: () => {
       over = true;
       clearTimeout(timer);
-      return signalable(pid) ? endWatched(tree) : Promise.resolve(null);
+      return signalable(pid) ? endWatched(tree) : Promise.resolve(NOTHING_THERE);
     },
   };
 }

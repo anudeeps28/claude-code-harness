@@ -1,4 +1,5 @@
 // The boundary between the worker and a coding tool (D6.1).
+import type { Ended } from '../spawn.js';
 import type { AgentEvent } from './events.js';
 
 export interface RunRequest {
@@ -41,7 +42,7 @@ export interface AgentRun {
   // Absent when the tool cannot tell.
   helperGone?(agentId: string): boolean;
   // Ends the program and its child processes, also those left after it has gone; says why when one is still there.
-  end(): Promise<string | null>;
+  end(): Promise<Ended>;
 }
 
 // What a tool call does to the files of the work folder.

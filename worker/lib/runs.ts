@@ -5,7 +5,7 @@ import { claimedSince, readClaim } from './claim.js';
 import type { Action } from './controls.js';
 import { typedAnswers } from './gate.js';
 import { HttpError } from './http-json.js';
-import { endLeftover, ownStart } from './leftovers.js';
+import { endLeftover, ownStart, recheckLeftOn } from './leftovers.js';
 import { endQuietly, launchRun } from './live-run.js';
 import type { LiveOptions, LiveRun } from './live-run.js';
 import type { Project } from './projects.js';
@@ -272,7 +272,9 @@ function contextUsed(registry: Registry, key: string): AgentStatus['context'] {
 
 function cleanUp(home: string, registry: Registry): Promise<void> {
   const leftovers = readRuns(home).filter((r) => r.state === 'running' && !registry.live.has(runKey(r.project, r.fid)));
-  registry.cleaned = Promise.all(leftovers.map((entry) => endLeftover(home, entry)))
+  // A note that could not be checked stays, and holds up nothing.
+  const checked = recheckLeftOn(home).catch((error: unknown) => console.warn(`runs: the programs left on could not be checked: ${(error as Error).message}`));
+  registry.cleaned = Promise.all([checked, ...leftovers.map((entry) => endLeftover(home, entry))])
     .then(() => finishParks(home))
     .catch((error: unknown) => console.warn(`runs: a leftover run could not be ended: ${(error as Error).message}`));
   return registry.cleaned.then(() => undefined);

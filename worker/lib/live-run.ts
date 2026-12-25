@@ -114,9 +114,9 @@ function pending(home: string, entry: RunEntry): boolean {
 }
 
 // An end that nobody asked for.
-function endedByItself(options: LiveOptions, launch: Launch, entry: RunEntry, reached: Partial<RunEntry>): void {
+function endedByItself(options: LiveOptions, launch: Launch, entry: RunEntry, found: Partial<RunEntry>): void {
   try {
-    updateRun(options.home, entry, { ...reached, state: 'ended', left: undefined });
+    updateRun(options.home, entry, { ...found, state: 'ended', left: undefined });
   } catch (error) {
     // The next start checks the saved entry against the process, so a stale 'running' ends nothing of another's.
     console.error(`runs: the end of the run of ${launch.fid} was not saved: ${(error as Error).message}`);
@@ -176,15 +176,15 @@ function saveLeft(options: LiveOptions, { project, fid }: Launch, entry: RunEntr
   return 'again';
 }
 
-// Saves what became of a run that has no process left, and lets it go.
-async function saveEnded(options: LiveOptions, launch: Launch, entry: RunEntry, byItself: boolean): Promise<void> {
+// Saves what became of a run that has no process left, and lets it go. `leftOn`: as `Ended` in lib/spawn.ts gives it.
+async function saveEnded(options: LiveOptions, launch: Launch, entry: RunEntry, byItself: boolean, leftOn: readonly string[]): Promise<void> {
   // A control may have been pressed meanwhile.
   if (byItself && !pending(options.home, entry)) {
     const reached = await settlePlan(options.home, launch.project, entry);
     // Also one pressed while the approval was looked at.
-    if (!pending(options.home, entry)) return endedByItself(options, launch, entry, reached);
+    if (!pending(options.home, entry)) return endedByItself(options, launch, entry, { ...reached, ...(leftOn.length > 0 ? { leftOn } : {}) });
   }
-  await settleEnded(options.home, launch.project, entry);
+  await settleEnded(options.home, launch.project, entry, leftOn);
   launch.forget();
   options.ended();
 }
@@ -196,11 +196,11 @@ function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: 
   // The program ended with no control pressed and no ending asked for.
   let byItself = false;
   const attempt = async (): Promise<Tried> => {
-    const why = await agent.end().catch((error: unknown) => (error as Error).message);
+    const { why, leftOn } = await agent.end().catch((error: unknown) => ({ why: (error as Error).message, leftOn: [] }));
     // While runs.json cannot be used nothing can be saved, so this throws and the ending is tried again.
     usableRuns(options.home);
     if (why !== null) return saveLeft(options, launch, entry, why);
-    await saveEnded(options, launch, entry, byItself);
+    await saveEnded(options, launch, entry, byItself, leftOn);
     return undefined;
   };
   const tries = oneAtATime(options.retryMs ?? RETRY_MS, attempt, (error) =>

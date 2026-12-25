@@ -12,8 +12,12 @@ export interface Killed {
   readonly table: readonly Proc[] | null;
 }
 
-// Every process: its id, its parent's and when it was created.
-export const CIM_TABLE = "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object CreationDate | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToFileTimeUtc() }";
+// Has PowerShell print in UTF-8, for names with accents. Where that is refused, as in Constrained Language Mode, only an
+// error is written and the script goes on: such a name then arrives with wrong letters.
+export const IN_UTF8 = 'try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { [Console]::Error.WriteLine($_.Exception.Message) }';
+
+// Every process: its id, its parent's, when it was created and the file name of its program, on one line.
+export const CIM_TABLE = "Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object CreationDate | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToFileTimeUtc(), ($_.Name -replace '\\s', ' ') }";
 
 // The script's exit code in Constrained Language Mode. taskkill and a failed query give others.
 const CONSTRAINED = 3;
@@ -30,6 +34,9 @@ export function killScript(targets: readonly Target[], taskkill: string): string
   return [
     // Only a code (`saidOf` words it): the one way to write to stderr there prints this whole script too.
     `if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { exit ${CONSTRAINED} }`,
+    // Untrapped, an error is printed with the text of the script around it.
+    'trap { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }',
+    IN_UTF8,
     "function say($id, $why) { [Console]::Error.WriteLine(('process {0} is not held: {1}' -f $id, $why)) }",
     `$want = @{${wanted}}; $open = @{}`,
     "foreach ($id in @($want.Keys)) { try { $p = [Diagnostics.Process]::GetProcessById($id); if ($null -eq $p.get_Handle()) { throw 'Windows gave no handle to it' }; $open[$id] = $p } catch { say $id ($_.Exception.GetBaseException().Message) } }",
