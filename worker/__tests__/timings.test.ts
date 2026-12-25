@@ -7,7 +7,7 @@ import { startServer } from '../lib/server.js';
 import type { Timings } from '../lib/server.js';
 import { cleanup, request, tempHome, useToken } from './helpers.js';
 import { runProject } from './run-helpers.js';
-import { blockedFeature, blockerFeature, cardSaying, eventually, lookupStandIn } from './queue-helpers.js';
+import { blockedFeature, blockerFeature, cardSaying, eventually, lookupStandIn, squashOnMain } from './queue-helpers.js';
 import { writeProjectsFile } from './sse.js';
 import { DONE } from './step-helpers.js';
 import { makeStub } from './stub.js';
@@ -51,6 +51,7 @@ test('AC3 the timer alone picks up a merge: no restart and no change of the list
     await worker.built('S1');
     await cardSaying(worker.port, 'proj', 'F1', 'Starts after Base feature is merged');
     // Outside tasks/, so no watcher tells of it.
+    squashOnMain(project);
     lookup.merged('feature/B1-live');
     await worker.built('F1');
   } finally {

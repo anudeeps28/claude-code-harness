@@ -5,7 +5,9 @@ import { loadFeature } from './board-files.js';
 import { unstartable, waitingFor, waitingNow } from './blockers.js';
 import { checkClean, CostlyRefusal, updateBase } from './git-update.js';
 import { HttpError } from './http-json.js';
-import { KEPT_MS, onMergedAnswer } from './merged-prs.js';
+import { KEPT_MS, onLookupAnswer } from './platform-lookup.js';
+import { isMerged, peekProof, proveFeature } from './proof.js';
+import type { Proof } from './proof.js';
 import { readProjects } from './projects.js';
 import type { Project } from './projects.js';
 import { addToQueue, checkAddable, dropFromQueue, readQueue, removeFromQueue, reorderQueue } from './queue.js';
@@ -14,7 +16,7 @@ import { readTrackerItems } from './readers/tracker-local.js';
 import { readSavedRuns, runKey } from './runs-file.js';
 import type { Runs } from './runs.js';
 import { readRunSettings } from './settings.js';
-import { featureOver, gateReached, hasRoom } from './slots.js';
+import { featureOver, gateReached, hasRoom, proveEnded } from './slots.js';
 import { exists } from './spawn.js';
 import { queueView, upNextView } from './up-next-view.js';
 import type { QueueItem, Said, UpNextView } from './up-next-view.js';
@@ -155,7 +157,26 @@ function leftToAdder({ by, at = 0 }: QueueEntry): number {
   return Math.max(0, at + ADDER_FIRST_MS - Date.now());
 }
 
-async function consider(options: SchedulerOptions, state: State, project: Project, entry: QueueEntry, order: number): Promise<void> {
+// What git and the code platform prove about the Feature, after every lookup; null while it has no saved state.
+async function proofOf(project: Project, fid: string): Promise<Proof | null> {
+  const facts = loadFeature(project.path, project.id, fid).value;
+  return facts?.hasState === true ? proveFeature(project, facts) : null;
+}
+
+// Whether a build that waits was merged, or got an open PR, since it was added.
+async function shippedSince(project: Project, entry: QueueEntry): Promise<boolean> {
+  if (entry.over === true || entry.kind === 'plan' || entry.resume === true) return false;
+  const proof = await proofOf(project, entry.fid);
+  return proof !== null && (isMerged(proof) || proof.openPr !== null);
+}
+
+// What a pass learns from one entry: 'full' when it waits for a slot only, 'freed' when a slot has come free since an
+// earlier entry was turned away for want of one, so that the pass is over.
+type Considered = 'full' | 'freed' | void;
+
+async function consider(
+  options: SchedulerOptions, state: State, project: Project, entry: QueueEntry, order: number, turnedAway: boolean,
+): Promise<Considered> {
   const { home } = options;
   const key = runKey(project.id, entry.fid);
   const saved = readSavedRuns(home);
@@ -165,6 +186,7 @@ async function consider(options: SchedulerOptions, state: State, project: Projec
   // For a planning request: its gate was shown, or its plan approved, since.
   const builtSince = entry.over !== true && (featureOver(project, entry.fid) || (entry.kind === 'plan' && gateReached(project, entry.fid)));
   if (startedAlready || builtSince) return leave(options, state, entry);
+  if (await shippedSince(project, entry)) return leave(options, state, entry);
   const left = leftToAdder(entry);
   if (left > 0) {
     // Looks again then, in case that worker is gone.
@@ -174,18 +196,34 @@ async function consider(options: SchedulerOptions, state: State, project: Projec
   const items = readTrackerItems(project.path);
   const held = entry.kind === 'plan' ? null : (unstartable(entry.fid, items) ?? (await waitingFor(project, entry.fid, items)));
   const total = readRunSettings(home).slots;
+  // A Feature merged since its run ended holds no slot.
+  await proveEnded(readProjects(home), saved.runs);
   // The board works out what holds a Feature by itself, so only a failed start is kept here.
-  if (held !== null || !hasRoom(readProjects(home), saved, key, total)) return say(options, state, entry, null);
+  const projects = readProjects(home);
+  if (held !== null || !hasRoom(projects, saved, key, total)) {
+    say(options, state, entry, null);
+    return held === null ? 'full' : undefined;
+  }
   if ((state.holds.get(key)?.until ?? 0) > Date.now() || state.closed) return;
   // A new order given while the lookup was out: the next pass decides.
   if (state.order !== order) return;
+  // With no slot to give, only an entry that holds one already has room. Any other would take the earlier entry's.
+  if (turnedAway && !hasRoom(projects, saved, key, 0)) return 'freed';
   await startEntry(options, state, project, entry, order);
+}
+
+// For a parked build an open PR is not the end of it: only one that is over, or merged, leaves.
+async function parkedIsOver(project: Project, fid: string): Promise<boolean> {
+  if (featureOver(project, fid)) return true;
+  const proof = await proofOf(project, fid);
+  return proof !== null && isMerged(proof);
 }
 
 async function passOnce(options: SchedulerOptions, state: State): Promise<void> {
   const { items, problem } = readQueue(options.home);
   if (problem !== undefined) return console.warn(`up next: ${problem}`);
   const { order } = state;
+  let turnedAway = false;
   for (const entry of items) {
     // A new order makes this pass stale; the change has asked for the next one.
     if (state.closed || state.order !== order) return;
@@ -196,10 +234,16 @@ async function passOnce(options: SchedulerOptions, state: State): Promise<void> 
     try {
       // Parking is only for unfinished builds, so one that is over now was built in a terminal and leaves the list.
       if (current.parked === true) {
-        if (featureOver(project, current.fid)) leave(options, state, current);
+        if (await parkedIsOver(project, current.fid)) leave(options, state, current);
         continue;
       }
-      await consider(options, state, project, current, order);
+      const found = await consider(options, state, project, current, order, turnedAway);
+      // The next pass starts from the front.
+      if (found === 'freed') {
+        state.again = true;
+        return;
+      }
+      turnedAway ||= found === 'full';
     } catch (error) {
       failed(options, state, current, error);
     }
@@ -247,9 +291,17 @@ interface Added {
   readonly before?: Before | undefined;
 }
 
+// The same as far as it is known now: what the person could see when they added it.
+async function shownShipped(project: Project, fid: string): Promise<boolean> {
+  const facts = loadFeature(project.path, project.id, fid).value;
+  if (facts?.hasState !== true) return false;
+  const proof = await peekProof(project, facts);
+  return isMerged(proof) || proof.openPr !== null;
+}
+
 async function add(options: SchedulerOptions, state: State, { project, fid, kind, before }: Added): Promise<number> {
   await options.runs.check(project, fid, kind);
-  const added = { project: project.id, fid, kind, over: featureOver(project, fid) };
+  const added = { project: project.id, fid, kind, over: featureOver(project, fid) || (await shownShipped(project, fid)) };
   checkAddable(options.home, added);
   const undo = await before?.();
   let position: number;
@@ -273,6 +325,8 @@ async function stop(state: State): Promise<void> {
   clearTimeout(timer);
 }
 
+const orderOf = (home: string): string => readQueue(home).items.map((e) => runKey(e.project, e.fid)).join(',');
+
 export function createScheduler(options: SchedulerOptions): Scheduler {
   const state: State = {
     reasons: new Map(), notes: new Map(), holds: new Map(), order: 0, started: false, closed: false, again: false, pass: null, debounce: undefined,
@@ -280,12 +334,14 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   const { home } = options;
   const tick = setInterval(() => run(options, state), options.tickMs ?? TICK_MS);
   tick.unref();
-  const stopAnswers = onMergedAnswer(() => wake(options, state));
+  const stopAnswers = onLookupAnswer(() => wake(options, state));
   return {
     add: (project, fid, kind, before) => add(options, state, { project, fid, kind, before }),
     reorder: (items) => {
+      const before = orderOf(home);
       reorderQueue(home, items);
-      state.order += 1;
+      // The same order sent again is no new one, so a pass that is on still counts.
+      if (orderOf(home) !== before) state.order += 1;
       queueChanged(options, state, items);
     },
     drop: (project) => {

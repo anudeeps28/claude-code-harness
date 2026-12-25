@@ -8,10 +8,13 @@ import type { Waits } from './agents/claude.js';
 import { allows, HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
 import { recentActivity } from './activity.js';
 import { buildBoard } from './board.js';
+import { keepPrAnswersIn } from './branch-prs.js';
 import type { Board, BoardCard } from './board-types.js';
 import { controlRoute } from './control-routes.js';
 import { createGateRoutes } from './gate-routes.js';
 import { entryOf, readRuns } from './runs-file.js';
+import { readingsOnce } from './proof.js';
+import { proveEnded } from './slots.js';
 import { ID_PATTERN } from './common.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.js';
@@ -93,11 +96,16 @@ function letAppRead(req: IncomingMessage, res: ServerResponse): void {
 }
 
 // The board as it is now, with what the worker knows of its own runs and of Up next.
-const liveBoard = (projects: readonly Project[], { runs, scheduler }: Pick<Live, 'runs' | 'scheduler'>, only?: string): Promise<Board> =>
-  buildBoard(projects, {
-    now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views(),
+async function liveBoard(home: string, projects: readonly Project[], { runs, scheduler }: Pick<Live, 'runs' | 'scheduler'>, only?: string): Promise<Board> {
+  // One reading of each project's branches for the runs and the cards.
+  const readings = readingsOnce();
+  // Before the slots are counted: a Feature merged since its run ended holds none.
+  await proveEnded(projects, readRuns(home), readings);
+  return buildBoard(projects, {
+    readings, now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views(),
     ...(only === undefined ? {} : { only }),
   });
+}
 
 // ?project=<id> is checked against the id pattern before it is compared to the registered projects. `id` is null
 // when all projects are asked for.
@@ -113,7 +121,7 @@ function askedFor(home: string, query: URLSearchParams): { readonly projects: re
 
 async function sendBoard(res: ServerResponse, home: string, query: URLSearchParams, live: Live): Promise<void> {
   const { projects, id } = askedFor(home, query);
-  sendJson(res, 200, await liveBoard(projects, live, id ?? undefined));
+  sendJson(res, 200, await liveBoard(home, projects, live, id ?? undefined));
 }
 
 function sendActivity(res: ServerResponse, home: string, query: URLSearchParams): void {
@@ -211,12 +219,12 @@ async function featureRoutes(request: Request, live: Live): Promise<void> {
   const asked = { res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query: queryOf(request) };
   if (await runRoute(asked, live.scheduler, live.streams)) return;
   if (await live.gates(asked, request.req)) return;
-  if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(live, project, fid) })) return;
+  if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(home, live, project, fid) })) return;
   if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live.runs);
 }
 
-async function cardOf(live: Live, project: Project, fid: string): Promise<BoardCard | undefined> {
-  const board = await liveBoard([project], live);
+async function cardOf(home: string, live: Live, project: Project, fid: string): Promise<BoardCard | undefined> {
+  const board = await liveBoard(home, [project], live);
   return [...Object.values(board.columns).flat(), ...board.completed].find((card) => card.fid === fid);
 }
 
@@ -301,7 +309,11 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
     console.warn(`watch: projects cannot be read: ${(error as Error).message}`);
   }
   // The board the stream is built from asks the registry, which tells the stream of each start and end.
-  const hub: EventHub = createEventHub({ board: () => liveBoard(readProjects(home), { runs, scheduler }) });
+  const hub: EventHub = createEventHub({
+    board: () => liveBoard(home, readProjects(home), { runs, scheduler }),
+    projects: () => readProjects(home),
+  });
+  keepPrAnswersIn(home);
   const streams = createRunStreams();
   const steps = createSteps(streams.step);
   const changed = (project: string, fid: string): void => hub.notify({ project, relPath: `tasks/features/${fid}/` });
@@ -326,6 +338,7 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
       stopPlanSync();
       watcher.close();
       hub.close();
+      keepPrAnswersIn(null);
       streams.close();
     },
   };

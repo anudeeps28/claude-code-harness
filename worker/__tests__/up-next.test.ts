@@ -164,7 +164,8 @@ test('AC7 a new order given during a merge lookup decides what starts', async ()
   const dir = path.join(project, '.claude', 'code-platform', 'active');
   const at = (name: string) => path.join(dir, name);
   fs.mkdirSync(dir, { recursive: true });
-  const merged = 'echo \'[{"number":7,"headSha":"abc1234","mergedAt":"2026-12-10T10:00:00Z"}]\'';
+  const head = git(project, ['rev-parse', 'refs/heads/feature/B1-live']);
+  const merged = `echo '[{"number":7,"headSha":"${head}","mergedAt":"2026-12-10T10:00:00Z"}]'`;
   const script = ['#!/bin/bash', 'here="$(dirname "$0")"', ': > "$here/waiting"', 'while [ ! -f "$here/go" ]; do sleep 0.1; done', merged, ''];
   fs.writeFileSync(at('get-merged-pr.sh'), script.join('\n'), { mode: 0o755 });
   const rig = await startRig({ stub: { hold: true }, settings: { slots: 1 }, projects: { proj: project } });

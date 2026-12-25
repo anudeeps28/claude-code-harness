@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { claimFeature, features, runProject, startRig } from './run-helpers.js';
+import { claimFeature, features, runProject, startRig, writeFeature } from './run-helpers.js';
+import { branchOf, feature, mergeCommit, save } from './proof-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { request } from './helpers.js';
 import { accepted, gone, HOLDING, messageOf, newRun, PAUSED, pids, running, until } from './control-helpers.js';
@@ -28,6 +29,41 @@ test('AC2 a run that ended with no PR and wrote nothing is in Needs you and says
     claimFeature(project, 'a-terminal-session');
     assert.notEqual((await cardOf(rig.worker.port, 'proj', 'F1')).status, STOPPED);
     assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 0, total: 5 });
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC10 an ended run of a merged Feature gives its slot back', async () => {
+  const project = runProject('proj', {});
+  const five = ['S1', 'S2', 'S3', 'S4', 'S5'];
+  // F1 has its five stories, F2 too: only their saves on main differ.
+  const shas: Record<string, string[]> = {};
+  for (const fid of ['F1', 'F2']) {
+    const stories = five.map((sid) => `${sid}-${fid}`);
+    writeFeature(project, fid);
+    shas[fid] = stories.map((sid) => save(project, branchOf(fid), sid));
+    feature(project, fid, { stories });
+  }
+  const rig = await startRig({ stub: { script: finishingScript(null) }, projects: { proj: project } });
+  try {
+    for (const fid of ['F1', 'F2']) {
+      await queue(rig, 'proj', fid);
+      const record = await built(rig, fid);
+      finish(rig, fid);
+      await gone(record.pid);
+      await cardSaying(rig.worker.port, 'proj', fid, STOPPED);
+    }
+    assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 2, total: 5 });
+
+    // All of F1 comes in; three of the five stories of F2.
+    mergeCommit(project, shas['F1']![4]!);
+    mergeCommit(project, shas['F2']![2]!);
+    await cardSaying(rig.worker.port, 'proj', 'F1', /^Merged/);
+    assert.equal((await cardOf(rig.worker.port, 'proj', 'F1')).column, 'merged');
+    const part = await cardOf(rig.worker.port, 'proj', 'F2');
+    assert.deepEqual([part.column, part.status], ['needsYou', STOPPED], '3 of 5 and no PR open: as before');
+    assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 1, total: 5 });
   } finally {
     await rig.dispose();
   }

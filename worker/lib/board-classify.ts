@@ -5,10 +5,10 @@ import { needOf } from './board-need.js';
 import { NEEDS_READ } from './board-types.js';
 import type { Bar, BoardCard, BoardStory, Dot, Lane, Need } from './board-types.js';
 import type { CardControl } from './control-view.js';
-import { isBranchName } from './git.js';
-import { platformMerge } from './platform-merge.js';
 import { atGate } from './readers/feature-state.js';
-import { mergedAt } from './readers/git.js';
+import { isMerged, peekProof } from './proof.js';
+import type { Proof, RefsOf } from './proof.js';
+import { usableBase } from './readers/git-proof.js';
 import { lastRunEvent } from './readers/progress-log.js';
 import type { TrackerItem } from './readers/tracker-local.js';
 import type { LiveView } from './watchdog.js';
@@ -17,6 +17,8 @@ export type Column = 'needsYou' | 'upNext' | 'running' | 'inPr' | 'merged' | 'co
 export interface Placed {
   readonly column: Column;
   readonly card: BoardCard;
+  // What the line under the title ends in, whatever else it says (lib/board-tracker.ts).
+  readonly after?: string;
   // Board warnings about this card (a base git refuses is one).
   readonly warnings?: readonly string[];
   // What asks for the person, and the Feature's newest sign of life (ms).
@@ -82,6 +84,8 @@ interface Context {
   readonly project: string;
   readonly dir: string;
   readonly now: number;
+  // The project's branches, read once for all its cards.
+  readonly refs?: RefsOf;
   // What the worker knows of its runs; each is left out where only the files count (lib/retention.ts).
   readonly runs?: ReadonlySet<string>;
   // `<project>/<fid>` of each Feature that holds a slot although its run has ended, with why it was not carried on.
@@ -124,53 +128,51 @@ function card(facts: FeatureFacts, ctx: Context, options: CardOptions): BoardCar
 }
 
 // The work is finished and no PR was opened: it is never Merged, and closing its task is what completes it.
-function finishedWithoutPr(facts: FeatureFacts, ctx: Context): Placed | null {
-  if (facts.log.some((l) => l.event === 'pr-opened') || lastRunEvent(facts.log) !== 'run-finished') return null;
+function finishedWithoutPr(facts: FeatureFacts, ctx: Context, proof: Proof): Placed | null {
+  const logged = facts.log.some((l) => l.event === 'pr-opened');
+  if (proof.broughtByPr || (logged && !proof.answered) || lastRunEvent(facts.log) !== 'run-finished') return null;
   if (ctx.task?.state === 'closed') return { column: 'completed', card: card(facts, ctx, { status: NO_PR, dot: 'done', lane: 'completed' }) };
   const next = ctx.task === undefined ? `it has no task file tasks/issues/${facts.fid}.md to close` : 'close its task to complete it';
   return { column: 'needsYou', card: card(facts, ctx, { status: `${NO_PR} · ${next}`, dot: 'ask', lane: 'running' }) };
 }
 
-// With no `pr-opened` line, as a run can stop without writing it, git may say that a Feature merged: when every story is
-// done, nothing is asked and no run of the worker is on. A run that logged its finish and no PR had none, also when it
-// was carried on since: that one is never Merged.
-function mayHaveMerged(facts: FeatureFacts, ctx: Context): boolean {
-  const { stories } = facts.state;
-  return (
-    stories.every((s) => s.status === 'committed' || s.status === 'skipped') &&
-    stories.some((s) => s.status === 'committed' && s.commit) &&
-    facts.openQuestions.length === 0 &&
-    ctx.live?.has(`${ctx.project}/${facts.fid}`) !== true &&
-    !facts.log.some((l) => l.event === 'run-finished')
-  );
-}
-
-// A PR was opened, or git says that the Feature merged without that line.
-async function shipped(facts: FeatureFacts, ctx: Context): Promise<Placed | null> {
-  const opened = facts.log.find((l) => l.event === 'pr-opened');
-  if (opened === undefined && !mayHaveMerged(facts, ctx)) return null;
-  const committed = facts.state.stories.filter((s) => s.status === 'committed' && s.commit);
-  const head = facts.state.header['panel-head'] || committed[committed.length - 1]?.commit || '';
-  const base = facts.state.header['base'] || 'main';
-  const usable = await isBranchName(ctx.dir, base);
-  const local = head === '' || !usable ? null : await mergedAt(ctx.dir, head, base);
-  // A squash merge leaves the commit off the base: the code platform's answer counts too.
-  const merge = local ?? (opened === undefined ? null : await platformMerge(facts, { id: ctx.project, path: ctx.dir }));
-  if (merge === null) {
-    if (opened === undefined) return null;
-    const warnings = usable ? [] : [`${ctx.project}: tasks/features/${facts.fid}: base "${base}" is not a valid branch name, so the merge was not checked`];
-    // A run asks after its PR opens too (CI that ran nothing, or never appeared): the card then needs the person.
-    const asked = facts.openQuestions.length > 0 ? needsYou(facts, ctx, 'inPr') : null;
-    if (asked !== null) return { ...asked, warnings };
-    const status = opened.detail.startsWith('PR') ? opened.detail : 'PR open';
-    const inPr = card(facts, ctx, { status, dot: 'pr', line: prLine(opened.detail), lane: 'inPr' });
-    return { column: 'inPr', card: inPr, warnings };
-  }
-  // The time comes from git; the log's last line is only the fallback for a date git did not give.
-  const merged = Math.min(merge.at ?? stamp(facts.log[facts.log.length - 1]?.ts ?? '') ?? ctx.now, ctx.now);
+function mergedCard(facts: FeatureFacts, ctx: Context, proof: Proof): Placed {
+  // The time comes from git or the code platform; the log's last line is only the fallback for one they did not give.
+  const merged = Math.min(proof.mergedAt ?? stamp(facts.log[facts.log.length - 1]?.ts ?? '') ?? ctx.now, ctx.now);
   const column = ctx.now - merged > DAY ? 'completed' : 'merged';
   const words = `Merged ${ago(ctx.now - merged)}`;
   return { column, card: card(facts, ctx, { status: words, dot: 'done', line: words, lane: column }) };
+}
+
+async function inPrCard(facts: FeatureFacts, ctx: Context, proof: Proof): Promise<Placed> {
+  const base = facts.state.header['base'] || 'main';
+  // A check that git could not make says nothing about the name.
+  const warnings = (await usableBase(ctx.dir, base)) === false
+    ? [`${ctx.project}: tasks/features/${facts.fid}: base "${base}" is not a valid branch name, so the merge was not checked`] : [];
+  // A run asks after its PR opens too (CI that ran nothing, or never appeared): the card then needs the person.
+  const asked = facts.openQuestions.length > 0 ? needsYou(facts, ctx, 'inPr') : null;
+  if (asked !== null) return { ...asked, warnings };
+  // The code platform's number counts; the log's words only where it cannot say.
+  const detail = proof.openPr === null ? (facts.log.find((l) => l.event === 'pr-opened')?.detail ?? '') : `PR #${proof.openPr}`;
+  const status = detail.startsWith('PR') ? detail : 'PR open';
+  return { column: 'inPr', card: card(facts, ctx, { status, dot: 'pr', line: prLine(detail), lane: 'inPr' }), warnings };
+}
+
+// Merged, or with a PR open, by what git and the code platform prove (lib/proof.ts).
+async function shipped(facts: FeatureFacts, ctx: Context, proof: Proof): Promise<Placed | null> {
+  if (isMerged(proof)) return mergedCard(facts, ctx, proof);
+  return proof.openPr !== null || proof.byLog ? inPrCard(facts, ctx, proof) : null;
+}
+
+// What a Feature that is not merged says about its work, after its line.
+function progress(placed: Placed, proof: Proof): Placed {
+  if (isMerged(proof)) return placed;
+  const closed = proof.openPr === null && !proof.byLog && proof.closedPr !== null;
+  const words = [
+    ...(closed ? [`PR #${proof.closedPr} was closed without merging`] : []),
+    ...(proof.there.length > 0 ? [`${proof.there.length} of ${proof.stories.length} merged`] : []),
+  ];
+  return words.length === 0 ? placed : { ...placed, after: words.join(' · ') };
 }
 
 // Running needs an approved plan and a story that has left pending; planning in a terminal never makes a Feature Running.
@@ -267,13 +269,12 @@ function controlled(facts: FeatureFacts, ctx: Context, said: Placed | null, { co
 const writing = (facts: FeatureFacts, ctx: Context): Placed =>
   ({ column: 'running', card: card(facts, ctx, { status: WRITING_PLAN, dot: 'live', lane: 'running' }) });
 
-export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> {
+// What the files and the worker's own runs say, for a Feature that is neither merged nor in a PR.
+function byFiles(facts: FeatureFacts, ctx: Context, said: Placed | null): Placed {
   const key = `${ctx.project}/${facts.fid}`;
   const planning = ctx.planning?.has(key) === true;
-  if (!facts.hasState && !planning) return waiting(facts, ctx);
   // What the files say comes first; an ended run that still holds a slot is added to it, or is the card by itself.
   const holds = ctx.stopped?.has(key) === true;
-  const said = (await shipped(facts, ctx)) ?? finishedWithoutPr(facts, ctx) ?? needsYou(facts, ctx);
   const control = ctx.controls?.get(key);
   // A parked build is in Up next, which is put together with the other entries (lib/board-tracker.ts).
   if (control !== undefined && control.control !== 'parked') return controlled(facts, ctx, said, control);
@@ -283,4 +284,12 @@ export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> 
   if (view !== undefined && view.kind !== 'busy') return fromRun(facts, ctx, view);
   if (view !== undefined && planning) return writing(facts, ctx);
   return started(facts, ctx, view !== undefined) ?? waiting(facts, ctx);
+}
+
+export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> {
+  if (!facts.hasState && ctx.planning?.has(`${ctx.project}/${facts.fid}`) !== true) return waiting(facts, ctx);
+  const proof = await peekProof({ id: ctx.project, path: ctx.dir }, facts, ctx.refs);
+  const said = (await shipped(facts, ctx, proof)) ?? finishedWithoutPr(facts, ctx, proof) ?? needsYou(facts, ctx);
+  const placed = progress(byFiles(facts, ctx, said), proof);
+  return proof.unread === undefined ? placed : { ...placed, warnings: [...(placed.warnings ?? []), `${ctx.project}: ${proof.unread}`] };
 }

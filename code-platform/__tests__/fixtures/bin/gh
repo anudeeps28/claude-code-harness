@@ -88,10 +88,15 @@ if [ "$1 $2" = "pr list" ]; then
     {"number":101,"state":"open","headRefName":"feature/open","headRefOid":"1111111111111111111111111111111111111111","mergedAt":null},
     {"number":102,"state":"merged","headRefName":"feature/squashed","headRefOid":"2222222222222222222222222222222222222222","mergedAt":"2026-12-01T10:00:00Z"},
     {"number":103,"state":"closed","headRefName":"feature/closed","headRefOid":"3333333333333333333333333333333333333333","mergedAt":null},
-    {"number":104,"state":"merged","headRefName":"feature/forked","headRefOid":"8888888888888888888888888888888888888888","mergedAt":"2026-12-04T10:00:00Z","isCrossRepository":true}
+    {"number":104,"state":"merged","headRefName":"feature/forked","headRefOid":"8888888888888888888888888888888888888888","mergedAt":"2026-12-04T10:00:00Z","isCrossRepository":true},
+    {"number":20,"state":"closed","headRefName":"feature/4-many","headRefOid":"c20c20","mergedAt":null,"createdAt":"2026-02-01T00:00:00Z"},
+    {"number":21,"state":"merged","headRefName":"feature/4-many","headRefOid":"a21a21","mergedAt":"2026-02-03T00:00:00Z","createdAt":"2026-02-02T00:00:00Z"},
+    {"number":22,"state":"open","headRefName":"feature/4-many","headRefOid":"b22b22","mergedAt":null,"createdAt":"2026-02-04T00:00:00Z","baseRefName":"release"},
+    {"number":23,"state":"open","headRefName":"feature/4-many","headRefOid":"f23f23","mergedAt":null,"createdAt":"2026-02-05T00:00:00Z","isCrossRepository":true}
   ]'
+  # Like the real gh, states come back in capitals.
   rows=$(echo "$data" | jq -c --arg s "$state" --arg h "$head" \
-    'map(select(($s == "all" or .state == $s) and ($h == "" or .headRefName == $h))) | map({number, headRefOid, mergedAt, isCrossRepository: (.isCrossRepository == true)})')
+    'map(select(($s == "all" or .state == $s) and ($h == "" or .headRefName == $h))) | map({number, headRefOid, mergedAt, isCrossRepository: (.isCrossRepository == true), state: (.state | ascii_upcase), baseRefName: (.baseRefName // "main"), createdAt: (.createdAt // "2026-01-01T00:00:00Z")})')
   # Like the real gh, only the fields asked for come back.
   rows=$(echo "$rows" | jq -c --arg f "$fields" '($f | split(",")) as $k | map(with_entries(select(.key as $n | $k | index($n))))')
   if [ -n "$filter" ]; then

@@ -6,6 +6,7 @@ import type { Column, Placed } from './board-classify.js';
 import { slotsInUse, summarize } from './board-summary.js';
 import { withTracker } from './board-tracker.js';
 import type { Board, BoardCard, BoardOptions } from './board-types.js';
+import { readingsOnce } from './proof.js';
 import type { Project } from './projects.js';
 import { readTrackerItemsChecked } from './readers/tracker-local.js';
 import { DEFAULT_SLOTS } from './settings.js';
@@ -23,6 +24,7 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
   const tracker = readTrackerItemsChecked(project.path);
   const items = tracker.value;
   const upNext = options.upNext ?? EMPTY_UP_NEXT;
+  const refs = (options.readings ?? readingsOnce())(project);
   // A Feature that is being planned has its card before it has a folder.
   const unmade = items.filter((i) => !folders.includes(i.id) && upNext.planning.has(`${project.id}/${i.id}`));
   const loaded = [
@@ -34,14 +36,16 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
       if (r.value === null) return [];
       const fid = r.value.fid;
       const { stopped, controls, planning, unapproved } = upNext;
-      const context = { project: project.id, dir: project.path, now, runs: options.workerRuns, stopped, controls, planning, unapproved, live: options.live };
+      const context = { project: project.id, dir: project.path, now, refs, runs: options.workerRuns, stopped, controls, planning, unapproved, live: options.live };
       return [place(r.value, { ...context, task: items.find((i) => i.id === fid) })];
     }),
   );
   const tracked = withTracker(project, placed, items, upNext);
-  const placedWarnings = placed.flatMap((p) => p.warnings ?? []);
+  const loadWarnings = loaded.flatMap((r) => r.warnings);
+  // A plan.md that cannot be read may be named by both.
+  const placedWarnings = placed.flatMap((p) => p.warnings ?? []).filter((w) => !loadWarnings.includes(w));
   const trackerWarnings = tracker.warnings.map((w) => `${project.id}: ${w}`);
-  return { value: tracked, warnings: [...loaded.flatMap((r) => r.warnings), ...placedWarnings, ...trackerWarnings, ...stepWarnings(project.path, project.id)] };
+  return { value: tracked, warnings: [...loadWarnings, ...placedWarnings, ...trackerWarnings, ...stepWarnings(project.path, project.id)] };
 }
 
 function columnsOf(placed: readonly Placed[]): Record<Column, BoardCard[]> {

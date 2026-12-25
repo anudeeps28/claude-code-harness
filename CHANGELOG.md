@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). This project adh
 
 ### Added
 
+- **Merged and In PR come from git and GitHub (Feature #6j2VQPRQQ8Xff9r2).** A Feature is Merged when every story of its plan is on main (by its `Story: #<sid>` save or a merged PR, a squash too) and no PR of its branch is open, whatever its files say; an open PR puts it in In PR, and a part that is in shows as "3 of 5 merged". A Feature that waits for it starts only then, not on the first of several PRs. The code platform gains `get-branch-prs.sh`, and the worker keeps its answers in `~/.harness/pull-requests.json`, so the board stays as it was while GitHub cannot be reached.
+
 - **The desktop app sends the worker's access key (Feature #6j2VQPRQQ8Xff9r2).** It reads `~/.harness/token` and Electron adds it to requests to the worker and to nothing else; the page, its address and the logs never hold it.
 
 - **The desktop app pings you when something needs you (Feature #6j2VQPRQQ8Xff9r2).** While it is open, a new question, plan gate or stuck story gives one system notification with the Feature's name and what it needs; a click brings the app to the front on that card. What was already waiting, or already announced, is not announced again, also after a lost connection or a worker restart. On Windows the packaged app writes its own Start menu shortcut, which notifications need; the Mac package is now signed ad hoc (no Apple account or certificate). `GET /api/events` gains `event: need` and `?known=`, and a card's `need` gains `ids`.

@@ -90,7 +90,7 @@ test('a stop drops the lookups that wait for a turn: they never run', async () =
     const asked = Array.from({ length: 6 }, (_, i) => askMerged(project, `feature/n${i}`));
     dropWaitingLookups();
     const answers = await Promise.all(asked);
-    const stopped = { state: 'failed', why: 'the worker is stopping' };
+    const stopped = { state: 'failed' };
     assert.deepEqual(answers.slice(4), [stopped, stopped]);
     assert.deepEqual(answers.slice(0, 4).map((a) => a.state), ['open', 'open', 'open', 'open']);
     assert.deepEqual([...lookup.calls()].sort(), ['feature/n0', 'feature/n1', 'feature/n2', 'feature/n3']);

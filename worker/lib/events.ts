@@ -1,13 +1,14 @@
 // The event hub behind GET /api/events: debounces file changes, recomputes the affected card and fans out what changed.
 import type { Writable } from 'node:stream';
 import type { Board } from './board-types.js';
+import type { Project } from './projects.js';
 import { createFanout } from './events-fanout.js';
 import { createStamps } from './events-detail.js';
 import { createNeedTracker } from './events-need.js';
 import { boardFrame, frame, keysOf, locate, owedAfter } from './events-owed.js';
 import type { Target } from './events-owed.js';
 import { createSent, startRecheck } from './events-recheck.js';
-import { onMergedAnswer } from './merged-prs.js';
+import { onLookupAnswer } from './platform-lookup.js';
 import type { WatchChange } from './watch.js';
 
 export const DEFAULT_DEBOUNCE_MS = 150;
@@ -19,6 +20,8 @@ export { DRAIN_TIMEOUT_MS, MAX_BACKLOG_FLUSHES, MAX_BUFFERED_BYTES } from './eve
 export interface EventHubOptions {
   // Builds the whole board from the files on disk, every time it is called.
   readonly board: () => Promise<Board>;
+  // The registered projects as they are when called: nothing is told of one that left while its board was built.
+  readonly projects?: () => readonly Project[];
   // Default DEFAULT_DEBOUNCE_MS (150).
   readonly debounceMs?: number;
   // Default DEFAULT_PING_MS (15000).
@@ -91,16 +94,23 @@ function createDebouncer(debounceMs: number, onFire: (target: Target) => void) {
   };
 }
 
-// Builds the board, keeping the newest by the order the builds started (an older build that finishes late never replaces it).
-function createBuilder(source: () => Promise<Board>): () => Promise<Board> {
+// Whether the board holds a project that has been removed since its build began.
+function outdated(board: Board, registered: readonly Project[] | undefined): boolean {
+  return registered !== undefined && board.projects.some((p) => !registered.some((r) => r.id === p.id && r.path === p.path));
+}
+
+// Builds the board, keeping the newest by the order the builds started (an older build that finishes late never replaces
+// it). One that holds a removed project is never given out: it is built again.
+function createBuilder({ board: source, projects }: EventHubOptions): () => Promise<Board> {
   let newest: { readonly seq: number; readonly board: Board } | null = null;
   let started = 0;
-  return async () => {
+  const build = async (): Promise<Board> => {
     const seq = (started += 1);
     const board = await source();
     if (newest === null || seq > newest.seq) newest = { seq, board };
-    return newest.board;
+    return outdated(newest.board, projects?.()) ? build() : newest.board;
   };
+  return build;
 }
 
 function startPing(fanout: ReturnType<typeof createFanout>, pingMs: number): NodeJS.Timeout {
@@ -114,7 +124,7 @@ export function createEventHub(options: EventHubOptions): EventHub {
   const sent = createSent();
   const stamps = createStamps();
   const needs = createNeedTracker();
-  const build = createBuilder(options.board);
+  const build = createBuilder(options);
   let joining = 0;
   let closed = false;
 
@@ -154,8 +164,8 @@ export function createEventHub(options: EventHubOptions): EventHub {
   });
   const ping = startPing(fanout, options.pingMs ?? DEFAULT_PING_MS);
   const recheck = startRecheck(check);
-  // The board does not wait for a merge check, so its answer is a change of its own.
-  const stopAnswers = onMergedAnswer((project) => debouncer.notify({ kind: 'project', project }));
+  // The board does not wait for a lookup of PRs, so its answer is a change of its own.
+  const stopAnswers = onLookupAnswer((project) => debouncer.notify({ kind: 'project', project }));
 
   const addClient = async (client: Writable, known: readonly string[] | null = null): Promise<void> => {
     joining += 1;

@@ -96,6 +96,25 @@ async function cleanNow(folder: string, settings: Record<string, unknown>): Prom
   }
 }
 
+// Story 6jG5GQHcrpg29Qp2: the board's new rule for Merged deletes nothing more.
+test('AC10 history goes by the old rule only', async () => {
+  const { folder, sha } = repo();
+  // Both are merged by git, both as old; only the log of one names a PR.
+  writeShipped(featureDir(folder, 'named'), 'named', sha);
+  writeShipped(featureDir(folder, 'silent'), 'silent', sha, false);
+  for (const fid of ['named', 'silent']) {
+    writeHistory(featureDir(folder, fid));
+    age(featureDir(folder, fid), 400);
+  }
+  try {
+    await cleanNow(folder, {});
+    assert.deepEqual(listing(featureDir(folder, 'named')), SUMMARY, 'companion: its twin of the same age goes');
+    assert.deepEqual(listing(featureDir(folder, 'silent')), [...HISTORY, ...SUMMARY].sort(), 'no PR in the log: all stays');
+  } finally {
+    cleanup(path.dirname(folder));
+  }
+});
+
 interface BoardReply {
   readonly completed: readonly { fid: string; title: string; status: string; stories: readonly { sid: string; title: string }[] }[];
 }

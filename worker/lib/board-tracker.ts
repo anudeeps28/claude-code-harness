@@ -103,6 +103,10 @@ function fromItem(project: Project, item: TrackerItem, items: readonly TrackerIt
   return { column: 'upNext', card };
 }
 
+// Said after the line, whatever the line says: how much of the Feature is merged.
+const withAfter = (placed: Placed): Placed =>
+  (placed.after === undefined ? placed : withCard(placed, { line: `${placed.card.line} · ${placed.after}` }));
+
 // `placed` are the cards of the project's Feature folders; the result is those cards plus the tracker's.
 export function withTracker(project: Project, placed: readonly Placed[], items: readonly TrackerItem[], view: UpNextView): readonly Placed[] {
   const folderFids = new Set(placed.map((p) => p.card.fid));
@@ -110,6 +114,7 @@ export function withTracker(project: Project, placed: readonly Placed[], items: 
     .filter((i) => i.type === 'Feature' && i.state !== 'closed' && !folderFids.has(i.id))
     .map((item) => fromItem(project, item, items));
   return [...placed.map((p) => reworded(project, p, items, view)), ...fromTracker]
+    .map(withAfter)
     .map((p) => withWaitsOn(project, p, items))
     .map((p) => withLeftOn(project, p, view));
 }

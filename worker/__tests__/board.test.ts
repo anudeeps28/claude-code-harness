@@ -9,6 +9,7 @@ import {
   cleanup,
   copyFixture,
   fixturesDir,
+  git,
   gitFixtureProject,
   postJson,
   repoRoot,
@@ -255,8 +256,8 @@ function writeRun(folder: string, fid: string, sha: string, events: readonly str
 }
 
 test('AC9 finished without a PR stays until its task is closed', async () => {
-  // The commits are on main, so nothing but the missing PR keeps these out of Merged.
-  const { folder, sha } = tempRepoWithBranch({ '.gitignore': 'tasks/\n.claude/\n' }, true);
+  // The commits are not on main: nothing says the work is in.
+  const { folder, sha } = tempRepoWithBranch({ '.gitignore': 'tasks/\n.claude/\n' }, false);
   const trackers = path.join(folder, '.claude', 'trackers');
   fs.cpSync(path.join(repoRoot, 'trackers', 'local'), path.join(trackers, 'active'), { recursive: true });
   fs.cpSync(path.join(repoRoot, 'trackers', 'lib'), path.join(trackers, 'lib'), { recursive: true });
@@ -289,6 +290,39 @@ test('AC9 finished without a PR stays until its task is closed', async () => {
     const closed = await read();
     assert.equal(closed.where('fdone')[0]?.[0], 'completed');
     assert.equal(closed.where('fbare')[0]?.[0], 'needsYou');
+  } finally {
+    cleanup(path.dirname(folder));
+  }
+});
+
+// Story 6jG5GQHcrpg29Qp2: a run that logged its finish and no PR is Merged when all its work is on main.
+test('AC9 finished without a PR, and its work on main', async () => {
+  const { folder, sha } = tempRepoWithBranch({ '.gitignore': 'tasks/\n.claude/\n' }, true);
+  git(folder, ['checkout', '-q', '-b', 'feature/open']);
+  git(folder, ['commit', '-q', '--allow-empty', '-m', 'Story: #s2']);
+  const openSha = git(folder, ['rev-parse', 'HEAD']);
+  git(folder, ['checkout', '-q', 'main']);
+  writeRun(folder, 'fin', sha, ['run-started', 'run-finished']);
+  writeRun(folder, 'fout', openSha, ['run-started', 'run-finished']);
+  const state = path.join(folder, 'tasks', 'features', 'fout', 'feature-state.md');
+  fs.writeFileSync(state, fs.readFileSync(state, 'utf8').replace('story s1:', 'story s2:'));
+  for (const fid of ['fin', 'fout']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(folder, 'tasks', 'features', fid, 'progress.log'), 'utf8'), /pr-opened|PR/);
+    const task = path.join(folder, 'tasks', 'issues', `${fid}.md`);
+    fs.mkdirSync(path.dirname(task), { recursive: true });
+    fs.writeFileSync(task, issueText(fid, 'Live feature'));
+  }
+  const where = async (fid: string) => {
+    const board = await buildBoard([{ id: 'proj', path: folder }], { now: new Date(T0 + 5 * MINUTE), workerRuns: none });
+    return Object.entries({ ...board.columns, completed: board.completed })
+      .flatMap(([column, cards]) => cards.filter((c) => c.fid === fid).map((c) => [column, c.status]));
+  };
+  try {
+    assert.deepEqual(await where('fin'), [['merged', 'Merged 5 min ago']]);
+    assert.deepEqual(await where('fout'), [['needsYou', 'Finished, no PR · close its task to complete it']]);
+    const task = path.join(folder, 'tasks', 'issues', 'fout.md');
+    fs.writeFileSync(task, fs.readFileSync(task, 'utf8').replace('state: open', 'state: closed'));
+    assert.equal((await where('fout'))[0]?.[0], 'completed');
   } finally {
     cleanup(path.dirname(folder));
   }

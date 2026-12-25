@@ -187,10 +187,43 @@ data='[
   {"pullRequestId":201,"status":"active","sourceRefName":"refs/heads/feature/open","closedDate":null,"lastMergeSourceCommit":{"commitId":"4444444444444444444444444444444444444444"}},
   {"pullRequestId":202,"status":"completed","sourceRefName":"refs/heads/feature/squashed","closedDate":"2026-12-02T10:00:00Z","lastMergeSourceCommit":{"commitId":"5555555555555555555555555555555555555555"}},
   {"pullRequestId":203,"status":"abandoned","sourceRefName":"refs/heads/feature/closed","closedDate":"2026-12-03T10:00:00Z","lastMergeSourceCommit":{"commitId":"6666666666666666666666666666666666666666"}},
-  {"pullRequestId":204,"status":"completed","sourceRefName":"refs/heads/feature/forked","closedDate":"2026-12-04T10:00:00Z","lastMergeSourceCommit":{"commitId":"7777777777777777777777777777777777777777"},"forkSource":{"name":"refs/heads/feature/forked"}}
+  {"pullRequestId":204,"status":"completed","sourceRefName":"refs/heads/feature/forked","closedDate":"2026-12-04T10:00:00Z","lastMergeSourceCommit":{"commitId":"7777777777777777777777777777777777777777"},"forkSource":{"name":"refs/heads/feature/forked"}},
+  {"pullRequestId":20,"status":"abandoned","sourceRefName":"refs/heads/feature/4-many","targetRefName":"refs/heads/main","creationDate":"2026-02-01T00:00:00Z","closedDate":"2026-02-06T00:00:00Z","lastMergeSourceCommit":{"commitId":"c20c20"}},
+  {"pullRequestId":21,"status":"completed","sourceRefName":"refs/heads/feature/4-many","targetRefName":"refs/heads/main","creationDate":"2026-02-02T00:00:00Z","closedDate":"2026-02-03T00:00:00Z","lastMergeSourceCommit":{"commitId":"a21a21"}},
+  {"pullRequestId":22,"status":"active","sourceRefName":"refs/heads/feature/4-many","targetRefName":"refs/heads/release","creationDate":"2026-02-04T00:00:00Z","closedDate":null,"lastMergeSourceCommit":{"commitId":"b22b22"}},
+  {"pullRequestId":23,"status":"active","sourceRefName":"refs/heads/feature/4-many","targetRefName":"refs/heads/main","creationDate":"2026-02-05T00:00:00Z","closedDate":null,"lastMergeSourceCommit":{"commitId":"f23f23"},"forkSource":{"name":"refs/heads/feature/4-many"}}
 ]'
 rows=$(echo "$data" | jq -c --arg s "$status" --arg b "$branch" \
   'map(select(($s == "all" or .status == $s) and ($b == "" or .sourceRefName == "refs/heads/" + $b)))')
+
+# A query that asks for the target branch (get-branch-prs.sh): the filters on forkSource and status, and a projection of
+# paths, 'text' and `null`, printed over many lines as the real az does. Anything else it asks is an error.
+flat=$(echo "$query" | tr -d " \n")
+case "$flat" in
+  *targetRefName*)
+    case "$flat" in *"forkSource==null"*) rows=$(echo "$rows" | jq -c 'map(select(.forkSource == null))') ;; esac
+    for s in active completed abandoned; do
+      case "$flat" in *"status=='$s'"*) rows=$(echo "$rows" | jq -c --arg s "$s" 'map(select(.status == $s))') ;; esac
+    done
+    pairs=${flat#*\{}
+    pairs=${pairs%\}*}
+    object=""
+    IFS=',' read -r -a list <<< "$pairs"
+    for pair in "${list[@]}"; do
+      key=${pair%%:*}
+      expr=${pair#*:}
+      case "$expr" in
+        "'"*"'") value="\"${expr:1:${#expr}-2}\"" ;;
+        '`null`') value="null" ;;
+        *[!A-Za-z.]*|"") echo "az stub: cannot run: $expr" >&2; exit 1 ;;
+        *) value=".$expr" ;;
+      esac
+      object="$object${object:+,}\"$key\":$value"
+    done
+    echo "$rows" | jq "map({$object})"
+    exit 0
+    ;;
+esac
 
 # The stub cannot run JMESPath: it checks the three mappings and answers in their shape.
 if [ -n "$query" ]; then

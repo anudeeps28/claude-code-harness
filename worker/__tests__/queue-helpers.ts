@@ -183,11 +183,21 @@ export function blockedFeature(folder: string, fid: string, blockers: readonly s
   fs.writeFileSync(taskFile(folder, fid), text);
 }
 
-// A built Feature that others wait for. With `pr` its PR was opened; its branch is feature/<fid>-live.
+// The story's save on the Feature's branch: a real commit that is not on main, and no checkout changes.
+function storyCommit(folder: string, fid: string, sid: string): string {
+  if (!fs.existsSync(path.join(folder, '.git'))) return 'abc1234';
+  const sha = git(folder, ['commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', `Work\n\nStory: #${sid}`]);
+  git(folder, ['branch', '-f', `feature/${fid}-live`, sha]);
+  return sha;
+}
+
+// A built Feature that others wait for. With `pr` its PR was opened; its branch is feature/<fid>-live and holds the
+// save of its one story, S-<fid>.
 export function blockerFeature(folder: string, fid: string, title: string, pr: boolean): void {
   const dir = path.join(folder, 'tasks', 'features', fid);
   fs.mkdirSync(dir, { recursive: true });
-  const story = 'story S1: status=committed title=First story blockers= commit=abc1234 attempts=1';
+  const sid = `S-${fid}`;
+  const story = `story ${sid}: status=committed title=First story blockers= commit=${storyCommit(folder, fid, sid)} attempts=1`;
   fs.writeFileSync(path.join(dir, 'feature-state.md'), featureState([story]).replace(/F1/g, fid).replace('title: Live feature', `title: ${title}`));
   const line = (event: string) => `[harness] ts=2026-12-10T10:00:00Z feature=${fid} event=${event} phase=shipping detail="PR #7"\n`;
   fs.writeFileSync(path.join(dir, 'progress.log'), line('run-started') + (pr ? line('pr-opened') : ''));
@@ -200,6 +210,11 @@ function script(file: string, lines: readonly string[]): void {
 }
 
 const linesOf = (file: string): readonly string[] => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean) : []);
+
+function tipOf(project: string, branch: string): string {
+  if (!fs.existsSync(path.join(project, '.git')) || git(project, ['branch', '--list', branch]) === '') return 'abc1234';
+  return git(project, ['rev-parse', `refs/heads/${branch}`]);
+}
 
 // The project's installed get-merged-pr.sh, standing in for the code platform: no PR is merged until the test says so.
 export function lookupStandIn(project: string) {
@@ -220,9 +235,15 @@ export function lookupStandIn(project: string) {
     fail: (on: boolean): void => (on ? fs.writeFileSync(marker('fail'), '') : fs.rmSync(marker('fail'), { force: true })),
     // Every answer takes a second.
     slow: (): void => fs.writeFileSync(marker('slow'), ''),
-    // `headSha` is the PR's last commit: it matters only where the worker compares it with the Feature's own.
-    merged: (branch: string, headSha = 'abc1234'): void => fs.writeFileSync(mergedMarker(branch), headSha),
+    // `headSha` is the PR's last commit; without it the branch's own, when the project has that branch.
+    merged: (branch: string, headSha = tipOf(project, branch)): void => fs.writeFileSync(mergedMarker(branch), headSha),
   };
+}
+
+// What a squash merge on GitHub leaves on main: one commit more, with the PR's number in its subject. The number is that
+// of lookupStandIn's PR. No checkout changes.
+export function squashOnMain(project: string): void {
+  git(project, ['update-ref', 'refs/heads/main', git(project, ['commit-tree', 'main^{tree}', '-p', 'main', '-m', 'Work (#7)'])]);
 }
 
 // The project's installed get-blockers.sh: it records that it was called.

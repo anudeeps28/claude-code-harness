@@ -1,5 +1,6 @@
 // What the board and GET /api/queue show of Up next, read from the files each time.
 import { unstartable, waitingNow } from './blockers.js';
+import { prsWarnings } from './branch-prs.js';
 import { READY } from './board-line.js';
 import { controlsOf } from './control-view.js';
 import type { CardControl } from './control-view.js';
@@ -118,7 +119,7 @@ export function upNextView(home: string, said: Said): UpNextView {
     ]),
     unapproved: new Set(runs.filter((r) => r.unapproved === true).map((r) => runKey(r.project, r.fid))),
     leftOn: new Map(runs.flatMap((r) => (r.leftOn === undefined || r.leftOn.length === 0 ? [] : [[runKey(r.project, r.fid), r.leftOn] as const]))),
-    warnings: [...warnings, ...[problem, saved.problem].filter((why) => why !== undefined), ...unknownWarnings(saved)],
+    warnings: [...warnings, ...[problem, saved.problem].filter((why) => why !== undefined), ...unknownWarnings(saved), ...prsWarnings()],
   };
 }
 

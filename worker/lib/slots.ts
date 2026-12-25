@@ -1,9 +1,11 @@
 // Which of the worker's runs hold a slot: until the run has ended with its PR open (and no suite left to CI) or its work
-// finished, was parked, or, for a planning run, reached its gate.
+// finished or its Feature merged, was parked, or, for a planning run, reached its gate.
 import { loadFeature } from './board-files.js';
 import type { FeatureFacts } from './board-files.js';
 import { claimedSince, readClaim } from './claim.js';
 import type { Project } from './projects.js';
+import { isMerged, lastProof, peekProof, readingsOnce } from './proof.js';
+import type { Readings } from './proof.js';
 import { readTrackerItems } from './readers/tracker-local.js';
 import { lastRunEvent } from './readers/progress-log.js';
 import { runKey, unknownKeys } from './runs-file.js';
@@ -38,6 +40,22 @@ export function gateReached(project: Project, fid: string): boolean {
 const known = (project: Project, { fid, kind }: RunEntry): boolean =>
   loadFeature(project.path, project.id, fid).value !== null || (kind === 'plan' && readTrackerItems(project.path).some((i) => i.id === fid));
 
+// Whether git and the code platform have proven it merged, the last time they were looked at.
+function provenMerged(project: Project, fid: string): boolean {
+  const proof = lastProof(project, fid);
+  return proof !== undefined && isMerged(proof);
+}
+
+// Looks at the Feature of each ended build, so that one merged since gives its slot back.
+export async function proveEnded(projects: readonly Project[], runs: readonly RunEntry[], readings: Readings = readingsOnce()): Promise<void> {
+  await Promise.all(runs.map(async (entry) => {
+    const project = projects.find((p) => p.id === entry.project);
+    if (project === undefined || entry.state === 'running' || entry.kind === 'plan' || entry.control === 'parked') return;
+    const facts = loadFeature(project.path, project.id, entry.fid).value;
+    if (facts?.hasState === true) await peekProof(project, facts, readings(project));
+  }));
+}
+
 function holdsSlot(projects: readonly Project[], entry: RunEntry): boolean {
   if (entry.state === 'running') return true;
   if (entry.control === 'parked') return false;
@@ -49,7 +67,7 @@ function holdsSlot(projects: readonly Project[], entry: RunEntry): boolean {
   if (claim !== null && claimedSince(claim, entry)) return false;
   // A planning run holds its slot until it has reached the gate; a plan that waits there holds none.
   if (entry.kind === 'plan') return entry.reached !== true && !gateReached(project, entry.fid);
-  return !nothingLeft(project, entry.fid);
+  return !provenMerged(project, entry.fid) && !nothingLeft(project, entry.fid);
 }
 
 // `<project>/<fid>` of every Feature that holds a slot. `unknown` are those of the entries of runs.json that this version

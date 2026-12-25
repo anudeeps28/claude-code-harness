@@ -244,7 +244,7 @@ test('a PR and a merged feature have their line and lane (AC3)', async () => {
 
 // A run that merged without writing pr-opened: git says it is in the base, under the 7-character ids of real files.
 const done = (sha: string): readonly Story[] => [
-  { sid: 's10', status: 'committed', commit: sha.slice(0, 7) }, { sid: 's20', status: 'skipped' },
+  { sid: 's10', status: 'committed', commit: sha.slice(0, 7) }, { sid: 's20', status: 'committed', commit: sha.slice(0, 7) },
 ];
 
 test('a feature with every story done and its head in the base is merged without a pr-opened line (AC3)', async () => {
@@ -252,8 +252,7 @@ test('a feature with every story done and its head in the base is merged without
   const head = repo.sha.slice(0, 7);
   try {
     addFeature(repo.folder, 'story', { stories: done(repo.sha), phase: 'shipping' });
-    // The panel's head counts before the last story's commit, which here is in no repository.
-    addFeature(repo.folder, 'panel', { stories: COMMITTED, panelHead: head, phase: 'shipping' });
+    addFeature(repo.folder, 'panel', { stories: done(repo.sha), panelHead: head, phase: 'shipping' });
     const board = await boardOf(repo.folder);
     for (const fid of ['story', 'panel']) {
       const card = cardOf(board, fid);
@@ -278,9 +277,13 @@ test('without a pr-opened line, a feature with a story left or a head not in the
     addFeature(merged.folder, 'skipped', { stories: [{ sid: 's10', status: 'skipped' }], panelHead: merged.sha });
     addFeature(open.folder, 'unmerged', { stories: done(open.sha) });
     addFeature(open.folder, 'asks', { stories: done(open.sha), questions: [question('q1', 'Which?')] });
+    // A story with no save keeps the Feature open: one skipped, and ones whose commit is in no repository, although the
+    // panel's head is in the base.
+    addFeature(merged.folder, 'skipped-one', { stories: [first, { sid: 's20', status: 'skipped' }], panelHead: merged.sha });
+    addFeature(merged.folder, 'unsaved', { stories: COMMITTED, panelHead: merged.sha });
     const inMerged = await boardOf(merged.folder);
-    for (const fid of ['pending', 'running', 'skipped']) assert.equal(columnOf(inMerged, fid), 'running', fid);
-    assert.equal(inMerged.slots.inUse, 3);
+    for (const fid of ['pending', 'running', 'skipped', 'skipped-one', 'unsaved']) assert.equal(columnOf(inMerged, fid), 'running', fid);
+    assert.equal(inMerged.slots.inUse, 5);
     const inOpen = await boardOf(open.folder);
     assert.deepEqual(['unmerged', 'asks'].map((fid) => [columnOf(inOpen, fid), cardOf(inOpen, fid).lane]),
       [['running', 'running'], ['needsYou', 'running']]);
@@ -291,43 +294,41 @@ test('without a pr-opened line, a feature with a story left or a head not in the
   }
 });
 
-test('an open question or a live run of the worker keeps a feature with no pr-opened line out of Merged (AC3)', async () => {
-  const repo = tempRepoWithBranch({}, true);
+// What the files say about a question or a run counts only while git cannot say that the work is in.
+test('an open question or a live run of the worker shows only while the work is not on the base (AC1)', async () => {
+  const merged = tempRepoWithBranch({}, true);
+  const open = tempRepoWithBranch({}, false);
   try {
-    addFeature(repo.folder, 'asks', { stories: done(repo.sha), questions: [question('q1', 'Which?')] });
-    addFeature(repo.folder, 'live', { stories: done(repo.sha), phase: 'reviewing' });
-    addFeature(repo.folder, 'waits', { stories: done(repo.sha), phase: 'reviewing' });
-    addFeature(repo.folder, 'shipped', { stories: done(repo.sha), phase: 'shipping' });
-    const board = await buildBoard([{ id: 'proj', path: repo.folder }], {
-      now: NOW, workerRuns: new Set(['proj/live', 'proj/waits']),
-      live: new Map([['proj/live', { kind: 'busy' }], ['proj/waits', { kind: 'waiting', lastMessage: 'Shall I go on?' }]]),
-    });
-    assert.equal(columnOf(board, 'shipped'), 'merged', 'companion: with neither, git says it is merged');
+    const boardWith = async (folder: string, sha: string) => {
+      addFeature(folder, 'asks', { stories: done(sha), questions: [question('q1', 'Which?')] });
+      addFeature(folder, 'live', { stories: done(sha), phase: 'reviewing' });
+      addFeature(folder, 'waits', { stories: done(sha), phase: 'reviewing' });
+      return buildBoard([{ id: 'proj', path: folder }], {
+        now: NOW, workerRuns: new Set(['proj/live', 'proj/waits']),
+        live: new Map([['proj/live', { kind: 'busy' }], ['proj/waits', { kind: 'waiting', lastMessage: 'Shall I go on?' }]]),
+      });
+    };
+    const board = await boardWith(open.folder, open.sha);
     assert.deepEqual(['asks', 'live', 'waits'].map((fid) => [columnOf(board, fid), cardOf(board, fid).lane]),
       [['needsYou', 'running'], ['running', 'running'], ['needsYou', 'running']]);
     assert.equal(cardOf(board, 'asks').need?.text, 'Which?');
     assert.equal(cardOf(board, 'waits').lastMessage, 'Shall I go on?');
+    const after = await boardWith(merged.folder, merged.sha);
+    assert.deepEqual(['asks', 'live', 'waits'].map((fid) => columnOf(after, fid)), ['merged', 'merged', 'merged']);
   } finally {
-    cleanup(path.dirname(repo.folder));
+    cleanup(path.dirname(merged.folder), path.dirname(open.folder));
   }
 });
 
-// Merged on the board, but nothing is built on it before its task is closed: only a PR the platform calls merged counts.
-test('a feature that waited on one merged without a pr-opened line waits until its task is closed (AC3, AC4)', async () => {
+test('a feature that waited on one merged without a pr-opened line is free at once (AC5)', async () => {
   const repo = tempRepoWithBranch({}, true);
   try {
     addFeature(repo.folder, 'shipped', { stories: done(repo.sha), phase: 'shipping' });
     addIssue(repo.folder, 'next', 'Waiting feature', ['shipped']);
     const board = await boardOf(repo.folder);
     assert.equal(columnOf(board, 'shipped'), 'merged', 'companion: git says it is merged');
-    const waiting = cardOf(board, 'next');
-    assert.deepEqual([waiting.waitsOn, waiting.line],
-      [{ project: 'proj', fid: 'shipped', title: 'Feature shipped' }, 'Starts after Feature shipped is merged']);
-
-    addIssue(repo.folder, 'shipped', 'Feature shipped');
-    const task = path.join(repo.folder, 'tasks', 'issues', 'shipped.md');
-    fs.writeFileSync(task, fs.readFileSync(task, 'utf8').replace('state: open', 'state: closed'));
-    const free = cardOf(await boardOf(repo.folder), 'next');
+    // With no task file of the blocker closed: git alone says it is merged.
+    const free = cardOf(board, 'next');
     assert.deepEqual([free.waitsOn, free.line], [null, 'Needs a plan']);
   } finally {
     cleanup(path.dirname(repo.folder));

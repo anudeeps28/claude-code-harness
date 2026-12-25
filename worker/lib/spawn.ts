@@ -105,9 +105,14 @@ export async function endTrees(): Promise<void> {
 export function runScript(
   program: string,
   args: readonly string[],
-  options: Where & { readonly timeoutMs: number; readonly tree?: boolean },
+  options: Where & {
+    readonly timeoutMs: number;
+    readonly tree?: boolean;
+    // Takes the output as it comes, whatever its size; `stdout` is then ''.
+    readonly onOutput?: (chunk: string) => void;
+  },
 ): Promise<ScriptResult> {
-  const { timeoutMs, tree = false, ...where } = options;
+  const { timeoutMs, tree = false, onOutput, ...where } = options;
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -129,7 +134,10 @@ export function runScript(
       if (own !== undefined) trees = new Map([...trees].filter(([pid]) => pid !== own));
       resolve({ code, stdout, stderr });
     };
-    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => (stdout = (stdout + chunk).slice(0, OUTPUT_CAP)));
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => {
+      if (onOutput !== undefined) return onOutput(chunk);
+      stdout = (stdout + chunk).slice(0, OUTPUT_CAP);
+    });
     child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (stderr = (stderr + chunk).slice(0, OUTPUT_CAP)));
     child.on('error', (error) => {
       stderr = error.message;

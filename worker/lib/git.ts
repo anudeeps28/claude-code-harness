@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { childEnv } from './child-env.js';
+import { runScript } from './spawn.js';
 
 export interface GitRun {
   readonly code: number;
@@ -152,6 +153,68 @@ export async function runGit(cwd: string, args: readonly string[], options: GitO
   const run = await runGitBytes(cwd, args, options);
   const said = run.stderr === undefined ? {} : { stderr: run.stderr };
   return { code: run.code, stdout: run.stdout.toString('utf8'), overflow: run.overflow, ...said };
+}
+
+// Far longer than any line that is looked for; a longer piece is given as ''.
+const PIECE_MAX = 4096;
+
+// Hands over each piece of a text that comes in parts, cut at NUL and newline; `starts` is true for the first piece and
+// for each one after a NUL.
+function cutter(take: (piece: string, starts: boolean) => void): { push(part: string): void; end(): void } {
+  let held = '';
+  let tooLong = false;
+  let starts = true;
+  const give = (nextStarts: boolean): void => {
+    take(tooLong ? '' : held, starts);
+    [held, tooLong, starts] = ['', false, nextStarts];
+  };
+  return {
+    push(part) {
+      // The odd entries are the characters the text was cut at.
+      part.split(/([\0\n])/).forEach((text, i) => {
+        if (i % 2 === 1) return give(text === '\0');
+        tooLong = tooLong || held.length + text.length > PIECE_MAX;
+        held = tooLong ? '' : held + text;
+      });
+    },
+    end() {
+      if (held !== '' || tooLong) give(true);
+    },
+  };
+}
+
+// As runGit, for output of any size: it is not kept but handed to `take` piece by piece; `stdout` is ''.
+export async function streamGit(
+  cwd: string, args: readonly string[], take: (piece: string, starts: boolean) => void, options: GitOptions = {},
+): Promise<GitRun> {
+  const executable = gitExecutable();
+  if (executable === null) return { code: FAILED_CODE, stdout: '' };
+  const pieces = cutter(take);
+  const run = await runScript(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], {
+    cwd: path.dirname(executable), env: { ...childEnv(), ...options.env }, timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
+    onOutput: pieces.push,
+  });
+  pieces.end();
+  return { code: run.code, stdout: '', stderr: run.stderr };
+}
+
+// Set once this git has refused `--no-write-fetch-head`, which it knows from 2.29 on: it is not given it again.
+let lacksNoFetchHead = false;
+
+// Fetches `what` from origin and starts nothing else: no gc, no maintenance, no submodules. Nor is the person's
+// FETCH_HEAD written over, where git can leave it. `config` are further `-c` settings. git speaks English here, so that
+// its refusal of the option can be told from any other failure, which is not tried again.
+export async function quietFetch(cwd: string, what: string, options: GitOptions, config: readonly string[] = []): Promise<GitRun> {
+  const run = (keep: readonly string[]): Promise<GitRun> => {
+    const settings = [...config, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+    const args = [...settings, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', ...keep, 'origin', what];
+    return runGit(cwd, args, { ...options, env: { ...options.env, LC_ALL: 'C' } });
+  };
+  if (lacksNoFetchHead) return run([]);
+  const first = await run(['--no-write-fetch-head']);
+  if (first.code !== 129 || !(first.stderr ?? '').includes('unknown option')) return first;
+  lacksNoFetchHead = true;
+  return run([]);
 }
 
 // A name is a branch when git says so. One that starts with `-` would be read as an option, and `@{` would

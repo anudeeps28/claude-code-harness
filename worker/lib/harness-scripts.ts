@@ -26,6 +26,12 @@ export function findPlatformScript(projectDir: string, script: string): string |
   return installed(projectDir, (root) => path.join(root, '.claude', 'code-platform', 'active', script));
 }
 
+// The first of `names` that the project's harness has, else the first that ~/.claude has, or null.
+export function findFirstPlatformScript(projectDir: string, names: readonly string[]): string | null {
+  const files = [projectDir, os.homedir()].flatMap((root) => names.map((name) => path.join(root, '.claude', 'code-platform', 'active', name)));
+  return files.find((file) => fs.existsSync(file)) ?? null;
+}
+
 export function runHarnessScript(
   projectDir: string,
   file: string,

@@ -6,10 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadFeature } from '../lib/board-files.js';
 import { askMerged, keepMergedAnswersFor, KEPT_MS } from '../lib/merged-prs.js';
-import { platformMerge } from '../lib/platform-merge.js';
+import { platformMerge } from '../lib/history-merged.js';
 import { cleanHistory } from '../lib/retention.js';
 import { cleanup, git, tempRepoWithBranch } from './helpers.js';
-import { cardOf, cardSaying, eventually, lookupStandIn } from './queue-helpers.js';
+import { cardOf, cardSaying, eventually, lookupStandIn, squashOnMain } from './queue-helpers.js';
 import { startRig } from './run-helpers.js';
 import { waitFor } from './sse.js';
 
@@ -59,6 +59,7 @@ test('the cleanup asks the code platform itself, and keeps history unless the an
 
 test('a worker that has just started shows the squash merge and cleans up', async () => {
   const made = shipped();
+  squashOnMain(made.folder);
   made.lookup.merged(BRANCH, made.sha);
   const rig = await startRig({ projects: { proj: made.folder } });
   try {
@@ -126,10 +127,10 @@ test('after an older PR of the branch answered "merged", the Feature’s later s
   keepMergedAnswersFor(0);
   try {
     await askMerged(project, BRANCH);
-    assert.equal(await platformMerge(facts, project), null, 'the older PR is not the Feature’s merge');
+    assert.equal(await platformMerge(facts, project).catch(String), null, 'the older PR is not the Feature’s merge');
     made.lookup.merged(BRANCH, made.sha);
     await askMerged(project, BRANCH);
-    assert.deepEqual(await platformMerge(facts, project), { at: Date.parse('2026-12-10T10:00:00Z') });
+    assert.deepEqual(await platformMerge(facts, project).catch(String), { at: Date.parse('2026-12-10T10:00:00Z') });
   } finally {
     keepMergedAnswersFor(KEPT_MS);
     cleanup(path.dirname(made.folder));
