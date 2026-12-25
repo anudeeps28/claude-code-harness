@@ -563,7 +563,7 @@ branch, and pushes so the PR updates in place.
 | `sprint-plan-gap-analyzer` | opus | `/sprint-plan` | Produces planning questions |
 | `debug-agent` | opus | `/debug` | Root cause diagnosis |
 | `chief-operator` | opus | standalone (`--agent`) | Main-session project operator — researches, decides, delegates via handoff files + tracker tasks. Never implements. |
-| `build-session` | opus (1M) | role session (`--agent`) | The build session of the two-session pipeline — understand → plan → code → test → fix, then commit/push and draft the PR body |
+| `build-session` | opus (1M) | role session (`--agent`) | The build session of the two-session pipeline — understand → plan → code → test → fix, then commit/push and open the PR |
 | `review-session` | opus (1M) | role session (`--agent`) | The fresh adversarial review session — report-only, BLOCK vs ADVISORY verdict to the story files, never edits code |
 
 **Model routing:** Opus for thinking/judging, Sonnet for writing code, Haiku for simple data gathering.
