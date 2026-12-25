@@ -130,6 +130,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). This project adh
 
 ### Changed
 
+- **The `build-session` agent no longer says it leaves the PR to whoever started it.** `/implement` always opened the PR; the agent's text now says so. It never merges it, and only a `--no-ship` run ends without one.
+
 - **Feature #73 (story #83): a standalone story or bug is built by the same per-story loop as a Feature's story.** A builder writes the tests, the test runner shows them red (the red is recorded), a second builder writes the code, the runner shows them green, two story reviewers check it, and the story is committed; the four Opus reviewers, the e2e gate and the PR follow. The plan is one `## Story #<id>` section (no task XML, no waves, no separate test strategy). A bug is always test first; `--tdd` is kept and changes nothing. In the build, `--step` stops once, at STOP 2 (the tests green). A criterion whose behaviour already exists is recorded as `shape: already-met` with the existing code as `path:line`, and its test stays as a regression test. `--resume` re-enters at the saved `step` (and review `round`; at `code` it restores only unstaged changes); a run saved before its plan was approved says to re-run `/implement <id>`, and a state saved by an earlier run says to restart from the plan.
 - **`rules/wave-execution.md` is retitled "Shared working directory"** and keeps only what is still true: no `isolation: "worktree"`, the branch check before each story, the run's starting tree, restore-before-retry, and foreign work at startup.
 - **A failed e2e gate goes to `/debug` and to the prover's `diagnose` job**, not to `/troubleshoot`.
