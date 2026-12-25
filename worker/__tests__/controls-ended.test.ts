@@ -4,10 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
-import { accepted, building, gone, PARKED_AT_CODE, PAUSED, running, until } from './control-helpers.js';
+import { accepted, allGone, building, gone, PARKED_AT_CODE, PAUSED, running, until } from './control-helpers.js';
 import { eventually } from './queue-helpers.js';
 import { DONE } from './step-helpers.js';
-import { isAlive } from './stub.js';
 import type { StubConfig } from './stub.js';
 import { readRuns } from '../lib/runs-file.js';
 
@@ -21,7 +20,7 @@ async function justEnded(run: (rig: Rig, ids: readonly number[]) => Promise<void
     const [build] = await running(rig, 'F1');
     assert.ok(build);
     const deeper = await eventually(() => (rig.stub.deepPids(build.pid).length === 2 ? rig.stub.deepPids(build.pid) : undefined), 'its children start');
-    await eventually(() => (isAlive(build.pid) ? undefined : true), 'the program ends by itself');
+    await allGone([build.pid], 'the program ends by itself');
     await run(rig, [build.pid, ...deeper]);
   } finally {
     await rig.dispose();

@@ -11,7 +11,7 @@ import { featureState, messageOf, textOf } from './control-helpers.js';
 import { board, eventually, queueItems } from './queue-helpers.js';
 import { writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
-import { isAlive } from './stub.js';
+import { aliveOf } from './stub.js';
 import type { Stub, StubConfig, StubRun } from './stub.js';
 import { INIT, sessionState, turnEndingWith } from './turn-helpers.js';
 
@@ -175,4 +175,4 @@ export async function told(rig: Pick<Rig, 'stub'>, message: string, before: read
   );
 }
 
-export const programsOn = (rig: Pick<Rig, 'stub'>): number => [...new Set(rig.stub.runs().map((r) => r.pid))].filter(isAlive).length;
+export const programsOn = async (rig: Pick<Rig, 'stub'>): Promise<number> => (await aliveOf(rig.stub.runs())).length;

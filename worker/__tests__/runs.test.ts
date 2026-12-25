@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, defaultStub, pathWithoutClaude, request, spawnWorker, tempHome, workerDir } from './helpers.js';
+import { allGone } from './control-helpers.js';
 import { claimFeature, runEvents, runProject, saveFirstRun, standInLeftover, startRig } from './run-helpers.js';
 import { requireHook } from './hooks.js';
 import { DONE } from './step-helpers.js';
@@ -14,10 +15,6 @@ import { isAlive, killQuietly, makeStub } from './stub.js';
 import type { StubRun } from './stub.js';
 
 const HELD = { hold: true, stayAlive: true, grandchild: true } as const;
-
-async function dead(pids: readonly number[], what: string): Promise<void> {
-  await waitFor(() => (pids.every((pid) => !isAlive(pid)) ? true : undefined), 15000, `${what}: still alive: ${pids.filter(isAlive).join(', ')}`);
-}
 
 function tree(record: StubRun): readonly number[] {
   assert.ok(record.grandchildPid !== null, 'the stub started a grandchild');
@@ -35,11 +32,14 @@ test('AC11 stop ends the tree and shows the run as ended', async () => {
     assert.ok(fs.existsSync(runsFile(rig)), 'the run is saved in runs.json');
     const saved = fs.readFileSync(runsFile(rig), 'utf8');
     for (const part of ['proj', 'F1', run, String(record.pid)]) assert.ok(saved.includes(part), `runs.json holds ${part}: ${saved}`);
+    const { boot } = (JSON.parse(saved) as { runs: { boot?: string }[] }).runs[0] ?? {};
+    if (process.platform === 'win32') assert.equal(boot, undefined, 'Windows does not name its starts');
+    else assert.match(String(boot), /^[0-9a-f-]{36}$/i, 'the start of the computer is saved');
 
     const client = await rig.stream('proj', 'F1');
     try {
       await rig.worker.stop();
-      await dead(pids, 'after a normal stop');
+      await allGone(pids, 'after a normal stop');
       // Windows ends a process without letting it say anything, so only the processes can be checked there.
       if (process.platform !== 'win32') {
         await waitFor(() => (runEvents(client).some((e) => e.kind === 'ended' && e.run === run) ? true : undefined), 5000, 'the stream says the run ended');
@@ -73,15 +73,15 @@ test('AC11 a crash leaves nothing behind: the next start ends the leftover only,
     fs.writeFileSync(runsFile(rig), reused);
 
     next = await rig.again();
-    await dead(leftover, 'after the next start');
+    await allGone(leftover, 'after the next start');
     // An absence: give a wrong kill or a restart time to happen.
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    assert.ok(isAlive(bystander.pid as number), 'a process without a saved session id is left alone');
+    assert.equal(bystander.exitCode ?? bystander.signalCode, null, 'a process without a saved session id is left alone');
     assert.equal(rig.stub.runs().length, 2, 'nothing was started again');
     assert.equal((await request(next.port, 'GET', '/api/health')).status, 200);
   } finally {
     await next?.stop();
-    killQuietly(bystander.pid as number);
+    bystander.kill('SIGKILL');
     await rig.dispose();
   }
 });
@@ -276,7 +276,7 @@ test('AC11 a hang-up of the worker\'s terminal ends the tree', { skip: process.p
   try {
     const pids = tree((await rig.started('proj', 'F1')).record);
     process.kill(rig.worker.pid, 'SIGHUP');
-    await dead(pids, 'after SIGHUP');
+    await allGone(pids, 'after SIGHUP');
   } finally {
     await rig.dispose();
   }

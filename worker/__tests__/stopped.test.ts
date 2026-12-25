@@ -6,12 +6,9 @@ import path from 'node:path';
 import { claimFeature, features, runProject, startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { request } from './helpers.js';
-import { accepted, HOLDING, messageOf, newRun, PAUSED, pids, running, until } from './control-helpers.js';
+import { accepted, gone, HOLDING, messageOf, newRun, PAUSED, pids, running, until } from './control-helpers.js';
 import { board, built, cardOf, cardSaying, eventually, finish, finishingScript, queue, READY, runOf, STOPPED } from './queue-helpers.js';
 import { featureState, PENDING_S1 } from './sse.js';
-import { isAlive } from './stub.js';
-
-const gone = (pid: number) => eventually(() => (isAlive(pid) ? undefined : true), 'the program is gone');
 
 test('AC2 a run that ended with no PR and wrote nothing is in Needs you and says it holds a slot', async () => {
   const project = runProject('proj', features('F1'));

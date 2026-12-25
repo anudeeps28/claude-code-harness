@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, request, spawnWorker, tempDir, tempHome, workerDir } from './helpers.js';
 import type { Worker } from './helpers.js';
+import { allGone } from './control-helpers.js';
 import { runEvents, standInLeftover, startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { requireHook } from './hooks.js';
@@ -32,8 +33,6 @@ const saved = (home: string) => (JSON.parse(fs.readFileSync(runsFile(home), 'utf
 const tree = (record: StubRun): readonly number[] => [record.pid, record.grandchildPid as number];
 // An absence: time for a wrong kill, start or write to happen.
 const settle = () => new Promise((resolve) => setTimeout(resolve, 1000));
-const dead = (pids: readonly number[], what: string) =>
-  waitFor(() => (pids.every((pid) => !isAlive(pid)) ? true : undefined), 15000, `${what}: still alive: ${pids.filter(isAlive).join(', ')}`);
 const another = (rig: Rig, extra: { env?: Record<string, string>; entry?: string } = {}) =>
   spawnWorker({ home: rig.home, ...extra, env: { HOME: rig.userHome, USERPROFILE: rig.userHome, ...extra.env } });
 
@@ -48,7 +47,7 @@ test('AC11 a start on a worker that was already up ends what a crashed worker le
     const start = await request(second.port, 'POST', START);
     assert.equal(start.status, 409, start.text);
     assert.match(start.text, /paused: press Resume/);
-    await dead(tree(first), 'the leftover of the crashed worker');
+    await allGone(tree(first), 'the leftover of the crashed worker');
     await settle();
     assert.equal(rig.stub.runs().length, 1, 'the start carried nothing on');
     const reply = await request(second.port, 'POST', RESUME);
@@ -103,11 +102,11 @@ test('AC11 a dead worker\'s process id reused by another main.js does not keep i
     second = await another(rig);
     const reply = await request(second.port, 'POST', RESUME);
     assert.equal(reply.status, 202, reply.text);
-    await dead(tree(first), 'the leftover of the dead worker');
-    assert.ok(isAlive(bystander.pid as number), 'the unrelated process is left alone');
+    await allGone(tree(first), 'the leftover of the dead worker');
+    assert.equal(bystander.exitCode ?? bystander.signalCode, null, 'the unrelated process is left alone');
   } finally {
     await second?.stop();
-    if (bystander?.pid !== undefined) killQuietly(bystander.pid);
+    bystander?.kill('SIGKILL');
     await rig.dispose();
     cleanup(folder);
   }
@@ -137,12 +136,12 @@ test('AC11 one failed read of its own start time does not leave a dead worker\'s
     second = await another(rig);
     const reply = await request(second.port, 'POST', RESUME);
     assert.equal(reply.status, 202, reply.text);
-    await dead(tree(run), 'the leftover of the dead worker');
-    assert.ok(isAlive(bystander.pid as number), 'the unrelated process is left alone');
+    await allGone(tree(run), 'the leftover of the dead worker');
+    assert.equal(bystander.exitCode ?? bystander.signalCode, null, 'the unrelated process is left alone');
   } finally {
     await second?.stop();
     await first?.stop();
-    if (bystander?.pid !== undefined) killQuietly(bystander.pid);
+    bystander?.kill('SIGKILL');
     for (const run of rig.stub.runs()) tree(run).forEach(killQuietly);
     await rig.dispose();
     cleanup(folder);
@@ -269,7 +268,7 @@ test('AC11 two workers that start one Feature at the same instant give one run a
     second = await another(rig);
     const replies = await Promise.all([rig.start('proj', 'F1'), request(second.port, 'POST', START)]);
     assert.deepEqual(replies.map((r) => r.status).sort(), [202, 409], replies.map((r) => r.text).join(' '));
-    const told = () => rig.stub.runs().filter((r) => rig.stub.stdin(r.pid) !== '');
+    const told = () => rig.stub.runs().filter((r) => rig.stub.stdin(r) !== '');
     await waitFor(() => (told().length > 0 ? true : undefined), 20000, 'a program is sent the message');
     // An absence: time for a second one to be sent it.
     await settle();

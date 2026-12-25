@@ -28,6 +28,8 @@ interface Fake {
   lockedAtStart: boolean;
   // What the next calls of the program's end() answer; null once these are used up.
   answers: (string | null | Promise<string | null>)[];
+  // What each of them leaves on that could not be proven to be the run's.
+  leftOn: readonly string[];
   emit(event: AgentEvent): void;
   exit(): void;
   saved(): RunEntry | undefined;
@@ -61,7 +63,8 @@ function fake(over: Partial<Launch> = {}, start?: () => never): Fake {
         finish: () => undefined,
         end: async () => {
           made.ends += 1;
-          return made.answers.length === 0 ? null : (made.answers.shift() as string | null | Promise<string | null>);
+          const why = made.answers.length === 0 ? null : await (made.answers.shift() as string | null | Promise<string | null>);
+          return { why, leftOn: made.leftOn };
         },
       };
     },
@@ -75,6 +78,7 @@ function fake(over: Partial<Launch> = {}, start?: () => never): Fake {
       prepared: { adapter, request: { cwd: project, sessionId: RUN, resume: false, env: {} }, settings: {} as never },
       seen: undefined,
       ownerStart: undefined,
+      boot: 'boot-1',
       queued: undefined,
       room: () => true,
       forget: () => void (made.forgot += 1),
@@ -85,6 +89,7 @@ function fake(over: Partial<Launch> = {}, start?: () => never): Fake {
     forgot: 0,
     lockedAtStart: false,
     answers: [],
+    leftOn: [],
     emit: (event) => onEvent(event),
     exit: () => onEvent({ kind: 'ended', reason: 'finished', agent: 'orchestrator' }),
     saved: () => readRuns(home).find((r) => r.fid === 'F1'),
@@ -121,7 +126,11 @@ test('AC2 a start whose Feature was saved by another meanwhile starts no program
 test('AC2 the program is started in the one hold of runs.json that checks and saves it', () => {
   const made = fake();
   try {
+    const before = Date.now();
     launchRun(made.options, made.launch);
+    const by = made.saved()?.startedBy ?? 0;
+    assert.ok(by >= before && by <= Date.now(), `the moment is saved with it, to tell a later process with its id apart: ${by}`);
+    assert.equal(made.saved()?.boot, 'boot-1', 'and which start of the computer that was in');
     assert.equal(made.lockedAtStart, true);
     assert.equal(made.saved()?.pid, PID);
     assert.equal(fs.existsSync(path.join(made.home, 'runs.json.lock')), false);
@@ -200,6 +209,47 @@ test('AC5 a run that ended by itself and could not be settled is tried again by 
     await eventually(() => (made.saved()?.state === 'ended' ? true : undefined), 'it is settled once the table can be read');
     assert.deepEqual(state(made), ['ended', undefined, undefined]);
     assert.equal(made.forgot, 1);
+  } finally {
+    made.dispose();
+  }
+});
+
+const LEFT_ON = ['node (process 1234)'];
+
+// How a run ends: by itself, or by a control, with what it is then saved as.
+for (const [name, control, saved] of [['by itself', undefined, undefined], ['by Pause', 'pausing', 'paused'], ['by Park', 'parking', 'parked']] as const) {
+  test(`a program left on that may not be the run's is saved when it ends ${name}, and the run is settled at once`, async () => {
+    const made = fake();
+    try {
+      // A second try would come long after the wait below.
+      const live = launchRun({ ...made.options, retryMs: 60000 }, made.launch);
+      made.leftOn = LEFT_ON;
+      if (control === undefined) made.exit();
+      else {
+        updateRun(made.home, made.saved() as RunEntry, { control });
+        await live.end();
+      }
+      await eventually(() => (made.saved()?.state === 'ended' ? true : undefined), 'the run is saved as ended');
+      assert.deepEqual([...state(made), made.ends, made.forgot], ['ended', saved, undefined, 1, 1]);
+      assert.deepEqual(made.saved()?.leftOn, LEFT_ON);
+
+      // The next start of the Feature: a new run, with nothing of the old one said.
+      launchRun(made.options, { ...made.launch, seen: made.saved() });
+      assert.equal(made.saved()?.state, 'running', 'companion: it has started again');
+      assert.equal(made.saved()?.leftOn, undefined);
+    } finally {
+      made.dispose();
+    }
+  });
+}
+
+test('a run that leaves nothing on is saved without a word of it', async () => {
+  const made = fake();
+  try {
+    launchRun(made.options, made.launch);
+    made.exit();
+    await eventually(() => (made.saved()?.state === 'ended' ? true : undefined), 'the run is saved as ended');
+    assert.equal(Object.hasOwn(made.saved() as RunEntry, 'leftOn'), false);
   } finally {
     made.dispose();
   }

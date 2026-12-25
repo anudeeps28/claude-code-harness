@@ -43,7 +43,7 @@ test('AC6 plans and builds share the slots, and a plan waits for a free one', as
     await cardSaying(port, 'proj', 'F4', 'Starts after Base feature is merged');
     assert.equal(await taken(port, 'F3', 'plan'), 2, 'the first plan is still on, so this one waits behind F4');
 
-    assert.deepEqual([isAlive(build.pid), isAlive(first.pid), programsOn(rig)], [true, true, 2]);
+    assert.deepEqual([isAlive(build.pid), isAlive(first.pid), await programsOn(rig)], [true, true, 2]);
     assert.deepEqual(await slotsOf(port), { inUse: 2, total: 2 });
     const waiting = await cardSaying(port, 'proj', 'F3', WAITS_FOR_SLOT);
     assert.equal(waiting.position, 2);
@@ -51,10 +51,10 @@ test('AC6 plans and builds share the slots, and a plan waits for a free one', as
 
     rig.stub.signal('show-F2');
     await told(rig, '/implement F3');
-    await gone(first.pid);
+    await gone(first);
     await eventually(() => (/"F3"/.test(queueFile(rig.home)) ? undefined : true), 'F3 leaves queue.json as it starts', () => queueFile(rig.home));
     await slotsBecome(port, 2, 2);
-    assert.equal(programsOn(rig), 2);
+    assert.equal(await programsOn(rig), 2);
     assert.deepEqual(await upNext(port), [['F4', 'build', 1]], 'the build that waits for a merge still waits');
     assert.equal((await cardOf(port, 'proj', 'F2')).status, PLAN_GATE, 'the plan at its gate holds no slot');
   } finally {

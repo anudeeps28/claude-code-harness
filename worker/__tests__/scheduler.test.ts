@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { allGone } from './control-helpers.js';
 import { cleanup, git, request, spawnWorkerExpectExit, tempHome } from './helpers.js';
 import { features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
@@ -53,6 +54,7 @@ test('AC2 with the default of 5 slots five Features build at once, and the sixth
   const fids = ['F1', 'F2', 'F3', 'F4', 'F5', 'F6'];
   const project = runProject('proj', features(...fids, 'F7'));
   const rig = await startRig({ stub: { script: finishingScript() }, projects: { proj: project } });
+  rig.stub.noteOthers();
   try {
     for (const fid of fids) await queue(rig, 'proj', fid);
     for (const fid of fids.slice(0, 5)) await built(rig, fid);
@@ -74,6 +76,7 @@ test('AC2 with the default of 5 slots five Features build at once, and the sixth
 
 test('AC2 AC9 run-finished without a PR frees the slot, and the card asks for its task to be closed', async () => {
   const rig = await startRig({ stub: { script: finishingScript('run-finished') }, settings: { slots: 1 }, projects: { proj: runProject('proj', features('F1', 'F2')) } });
+  rig.stub.noteOthers();
   try {
     await queue(rig, 'proj', 'F1');
     const first = await built(rig, 'F1');
@@ -103,7 +106,7 @@ test('AC2 a run whose turn ends with no PR and no run-finished keeps its slot', 
     await queue(rig, 'proj', 'F3');
     await queue(rig, 'proj', 'F4');
     finish(rig, 'F1');
-    await eventually(() => (isAlive(first.pid) ? undefined : true), 'the first program is gone');
+    await allGone([first.pid], 'the first program is gone');
     finish(rig, 'F2');
     await built(rig, 'F3');
     const fourth = await cardSaying(rig.worker.port, 'proj', 'F4', READY);
@@ -335,7 +338,7 @@ test('AC2 a Feature that holds a slot is started again in its own, and no other 
     await queue(rig, 'proj', 'F2');
     // The turn ends with no PR and no run-finished, and the program goes.
     finish(rig, 'F1');
-    await eventually(() => (isAlive(first.pid) ? undefined : true), 'the first program is gone');
+    await allGone([first.pid], 'the first program is gone');
     // The next program stays on.
     fs.writeFileSync(path.join(rig.stub.dir, 'stub.json'), JSON.stringify({ hold: true }));
     let last = '';

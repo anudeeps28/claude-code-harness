@@ -10,6 +10,7 @@ test('AC2 slots 1: the second starts only after the first ends, from the new mai
   const origin = addOrigin(project);
   const before = origin.push('before.txt');
   const rig = await startRig({ stub: { script: finishingScript() }, settings: { slots: 1 }, projects: { proj: project } });
+  rig.stub.noteOthers();
   try {
     await queue(rig, 'proj', 'F1');
     const first = await built(rig, 'F1');

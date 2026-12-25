@@ -8,7 +8,7 @@ import { startServer } from '../lib/server.js';
 import { cleanup, request, tempDir, tempHome, useToken } from './helpers.js';
 import { runProject } from './run-helpers.js';
 import { blockedFeature, blockerFeature, eventually } from './queue-helpers.js';
-import { isAlive, killQuietly } from './stub.js';
+import { isAlive, killQuietly, noteStarted } from './stub.js';
 
 // The server runs in this process and is closed as a signal closes it, which also works on Windows.
 test('AC3 a worker that stops ends the merge lookups that are still on, with all they started', async () => {
@@ -33,6 +33,7 @@ test('AC3 a worker that stops ends the merge lookups that are still on, with all
     assert.equal((await request(server.port, 'GET', '/api/board')).status, 200);
     const pidFile = path.join(dir, 'pid');
     pid = await eventually(() => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, 'utf8')) || undefined : undefined), 'the lookup is on');
+    noteStarted(pid, fs.statSync(pidFile).mtimeMs);
     await server.close();
     server = undefined;
     assert.equal(isAlive(pid), false, 'the program the lookup started is gone once the worker has stopped');
@@ -55,6 +56,7 @@ test('AC3 on timeout the programs the script started are ended too', async () =>
     const run = await runShellScript(folder, script, [slashed(process.execPath)], 10000);
     assert.notEqual(run.code, 0, 'a script that was cut off is a failure');
     pid = Number(fs.readFileSync(path.join(folder, 'pid'), 'utf8'));
+    noteStarted(pid, fs.statSync(path.join(folder, 'pid')).mtimeMs);
     await eventually(() => (isAlive(pid) ? undefined : true), 'the program the script started is gone');
   } finally {
     if (pid > 1) killQuietly(pid);

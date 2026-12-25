@@ -12,7 +12,7 @@ import {
 import { cardSaying, eventually, finishingScript, queueFile } from './queue-helpers.js';
 import { runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
-import type { StubConfig } from './stub.js';
+import type { StubConfig, StubRun } from './stub.js';
 
 const oneSlot = { inUse: 1, total: 1 };
 const noSlot = { inUse: 0, total: 1 };
@@ -33,7 +33,7 @@ async function rigOf() {
 
 const building = (project: string) => eventually(() => (/status=running step=code/.test(stateOf(project, 'F1')) ? true : undefined), 'the story is being built');
 const planWritten = (project: string) => eventually(() => ('q2' in answersOf(project, 'F1') ? true : undefined), 'the plan is written');
-const messages = (rig: Rig, pids: readonly number[]) => pids.map((pid) => messageOf(rig, rig.stub.runs().find((r) => r.pid === pid)!));
+const messages = (rig: Rig, runs: readonly StubRun[]) => runs.map((run) => messageOf(rig, run));
 
 test('F.3 plan, gate, answers, approval, queue, build, pause, resume, PR opened, slot free', async () => {
   const { rig, project } = await rigOf();
@@ -74,11 +74,11 @@ test('F.3 plan, gate, answers, approval, queue, build, pause, resume, PR opened,
     assert.deepEqual(await slotsOf(port), oneSlot);
     rig.stub.signal('finish-F1');
     await slotsBecome(port, 0, 1);
-    await eventually(() => (programsOn(rig) === 0 ? true : undefined), 'no program is left');
+    await eventually(async () => ((await programsOn(rig)) === 0 ? true : undefined), 'no program is left');
     assert.equal((await cardSaying(port, 'proj', 'F1', /^PR/)).column, 'inPr');
 
     assert.equal(rig.stub.runs().length, 3);
-    assert.deepEqual(messages(rig, [plan.pid, build.pid, last.pid]), ['/implement F1', '/implement --resume F1', '/implement --resume F1']);
+    assert.deepEqual(messages(rig, [plan, build, last]), ['/implement F1', '/implement --resume F1', '/implement --resume F1']);
   } finally {
     await rig.dispose();
   }
@@ -89,6 +89,7 @@ const runsText = (rig: Rig): string => JSON.stringify(JSON.parse(fs.readFileSync
 test('F.4 a stop while it plans and a crash while it builds: nothing runs twice, starts by itself or is lost', async () => {
   const { rig, project } = await rigOf();
   const workers: Awaited<ReturnType<Rig['again']>>[] = [];
+  rig.stub.noteOthers();
   try {
     await taken(rig.worker.port, 'F1', 'plan');
     const plan = await told(rig, '/implement F1');
@@ -143,7 +144,7 @@ test('F.4 a stop while it plans and a crash while it builds: nothing runs twice,
     rig.stub.signal('finish-F1');
     await slotsBecome(third.port, 0, 1);
     await cardSaying(third.port, 'proj', 'F1', /^PR/);
-    await eventually(() => (programsOn(rig) === 0 ? true : undefined), 'no program is left');
+    await eventually(async () => ((await programsOn(rig)) === 0 ? true : undefined), 'no program is left');
     assert.equal(rig.stub.runs().length, 4);
     assert.deepEqual(rig.stub.runs().map((r) => r.alive), [[], [], [], []], 'no program ever ran beside another');
   } finally {

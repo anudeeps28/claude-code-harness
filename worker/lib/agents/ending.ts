@@ -1,5 +1,5 @@
 // How a run's program ends: reported once, and every process of it gone.
-import type { Child, Tree } from '../spawn.js';
+import type { Child, Ended, Tree } from '../spawn.js';
 
 // After the program exits, its output gets this long to close before the run is reported ended anyway.
 const CLOSE_WAIT_MS = 2000;
@@ -16,11 +16,11 @@ async function settlesWithin(done: Promise<void>, ms: number): Promise<boolean> 
   return settled;
 }
 
-export async function endRun(pid: number, outcome: Outcome, tree: Tree): Promise<string | null> {
+export async function endRun(pid: number, outcome: Outcome, tree: Tree): Promise<Ended> {
   if (!outcome.exited()) outcome.stop();
-  const failed = await tree.end();
-  if (failed !== null) return `claude (process ${pid}) could not be ended: ${failed}`;
-  return (await settlesWithin(outcome.done, END_WAIT_MS)) ? null : `claude (process ${pid}) has not exited`;
+  const { why, leftOn } = await tree.end();
+  if (why !== null) return { why: `claude (process ${pid}) could not be ended: ${why}`, leftOn };
+  return { why: (await settlesWithin(outcome.done, END_WAIT_MS)) ? null : `claude (process ${pid}) has not exited`, leftOn };
 }
 
 export interface Outcome {
