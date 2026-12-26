@@ -41,7 +41,8 @@ BODY=$(echo "$RESPONSE" | jq -r '.body // ""')
 
 # Already recorded?
 existing=$(echo "$BODY" | grep -m1 '^Blocked by:' | grep -o '#[0-9]*' | tr -d '#')
-if echo "$existing" | grep -qw "$BLOCKER_ID"; then
+# A here-string, not a pipe: with pipefail, grep -q stopping early fails the echo before it.
+if grep -qw "$BLOCKER_ID" <<< "$existing"; then
   echo "Issue #${ISSUE_ID} is already blocked by #${BLOCKER_ID}"
   exit 0
 fi
@@ -49,7 +50,7 @@ fi
 TMP_BODY=$(mktemp)
 trap 'rm -f "$TMP_BODY"' EXIT
 
-if echo "$BODY" | grep -q '^Blocked by:'; then
+if grep -q '^Blocked by:' <<< "$BODY"; then
   # Append to the existing line
   echo "$BODY" | sed "s/^Blocked by:.*/&, #${BLOCKER_ID}/" > "$TMP_BODY"
 else
