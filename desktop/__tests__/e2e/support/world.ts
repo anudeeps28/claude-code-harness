@@ -37,6 +37,8 @@ interface Feature {
   readonly phase?: string;
   // "status" or "status:step" per story.
   readonly stories?: readonly string[];
+  // The stories' ids, where they are not s10, s20 and so on.
+  readonly sids?: readonly string[];
   readonly minutesAgo?: number;
   readonly commit?: string;
   readonly log?: readonly string[];
@@ -58,7 +60,7 @@ export function writeFeature(project: string, fid: string, f: Feature): void {
   const stories = (f.stories ?? ['pending', 'pending']).map((story, i) => {
     const [status, step] = story.split(':');
     const commit = status === 'committed' ? ` commit=${f.commit ?? 'aaaaaaa'}` : '';
-    return `story s${i + 1}0: status=${status}${step ? ` step=${step}` : ''} title=Story title ${i + 1} blockers=${commit} attempts=0`;
+    return `story ${f.sids?.[i] ?? `s${i + 1}0`}: status=${status}${step ? ` step=${step}` : ''} title=Story title ${i + 1} blockers=${commit} attempts=0`;
   });
   writeFile(path.join(dir, 'feature-state.md'), [
     `# Feature state — ${fid}`, '', `feature: ${fid}`, `title: ${f.title}`, 'run-mode: autonomous',
@@ -151,6 +153,36 @@ export function writeBoardWorld(home: string): void {
   fs.writeFileSync(path.join(home, 'projects.json'), JSON.stringify({
     projects: [{ id: 'alpha', path: alpha }, { id: 'shipping', path: shipping }, { id: 'queue', path: queue }],
   }));
+}
+
+// One repository, "proof", where only git says how far each Feature is: every story is pending in its files and no log
+// names a PR or a finish. "landed" is merged, "folder" has its own branch and folder, "idle" has nothing.
+export function writeProofWorld(home: string): string {
+  const project = path.join(home, 'fixtures', 'proof');
+  fs.mkdirSync(project, { recursive: true });
+  git(project, 'init', '-q', '-b', 'main');
+  writeFile(path.join(project, '.gitignore'), 'tasks/\n.claude/\n');
+  git(project, 'add', '.gitignore');
+  git(project, 'commit', '-q', '-m', 'base');
+  // The code platform's script, listing no PR, so that none of the person's own is run.
+  writeFile(path.join(project, '.claude', 'code-platform', 'active', 'get-branch-prs.sh'), "#!/bin/bash\necho '[]'\n");
+
+  git(project, 'checkout', '-q', '-b', 'feature/landed-work', 'main');
+  for (const sid of ['s10', 's20']) {
+    writeFile(path.join(project, `${sid}.txt`), 'work\n');
+    git(project, 'add', `${sid}.txt`);
+    git(project, 'commit', '-q', '-m', `Work\n\nStory: #${sid}`);
+  }
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'merge', 'feature/landed-work');
+  git(project, 'worktree', 'add', '-q', '-b', 'feature/folder-work', path.join(home, 'fixtures', 'proof-folder'), 'main');
+
+  writeFeature(project, 'landed', { title: 'Landed feature' });
+  // Each has its own story ids, as real Features do: a save names its story by the id alone.
+  writeFeature(project, 'folder', { title: 'Folder feature', sids: ['s30', 's40'] });
+  writeFeature(project, 'idle', { title: 'Idle feature', sids: ['s50', 's60'] });
+  fs.writeFileSync(path.join(home, 'projects.json'), JSON.stringify({ projects: [{ id: 'proof', path: project }] }));
+  return project;
 }
 
 // A port nothing listens on: taken from the system, then released.

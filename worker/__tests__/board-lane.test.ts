@@ -8,7 +8,7 @@ import type { Board } from '../lib/board.js';
 import {
   COMMITTED, MINUTE, T0, addFeature, addIssue, at, atStep, cardOf, columnOf, emptyProject, question,
 } from './board-world.js';
-import { cleanup, gitFixtureProject, postJson, request, spawnWorker, tempHome, tempRepoWithBranch } from './helpers.js';
+import { cleanup, gitFixtureProject, ownFolder, postJson, request, spawnWorker, tempHome, tempRepoWithBranch } from './helpers.js';
 import type { Story } from './board-world.js';
 
 const NOW = new Date(T0 + 5 * MINUTE);
@@ -281,6 +281,8 @@ test('without a pr-opened line, a feature with a story left or a head not in the
     // panel's head is in the base.
     addFeature(merged.folder, 'skipped-one', { stories: [first, { sid: 's20', status: 'skipped' }], panelHead: merged.sha });
     addFeature(merged.folder, 'unsaved', { stories: COMMITTED, panelHead: merged.sha });
+    ownFolder(merged.folder, ...['pending', 'running', 'skipped', 'skipped-one', 'unsaved'].map((fid) => `feature/${fid}-work`));
+    ownFolder(open.folder, 'feature/unmerged-work', 'feature/asks-work');
     const inMerged = await boardOf(merged.folder);
     for (const fid of ['pending', 'running', 'skipped', 'skipped-one', 'unsaved']) assert.equal(columnOf(inMerged, fid), 'running', fid);
     assert.equal(inMerged.slots.inUse, 5);
@@ -294,8 +296,8 @@ test('without a pr-opened line, a feature with a story left or a head not in the
   }
 });
 
-// What the files say about a question or a run counts only while git cannot say that the work is in.
-test('an open question or a live run of the worker shows only while the work is not on the base (AC1)', async () => {
+// What asks for the person is checked apart from the column, so it also takes a Feature out of Merged.
+test('an open question or a live run that waits takes a Feature out of Merged (AC4)', async () => {
   const merged = tempRepoWithBranch({}, true);
   const open = tempRepoWithBranch({}, false);
   try {
@@ -308,13 +310,15 @@ test('an open question or a live run of the worker shows only while the work is 
         live: new Map([['proj/live', { kind: 'busy' }], ['proj/waits', { kind: 'waiting', lastMessage: 'Shall I go on?' }]]),
       });
     };
+    ownFolder(open.folder, 'feature/asks-work');
     const board = await boardWith(open.folder, open.sha);
     assert.deepEqual(['asks', 'live', 'waits'].map((fid) => [columnOf(board, fid), cardOf(board, fid).lane]),
       [['needsYou', 'running'], ['running', 'running'], ['needsYou', 'running']]);
     assert.equal(cardOf(board, 'asks').need?.text, 'Which?');
     assert.equal(cardOf(board, 'waits').lastMessage, 'Shall I go on?');
     const after = await boardWith(merged.folder, merged.sha);
-    assert.deepEqual(['asks', 'live', 'waits'].map((fid) => columnOf(after, fid)), ['merged', 'merged', 'merged']);
+    assert.deepEqual(['asks', 'live', 'waits'].map((fid) => [columnOf(after, fid), cardOf(after, fid).lane]),
+      [['needsYou', 'merged'], ['merged', 'merged'], ['needsYou', 'merged']]);
   } finally {
     cleanup(path.dirname(merged.folder), path.dirname(open.folder));
   }

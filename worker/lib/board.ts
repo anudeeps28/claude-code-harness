@@ -1,7 +1,7 @@
 // Builds the /api/board shape of worker/README.md's Interface from each project's files. Nothing is cached.
 import { loadFeature, featureFolders, unmadeFacts } from './board-files.js';
 import type { Read } from './board-files.js';
-import { place } from './board-classify.js';
+import { place } from './board-place.js';
 import type { Column, Placed } from './board-classify.js';
 import { slotsInUse, summarize } from './board-summary.js';
 import { withTracker } from './board-tracker.js';
@@ -35,8 +35,12 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
     loaded.flatMap((r) => {
       if (r.value === null) return [];
       const fid = r.value.fid;
-      const { stopped, controls, planning, unapproved } = upNext;
-      const context = { project: project.id, dir: project.path, now, refs, runs: options.workerRuns, stopped, controls, planning, unapproved, live: options.live };
+      const { starting, stopped, freed, controls, planning, unapproved } = upNext;
+      const { workerRuns: runs, live, prove } = options;
+      const context = {
+        project: project.id, dir: project.path, now, refs, runs, starting, stopped, freed, controls, planning, unapproved, live,
+        ...(prove === undefined ? {} : { prove }),
+      };
       return [place(r.value, { ...context, task: items.find((i) => i.id === fid) })];
     }),
   );

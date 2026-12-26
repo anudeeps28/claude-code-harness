@@ -1,12 +1,15 @@
 // What git says about a Feature's work: the branches, the commits that name a story, and what holds what. Answers about
 // fixed commits are kept by id (git-cache.ts), so that a board asks git once per project while no branch has moved.
+import fs from 'node:fs';
+import path from 'node:path';
 import { quietFetch, streamGit } from '../git.js';
 import { atMost, branchesAt, git, limited, noted, once } from './git-cache.js';
 import { mergedAt } from './git.js';
 
 const SHA = /^[0-9a-f]{4,40}$/;
 const FULL_SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
-const STORY_LINE = /^Story: #([A-Za-z0-9_-]+)[ \t]*\r?$/;
+// A whole id: it may hold a "." but never ends in one.
+const STORY_LINE = /^Story: #([A-Za-z0-9_.-]*[A-Za-z0-9_-])[ \t]*\r?$/;
 const HEADS = 'refs/heads/';
 const ORIGIN = 'refs/remotes/origin/';
 const FETCH_TIMEOUT_MS = 30000;
@@ -20,6 +23,10 @@ export interface Refs {
   readonly stamp: string;
   // Full ref name -> commit id.
   readonly ids: ReadonlyMap<string, string>;
+  // Full name of a branch that is checked out -> its folder, which may be gone from disk.
+  readonly folders: ReadonlyMap<string, string>;
+  // Every folder git lists for the project, also one that shows no branch; asked for once, and only when needed.
+  readonly worktrees: () => Promise<readonly string[] | null>;
 }
 
 export interface Save {
@@ -28,18 +35,112 @@ export interface Save {
   readonly stories: readonly string[];
 }
 
-// The local branches and origin's, or null when git cannot say (no repository, no git).
-export async function readRefs(dir: string): Promise<Refs | null> {
-  const command = ['for-each-ref', '--format=%(objectname) %(refname)', 'refs/heads', 'refs/remotes/origin'];
-  const listed = await git(dir, command);
+const REF_DIRS = ['refs/heads', 'refs/remotes/origin'];
+const WITH_FOLDERS = ['for-each-ref', '--format=%(objectname) %(refname)%09%(worktreepath)', ...REF_DIRS];
+const WITHOUT_FOLDERS = ['for-each-ref', '--format=%(objectname) %(refname)', ...REF_DIRS];
+
+// Set once this git has refused `%(worktreepath)`, which it knows from 2.23 on: it is not asked for it again.
+let lacksWorktreePath = false;
+
+interface Listed {
+  readonly stamp: string;
+  readonly rows: ReadonlyArray<{ readonly sha: string; readonly ref: string; readonly folder: string }>;
+}
+
+async function forEachRef(dir: string, command: readonly string[]): Promise<Listed | null> {
+  // git speaks English here, so that its refusal of the field can be told from any other failure.
+  const listed = await git(dir, command, { env: { LC_ALL: 'C' } });
+  if (command === WITH_FOLDERS && listed.code !== 0 && (listed.stderr ?? '').includes('unknown field name')) {
+    lacksWorktreePath = true;
+    return null;
+  }
   noted(dir, command, listed, listed.code !== 0);
   if (listed.code !== 0) return null;
-  const ids = listed.stdout.split('\n').flatMap((line): [string, string][] => {
-    const [sha, ref] = line.trim().split(' ');
-    return sha !== undefined && ref !== undefined && FULL_SHA.test(sha) ? [[ref, sha]] : [];
+  const rows = listed.stdout.split('\n').flatMap((line) => {
+    const [named = '', folder = ''] = line.replace(/\r$/, '').split('\t');
+    const [sha, ref] = named.trim().split(' ');
+    return sha !== undefined && ref !== undefined && FULL_SHA.test(sha) ? [{ sha, ref, folder }] : [];
   });
-  branchesAt(dir, ids.map(([, sha]) => sha));
-  return { stamp: listed.stdout, ids: new Map(ids) };
+  return { stamp: listed.stdout, rows };
+}
+
+interface Worktree {
+  readonly folder: string;
+  // The full name of the branch checked out there, or ''.
+  readonly ref: string;
+}
+
+async function listWorktrees(dir: string): Promise<readonly Worktree[] | null> {
+  const command = ['worktree', 'list', '--porcelain'];
+  const run = await git(dir, command);
+  noted(dir, command, run, run.code !== 0);
+  if (run.code !== 0) return null;
+  const valueOf = (lines: readonly string[], key: string): string =>
+    lines.find((line) => line.startsWith(`${key} `))?.slice(key.length + 1) ?? '';
+  return run.stdout.replace(/\r/g, '').split('\n\n').flatMap((block) => {
+    const lines = block.split('\n');
+    const folder = valueOf(lines, 'worktree');
+    return folder === '' ? [] : [{ folder, ref: valueOf(lines, 'branch') }];
+  });
+}
+
+// The refs with their folders, taken from the list of worktrees where git cannot name them with the refs.
+async function listRefs(dir: string): Promise<Listed | null> {
+  if (!lacksWorktreePath) {
+    const listed = await forEachRef(dir, WITH_FOLDERS);
+    if (!lacksWorktreePath) return listed;
+  }
+  const [listed, worktrees] = await Promise.all([forEachRef(dir, WITHOUT_FOLDERS), listWorktrees(dir)]);
+  if (listed === null || worktrees === null) return null;
+  const folders = new Map(worktrees.map(({ ref, folder }) => [ref, folder]));
+  const rows = listed.rows.map((row) => ({ ...row, folder: folders.get(row.ref) ?? '' }));
+  return { stamp: rows.map((row) => `${row.sha} ${row.ref}\t${row.folder}`).join('\n'), rows };
+}
+
+// The local branches and origin's, or null when git cannot say (no repository, no git).
+export async function readRefs(dir: string): Promise<Refs | null> {
+  const listed = await listRefs(dir);
+  if (listed === null) return null;
+  branchesAt(dir, listed.rows.map(({ sha }) => sha));
+  let worktrees: Promise<readonly string[] | null> | undefined;
+  return {
+    stamp: listed.stamp,
+    ids: new Map(listed.rows.map(({ ref, sha }) => [ref, sha])),
+    folders: new Map(listed.rows.flatMap(({ ref, folder }) => (folder === '' ? [] : [[ref, folder] as const]))),
+    worktrees: () => (worktrees ??= listWorktrees(dir).then((found) => found?.map(({ folder }) => folder) ?? null)),
+  };
+}
+
+// The folders that could not be looked at, so that each is said once.
+const unreadFolders = new Set<string>();
+
+// The one spelling of a folder that is on disk: git prints a path with "/" and with its links followed. Null when there
+// is no such folder; undefined when that cannot be told.
+function folderOnDisk(folder: string): string | null | undefined {
+  try {
+    const real = fs.realpathSync.native(folder);
+    return fs.statSync(real).isDirectory() ? real : null;
+  } catch (error) {
+    const { code, message } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
+    if (!unreadFolders.has(folder)) console.warn(`git: the folder ${folder} could not be looked at: ${message}`);
+    unreadFolders.add(folder);
+    return undefined;
+  }
+}
+
+// Whether the branch is checked out in a folder that is still on disk, or `named` (the state file's Feature worktree,
+// which shows no branch during a rebase) is such a folder of the project. Null when that cannot be told.
+export async function hasOwnFolder(dir: string, refs: Refs, branch: string | null, named: string): Promise<boolean | null> {
+  const checkedOut = branch === null ? undefined : refs.folders.get(`${HEADS}${branch}`);
+  const own = checkedOut === undefined ? null : folderOnDisk(checkedOut);
+  if (typeof own === 'string') return true;
+  const none = own === undefined ? null : false;
+  const wanted = named === '' ? null : folderOnDisk(path.resolve(dir, named));
+  if (typeof wanted !== 'string') return wanted === undefined ? null : none;
+  const listed = await refs.worktrees();
+  if (listed === null) return null;
+  return listed.some((folder) => folderOnDisk(folder) === wanted) ? true : none;
 }
 
 // The commits of the branch `name`, here and as origin has it.
@@ -119,30 +220,43 @@ export async function namedOnBase(dir: string, number: number, mergedAt: string 
 
 // `<dir>\n<sha>` -> the refs at which this clone did not have it.
 const absent = new Map<string, string>();
+// The same keys, for those git could not look for the last time it was asked.
+const unanswered = new Set<string>();
 
-// The full id of a commit this clone has, or null.
-export async function fullSha(dir: string, sha: string, refs: Refs): Promise<string | null> {
+// The full id of a commit this clone has; null when it has none, undefined when git could not say.
+export async function findSha(dir: string, sha: string, refs: Refs): Promise<string | null | undefined> {
   if (!SHA.test(sha)) return null;
   const key = `${dir}\n${sha}`;
   if (absent.get(key) === refs.stamp) return null;
   const found = await once({ dir, key: ['sha', sha], of: [] }, async () => {
     const run = await git(dir, ['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
+    // git says 1 for a commit it does not have, and another code when it could not look.
+    if (run.code === 0 || run.code === 1) unanswered.delete(key);
+    else unanswered.add(key);
     return run.code === 0 ? run.stdout.trim() : null;
   });
-  if (found === null) absent.set(key, refs.stamp);
-  return found;
+  if (found !== null) return found;
+  if (unanswered.has(key)) return undefined;
+  absent.set(key, refs.stamp);
+  return null;
 }
 
-// Whether the history of `tip` holds `sha`; both are full ids.
-export async function isIn(dir: string, sha: string, tip: string): Promise<boolean> {
+// The full id of a commit this clone has, or null.
+export const fullSha = async (dir: string, sha: string, refs: Refs): Promise<string | null> =>
+  (await findSha(dir, sha, refs)) ?? null;
+
+// Whether the history of `tip` holds `sha`; both are full ids. Null when git could not say.
+export async function holds(dir: string, sha: string, tip: string): Promise<boolean | null> {
   const answer = await once({ dir, key: ['in', sha, tip], of: [sha, tip] }, async () => {
     const command = ['merge-base', '--is-ancestor', sha, tip];
     const run = await git(dir, command);
     noted(dir, command, run, run.code !== 0 && run.code !== 1);
     return run.code === 0 ? 'yes' : run.code === 1 ? 'no' : null;
   });
-  return answer === 'yes';
+  return answer === null ? null : answer === 'yes';
 }
+
+export const isIn = async (dir: string, sha: string, tip: string): Promise<boolean> => (await holds(dir, sha, tip)) === true;
 
 // When `sha` reached the base (ms), or null when git gives no date.
 export function entered(dir: string, sha: string, base: string): Promise<number | null> {

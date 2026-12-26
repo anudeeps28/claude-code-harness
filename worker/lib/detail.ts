@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from './http-json.js';
 import { loadFeature } from './board-files.js';
+import type { FeatureFacts } from './board-files.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
 import { gateOf } from './gate.js';
 import type { GateView } from './gate.js';
@@ -10,7 +11,11 @@ import type { Question } from './readers/questions.js';
 import { questionsOf } from './run-questions.js';
 import type { RunEntry } from './runs-file.js';
 import { branchChanges, compareBase, isBranchName, runGit } from './git.js';
-import { hasRun } from './board-classify.js';
+import { peekProof, putRight } from './proof.js';
+import type { Proof } from './proof.js';
+import { startedInTerminal, workBegun } from './board-classify.js';
+import { hasStarted } from './board-place.js';
+import type { RunSigns } from './board-place.js';
 import type { BranchChanges } from './git.js';
 import { copyNumbers, planWarnings } from './plan-versions.js';
 import type { Project } from './projects.js';
@@ -108,6 +113,13 @@ async function commitsOf(cwd: string, base: string, branch: string, stories: Sto
   return [...logged, ...saved];
 }
 
+// The stories as the board has them (lib/board-place.ts).
+function storiesOf(facts: FeatureFacts | null): Stories {
+  return (facts?.state.stories ?? []).map((s) => ({
+    sid: s.sid, title: s.title, status: s.status, commit: s.commit ?? '', started: s.started ?? '', finished: s.finished ?? '',
+  }));
+}
+
 async function changesOf(cwd: string, base: string, branch: string): Promise<BranchChanges> {
   if (branch === '' || base === '') return { changes: null, reason: 'feature-state.md names no feature-branch or base' };
   return branchChanges(cwd, base, branch);
@@ -123,6 +135,7 @@ export async function featureDetail(
   workerRuns: ReadonlySet<string> = new Set(),
   context: { readonly tokens: number; readonly window: number } | null = null,
   saved?: RunEntry,
+  signs: Omit<RunSigns, 'project'> = {},
 ): Promise<FeatureDetail> {
   const folder = checkedFolder(project.path, 'features', fid);
   if (folder.dir === null) throw new HttpError(404, `unknown feature: ${fid}`);
@@ -130,9 +143,11 @@ export async function featureDetail(
   const loaded = loadFeature(project.path, project.id, fid);
   const facts = loaded.value;
   const header = facts?.state.header ?? {};
-  const stories: Stories = (facts?.state.stories ?? []).map((s) => ({
-    sid: s.sid, title: s.title, status: s.status, commit: s.commit ?? '', started: s.started ?? '', finished: s.finished ?? '',
-  }));
+  const proof = facts === null ? null : await peekProof(project, facts);
+  const ownRun = workerRuns.has(`${project.id}/${fid}`);
+  const right = facts === null || proof === null
+    ? facts : putRight(facts, proof, hasStarted(facts, { ...signs, project: project.id }, proof));
+  const stories = storiesOf(right);
   const base = header.base ?? '';
   const branch = header['feature-branch'] ?? '';
   const cwd = await workFolder(project.path, header['feature-worktree'] ?? '');
@@ -150,8 +165,8 @@ export async function featureDetail(
     commits: await commitsOf(cwd, base, branch, stories),
     plan: { version: numbers[numbers.length - 1] ?? 0, text: plan.text },
     changes: changes.changes,
-    readOnly: facts !== null && hasRun(facts) && !workerRuns.has(`${project.id}/${fid}`),
-    contextUsed: context !== null && workerRuns.has(`${project.id}/${fid}`) ? percentOf(context) : null,
+    readOnly: right !== null && startedInTerminal(right, workBegun(facts as FeatureFacts, proof), ownRun),
+    contextUsed: context !== null && ownRun ? percentOf(context) : null,
     gate: gateOf(project, fid, saved),
     questions: questionsOf(project.path, fid).questions.map(({ id, kind, text, options, answer }) => ({ id, kind, text, options, answer })),
     warnings: [

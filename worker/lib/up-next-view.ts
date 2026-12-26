@@ -12,7 +12,7 @@ import { readTrackerItems } from './readers/tracker-local.js';
 import type { TrackerItem } from './readers/tracker-local.js';
 import { readRuns, readSavedRuns, runKey, unknownKeys, unknownWarnings } from './runs-file.js';
 import { DEFAULT_SLOTS, readRunSettings, withoutHome } from './settings.js';
-import { slotHolders } from './slots.js';
+import { freedBuilds, slotHolders } from './slots.js';
 
 const RESUMES = 'Resumes at the next free slot';
 const PLAN_WAITS = 'Plan waits for a free slot';
@@ -45,6 +45,8 @@ export interface UpNextView {
   readonly starting: ReadonlySet<string>;
   // Features that hold a slot although their run has ended, each with why it could not be carried on, if that was tried.
   readonly stopped: ReadonlyMap<string, string | undefined>;
+  // Builds of the worker's that have ended and hold no slot.
+  readonly freed: ReadonlySet<string>;
   // Builds that are pausing, paused or parked.
   readonly controls: ReadonlyMap<string, CardControl>;
   // Entries that are resumed builds.
@@ -66,6 +68,7 @@ export const EMPTY_UP_NEXT: UpNextView = {
   notes: new Map(),
   starting: new Set(),
   stopped: new Map(),
+  freed: new Set(),
   controls: new Map(),
   resumes: new Set(),
   planning: new Set(),
@@ -111,6 +114,7 @@ export function upNextView(home: string, said: Said): UpNextView {
     notes: said.notes,
     starting,
     stopped: new Map([...holders].filter((key) => !starting.has(key)).map((key) => [key, runs.find((r) => runKey(r.project, r.fid) === key)?.why])),
+    freed: freedBuilds(projects, runs, holders),
     controls: controlsOf(projects, runs, items, holders),
     resumes: new Set(items.filter((e) => e.resume === true).map((e) => runKey(e.project, e.fid))),
     planning: new Set([

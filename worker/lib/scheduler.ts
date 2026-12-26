@@ -13,10 +13,10 @@ import type { Project } from './projects.js';
 import { addToQueue, checkAddable, dropFromQueue, readQueue, removeFromQueue, reorderQueue } from './queue.js';
 import type { QueueEntry, QueueKey } from './queue.js';
 import { readTrackerItems } from './readers/tracker-local.js';
-import { readSavedRuns, runKey } from './runs-file.js';
+import { entryOf, readRuns, readSavedRuns, runKey } from './runs-file.js';
 import type { Runs } from './runs.js';
 import { readRunSettings } from './settings.js';
-import { featureOver, gateReached, hasRoom, proveEnded } from './slots.js';
+import { featureOver, gateReached, hasRoom, proveEnded, saveFreed } from './slots.js';
 import { exists } from './spawn.js';
 import { queueView, upNextView } from './up-next-view.js';
 import type { QueueItem, Said, UpNextView } from './up-next-view.js';
@@ -184,7 +184,7 @@ async function consider(
   const startedAlready = entry.id !== undefined && saved.runs.some((r) => r.queued === entry.id && runKey(r.project, r.fid) === key);
   // Or finished since it was added, or with its PR open since: built in a terminal.
   // For a planning request: its gate was shown, or its plan approved, since.
-  const builtSince = entry.over !== true && (featureOver(project, entry.fid) || (entry.kind === 'plan' && gateReached(project, entry.fid)));
+  const builtSince = entry.over !== true && (featureOver(project, entry.fid, entryOf(saved.runs, entry)?.startedBy) || (entry.kind === 'plan' && gateReached(project, entry.fid)));
   if (startedAlready || builtSince) return leave(options, state, entry);
   if (await shippedSince(project, entry)) return leave(options, state, entry);
   const left = leftToAdder(entry);
@@ -197,7 +197,7 @@ async function consider(
   const held = entry.kind === 'plan' ? null : (unstartable(entry.fid, items) ?? (await waitingFor(project, entry.fid, items)));
   const total = readRunSettings(home).slots;
   // A Feature merged since its run ended holds no slot.
-  await proveEnded(readProjects(home), saved.runs);
+  await proveEnded(home, readProjects(home), saved.runs);
   // The board works out what holds a Feature by itself, so only a failed start is kept here.
   const projects = readProjects(home);
   if (held !== null || !hasRoom(projects, saved, key, total)) {
@@ -213,13 +213,14 @@ async function consider(
 }
 
 // For a parked build an open PR is not the end of it: only one that is over, or merged, leaves.
-async function parkedIsOver(project: Project, fid: string): Promise<boolean> {
-  if (featureOver(project, fid)) return true;
+async function parkedIsOver(home: string, project: Project, fid: string): Promise<boolean> {
   const proof = await proofOf(project, fid);
-  return proof !== null && isMerged(proof);
+  if (proof !== null && isMerged(proof)) return true;
+  return featureOver(project, fid, entryOf(readRuns(home), { project: project.id, fid })?.startedBy);
 }
 
 async function passOnce(options: SchedulerOptions, state: State): Promise<void> {
+  saveFreed(options.home);
   const { items, problem } = readQueue(options.home);
   if (problem !== undefined) return console.warn(`up next: ${problem}`);
   const { order } = state;
@@ -234,7 +235,7 @@ async function passOnce(options: SchedulerOptions, state: State): Promise<void> 
     try {
       // Parking is only for unfinished builds, so one that is over now was built in a terminal and leaves the list.
       if (current.parked === true) {
-        if (await parkedIsOver(project, current.fid)) leave(options, state, current);
+        if (await parkedIsOver(options.home, project, current.fid)) leave(options, state, current);
         continue;
       }
       const found = await consider(options, state, project, current, order, turnedAway);
@@ -301,7 +302,7 @@ async function shownShipped(project: Project, fid: string): Promise<boolean> {
 
 async function add(options: SchedulerOptions, state: State, { project, fid, kind, before }: Added): Promise<number> {
   await options.runs.check(project, fid, kind);
-  const added = { project: project.id, fid, kind, over: featureOver(project, fid) || (await shownShipped(project, fid)) };
+  const added = { project: project.id, fid, kind, over: (await shownShipped(project, fid)) || featureOver(project, fid) };
   checkAddable(options.home, added);
   const undo = await before?.();
   let position: number;

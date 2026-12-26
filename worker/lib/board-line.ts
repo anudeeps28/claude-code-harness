@@ -6,6 +6,7 @@ const MINUTE = 60 * 1000;
 
 export const READY = 'Ready · starts at the next free slot';
 export const WRITING_PLAN = 'Writing its plan · plan gate next';
+export const STARTING = 'Starting';
 
 const STEP_WORDS: Readonly<Record<string, string>> = {
   interface: 'writing the interface',

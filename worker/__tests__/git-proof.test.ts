@@ -1,11 +1,15 @@
 // What only looks merged is not (story 6jG5GQHcrpg29Qp2: AC7). Each case has a twin that differs in that one thing and is
 // Merged. A fork's PR of the same name is left out by get-branch-prs.sh itself: code-platform's tests prove that.
+// And what counts as a story's save (story 6jG5GQMCRg2xXqGR: AC5).
 import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   branchOf, branchPrs, columnsOf, feature, gitAt, isolateHome, localWorker, mergeCommit, MINUTE, pr, repo, save, settles, squash,
 } from './proof-helpers.js';
+import { cleanup } from './helpers.js';
+import { hasOwnFolder, offBase, readRefs, storySaves } from '../lib/readers/git-proof.js';
 import type { Pr } from './proof-helpers.js';
 
 isolateHome();
@@ -143,5 +147,57 @@ test('AC7 what must not read as merged', async (t) => {
     for (const [name, value] of Object.entries(expected)) t.diagnostic(`${name}: ${value}`);
   } finally {
     await worker.dispose();
+  }
+});
+
+// Each message, and the stories it saves. The ids are parts of one another, and "." stands for itself alone.
+const MESSAGES: ReadonlyArray<readonly [string, readonly string[]]> = [
+  ['one\n\nStory: #S1', ['S1']],
+  ['two\n\nStory: #S10', ['S10']],
+  ['three\n\nStory: #S.1', ['S.1']],
+  ['four\n\nStory: #Sx1', ['Sx1']],
+  ['five\n\nStory: #S1 and more', []],
+  ['six\n\nsee Story: #S1', []],
+  ['seven\n\nStory: #S1, #S10', []],
+  ['eight: Story: #S1', []],
+];
+
+test("AC5 a save with the story's number, whole line", async () => {
+  const folder = repo();
+  // Every message once on the branch and once on the base.
+  gitAt(folder, ['checkout', '-q', '-b', BRANCH, 'main']);
+  for (const [message] of MESSAGES) gitAt(folder, ['commit', '-q', '--allow-empty', '-m', `${message}`]);
+  gitAt(folder, ['checkout', '-q', 'main']);
+  for (const [message] of MESSAGES) gitAt(folder, ['commit', '-q', '--allow-empty', '-m', `base ${message}`]);
+  const tip = (name: string): string => gitAt(folder, ['rev-parse', name]);
+  const subjectOf = (sha: string): string => gitAt(folder, ['log', '-1', '--format=%s', sha]);
+  const said = (saves: ReadonlyArray<{ sha: string; stories: readonly string[] }> | null) =>
+    Object.fromEntries((saves ?? []).filter((s) => s.stories.length > 0).map((s) => [subjectOf(s.sha), [...s.stories]]));
+  const expected = (lead: string) => Object.fromEntries(MESSAGES.filter(([, stories]) => stories.length > 0)
+    .map(([message, stories]) => [`${lead}${message.split('\n')[0]}`, [...stories]]));
+  try {
+    const onBase = await storySaves(folder, [tip('main')]);
+    const onBranch = await offBase(folder, [tip(BRANCH)], [tip('main')]);
+    assert.deepEqual(said(onBase), expected('base '), 'on the base');
+    assert.equal(onBranch?.length, MESSAGES.length, 'companion: every commit of the branch was read');
+    assert.deepEqual(said(onBranch), expected(''), 'on the branch');
+  } finally {
+    cleanup(path.dirname(folder));
+  }
+});
+
+// A name too long for the system is an error that says nothing about the folder. Windows calls such a path missing.
+test('AC1 only a folder that is missing is no folder: any other error cannot tell', { skip: process.platform === 'win32' }, async (t) => {
+  const warn = t.mock.method(console, 'warn', () => undefined);
+  const folder = repo();
+  try {
+    const refs = await readRefs(folder);
+    assert.ok(refs);
+    assert.equal(await hasOwnFolder(folder, refs, null, 'gone'), false, 'companion: a missing folder is none');
+    assert.equal(warn.mock.callCount(), 0, 'and nothing is said about it');
+    assert.equal(await hasOwnFolder(folder, refs, null, 'x'.repeat(5000)), null);
+    assert.equal(warn.mock.calls.filter((c) => String(c.arguments[0]).includes('ENAMETOOLONG')).length, 1, 'logged');
+  } finally {
+    cleanup(path.dirname(folder));
   }
 });

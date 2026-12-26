@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). This project adh
 
 ### Added
 
+- **Running and the story bars come from the app and git (Feature #6j2VQPRQQ8Xff9r2).** A Feature's column is worked out afresh each time, and the first yes decides: all its work is on main; it has an open PR; its build has started (the worker started it, or its branch is checked out in its own folder); none of these, which is Up next. A build is in Running from the moment it starts ("Starting"), and a planning run stays in Up next. A story's bar, and its status in the Feature's detail, follow the save in git with its `Story: #<sid>` line, whatever the Feature's files say. An open question, a plan gate, a stuck story or a stopped build puts the card in Needs you from any column, Merged too.
+
 - **Merged and In PR come from git and GitHub (Feature #6j2VQPRQQ8Xff9r2).** A Feature is Merged when every story of its plan is on main (by its `Story: #<sid>` save or a merged PR, a squash too) and no PR of its branch is open, whatever its files say; an open PR puts it in In PR, and a part that is in shows as "3 of 5 merged". A Feature that waits for it starts only then, not on the first of several PRs. The code platform gains `get-branch-prs.sh`, and the worker keeps its answers in `~/.harness/pull-requests.json`, so the board stays as it was while GitHub cannot be reached.
 
 - **The desktop app sends the worker's access key (Feature #6j2VQPRQQ8Xff9r2).** It reads `~/.harness/token` and Electron adds it to requests to the worker and to nothing else; the page, its address and the logs never hold it.

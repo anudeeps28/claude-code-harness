@@ -10,7 +10,7 @@ import { readRunSettings } from '../lib/settings.js';
 import { limitMsOf, viewOf } from '../lib/watchdog.js';
 import { createRunWatch } from '../lib/run-watch.js';
 import type { AgentRun } from '../lib/agents/adapter.js';
-import { cleanup, request, tempHome, useToken } from './helpers.js';
+import { cleanup, ownFolder, request, tempHome, useToken } from './helpers.js';
 import { runProject } from './run-helpers.js';
 import { board, cardOf, cardSaying, eventually } from './queue-helpers.js';
 import { featureState, openEvents, RUNNING_S1, writeProjectsFile } from './sse.js';
@@ -94,6 +94,7 @@ test('AC2 a silent run is stuck after the limit; a changed feature-state.md, a r
   try {
     // A terminal build: its last activity is long past and the worker has no run of it.
     fs.writeFileSync(path.join(worker.project, 'tasks', 'features', 'F6', 'progress.log'), '[harness] ts=2026-12-10T10:00:00Z feature=F6 story=S1 event=story-started phase=coding\n');
+    ownFolder(worker.project, 'feature/F6-live');
     await worker.build('F2', [...working, ...stateChanges('F2'), STAY]);
     await worker.build('F3', [...working, ...emit(commandStarted('toolu_long', 'npm test')), { gate: 'command' }, ...emit(commandEnded('toolu_long')), STAY]);
     await worker.build('F4', [...working, ...emit(RETRY), STAY]);

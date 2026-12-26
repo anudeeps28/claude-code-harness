@@ -56,6 +56,25 @@ export function save(folder: string, branch: string, sid: string | null, when: n
   return sha;
 }
 
+// A folder of its own for `branch`, beside the project, as `git worktree add` makes it; a new branch starts at main.
+export function worktree(folder: string, branch: string): string {
+  files += 1;
+  const at = path.join(path.dirname(folder), `folder-${files}`);
+  const known = gitAt(folder, ['branch', '--list', branch]) !== '';
+  gitAt(folder, ['worktree', 'add', '-q', ...(known ? [at, branch] : ['-b', branch, at, 'main'])]);
+  return at;
+}
+
+// One commit in a branch's own folder, with the story's line unless `sid` is null.
+export function saveIn(work: string, sid: string | null, when: number = Date.now() - MINUTE): string {
+  files += 1;
+  const name = `work-${files}.txt`;
+  fs.writeFileSync(path.join(work, name), `${name}\n`);
+  gitAt(work, ['add', name], when);
+  gitAt(work, ['commit', '-q', '-m', sid === null ? 'A fix' : `Work\n\nStory: #${sid}`], when);
+  return gitAt(work, ['rev-parse', 'HEAD']);
+}
+
 export const mergeCommit = (folder: string, what: string, when: number = Date.now() - MINUTE): void => {
   gitAt(folder, ['merge', '-q', '--no-ff', '-m', 'merge', what], when);
 };
@@ -80,6 +99,10 @@ export interface FeatureSpec {
   readonly skipped?: readonly string[];
   // Stories the file says are committed, as this commit.
   readonly commits?: Readonly<Record<string, string>>;
+  // What the file says of a story in place of "pending", such as 'stuck' or 'running step=tests'.
+  readonly says?: Readonly<Record<string, string>>;
+  // The `feature-worktree:` line.
+  readonly folder?: string;
   readonly log?: readonly string[];
 }
 
@@ -90,18 +113,25 @@ export function feature(folder: string, fid: string, spec: FeatureSpec): void {
   const dir = path.dirname(stateFile(folder, fid));
   const line = (sid: string): string => {
     const commit = spec.commits?.[sid];
-    const status = spec.skipped?.includes(sid) === true ? 'skipped' : commit === undefined ? 'pending' : 'committed';
+    const status = spec.says?.[sid] ?? (spec.skipped?.includes(sid) === true ? 'skipped' : commit === undefined ? 'pending' : 'committed');
     return `story ${sid}: status=${status} title=Story ${sid} blockers=${commit === undefined ? '' : ` commit=${commit}`} attempts=0`;
   };
   write(stateFile(folder, fid), [
     `# Feature state - ${fid}`, '', `feature: ${fid}`, `title: Feature ${fid}`, 'plan-approved: yes', 'base: main',
-    `feature-branch: ${branchOf(fid)}`, 'phase: coding', 'updated: 2026-12-10T10:00:00Z', 'gate-shown: yes', '', '## Stories', '',
+    `feature-branch: ${branchOf(fid)}`,
+    ...(spec.folder === undefined ? [] : [`feature-worktree: ${spec.folder}`]), 'phase: coding', 'updated: 2026-12-10T10:00:00Z', 'gate-shown: yes', '', '## Stories', '',
     ...[...spec.stories, ...(spec.stateOnly ?? [])].map(line), '',
   ].join('\n'));
   const planned = [...spec.stories, ...(spec.planOnly ?? [])];
   write(path.join(dir, 'plan.md'), ['# Plan', '', ...planned.flatMap((sid) => [`## Story #${sid} — Story ${sid}`, '', 'Text.', ''])].join('\n'));
   const events = ['event=phase phase=coding detail="sample"', ...(spec.log ?? [])];
   write(path.join(dir, 'progress.log'), events.map((e) => `[harness] ts=2026-12-10T10:00:00Z feature=${fid} ${e}\n`).join(''));
+}
+
+// A line written just now, so that the Feature does not read as quiet.
+export function stirs(folder: string, fid: string): void {
+  const log = path.join(path.dirname(stateFile(folder, fid)), 'progress.log');
+  fs.appendFileSync(log, `[harness] ts=${new Date().toISOString()} feature=${fid} event=phase phase=coding detail="sample"\n`);
 }
 
 export const prOpened = (number: number): string => `event=pr-opened phase=shipping detail="PR #${number}"`;
@@ -170,6 +200,8 @@ export interface ShownCard {
   readonly status: string;
   readonly line: string;
   readonly lane: string;
+  readonly stories: ReadonlyArray<{ readonly sid: string; readonly bar: string }>;
+  readonly need: { readonly kind: string; readonly text: string } | null;
 }
 
 export interface ShownBoard {
@@ -211,6 +243,8 @@ export const columnsOf = async (port: number): Promise<Record<string, string>> =
 export interface LocalWorker {
   readonly port: number;
   readonly home: string;
+  // Stops the worker and leaves the folders, for another worker on the same home.
+  close(): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -221,11 +255,14 @@ export async function localWorker(folders: Readonly<Record<string, string>>, kep
   fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ claudePath: defaultStub().path }));
   const server = await startServer({ home, port: 0, ...(keptMs === undefined ? {} : { timings: { mergeKeptMs: keptMs } }) });
   useToken(server.port, home);
+  let closed: Promise<void> | undefined;
+  const close = (): Promise<void> => (closed ??= server.close());
   return {
     port: server.port,
     home,
+    close,
     dispose: async () => {
-      await server.close();
+      await close();
       cleanup(path.dirname(home), ...Object.values(folders).map((f) => path.dirname(f)));
     },
   };

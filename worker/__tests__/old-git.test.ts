@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { findOnPath, resetGitPathCache } from '../lib/git.js';
 import { updateBase } from '../lib/git-update.js';
-import { fetchCommit } from '../lib/readers/git-proof.js';
+import { fetchCommit, hasOwnFolder, readRefs } from '../lib/readers/git-proof.js';
 import { cleanup, git, tempDir } from './helpers.js';
-import { gitAt, isolateHome, repo } from './proof-helpers.js';
+import { gitAt, isolateHome, repo, worktree } from './proof-helpers.js';
 import { addOrigin } from './queue-helpers.js';
 
 isolateHome();
@@ -23,6 +23,16 @@ if (!windows) {
   fs.writeFileSync(path.join(bin, 'git'), [
     '#!/bin/sh',
     `here='${bin}'`,
+    // git before 2.23 knows no %(worktreepath).
+    'case " $* " in *" for-each-ref "*)',
+    '  echo "$*" >> "$here/refs.log"',
+    '  case "$*" in *worktreepath*)',
+    '    if [ -f "$here/old-refs" ]; then',
+    '      if [ "$LC_ALL" = C ]; then said="fatal: unknown field name"; else said="Schwerwiegend: unbekannter Feldname"; fi',
+    '      echo "$said: worktreepath" >&2; exit 128',
+    '    fi;;',
+    '  esac;;',
+    'esac',
     'case " $* " in *" fetch "*)',
     '  echo "$*" >> "$here/fetches.log"',
     '  case " $* " in *" --no-write-fetch-head "*)',
@@ -102,5 +112,27 @@ test('AC7 with such a git a single commit is still brought', { skip: windows }, 
     assert.equal(withOption().at(-1), false);
   } finally {
     dispose();
+  }
+});
+
+test('AC1 with a git that does not know %(worktreepath) the branches and their folders are still read', { skip: windows }, async () => {
+  const folder = repo();
+  fs.writeFileSync(path.join(bin, 'old-refs'), '');
+  const refsLog = path.join(bin, 'refs.log');
+  try {
+    const at = worktree(folder, 'feature/F1-work');
+    const main = gitAt(folder, ['rev-parse', 'main']);
+    for (let look = 0; look < 2; look += 1) {
+      const refs = await readRefs(folder);
+      assert.ok(refs, 'the branches are read');
+      assert.equal(refs.ids.get('refs/heads/main'), main);
+      assert.equal(refs.folders.get('refs/heads/feature/F1-work'), fs.realpathSync.native(at));
+      assert.equal(await hasOwnFolder(folder, refs, 'feature/F1-work', ''), true);
+    }
+    const asked = fs.readFileSync(refsLog, 'utf8').split('\n').filter(Boolean).map((line) => line.includes('worktreepath'));
+    assert.deepEqual(asked, [true, false, false], 'the field is asked for once');
+  } finally {
+    fs.rmSync(path.join(bin, 'old-refs'), { force: true });
+    cleanup(path.dirname(folder));
   }
 });

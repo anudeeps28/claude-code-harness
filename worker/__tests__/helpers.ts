@@ -283,6 +283,13 @@ export function copyFixture(name: string, asName: string = name): string {
   return fs.realpathSync.native(target);
 }
 
+// A copy that is removed when the test ends. The fixtures lie inside this repository, where git would answer for them.
+export function fixtureCopy(t: { after(done: () => void): void }, name: string): string {
+  const folder = copyFixture(name);
+  t.after(() => cleanup(path.dirname(folder)));
+  return folder;
+}
+
 // The moment every git fixture's history is dated, so a test's `now` can be written relative to it.
 export const FIXTURE_TIME = '2026-12-10T10:00:00Z';
 
@@ -305,6 +312,13 @@ export function git(folder: string, args: readonly string[], dated = true): stri
   }
   const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...NO_AUTO_MAINTENANCE];
   return execFileSync('git', ['-C', folder, ...identity, ...args], { encoding: 'utf8', env }).trim();
+}
+
+// The branch and folder a terminal build has: each branch, new from main, checked out in a folder beside the project.
+export function ownFolder(project: string, ...branches: readonly string[]): void {
+  for (const branch of branches) {
+    git(project, ['worktree', 'add', '-q', '-b', branch, path.join(path.dirname(project), `own-${branch.split('/').join('-')}`), 'main']);
+  }
 }
 
 export interface GitProject {
@@ -352,7 +366,11 @@ export function gitFixtureProject(fixture: string, merged: boolean): GitProject 
   for (const name of Object.keys(files)) {
     if (!name.endsWith('/feature-state.md')) continue;
     const file = path.join(project.folder, ...name.split('/'));
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('@SHA@').join(project.sha));
+    const text = fs.readFileSync(file, 'utf8').split('@SHA@').join(project.sha);
+    fs.writeFileSync(file, text);
+    // The branch the state file names holds that commit too, as a real Feature's does.
+    const branch = /^feature-branch: (\S+)/m.exec(text)?.[1];
+    if (branch !== undefined) git(project.folder, ['branch', '-q', branch, project.sha]);
   }
   return project;
 }

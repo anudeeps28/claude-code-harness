@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { checkedFolder, readFeatureText } from '../feature-file.js';
 
-const PLAN_STORY = /^## +Story +#([A-Za-z0-9_-]+)/;
+const PLAN_STORY = /^## +Story +#([A-Za-z0-9_.-]*[A-Za-z0-9_-])/;
 const OPENING = /^\s*(`{3,}|~{3,})(.*)$/;
 const CLOSING = /^\s*(`{3,}|~{3,})\s*$/;
 

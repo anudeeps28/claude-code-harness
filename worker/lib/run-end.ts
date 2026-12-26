@@ -57,7 +57,7 @@ export async function settlePlan(home: string, project: Project | undefined, ent
 export async function settleEnded(home: string, project: Project | undefined, of: RunEntry, leftOn: readonly string[]): Promise<void> {
   if (savedRun(home, of)?.state !== 'running') return;
   const reached = await settlePlan(home, project, of);
-  const over = reached.reached === true || (project !== undefined && of.kind !== 'plan' && nothingLeft(project, of.fid));
+  const over = reached.reached === true || (project !== undefined && of.kind !== 'plan' && nothingLeft(project, of.fid, of.startedBy));
   const locks = over || project === undefined ? [] : await gitLocks(project, of.fid);
   // Read after the wait: a control may have been pressed meanwhile.
   const now = savedRun(home, of);

@@ -1,4 +1,5 @@
-// What happens to an entry of Up next while it waits (story 6j2VRh5Jr3ChMJM2: AC1, AC2, AC4, AC7).
+// What happens to an entry of Up next while it waits (story 6j2VRh5Jr3ChMJM2: AC1, AC2, AC4, AC7), also once it has its
+// own branch and folder (story 6jG5GQMCRg2xXqGR: AC10).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,7 +11,8 @@ import {
   addOrigin, blockedFeature, blockerFeature, built, cardOf, cardSaying, eventually, finish, finishingScript, NO_PR, putQueue, queue,
   queueFile, READY, runOf,
 } from './queue-helpers.js';
-import { featureState, RUNNING_S1 } from './sse.js';
+import { branchPrs, mergeCommit, pr, saveIn, worktree } from './proof-helpers.js';
+import { featureState, PENDING_S1, RUNNING_S1 } from './sse.js';
 
 const featureDir = (project: string, fid: string) => path.join(project, 'tasks', 'features', fid);
 
@@ -75,6 +77,57 @@ test('AC1 a Feature that was finished or has its PR open leaves Up next without 
     assert.equal((await cardOf(rig.worker.port, 'proj', 'F3')).status, NO_PR);
     assert.equal(runOf(rig, 'F2'), undefined);
     assert.equal(runOf(rig, 'F3'), undefined);
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC10 your place in the list beats a branch and folder, a PR beats your place', async () => {
+  const fids = ['F1', 'F2', 'F3', 'F4'];
+  // Each has its own story id, as real Features do: a save names its story by the id alone.
+  const own = (fid: string) => [fid, { story: PENDING_S1.replace('story S1:', `story S-${fid}:`) }] as const;
+  const project = runProject('proj', Object.fromEntries(['F0', ...fids].map(own)));
+  const platform = branchPrs(project);
+  // Each has its own branch and folder, with its one story saved.
+  const work = Object.fromEntries(fids.map((fid) => {
+    const folder = worktree(project, `feature/${fid}-live`);
+    return [fid, { folder, head: saveIn(folder, `S-${fid}`) }];
+  }));
+  // F3's work is in an open PR, with no line in its log.
+  platform.set('feature/F3-live', [pr(41, 'open', work['F3']!.head)]);
+  const rig = await startRig({ stub: { script: finishingScript() }, settings: { slots: 1 }, projects: { proj: project } });
+  const shown = async (fid: string) => {
+    const card = await cardOf(rig.worker.port, 'proj', fid);
+    return [card.column, card.position];
+  };
+  const columnIs = (fid: string, column: string, what: string) =>
+    eventually(async () => ((await shown(fid))[0] === column ? true : undefined), what);
+  try {
+    // With no place in the list, the branch and folder put each in Running, and the PR puts F3 in In PR.
+    await columnIs('F3', 'inPr', 'companion: F3 has its open PR');
+    for (const fid of ['F1', 'F2', 'F4']) assert.deepEqual(await shown(fid), ['running', null], `${fid}: not in the list`);
+
+    await queue(rig, 'proj', 'F0');
+    await built(rig, 'F0');
+    for (const fid of fids) await queue(rig, 'proj', fid);
+    for (const fid of ['F1', 'F2', 'F4']) assert.deepEqual(await shown(fid), ['upNext', fids.indexOf(fid) + 1], `${fid}: in line`);
+    assert.match(queueFile(rig.home), /"F3"/, 'companion: F3 is listed too');
+    assert.equal((await shown('F3'))[0], 'inPr', 'F3: its open PR beats its place');
+
+    // F4 is put aside, as a Park leaves it.
+    const file = path.join(rig.home, 'queue.json');
+    const saved = JSON.parse(queueFile(rig.home)) as { items: ReadonlyArray<{ fid: string }> };
+    const items = saved.items.map((item) => (item.fid === 'F4' ? { ...item, parked: true } : item));
+    fs.writeFileSync(file, JSON.stringify({ ...saved, items }));
+    assert.deepEqual(await shown('F4'), ['upNext', null], 'F4: parked, although its branch and folder are there');
+    mergeCommit(project, work['F4']!.head);
+    await columnIs('F4', 'merged', 'F4: merged beats its place');
+
+    // Its turn comes: F1 starts and is then in Running.
+    finish(rig, 'F0');
+    await built(rig, 'F1');
+    await columnIs('F1', 'running', 'F1 is Running once it has started');
+    assert.deepEqual(await shown('F2'), ['upNext', 1], 'the next in line waits');
   } finally {
     await rig.dispose();
   }

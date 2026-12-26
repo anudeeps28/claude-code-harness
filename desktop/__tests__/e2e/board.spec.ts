@@ -5,7 +5,7 @@ import path from 'node:path';
 import { askWorker, type OpenApp, openApp, packaged } from './support/launch.js';
 import { control, copyApp } from './support/standins.js';
 import {
-  desktopDir, HOSTILE_TITLE, removeDir, repoRoot, tempDir, writeBoardWorld, writeFeature, writeProject,
+  desktopDir, HOSTILE_TITLE, removeDir, repoRoot, tempDir, writeBoardWorld, writeFeature, writeProject, writeProofWorld,
 } from './support/world.js';
 
 const kind = packaged ? 'packaged' : 'built';
@@ -247,6 +247,37 @@ test('hover outlines the blocker and fades the rest (AC4)', async () => {
     for (const other of [waiting, blocker, others[1]!]) await expect(other).toHaveCSS('opacity', '1');
     await expect(others[2]!).toHaveCSS('opacity', '0.75');
   });
+});
+
+test('cards stand where git says, with nothing in the log (AC11)', async () => {
+  const home = tempDir('harness-home-');
+  try {
+    const project = writeProofWorld(home);
+    // The files alone would put all three in Up next.
+    for (const fid of ['landed', 'folder', 'idle']) {
+      const read = (name: string) => fs.readFileSync(path.join(project, 'tasks', 'features', fid, name), 'utf8');
+      const stories = read('feature-state.md').split('\n').filter((line) => line.startsWith('story '));
+      expect(stories, `${fid}: its stories`).toHaveLength(2);
+      for (const story of stories) expect(story, fid).toContain('status=pending');
+      expect(read('feature-state.md'), fid).not.toContain('commit=');
+      expect(read('progress.log'), fid).not.toMatch(/pr-opened|run-finished/);
+    }
+    const opened = await openApp({ home });
+    try {
+      const page = await boardOpen(opened);
+      for (const [title, feature] of [
+        ['Merged', 'Landed feature'], ['Running', 'Folder feature'], ['Up next', 'Idle feature'],
+      ] as const) {
+        await expect(card(page, title, feature), `${feature} stands in ${title}`).toBeVisible();
+        await expect(cards(page, title), `${title} holds it alone`).toHaveCount(1);
+      }
+      await picture(page, 'proof');
+    } finally {
+      await opened.close();
+    }
+  } finally {
+    removeDir(home);
+  }
 });
 
 // The packaged app carries its own worker, which cannot be held back.

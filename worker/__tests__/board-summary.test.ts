@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { buildBoard } from '../lib/board.js';
 import { MINUTE, T0, addFeature, atStep, emptyProject, question } from './board-world.js';
-import { cleanup, gitFixtureProject } from './helpers.js';
+import { cleanup, gitFixtureProject, ownFolder } from './helpers.js';
 
 const counts = (needsYou: number, upNext: number, running: number, inPr: number, merged: number) =>
   ({ needsYou, upNext, running, inPr, merged });
@@ -56,6 +56,7 @@ test('worst dot and open count per project (AC2, AC6)', async () => {
 
     // Working is more urgent than a PR.
     addFeature(pr.folder, 'building', { stories: atStep('code') });
+    ownFolder(pr.folder, 'feature/building-work');
     const both = await buildBoard([{ id: 'pr', path: pr.folder }], { now: new Date(T0 + 5 * MINUTE), workerRuns: new Set() });
     assert.deepEqual(both.all, { dot: 'live', open: 3, counts: counts(0, 1, 1, 1, 0) });
   } finally {

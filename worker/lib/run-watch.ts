@@ -70,11 +70,12 @@ const beginsTurn = (before: AgentStatus, now: AgentStatus): boolean =>
 function createFinisher({ project, fid, agent, planning }: RunWatchOptions) {
   // What was asked for in this turn: nothing, an end, or an end with nothing left to build.
   let asked: 'no' | 'end' | 'over' = 'no';
+  const began = Date.now();
   return {
     newTurn: (): void => void (asked = 'no'),
     decide: ({ tellsIdle }: AgentStatus, atTurnEnd: boolean): void => {
-      if (asked === 'over' || (tellsIdle && !saidByFiles(project, fid, planning))) return;
-      const over = featureOver(project, fid);
+      if (asked === 'over' || (tellsIdle && !saidByFiles(project, fid, planning, began))) return;
+      const over = featureOver(project, fid, began);
       // Asked again only when there is more to say: each time begins the wait for a shell anew.
       if (asked === 'end' && !over && !atTurnEnd) return;
       asked = over ? 'over' : 'end';

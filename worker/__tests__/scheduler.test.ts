@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { allGone } from './control-helpers.js';
-import { cleanup, git, request, spawnWorkerExpectExit, tempHome } from './helpers.js';
+import { cleanup, git, ownFolder, request, spawnWorkerExpectExit, tempHome } from './helpers.js';
 import { features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import {
@@ -37,7 +37,8 @@ test('AC1 a started Feature leaves the file and is read from its state', async (
     const idle = await cardOf(rig.worker.port, 'proj', 'F3');
     assert.deepEqual([idle.column, idle.status, idle.position], ['upNext', NOT_QUEUED, null]);
 
-    // What runs is read from the Feature's own files: with every worker list gone, it still shows in Running.
+    // What runs is read from git: with every worker list gone, its own branch and folder still show it in Running.
+    git(project, ['worktree', 'add', '-q', '-b', 'feature/F1-live', path.join(path.dirname(project), 'F1-work'), 'main']);
     const state = path.join(project, 'tasks', 'features', 'F1', 'feature-state.md');
     fs.writeFileSync(state, featureState([RUNNING_S1]));
     fs.rmSync(path.join(rig.home, 'queue.json'));
@@ -142,6 +143,7 @@ test('AC2 a run that ends tries again at once a start that was held back', async
 test('AC2 a build started in a terminal takes no slot', async () => {
   const project = runProject('proj', { F1: {}, T1: { story: RUNNING_S1 } });
   fs.writeFileSync(path.join(project, 'tasks', 'features', 'T1', 'progress.log'), `[harness] ts=${new Date().toISOString()} feature=T1 event=story-started phase=coding\n`);
+  ownFolder(project, 'feature/T1-live');
   const rig = await startRig({ stub: { hold: true }, settings: { slots: 1 }, projects: { proj: project } });
   try {
     assert.equal((await cardOf(rig.worker.port, 'proj', 'T1')).column, 'running', 'the terminal build shows as running');

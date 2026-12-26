@@ -100,7 +100,7 @@ async function liveBoard(home: string, projects: readonly Project[], { runs, sch
   // One reading of each project's branches for the runs and the cards.
   const readings = readingsOnce();
   // Before the slots are counted: a Feature merged since its run ended holds none.
-  await proveEnded(projects, readRuns(home), readings);
+  await proveEnded(home, projects, readRuns(home), readings);
   return buildBoard(projects, {
     readings, now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views(),
     ...(only === undefined ? {} : { only }),
@@ -131,7 +131,8 @@ function sendActivity(res: ServerResponse, home: string, query: URLSearchParams)
 
 // GET /api/features/<project>/<fid>. The ids come from the raw request path (a URL parser would drop `..`) and are
 // checked against the id pattern before anything is looked up or any path is built.
-async function sendFeature(res: ServerResponse, home: string, rawPath: string, runs: Runs): Promise<void> {
+async function sendFeature(res: ServerResponse, home: string, rawPath: string, live: Pick<Live, 'runs' | 'scheduler'>): Promise<void> {
+  const { runs, scheduler } = live;
   const parts = rawPath.slice(FEATURE_PREFIX.length).split('/').map((p) => decodeURIComponent(p));
   const [projectId, fid] = parts;
   if (parts.length !== 2 || !ID_PATTERN.test(projectId ?? '') || !ID_PATTERN.test(fid ?? '')) {
@@ -141,7 +142,11 @@ async function sendFeature(res: ServerResponse, home: string, rawPath: string, r
   const project = featureOf(home, projectId as string, fid as string, () => true);
   const context = runs.contextUsed(project.id, fid as string);
   const saved = entryOf(readRuns(home), { project: project.id, fid: fid as string });
-  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context, saved));
+  // What the board goes by, so that both give one answer; of this Feature only.
+  await proveEnded(home, [project], saved === undefined ? [] : [saved]);
+  const { planning, controls, starting, stopped } = scheduler.view();
+  const signs = { planning, controls, starting, stopped, live: runs.views() };
+  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context, saved, signs));
 }
 
 async function openStream(res: ServerResponse, hub: EventHub, query: URLSearchParams): Promise<void> {
@@ -220,7 +225,7 @@ async function featureRoutes(request: Request, live: Live): Promise<void> {
   if (await runRoute(asked, live.scheduler, live.streams)) return;
   if (await live.gates(asked, request.req)) return;
   if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(home, live, project, fid) })) return;
-  if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live.runs);
+  if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live);
 }
 
 async function cardOf(home: string, live: Live, project: Project, fid: string): Promise<BoardCard | undefined> {

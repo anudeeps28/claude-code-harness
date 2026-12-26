@@ -1,5 +1,5 @@
 // The /api/board shape of worker/README.md's Interface.
-import type { Readings } from './proof.js';
+import type { peekProof, Readings } from './proof.js';
 import type { Project } from './projects.js';
 import type { UpNextView } from './up-next-view.js';
 import type { LiveView } from './watchdog.js';
@@ -112,6 +112,8 @@ export interface BoardOptions {
   readonly live?: ReadonlyMap<string, LiveView>;
   // The readings of the projects' branches that were made for this board already.
   readonly readings?: Readings;
+  // What proves a Feature's work; only a test that gives the answers by hand sets it.
+  readonly prove?: typeof peekProof;
   // What waits and what holds a slot; without it nothing waits, and the slots in use are the started Features.
   readonly upNext?: UpNextView;
 }

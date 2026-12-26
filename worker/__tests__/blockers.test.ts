@@ -11,7 +11,7 @@ import type { Rig } from './run-helpers.js';
 import {
   blockedFeature, blockerFeature, blockersStandIn, built, cardSaying, lookupStandIn, queue, queueItems, runOf, squashOnMain, wake,
 } from './queue-helpers.js';
-import { branchOf, branchPrs, feature, mergeCommit, pr, prOpened, save, squash } from './proof-helpers.js';
+import { branchOf, branchPrs, feature, mergeCommit, pr, prOpened, save, shownCard, squash, worktree } from './proof-helpers.js';
 import { waitFor } from './sse.js';
 
 const sentinels = (...fids: string[]) => Object.fromEntries(fids.map((fid) => [fid, {}]));
@@ -201,6 +201,31 @@ test('AC6 the first of two merged PRs frees nobody', async () => {
     await sentinel(rig, 'S8');
     assert.equal(runOf(rig, 'F1'), undefined, 'the second PR is open');
     assert.match(await reasonOf(rig.worker.port, 'F1'), /^Starts after Feature B1 is merged/);
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC9 a Feature being built holds the one that waits', async () => {
+  const { project, shas } = fiveStories();
+  // Three of the five are in; the other two are being built, on B1's branch in its own folder.
+  mergeCommit(project, shas[2] as string);
+  worktree(project, BASE);
+  branchPrs(project);
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  try {
+    await queue(rig, 'proj', 'F1');
+    await sentinel(rig, 'S8');
+    // F1 has its approved plan and a slot is free: only B1 holds it.
+    assert.equal(runOf(rig, 'F1'), undefined, 'three of five is not merged');
+    assert.match(await reasonOf(rig.worker.port, 'F1'), /^Starts after Feature B1 is merged/);
+    const base = await shownCard(rig.worker.port, 'proj', 'B1');
+    assert.deepEqual([base.column, base.lane], ['running', 'running']);
+    assert.match(base.line, /^3 of 5 merged · /);
+
+    mergeCommit(project, shas[4] as string);
+    await wake(rig.worker.port);
+    await built(rig, 'F1');
   } finally {
     await rig.dispose();
   }

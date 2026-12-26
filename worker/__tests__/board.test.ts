@@ -8,7 +8,7 @@ import {
   FIXTURE_TIME,
   cleanup,
   copyFixture,
-  fixturesDir,
+  fixtureCopy,
   git,
   gitFixtureProject,
   postJson,
@@ -18,6 +18,7 @@ import {
   spawnWorker,
   tempHome,
   tempRepoWithBranch,
+  ownFolder,
 } from './helpers.js';
 import { featureState, issueText } from './sse.js';
 
@@ -66,12 +67,8 @@ test("each fixture lands in its column with DESIGN.md's status words (AC3)", asy
   for (const c of CASES) {
     const cleanups: string[] = [];
     try {
-      let folder = path.join(fixturesDir, c.fixture);
-      if (c.git) {
-        const project = gitFixtureProject(c.fixture, c.git === 'merged');
-        folder = project.folder;
-        cleanups.push(path.dirname(folder));
-      }
+      const folder = c.git ? gitFixtureProject(c.fixture, c.git === 'merged').folder : copyFixture(c.fixture);
+      cleanups.push(path.dirname(folder));
       const board = await buildBoard([{ id: c.fixture, path: folder }], { now: new Date(T0 + c.nowAfter), workerRuns: none });
       const label = `${c.fixture} (${c.column})`;
       const found = cardsIn(board, c.column).filter((card) => card.fid === c.fid);
@@ -94,12 +91,12 @@ test("each fixture lands in its column with DESIGN.md's status words (AC3)", asy
   }
 });
 
-test('counts and projects add up over two projects (AC3)', async () => {
+test('counts and projects add up over two projects (AC3)', async (t) => {
   const board = await buildBoard(
     [
-      { id: 'up-next', path: path.join(fixturesDir, 'up-next') },
-      { id: 'plan-gate', path: path.join(fixturesDir, 'plan-gate') },
-      { id: 'running-terminal', path: path.join(fixturesDir, 'running-terminal') },
+      { id: 'up-next', path: fixtureCopy(t, 'up-next') },
+      { id: 'plan-gate', path: fixtureCopy(t, 'plan-gate') },
+      { id: 'running-terminal', path: fixtureCopy(t, 'running-terminal') },
     ],
     { now: new Date(T0 + 5 * MINUTE), workerRuns: none },
   );
@@ -109,9 +106,10 @@ test('counts and projects add up over two projects (AC3)', async () => {
   assert.deepEqual(board.projects.map((p) => p.id), ['up-next', 'plan-gate', 'running-terminal']);
 });
 
-test('a quiet run is stale and a stuck story needs you (AC4)', async () => {
+test('a quiet run is stale and a stuck story needs you (AC4)', async (t) => {
+  const stale = fixtureCopy(t, 'stale');
   const quietFor = async (minutes: number): Promise<Board> =>
-    buildBoard([{ id: 'stale', path: path.join(fixturesDir, 'stale') }], { now: new Date(T0 + minutes * MINUTE), workerRuns: none });
+    buildBoard([{ id: 'stale', path: stale }], { now: new Date(T0 + minutes * MINUTE), workerRuns: none });
 
   // The fixture's progress.log, feature phase.md and running story's phase.md are all stamped T0; `now` is passed in.
   const quiet = await quietFor(45);
@@ -128,7 +126,7 @@ test('a quiet run is stale and a stuck story needs you (AC4)', async () => {
   const edge = await quietFor(29);
   assert.equal(edge.columns.running[0]?.stale, false, 'under 30 minutes is not stale');
 
-  const stuck = await buildBoard([{ id: 'stuck', path: path.join(fixturesDir, 'stuck') }], { now: new Date(T0 + 5 * MINUTE), workerRuns: none });
+  const stuck = await buildBoard([{ id: 'stuck', path: fixtureCopy(t, 'stuck') }], { now: new Date(T0 + 5 * MINUTE), workerRuns: none });
   assert.equal(stuck.columns.needsYou.length, 1, 'a stuck story moves the Feature to Needs you');
   assert.equal(stuck.columns.needsYou[0]?.status, 'Stuck');
   assert.equal(stuck.columns.running.length, 0);
@@ -183,9 +181,9 @@ test('an open question needs you; a broken questions.json is a warning (AC5)', a
   }
 });
 
-test('Up next takes tracker Features without a folder and says what they wait for (AC6)', async () => {
+test('Up next takes tracker Features without a folder and says what they wait for (AC6)', async (t) => {
   const now = new Date(T0 + 5 * MINUTE);
-  const only = await buildBoard([{ id: 'tracker-only', path: path.join(fixturesDir, 'tracker-only') }], { now, workerRuns: none });
+  const only = await buildBoard([{ id: 'tracker-only', path: fixtureCopy(t, 'tracker-only') }], { now, workerRuns: none });
   const byFid = new Map(only.columns.upNext.map((c) => [c.fid, c]));
   // Items 8 (a Task) and 9 (closed) are not Features to start. Item 12 has a folder: once. Item 13 has the same
   // title as 12's folder but a different id and no folder: its own card (de-duplicated by id, not by title).
@@ -200,7 +198,7 @@ test('Up next takes tracker Features without a folder and says what they wait fo
   assert.equal(byFid.get('13')?.title, 'Folder title');
   assert.equal(only.columns.needsYou.length + only.columns.running.length + only.columns.inPr.length + only.columns.merged.length, 0);
 
-  const blocked = await buildBoard([{ id: 'blocked-by', path: path.join(fixturesDir, 'blocked-by') }], { now, workerRuns: none });
+  const blocked = await buildBoard([{ id: 'blocked-by', path: fixtureCopy(t, 'blocked-by') }], { now, workerRuns: none });
   const waits = blocked.columns.upNext.find((c) => c.fid === '21');
   assert.equal(waits?.status, 'Starts after Base feature is merged');
   assert.equal(waits?.dot, 'hollow');
@@ -264,6 +262,7 @@ test('AC9 finished without a PR stays until its task is closed', async () => {
   writeRun(folder, 'fdone', sha, ['run-started', 'run-finished']);
   writeRun(folder, 'fbare', sha, ['run-started', 'run-finished']);
   writeRun(folder, 'fagain', sha, ['run-started', 'run-finished', 'run-resumed']);
+  ownFolder(folder, 'feature/fagain-live');
   const task = path.join(folder, 'tasks', 'issues', 'fdone.md');
   fs.mkdirSync(path.dirname(task), { recursive: true });
   fs.writeFileSync(task, issueText('fdone', 'Live feature'));
@@ -329,8 +328,8 @@ test('AC9 finished without a PR, and its work on main', async () => {
 });
 
 // Story 6j2VjCQ6VxJ3M6gR: the watchdog is for the worker's own runs.
-test('AC5 terminal builds unchanged: a quiet one stays in Running, marked stale', async () => {
-  const board = await buildBoard([{ id: 'stale', path: path.join(fixturesDir, 'stale') }], { now: new Date(T0 + 45 * MINUTE), workerRuns: none });
+test('AC5 terminal builds unchanged: a quiet one stays in Running, marked stale', async (t) => {
+  const board = await buildBoard([{ id: 'stale', path: fixtureCopy(t, 'stale') }], { now: new Date(T0 + 45 * MINUTE), workerRuns: none });
   const card = board.columns.running[0];
   assert.ok(card, 'the quiet terminal build is in Running');
   assert.deepEqual([card.fid, card.dot, card.stale, card.readOnly], ['fstale', 'live', true, true]);
