@@ -21,12 +21,17 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The SECURITY.md hash test in boundaries-repo reads git history; a shallow clone skips it.
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
 
       - run: npm install
+
+      - run: npm --prefix worker ci
 
       - name: Lint
         run: npm run lint
@@ -36,6 +41,37 @@ jobs:
 
       - name: Test with coverage
         run: npm run test:coverage
+
+      - name: Worker tests
+        run: npm --prefix worker test
+
+  worker-windows:
+    name: Worker tests (Windows, Node ${{ matrix.node }})
+    runs-on: windows-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      # Run from the worker folder: npm run from the root with --prefix worker adds the root package into worker/package.json on Windows.
+      - run: npm ci
+        working-directory: worker
+
+      - name: Worker tests
+        run: npm test
+        working-directory: worker
+
+      # The tests that only run on Windows; they use nothing but Node, so the root folder needs no install.
+      - name: Windows-only tests
+        run: node --test --test-name-pattern="Lock_WindowsCmdShim" skills/implement/__tests__/test-lock.test.js
 
   shellcheck:
     name: ShellCheck

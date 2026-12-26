@@ -42,6 +42,8 @@ _local/
 node_modules/
 coverage/
 package-lock.json
+# The worker's lockfile is committed so every install gets the same versions (CI runs npm ci).
+!worker/package-lock.json
 
 # Python (if design scripts use venv)
 __pycache__/
@@ -77,6 +79,8 @@ tasks/stories/
 tasks/sessions*.jsonl*
 tasks/metrics*.jsonl*
 _prototype/
+grill-summary.md
+operator-state.md
 # <<< claude-code-harness managed <<<
 
 # Dogfood install: harness installed onto itself for local use.
@@ -84,3 +88,8 @@ _prototype/
 # personalized, placeholder-substituted copies — build artifacts, never commit.
 .claude/
 tasks/notes.md
+
+# Feature run state (like tasks/stories/): local to the machine running it
+tasks/features/
+# Coverage tables are planning records every later run reads: keep them in git
+!tasks/coverage/

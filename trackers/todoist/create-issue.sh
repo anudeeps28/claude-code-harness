@@ -26,6 +26,11 @@ fi
 
 source "$(dirname "$0")/../lib/retry.sh"
 source "$(dirname "$0")/../lib/auth-check.sh"
+source "$(dirname "$0")/../lib/item-type.sh"
+if [ -n "${TRACKER_ITEM_TYPE:-}" ]; then
+  require_item_type "$TRACKER_ITEM_TYPE" "TRACKER_ITEM_TYPE" || exit 1
+fi
+
 check_auth_todoist
 
 # Auto-read project from config when not passed as argument
@@ -54,6 +59,12 @@ if [ -n "$BODY" ]; then
   CREATE_ARGS+=(--description "$BODY")
 fi
 
+# Type (#32): TRACKER_ITEM_TYPE travels as a type:<x> label next to the caller's labels. (td's
+# --labels takes the whole comma-separated list, so they are joined, not passed twice.)
+if [ -n "${TRACKER_ITEM_TYPE:-}" ]; then
+  TYPE_LABEL="type:$(printf '%s' "$ITEM_TYPE" | tr '[:upper:]' '[:lower:]')"
+  LABEL="${LABEL:+$LABEL,}$TYPE_LABEL"
+fi
 if [ -n "$LABEL" ]; then
   CREATE_ARGS+=(--labels "$LABEL")
 fi
@@ -64,6 +75,25 @@ fi
 
 if [ -n "$PROJECT" ]; then
   CREATE_ARGS+=(--project "$PROJECT")
+fi
+
+# Optional create-time overrides (see trackers/README.md "Create-time env overrides").
+# These map to native Todoist features that the flat adapter args cannot express:
+# p1-p4 priority actually sorts the list, unlike a text label, and an uncompletable
+# task has no checkbox so a milestone header can't be ticked off by accident.
+# Backends without these concepts ignore the vars, so a caller may always set them.
+if [ -n "$TRACKER_PRIORITY" ]; then
+  case "$TRACKER_PRIORITY" in
+    p1|p2|p3|p4) CREATE_ARGS+=(--priority "$TRACKER_PRIORITY") ;;
+    *)
+      echo "{\"error\": \"TRACKER_PRIORITY must be one of p1, p2, p3, p4 (got '$TRACKER_PRIORITY')\"}" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+if [ -n "$TRACKER_UNCOMPLETABLE" ]; then
+  CREATE_ARGS+=(--uncompletable)
 fi
 
 CREATE_ARGS+=(--json)

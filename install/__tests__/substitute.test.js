@@ -223,6 +223,25 @@ test('buildSettings_SerializesToValidJson', () => {
     'node "C:\\Users\\a\\hooks/safety-check.js"');
 });
 
+// F73 #83: the plan-lint hook is retired with the executor's task XML; the other two PostToolUse
+// hooks stay and keep their order.
+test('buildSettings_RegistersNoPlanLintCheckHook', () => {
+  const s = buildSettings({
+    hooksUnix: '/h',
+    sessionStartMsg: 'hi',
+    workRoot: '',
+    isGlobal: false,
+  });
+  const postToolHooks = s.hooks.PostToolUse[0].hooks;
+  assert.equal(s.hooks.PostToolUse[0].matcher, 'Write|Edit');
+  const catalogIdx = postToolHooks.findIndex(h => h.command.includes('/h/catalog-trigger.js'));
+  const driftIdx = postToolHooks.findIndex(h => h.command.includes('/h/drift-check.js'));
+  assert.ok(catalogIdx >= 0, 'catalog-trigger.js still present');
+  assert.ok(driftIdx > catalogIdx, 'drift-check.js still present, after catalog-trigger.js');
+  assert.ok(!postToolHooks.some(h => h.command.includes('plan-lint')), 'no plan-lint hook is registered');
+  assert.ok(!JSON.stringify(s).includes('plan-lint'), 'no plan-lint anywhere in the generated settings');
+});
+
 // ── buildManifest ────────────────────────────────────────────────────────────
 
 test('buildManifest_ContainsAllRequiredFields', () => {
@@ -280,7 +299,7 @@ test('reconcileSettings_PreservesUserEnvAndPermissions', () => {
     permissions: { allow: ['Bash(npm test)'] },
     hooks: {
       PreToolUse: [{ matcher: 'Bash|Write', hooks: [
-        { type: 'command', command: 'node "/old/hooks/safety-check.js"' },
+        { type: 'command', command: 'node "/old/.claude/hooks/safety-check.js"' },
       ] }],
     },
   };
@@ -291,7 +310,7 @@ test('reconcileSettings_PreservesUserEnvAndPermissions', () => {
   // Safety check command should use the new path
   const preToolHooks = result.hooks.PreToolUse[0].hooks;
   assert.ok(preToolHooks.some(h => h.command.includes('/new/hooks/safety-check.js')), 'new hook path used');
-  assert.ok(!preToolHooks.some(h => h.command.includes('/old/hooks/')), 'old hook path removed');
+  assert.ok(!preToolHooks.some(h => h.command.includes('/old/')), 'old hook path removed');
 });
 
 test('reconcileSettings_PreservesUserHooksInSameEvent', () => {
@@ -300,7 +319,7 @@ test('reconcileSettings_PreservesUserHooksInSameEvent', () => {
       PostToolUse: [{
         matcher: 'Write|Edit',
         hooks: [
-          { type: 'command', command: 'node "/old/hooks/drift-check.js"' },
+          { type: 'command', command: 'node "/old/.claude/hooks/drift-check.js"' },
           { type: 'command', command: 'npx prettier --write "$TOOL_INPUT_FILE"' },
         ],
       }],
@@ -311,7 +330,7 @@ test('reconcileSettings_PreservesUserHooksInSameEvent', () => {
   const postToolHooks = result.hooks.PostToolUse[0].hooks;
   assert.ok(postToolHooks.some(h => h.command.includes('prettier')), 'user hook preserved');
   assert.ok(postToolHooks.some(h => h.command.includes('/new/hooks/catalog-trigger.js')), 'new harness hook present');
-  assert.ok(!postToolHooks.some(h => h.command.includes('/old/hooks/')), 'old harness hook removed');
+  assert.ok(!postToolHooks.some(h => h.command.includes('/old/')), 'old harness hook removed');
 });
 
 test('reconcileSettings_UpgradesFromSingleSessionStartToFull', () => {
@@ -337,7 +356,7 @@ test('reconcileSettings_PreservesUserHooksOnDifferentMatcher', () => {
   const existing = {
     hooks: {
       PreToolUse: [
-        { matcher: 'Bash|Write', hooks: [{ type: 'command', command: 'node "/old/hooks/safety-check.js"' }] },
+        { matcher: 'Bash|Write', hooks: [{ type: 'command', command: 'node "/old/.claude/hooks/safety-check.js"' }] },
         { matcher: 'Agent', hooks: [{ type: 'command', command: 'my-custom-validator' }] },
       ],
     },
@@ -477,9 +496,32 @@ test('backfillManifest_DetectsEnterprisePackWhenEnterpriseAgentsPresent', () => 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backfill-test-'));
   try {
     fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'agents', 'story-understand-agent.md'), '# test', 'utf8');
+    // story-plan-agent is enterprise-only; story-understand/-pr ship in both packs (solo's
+    // /implement spawns them), so they are not pack markers. (The executor is retired: F73 #83.)
+    fs.writeFileSync(path.join(dir, 'agents', 'story-plan-agent.md'), '# test', 'utf8');
     const { detected } = backfillManifest(dir, { harnessVersion: '2.0.0' });
     assert.equal(detected.workflowPack, 'enterprise');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('backfillManifest_SoloInstallWithStoryRunner_StaysSolo', () => {
+  // F72 #79: story-runner-agent is retired but was a solo agent too (/implement's Feature mode
+  // spawned it in both packs), so an old solo install that still carries it is not enterprise.
+  // Guards a regression: it passes today and must stay green when the retired list grows. The
+  // planted opposite is story-plan-agent, which really is an enterprise marker.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'backfill-test-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'agents'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'agents', 'evaluator-agent.md'), '# test', 'utf8');
+    fs.writeFileSync(path.join(dir, 'agents', 'story-runner-agent.md'), '# test', 'utf8');
+    const { detected } = backfillManifest(dir, { harnessVersion: '2.0.0' });
+    assert.equal(detected.workflowPack, 'solo');
+    fs.writeFileSync(path.join(dir, 'agents', 'story-plan-agent.md'), '# test', 'utf8');
+    fs.rmSync(path.join(dir, '.harness-manifest.json'), { force: true });
+    assert.equal(backfillManifest(dir, { harnessVersion: '2.0.0' }).detected.workflowPack, 'enterprise',
+      'companion: the check can still say enterprise');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -526,7 +568,7 @@ test('buildSubstitutions_TodoistProject_NotSubstitutedTreeWide', () => {
   assert.equal(pair, undefined, 'YOUR_TODOIST_PROJECT must not be substituted tree-wide');
 });
 
-test('substituteInTree_TodoistSentinel_LeftIntact', () => {
+test('substituteInFile_TodoistSentinel_LeftIntact', () => {
   // Regression: a todoist install must not rewrite the sentinel in runtime code.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'install-test-'));
   try {

@@ -3,8 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { walk } = require('../../hooks/lib/walk.js');
-const { DEFAULT_REPO_URL } = require('./source.js');
+const { DEFAULT_REPO_URL, cleanRepoUrl } = require('./repo-url.js');
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -19,6 +18,37 @@ function toWinPath(p) {
   if (m) return `${m[1].toUpperCase()}:\\${m[2].replace(/\//g, '\\')}`;
   return p.replace(/\//g, '\\');
 }
+
+// The ADO values: the answers key, the flag, the variable in the scripts, and the question asked.
+const ADO_VALUES = [
+  { key: 'adoProject', flag: '--ado-project', name: 'ADO_PROJECT', question: 'ADO project name                       ' },
+  { key: 'adoRepo', flag: '--ado-repo', name: 'ADO_REPO', question: 'ADO repo name                          ' },
+  { key: 'adoOrgPath', flag: '--ado-org-path', name: 'ADO_ORG_PATH', question: 'ADO org path (sprint IterationPath)    ' },
+];
+
+// The answers keys of the values that the scripts installed by these choices read: the ado tracker's
+// scripts and the azure-repos code platform's.
+function adoValuesUsed(tracker, codePlatform) {
+  return new Set([
+    ...(tracker === 'ado' ? ['adoProject', 'adoOrgPath'] : []),
+    ...(codePlatform === 'azure-repos' ? ['adoProject', 'adoRepo'] : []),
+  ]);
+}
+
+// An ADO value is written inside a double-quoted bash assignment. These would end the string, or run or
+// expand inside it. Returns why the value is refused, or null.
+function adoValueProblem(value) {
+  // A later replacement would put another, unchecked, value in its place.
+  if (String(value).includes('YOUR_')) return 'cannot hold YOUR_: it is how the installer marks a value that is not filled in';
+  return /["$`\r\n]|\\$/.test(value)
+    ? 'cannot hold a ", a $, a backtick or a line break, or end with a backslash: it is written into a quoted line of the ADO scripts'
+    : null;
+}
+
+// Whether an ADO value can be written into the scripts: not empty, not a placeholder, not refused.
+const usableAdoValue = (value) => Boolean(value) && !adoValueProblem(value);
+// A recorded answer as it may be written into a script: the placeholder when it is missing or refused.
+const adoValueOr = (value, placeholder) => (usableAdoValue(value) ? value : placeholder);
 
 function buildSubstitutions(opts) {
   const subs = [
@@ -49,9 +79,33 @@ function buildSubstitutions(opts) {
   return subs;
 }
 
-function substituteInTree(dir, subs) {
-  const files = walk(dir, { match: (full) => /\.(md|sh|js|json|yaml|yml)$/i.test(full) });
-  for (const file of files) substituteInFile(file, subs);
+// The files the installer fills placeholders into, by name.
+const isSubstituted = (file) => /\.(md|sh|js|json|yaml|yml)$/i.test(file);
+
+// The text of `file` as the installer leaves it: placeholders filled in when it is a file it substitutes.
+function substituteText(file, content, subs) {
+  if (!isSubstituted(file)) return content;
+  let out = content;
+  for (const [key, value] of subs) out = out.split(key).join(value);
+  return out;
+}
+
+// What is at a path, or null when nothing is, a file where one of its folders should be included.
+function entryAt(file, stat = fs.lstatSync) {
+  try { return stat(file); } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null;
+    throw e;
+  }
+}
+
+const isLink = (file) => Boolean(entryAt(file)?.isSymbolicLink());
+const isFile = (file) => Boolean(entryAt(file, fs.statSync)?.isFile());
+
+// Whether a folder between `root` and `file` is a link. A linked folder inside a root is the person's own:
+// nothing in it is written, unlinked or removed.
+function throughLink(root, file) {
+  const parts = path.relative(root, file).split(path.sep).slice(0, -1);
+  return parts.some((_, i) => isLink(path.join(root, ...parts.slice(0, i + 1))));
 }
 
 function substituteInFile(file, subs) {
@@ -127,7 +181,8 @@ function subsFromManifest(manifest, target) {
   // workflow points the user at it). On the fetch-on-demand channels there is no
   // persistent clone, so fall back to the legacy pointer (pre-migration manifests)
   // and finally the repo URL, which still tells the user where to clone from.
-  const harnessRepoPath = update.localPath || answers.harnessRepoPath || update.repoUrl || DEFAULT_REPO_URL;
+  // It is written into a skill, so a URL goes without its login.
+  const harnessRepoPath = update.localPath || answers.harnessRepoPath || (cleanRepoUrl(update.repoUrl || DEFAULT_REPO_URL) ?? 'YOUR_HARNESS_REPO_PATH');
   const hooksUnix = mode === 'global'
     ? `${os.homedir().replace(/\\/g, '/')}/.claude/hooks`
     : toUnixPath(path.join(target, 'hooks'));
@@ -139,9 +194,9 @@ function subsFromManifest(manifest, target) {
     hooksUnix, hooksWin, projectRootBash,
     projectName: answers.projectName || 'YOUR_PROJECT_NAME',
     userName: answers.userName || 'YOUR_NAME',
-    adoProject: answers.adoProject || 'YOUR_ADO_PROJECT',
-    adoRepo: answers.adoRepo || 'YOUR_ADO_REPO',
-    adoOrgPath: answers.adoOrgPath || 'YOUR_ADO_ORG_PATH',
+    adoProject: adoValueOr(answers.adoProject, 'YOUR_ADO_PROJECT'),
+    adoRepo: adoValueOr(answers.adoRepo, 'YOUR_ADO_REPO'),
+    adoOrgPath: adoValueOr(answers.adoOrgPath, 'YOUR_ADO_ORG_PATH'),
     orgName: answers.orgName || 'YOUR_ORG',
     leadDev: answers.leadDev || 'YOUR_LEAD_DEV',
     infraPerson: answers.infraPerson || 'YOUR_INFRA_PERSON',
@@ -156,6 +211,7 @@ function subsFromManifest(manifest, target) {
 }
 
 module.exports = {
-  toUnixPath, toWinPath, buildSubstitutions, substituteInTree, substituteInFile,
+  toUnixPath, toWinPath, buildSubstitutions, substituteInFile, substituteText, isSubstituted,
   buildSettings, buildManifest, subsFromManifest,
+  ADO_VALUES, adoValuesUsed, adoValueProblem, usableAdoValue, entryAt, isFile, isLink, throughLink,
 };

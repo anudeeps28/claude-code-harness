@@ -19,7 +19,7 @@ Check which sources exist for this project (in parallel where possible):
 | Live tracker | Read manifest `tracker` field + does `trackers/active/get-sprint-issues.sh` exist? | **Highest — always query first if configured** |
 | Sprint file | Does `tasks/sprint*.md` exist? (use the highest-numbered one) | Medium |
 | Plan file | Does `tasks/plan.md` exist? | Medium |
-| Todo file | Does `tasks/todo.md` exist? | Low (implementation scratch) |
+| Todo file | Does `tasks/todo.md` exist? | Lowest: a generated board, rebuilt only on request in local mode, so it may be stale. Never prefer it over the tracker |
 
 ---
 
@@ -37,7 +37,7 @@ Run these checks (in parallel):
 
 3. **Plan file**: Read the "In Progress" and "Up Next" sections.
 
-4. **Todo file**: Read the "In Progress", "Up Next" sections AND any `<tasks>` XML blocks (check which are partially complete — have some `✅` but not all).
+4. **Todo file**: Read the "In Progress" and "Up Next" sections. For a story with a saved run, read the saved `step:` in `tasks/stories/<id>/executor-state.md` to see how far it got.
 
 ---
 
@@ -71,7 +71,7 @@ Do NOT recommend a next task until drift is resolved or the user acknowledges it
 
 Priority order for what to recommend:
 
-1. **Resume in-progress work** — if todo.md has a partially-complete `<tasks>` block, that's the most immediate thing. Say: "You have unfinished execution for #X — resume with `/run-tasks X`?"
+1. **Resume in-progress work** — if a story's `tasks/stories/<id>/executor-state.md` (or a Feature's `tasks/features/<fid>/feature-state.md`) shows an unfinished run, that's the most immediate thing. Say: "You have an unfinished run for #X — carry on with `/implement --resume X`?"
 
 2. **In-progress items** — anything marked in-progress in plan.md or sprint file that doesn't have a completed branch/PR yet.
 

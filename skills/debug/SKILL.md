@@ -3,6 +3,15 @@ name: debug
 description: Root cause diagnosis when the 3-attempt rule triggers — stop retrying and diagnose. Builds a deterministic feedback loop first, then generates ranked falsifiable hypotheses. Mandates regression tests and instrumentation cleanup. Aliases: /debug, /diagnose. Usage: /debug
 ---
 
+## Interface
+
+**Inputs:** `/debug` (also `/diagnose`), run when the 3-attempt rule triggers or a person is stuck on an error. Reads `tasks/lessons.md` (or `tasks/notes.md` in the solo pack) for known fixes, and the code and failing output.
+**Outputs:** no tasks/ files. A diagnosis with ranked hypotheses, the fix, a regression test, and a report; under an autonomous run it self-selects hypotheses one at a time.
+**Callable parts:** none.
+**Never breaks:** it never proceeds to hypotheses without a deterministic feedback loop, and never tests more than one variable at a time. It never skips the regression test or leaves instrumentation behind, never retries an approach that already failed 3 times, and never proceeds past choosing a hypothesis without the user (outside an autonomous run).
+
+---
+
 **Core Philosophy:** Building the feedback loop IS the skill. Without a deterministic, agent-runnable pass/fail signal, diagnosis is guessing. Refuse to proceed without one.
 
 **Triggers:** "debug this", "diagnose this", "3-attempt rule triggered", "same error 3 times", "can't fix this", "stuck on a build error", "invoke /debug", "/debug", "/diagnose"
@@ -18,7 +27,7 @@ You are the diagnosis orchestrator. The 3-attempt rule has triggered — somethi
 ## Autonomous mode (inherited — no flag of its own)
 
 `/debug` has **no `--autonomous` flag.** It inherits autonomous mode from its caller per
-`rules/autonomous-mode.md` — typically an autonomous `/implement` / `/run-tasks` reaching the
+`rules/autonomous-mode.md` — typically an autonomous `/implement` (or `/implement --resume`) reaching the
 3-attempt rule and routing here — detected via the invocation context. Run directly by a human with
 no such signal, it stays fully interactive, exactly as below.
 
@@ -47,6 +56,16 @@ the human is involved only when `/debug` itself cannot build a signal or cannot 
 ## Step 1 — Build the feedback loop (THIS IS THE SKILL)
 
 Before any diagnosis begins, you need a **deterministic, agent-runnable pass/fail signal** — a single command that returns PASS or FAIL reliably and quickly.
+
+### Test lock (under `verify-lock: global`)
+
+When the caller's brief gives a `Test lock:` prefix, run every build, test and E2E command, the feedback loop
+included, with it in front (`<prefix> <command>`). The same prefix goes in the brief of the `debug-agent`. A lock wait
+over 60 minutes (exit 3) is reported as a failed step naming the lock's owner. A compound command (`a && b`) is
+not wrapped by it: wrap each command on its own. Never wrap a long-running start command (the app's "Start the
+app"): it would hold the lock for the server's life and every later command, yours included, would wait on it.
+Start it outside the lock and wrap each build, test and E2E command that uses it. With no prefix given, run the
+commands as they are.
 
 ### 1a — Find or create the signal
 
@@ -108,12 +127,13 @@ Gather everything needed for diagnosis. Do all of these in parallel:
 
 ## Step 3 — Spawn the debug agent
 
-Spawn a **`debug-agent`** (foreground) with:
+Spawn a **`debug-agent`** (foreground, model: `opus`) with:
 - The feedback loop command and its current output
 - What was being attempted (from task files + conversation context)
 - The exact error message(s) from the 3 failed attempts
 - The full git diff
 - Relevant file paths
+- Test lock: [the caller's `Test lock:` line, only under `verify-lock: global`]
 
 Wait for the debug agent to return its diagnosis.
 

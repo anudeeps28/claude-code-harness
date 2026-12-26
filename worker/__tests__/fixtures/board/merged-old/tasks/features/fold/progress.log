@@ -1,0 +1,2 @@
+[harness] ts=2026-12-12T10:00:00Z feature=fold story=s2 event=story-committed phase=coding
+[harness] ts=2026-12-12T11:00:00Z feature=fold event=pr-opened phase=shipping detail="PR #212"

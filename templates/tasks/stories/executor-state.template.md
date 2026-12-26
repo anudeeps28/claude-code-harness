@@ -1,46 +1,47 @@
-# Executor State — Story #STORY_ID
+# Executor state — story STORY_ID
 
-**Updated by:** story orchestrator (Phase 3, after each wave)
-**Last updated:** YYYY-MM-DD HH:MM
+run-mode: interactive
+skill: implement
+flags: [the flags this run was started with]
+branch: implement/STORY_ID
+base: [git rev-parse HEAD when the build began]
+step: tests
+updated: YYYY-MM-DDTHH:MM:SSZ
+gate-shown: no
+plan-approved: no
+tests: [passed]/[passed+failed]   (a standalone run only; written at the commit step)
+ci-owed: [suite] = [check name]   (only for a suite left to CI, one line each)
 
----
+<!-- `step` is the step in flight, the one `/implement --resume` starts again: understand, goal, plan,
+     interface, tests, red, code, green, review,
+     commit, local-test, panel, e2e-gate, pr, and done once the PR
+     is open and CI owes nothing (interface runs only with an approved Interface change). While `step` is review,
+     a `round: <n>` line says which review round (1 to 5). There is no per-task table: the story is
+     the unit. The orchestrator overwrites the header at every step boundary, keeping `gate-shown`,
+     `plan-approved` and `tests` as they are (only the plan gate, `feature-state.js approve` and the commit step write them),
+     and keeping every `ci-owed:` and `self-check-created:` line. -->
 
-## Progress
+## Red evidence
 
-| Task | Name | Wave | Attempts | Status | Summary |
-|---|---|---|---|---|---|
-| 1 | "..." | 1 | 1 | ✅ PASS | [one-line what changed] |
-| 2 | "..." | 1 | 2 | ✅ PASS | [passed on retry — first attempt had X error] |
-| 3 | "..." | 2 | 3 | ❌ ESCALATED | [3-attempt rule — sent to /debug] |
-| 4 | "..." | 2 | 0 | ⏳ PENDING | [not yet started] |
-| 5 | "..." | 3 | 1 | ⚠️ BLOCKED | [waiting on YOUR_INFRA_PERSON for X] |
+- [test name] | AC1 | [verbatim failure line from the test runner] | shape: assertion
 
-## Wave Log
+## Red files
 
-### Wave 1 — completed YYYY-MM-DD HH:MM
-- Task 1: PASS (attempt 1)
-- Task 2: FAIL (attempt 1 — missing using statement), PASS (attempt 2)
+<!-- The red set (the tests and any stub the tests builder wrote), saved at the red step: one path per
+     line. A resume at `code` restores nothing listed here. -->
 
-### Wave 2 — completed YYYY-MM-DD HH:MM
-- Task 3: FAIL (attempt 1 — null ref), FAIL (attempt 2 — wrong interface), FAIL (attempt 3 — same null ref) → ESCALATED to /debug
-- Task 4: PASS (attempt 1)
+- [path/to/test-or-stub-file]
 
-### Wave 3 — in progress
-- Task 5: BLOCKED — waiting on DBA to run migration script
+## Interface files
 
-## Debug Escalations
+<!-- The files the approved Interface edit wrote, saved at the interface step: one path per line. A
+     restore never puts these back to the old text. -->
 
-### Task 3 — escalated YYYY-MM-DD HH:MM
-**Root cause (from /debug):** [what debug-agent found]
-**Chosen approach:** [which of the 2-3 approaches was picked]
-**Result:** [resolved / still blocked]
+- <path>
 
-## Local Test Result
+## Interface gaps
 
-**Phase 3.5:** [NOT RUN / ✅ PASS / ❌ FAIL]
-**Command:** `/local-test 2`
-**Output summary:** [build OK, N tests passed, M failed]
+<!-- A builder's report that it needed another module's insides, one line each, appended by the session;
+     `| #<id>` is added once the gap is registered as a tracker item. -->
 
-## Blockers
-
-- [list anything waiting on external action, with who and what]
+- <module>: <gap> | #<id>

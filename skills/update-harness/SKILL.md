@@ -3,6 +3,15 @@ name: update-harness
 description: Check for and apply updates to your claude-code-harness installation. Resolves target (project/global/both), fetches the harness source on demand, shows the changelog, and applies updates with human confirmation. Usage: /update-harness [--global|--project] [--pin <version>|--latest|--local <path>]
 ---
 
+## Interface
+
+**Inputs:** `/update-harness [--global|--project] [--pin <version>|--latest|--local <path>]`. Reads the `.harness-manifest.json` of the project (`.claude/`) and of the global `~/.claude/` folder, including its `update` block, and the fetched changelog.
+**Outputs:** no tasks/ files. It updates the installed harness files and the manifest, writes a snapshot under `~/.claude/.harness-backups/<timestamp>/` first, copies each file the person edited that it replaces to `~/.claude/.harness-kept/`, writes the new role roster beside an edited one as `harness-roles.new.json`, and reports the changelog and what was applied.
+**Callable parts:** none.
+**Never breaks:** it never mutates a file before showing the person the changelog and plan and getting confirmation. It snapshots before it applies an update, and deletes a temporary clone afterwards but never a `local` channel source.
+
+---
+
 You are the harness update orchestrator. Your job is to check for available updates to the user's
 claude-code-harness installation and apply them safely with the user's confirmation.
 
@@ -65,6 +74,11 @@ then reuse it for both check and update via `--source`.
   git clone --depth 1 --branch "<pinnedVersion>" "<repoUrl>" "<tempDir>"
   ```
 
+If `repoUrl` holds a login (anything before an `@` in an `https://` URL), leave the login out of the clone
+command and out of everything you print: the update takes it out of the manifest. A private repo then needs git's
+own login (a credential helper). When the installer says it is not clear which part is the login, ask the user for
+the URL without one and add `--repo-url <url>` to the Step 6 command.
+
 Use a temp dir under the system temp location (e.g. `mktemp -d`). If the clone fails (offline, bad
 URL, or unknown tag), report the exact error and stop — nothing has been mutated.
 
@@ -82,7 +96,7 @@ node "<sourceDir>/install/install.js" --check --project "<projectDir>" --source 
 ```
 
 Parse the JSON output. Handle `error` first if present (`no-manifest`, `invalid-manifest`,
-`invalid-source`, `fetch-failed`) — narrate it and stop.
+`invalid-source`, `fetch-failed`, `unclear-repo-url`) — narrate it and stop.
 
 Otherwise narrate the result:
 - **Version**: `<currentVersion>` → `<latestVersion>`  (channel: `<channel>`)
@@ -117,6 +131,9 @@ Ready to update claude-code-harness:
 Proceed? [y/N]
 ```
 
+To name the edited files it would keep a copy of, run the Step 6 command with `--dry-run` first: it writes
+nothing.
+
 Wait for explicit confirmation. If denied, clean up the temp source (Step 7) and stop.
 
 ---
@@ -131,9 +148,20 @@ node "<sourceDir>/install/install.js" --update --project "<projectDir>" --source
 # or --global for global installs
 ```
 
+If the output says the ADO scripts will say "not configured", ask the user for each named value and run
+the same command again with those `--ado-*` flags now, while `<sourceDir>` still exists.
+
+If it says the code platform of this install is not recorded, ask the user which to do, offering these
+in this order:
+1. **Keep my own scripts** — change nothing: it stays unknown, and updates leave the scripts alone.
+   This is the answer for hand-written PR scripts.
+2. github, azure-repos or none — set `codePlatform` in `.harness-manifest.json` to it and run the same
+   command again. Say before they choose that any of these replaces their own PR scripts.
+
 Narrate each step as it happens:
 1. Snapshot created at `~/.claude/.harness-backups/<timestamp>/`
-2. Files copied/updated
+2. Files copied/updated. Pass on every `Kept your copy of ...` line, the line about files with no record, and the
+   one about `harness-roles.json`: they say where the person's own versions are
 3. Orphans removed
 4. Settings reconciled
 5. Verification result
@@ -177,8 +205,8 @@ Then report:
 Update complete: v<old> → v<new>  (channel: <channel>)
 Tracker: <tracker>
 
-To restore the previous version:
-  cp -r "<snapshot-path>/"* "<target>/"
+To restore the previous version (on Windows, in Git Bash):
+  cp -R "<snapshot-path>/." "<target>/" && rm "<target>/.harness-snapshot.json"
 ```
 
 If updating **both** targets, repeat steps 3-7 for the second target (each gets its own source fetch,
@@ -198,15 +226,21 @@ node "<sourceDir>/install/install.js" --backfill --project "<projectDir>"
 
 The backfill:
 1. **Detects workflowPack** — enterprise-only agents present → `enterprise`, else `solo`.
-2. **Detects tracker** — from the adapter scripts in `<target>/trackers/active/` (`az boards` → ado,
-   `td ` → todoist, else github).
+2. **Detects tracker and code platform** — from the installed adapter scripts. One it cannot tell is
+   recorded as `null`, and an update leaves those scripts as they are.
 3. **Writes the manifest** — including a default `update` block (channel `latest`). No clone path is
-   recorded; future updates fetch on demand.
+   recorded; future updates fetch on demand. No other file is changed.
 
 Narrate the process:
 ```
 You installed the harness before manifests were added.
 I'll create one — future updates fetch the latest source automatically, no local clone needed.
 ```
+
+A backfilled manifest records no names, and an update fills the skills and agents again. Before the
+update, ask the user for their name and the project name (enterprise: also the org, lead developer,
+infra, DevOps and QA people) and add `--name`, `--project-name`, `--org`, `--lead-dev`,
+`--infra-person`, `--devops-person` and `--qa-person` to the Step 6 command. A name not given goes back
+to its unfilled placeholder; tell the user so before they confirm.
 
 After backfill, proceed with the normal update flow (Step 3 onwards). Then clean up the temp source.

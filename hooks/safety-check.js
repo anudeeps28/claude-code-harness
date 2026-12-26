@@ -4,20 +4,42 @@
 // Even in --dangerously-skip-permissions mode, exit 2 + decision:deny
 // will prevent the tool call from executing.
 //
-// Threat model and bypass discussion: see hooks/SECURITY.md.
+// Threat model and bypass discussion: see the Security section of hooks/README.md.
 //
 // Two rule sets, applied based on tool name:
 //   - BASH_RULES: applied to Bash command strings
-//   - WRITE_RULES: applied to Write file content + path (skipped for docs)
+//   - WRITE_RULES: applied to Write file content + path (skipped for docs). These look for
+//     committed secrets only, so a file that names a blocked command (a test, a doc, a
+//     script comment) can still be written (#23).
 
 const { readStdinJson, deny, ask, ok, runHook } = require('./lib/hook-io');
+const { blockedPush } = require('./lib/push-check');
+
+// A push to main/master and a force push are never allowed: not a prompt, and no setting lifts it.
+// A push it could read but not judge is not let through either.
+const BLOCKED_PUSHES = {
+  main: { id: 'git-push-main', reason: 'git push to main/master — always blocked: push a work branch (git push -u origin <branch>) and open a PR' },
+  force: { id: 'git-push-force', reason: 'git force push — always blocked: add new commits and push the work branch normally; if history must be rewritten, a person runs that push themselves' },
+  unread: { id: 'git-push-unread', reason: 'git push — could not read the branch, try again' },
+  deep: { id: 'git-push-deep', reason: 'git push — quoted too deeply to check: run the push as a plain command' },
+};
+
+// A check that fails must not take the rules below with it.
+function judgedPush(command, cwd) {
+  try {
+    return blockedPush(command, cwd);
+  } catch (error) {
+    process.stderr.write(JSON.stringify({ error: 'push_check_failed', message: error.message }) + '\n');
+    return null;
+  }
+}
 
 // ── Bash command rules ────────────────────────────────────────────────
 // action: 'ask' routes the command to the user's approval prompt (oversight —
 // the human signs off in the moment). Everything else hard-denies (destructive,
 // never allowed). Destructive denials always win over ask prompts (see checkRules).
 const BASH_RULES = [
-  // 1. Git: commit and push — human oversight, not a ban. Prompt for approval.
+  // 1. Git: a commit, and any push BLOCKED_PUSHES does not stop. Prompt for approval.
   { id: 'git-commit', re: /\bgit\s+commit\b/i, action: 'ask', reason: 'git commit — approve to let Claude run it' },
   { id: 'git-push',   re: /\bgit\s+push\b/i,   action: 'ask', reason: 'git push — approve to let Claude run it' },
 
@@ -110,18 +132,46 @@ function looksLikeHardcodedSecret(content) {
   return hasLongToken && hasSecretWord;
 }
 
-function checkRules(rules, text) {
+// SAFETY_ALLOW_GIT_COMMIT_PUSH=1 (set in the "env" block of ~/.claude/settings.json) lets
+// Claude commit and push without a prompt. It lifts the ask rules only: every deny rule
+// still runs first, so "git commit && rm -rf ..." is blocked either way.
+function asksDisabled() {
+  return process.env.SAFETY_ALLOW_GIT_COMMIT_PUSH === '1';
+}
+
+// `text` is what the rules read; `alsoDeny` is further text the deny and ask rules read too (the raw
+// command, when `text` is a rewrite of it).
+function checkRules(rules, text, alsoDeny = []) {
   // Destructive denials take precedence: a command that both matches an ask rule
   // and a deny rule (e.g. "git commit && rm -rf") must be hard-blocked, not merely
   // prompted. So run all deny rules first, then the ask prompts.
-  for (const rule of rules) {
-    if (rule.action === 'ask') continue;
-    if (rule.re.test(text)) deny(rule.reason, rule.id);
+  for (const t of [text, ...alsoDeny]) {
+    for (const rule of rules) {
+      if (rule.action === 'ask') continue;
+      if (rule.re.test(t)) deny(rule.reason, rule.id);
+    }
   }
-  for (const rule of rules) {
-    if (rule.action !== 'ask') continue;
-    if (rule.re.test(text)) ask(rule.reason, rule.id);
+  if (asksDisabled()) return;
+  // The ask rules read the raw text too: a commit or push hidden in a dropped option value still asks.
+  for (const t of [text, ...alsoDeny]) {
+    for (const rule of rules) {
+      if (rule.action !== 'ask') continue;
+      if (rule.re.test(t)) ask(rule.reason, rule.id);
+    }
   }
+}
+
+// The run's git wrapper (`node ".../worktree.js" git -- [-C <dir>] <args>`) is judged as the git
+// command it runs, so commit and push still ask and a denied form still denies. Global git options
+// that sit before the subcommand (`-C <dir>`, `-c <k=v>`) are dropped for the judgement too, so
+// `git -C <dir> commit` is a commit whether or not the wrapper carries it. The deny rules also read
+// the raw command, and so do the ask rules, because the dropped option value is text a shell may run
+// (`git -C "$(rm -rf ~)"`, `git -C "$(git push --force origin main)"`).
+const WRAPPER_RE = /worktree\.js["']?\s+["']?git["']?\s+["']?--["']?\s+/gi;
+const GIT_GLOBAL_OPTS_RE = /\bgit((?:\s+-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+))+)\s+(?=\S)/g;
+
+function judgedAs(command) {
+  return command.replace(WRAPPER_RE, ' git ').replace(GIT_GLOBAL_OPTS_RE, 'git ');
 }
 
 runHook('safety-check', async () => {
@@ -131,8 +181,11 @@ runHook('safety-check', async () => {
 
   if (toolName === 'Bash') {
     const command = toolInput.command || '';
+    // Before the allowlist, so that nothing on the same line can carry a blocked push through.
+    const push = judgedPush(command, input.cwd || null);
+    if (push) deny(BLOCKED_PUSHES[push].reason, BLOCKED_PUSHES[push].id);
     if (RM_ACR_ALLOWLIST.test(command)) return ok();
-    checkRules(BASH_RULES, command);
+    checkRules(BASH_RULES, judgedAs(command), [command]);
     return ok();
   }
 

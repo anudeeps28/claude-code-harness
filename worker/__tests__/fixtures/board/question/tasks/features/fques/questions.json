@@ -1,0 +1,11 @@
+[
+  {
+    "id": "q1",
+    "text": "When a page has no match in the other version, where should the jump go?",
+    "answer": null,
+    "options": [
+      { "id": "home", "label": "That version's home", "recommended": true, "means": "The reader lands on the other version's start page.", "pros": ["Nothing new to build"], "cons": ["They lose their place"], "pickIf": "Missing pages are rare.", "skipIf": "Versions differ a lot." },
+      { "id": "search", "label": "A search page", "recommended": false, "means": "A search for the page title.", "pros": [], "cons": ["Needs a search page"], "pickIf": "", "skipIf": "" }
+    ]
+  }
+]

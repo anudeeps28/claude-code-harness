@@ -69,7 +69,16 @@ function cleanup(dir) {
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
 }
 
-function runScript(adapter, script, args, { fixtureMode, fixtureAuth, retryCounter, retrySucceedAt } = {}) {
+// `node --test` runs test FILES concurrently, and every adapter call here spawns bash, which on
+// Windows also spawns git and the fixture CLIs. Under that contention a script that takes well
+// under a second on its own can sit for 15+ seconds waiting on process creation, and the old 15s
+// limit turned that into a flaky failure that looked exactly like a broken adapter — the run would
+// go red on a different test each time with no diff to explain it. The scripts themselves are fast;
+// only process startup is slow, so a generous ceiling costs nothing on a healthy run and only ever
+// fires on a genuine hang.
+const SCRIPT_TIMEOUT_MS = 90000;
+
+function runScript(adapter, script, args, { fixtureMode, fixtureAuth, retryCounter, retrySucceedAt, extraEnv } = {}) {
   const { root, adapterDir } = prepareAdapter(adapter);
   try {
     // bash always uses ':' as PATH separator, regardless of host OS.
@@ -87,10 +96,11 @@ function runScript(adapter, script, args, { fixtureMode, fixtureAuth, retryCount
       env.FIXTURE_RETRY_COUNTER = retryCounter;
       env.FIXTURE_RETRY_SUCCEED_AT = String(retrySucceedAt || 2);
     }
+    if (extraEnv) Object.assign(env, extraEnv);
     const result = spawnSync('bash', [path.join(adapterDir, script), ...args], {
       encoding: 'utf8',
       env,
-      timeout: 15000,
+      timeout: SCRIPT_TIMEOUT_MS,
     });
     return {
       exitCode: result.status,
@@ -133,7 +143,7 @@ function runLocalScript(script, args, { issuesDir } = {}) {
       encoding: 'utf8',
       env,
       cwd: root,
-      timeout: 15000,
+      timeout: SCRIPT_TIMEOUT_MS,
     });
     return {
       exitCode: result.status,
@@ -146,7 +156,7 @@ function runLocalScript(script, args, { issuesDir } = {}) {
 }
 
 // Like runLocalScript but returns root for inspection before cleanup
-function runLocalScriptKeep(script, args) {
+function runLocalScriptKeep(script, args, extraEnv = {}) {
   const { root, adapterDir, issuesDir } = prepareLocalAdapter();
   const env = {
     ...process.env,
@@ -154,12 +164,13 @@ function runLocalScriptKeep(script, args) {
     TODO_OUTPUT: path.join(root, 'tasks', 'todo.md'),
     RETRY_BACKOFF_1: '0',
     RETRY_BACKOFF_2: '0',
+    ...extraEnv,
   };
   const result = spawnSync('bash', [path.join(adapterDir, script), ...args], {
     encoding: 'utf8',
     env,
     cwd: root,
-    timeout: 15000,
+    timeout: SCRIPT_TIMEOUT_MS,
   });
   return {
     exitCode: result.status,
@@ -168,6 +179,30 @@ function runLocalScriptKeep(script, args) {
     root,
     issuesDir,
     adapterDir,
+  };
+}
+
+// Runs a script inside an EXISTING ctx.root (from runLocalScriptKeep), so a created issue
+// can be read back by get-issue.sh in the same temp root. Does not clean up — caller owns ctx.root.
+function runLocalScriptInRoot(ctx, script, args, extraEnv = {}) {
+  const env = {
+    ...process.env,
+    LOCAL_ISSUES_DIR: ctx.issuesDir,
+    TODO_OUTPUT: path.join(ctx.root, 'tasks', 'todo.md'),
+    RETRY_BACKOFF_1: '0',
+    RETRY_BACKOFF_2: '0',
+    ...extraEnv,
+  };
+  const result = spawnSync('bash', [path.join(ctx.adapterDir, script), ...args], {
+    encoding: 'utf8',
+    env,
+    cwd: ctx.root,
+    timeout: SCRIPT_TIMEOUT_MS,
+  });
+  return {
+    exitCode: result.status,
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
   };
 }
 
@@ -351,6 +386,70 @@ describe('happy-path-stdout', () => {
     } finally { cleanup(result.root); }
   });
 
+  test('local_CreateIssue_TypeEnv_WritesTypeLineAndRoundTrips', () => {
+    const ctx1 = runLocalScriptKeep('create-issue.sh', ['A deferred finding', 'A body', 'deferred'], { LOCAL_ISSUE_TYPE: 'Bug' });
+    try {
+      assert.equal(ctx1.exitCode, 0, `non-zero exit: ${ctx1.stderr}`);
+      const content1 = fs.readFileSync(path.join(ctx1.issuesDir, '1237.md'), 'utf8');
+      assert.match(content1, /^type: Bug$/m);
+      const getResult1 = runLocalScriptInRoot(ctx1, 'get-issue.sh', ['1237']);
+      assert.match(getResult1.stdout, /\*\*Type:\*\* Bug/);
+    } finally { cleanup(ctx1.root); }
+
+    const ctx2 = runLocalScriptKeep('create-issue.sh', ['A story', 'A body', 'deferred'], { LOCAL_ISSUE_TYPE: 'User Story' });
+    try {
+      assert.equal(ctx2.exitCode, 0, `non-zero exit: ${ctx2.stderr}`);
+      const content2 = fs.readFileSync(path.join(ctx2.issuesDir, '1237.md'), 'utf8');
+      // #32: a native alias is accepted and written as the harness type it maps to.
+      assert.match(content2, /^type: Story$/m);
+      const getResult2 = runLocalScriptInRoot(ctx2, 'get-issue.sh', ['1237']);
+      assert.match(getResult2.stdout, /\*\*Type:\*\* Story/);
+    } finally { cleanup(ctx2.root); }
+  });
+
+  test('local_CreateIssue_NoTypeEnv_OmitsTypeLineAndKeepsLabelFallback', () => {
+    const ctxA = runLocalScriptKeep('create-issue.sh', ['No type', 'A body', 'deferred']);
+    try {
+      assert.equal(ctxA.exitCode, 0, `non-zero exit: ${ctxA.stderr}`);
+      const contentA = fs.readFileSync(path.join(ctxA.issuesDir, '1237.md'), 'utf8');
+      assert.doesNotMatch(contentA, /^type:/m);
+      const expectedFieldOrder = ['id', 'title', 'state', 'labels', 'parent', 'assignee', 'blocked_by', 'created', 'closed', 'close_reason'];
+      const frontmatterA = contentA.split('---\n')[1];
+      const fieldsA = frontmatterA.trim().split('\n').map((line) => line.split(':')[0]);
+      assert.deepEqual(fieldsA, expectedFieldOrder);
+      const getResultA = runLocalScriptInRoot(ctxA, 'get-issue.sh', ['1237']);
+      assert.match(getResultA.stdout, /\*\*Type:\*\* Unknown/);
+    } finally { cleanup(ctxA.root); }
+
+    const ctxB = runLocalScriptKeep('create-issue.sh', ['No type', 'A body', 'bug']);
+    try {
+      assert.equal(ctxB.exitCode, 0, `non-zero exit: ${ctxB.stderr}`);
+      const getResultB = runLocalScriptInRoot(ctxB, 'get-issue.sh', ['1237']);
+      assert.match(getResultB.stdout, /\*\*Type:\*\* Bug/);
+    } finally { cleanup(ctxB.root); }
+
+    const ctxC = runLocalScriptKeep('create-issue.sh', ['Empty type', 'A body', 'deferred'], { LOCAL_ISSUE_TYPE: '' });
+    try {
+      assert.equal(ctxC.exitCode, 0, `non-zero exit: ${ctxC.stderr}`);
+      const contentC = fs.readFileSync(path.join(ctxC.issuesDir, '1237.md'), 'utf8');
+      assert.doesNotMatch(contentC, /^type:/m);
+      const getResultC = runLocalScriptInRoot(ctxC, 'get-issue.sh', ['1237']);
+      assert.match(getResultC.stdout, /\*\*Type:\*\* Unknown/);
+    } finally { cleanup(ctxC.root); }
+  });
+
+  // Before #32 the newline was stripped and the rest written verbatim. Now the type must be one of
+  // Feature, Story, Bug, Task, so a value carrying extra fields is refused outright: no file at all
+  // is a stronger guarantee than a file whose frontmatter happens not to be forged.
+  test('local_CreateIssue_TypeEnvWithNewline_IsRefusedAndCannotForgeFrontmatterFields', () => {
+    const ctx = runLocalScriptKeep('create-issue.sh', ['Forged', 'A body', 'deferred'], { LOCAL_ISSUE_TYPE: 'Bug\nstate: closed\nparent: 99' });
+    try {
+      assert.notEqual(ctx.exitCode, 0, 'a type carrying forged fields must be refused');
+      assert.match(ctx.stderr, /Feature, Story, Bug, Task/);
+      assert.equal(fs.existsSync(path.join(ctx.issuesDir, '1237.md')), false, 'a refused type must create nothing');
+    } finally { cleanup(ctx.root); }
+  });
+
   test('local_ListIssues_HappyPath_ReturnsOpenTasksJSON', () => {
     const r = runLocalScript('list-issues.sh', []);
     assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
@@ -464,6 +563,191 @@ describe('happy-path-stdout', () => {
     assert.equal(out.parent, 1234);
     assert.equal(out.child, 5678);
   });
+
+  // ── ADO create-time env overrides (/plan-features destination + work item type) ──
+  //
+  // These pin the three defects that make an ADO board silently wrong: `--tags`
+  // is not a valid arg on `az boards work-item create` (unrecognized-arguments
+  // failure), a hardcoded type can't create the parent Feature, and a missing
+  // area/iteration lands items at the project root where no filtered board view
+  // shows them.
+
+  // Runs an ADO script with an argv log and returns the recorded `az` command lines.
+  function runAdoAndCaptureArgs(script, args, extraEnv = {}) {
+    const logFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ado-args-')), 'az.log');
+    try {
+      const r = runScript('ado', script, args, {
+        extraEnv: { ...extraEnv, FIXTURE_ARGS_LOG: logFile },
+      });
+      const lines = fs.existsSync(logFile)
+        ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean)
+        : [];
+      return { ...r, argLines: lines, createLine: lines.find((l) => l.includes('work-item create')) || '' };
+    } finally { cleanup(path.dirname(logFile)); }
+  }
+
+  test('ado_CreateIssue_Tags_PassedAsSystemTagsFieldNotTagsFlag', () => {
+    const r = runAdoAndCaptureArgs('create-issue.sh', ['A story', 'A body', 'priority:medium']);
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--fields System\.Tags=priority:medium/);
+    assert.ok(!/--tags/.test(r.createLine), `--tags is not a valid create arg: ${r.createLine}`);
+  });
+
+  test('ado_CreateIssue_NoEnvOverrides_DefaultsToUserStoryAndOmitsPaths', () => {
+    const r = runAdoAndCaptureArgs('create-issue.sh', ['A story', 'A body', 'priority:medium']);
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--type User Story/);
+    assert.ok(!/--area/.test(r.createLine), `area should be omitted when unset: ${r.createLine}`);
+    assert.ok(!/--iteration/.test(r.createLine), `iteration should be omitted when unset: ${r.createLine}`);
+  });
+
+  test('ado_CreateIssue_WorkItemTypeEnv_CreatesFeature', () => {
+    const r = runAdoAndCaptureArgs(
+      'create-issue.sh',
+      ['A feature', 'A body', 'priority:medium'],
+      { ADO_WORK_ITEM_TYPE: 'Feature' },
+    );
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--type Feature/);
+  });
+
+  test('ado_CreateIssue_AreaAndIterationEnv_ForwardedToAz', () => {
+    const r = runAdoAndCaptureArgs(
+      'create-issue.sh',
+      ['A story', 'A body', 'priority:medium'],
+      { ADO_AREA_PATH: 'TEST_PROJ\\Harness', ADO_ITERATION_PATH: 'TEST_PROJ\\Sprint 3' },
+    );
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--area TEST_PROJ\\Harness/);
+    assert.match(r.createLine, /--iteration TEST_PROJ\\Sprint 3/);
+  });
+
+  test('ado_CreateSubIssue_NoEnvOverrides_DefaultsToTask', () => {
+    const r = runAdoAndCaptureArgs('create-sub-issue.sh', ['1234', 'Child task', 'A body']);
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--type Task/);
+  });
+
+  test('ado_CreateSubIssue_EnvOverrides_StoryTypeAndPathsForwarded', () => {
+    const r = runAdoAndCaptureArgs(
+      'create-sub-issue.sh',
+      ['1234', 'A story', 'A body', 'priority:medium'],
+      {
+        ADO_WORK_ITEM_TYPE: 'Product Backlog Item',
+        ADO_AREA_PATH: 'TEST_PROJ\\Harness',
+        ADO_ITERATION_PATH: 'TEST_PROJ\\Sprint 3',
+      },
+    );
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--type Product Backlog Item/);
+    assert.match(r.createLine, /--area TEST_PROJ\\Harness/);
+    assert.match(r.createLine, /--iteration TEST_PROJ\\Sprint 3/);
+    assert.match(r.createLine, /--fields System\.Tags=priority:medium/);
+    assert.ok(!/--tags/.test(r.createLine), `--tags is not a valid create arg: ${r.createLine}`);
+  });
+
+  // ── Todoist create-time env overrides (/plan-features native priority + milestone header) ──
+  //
+  // Todoist has two abilities the flat adapter args cannot express: native p1-p4
+  // priority (which actually SORTS the list, unlike a `priority:high` text label)
+  // and uncompletable tasks (a task with no checkbox — used as a milestone header
+  // so a whole milestone can't be ticked off by accident). /plan-features passes both
+  // as optional env vars, the same passthrough shape ADO_WORK_ITEM_TYPE uses, so
+  // the skill stays backend-agnostic and adapters that lack the concept ignore it.
+
+  // Runs a Todoist script with an argv log and returns the recorded `td` command lines.
+  function runTodoistAndCaptureArgs(script, args, extraEnv = {}) {
+    const logFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'td-args-')), 'td.log');
+    try {
+      const r = runScript('todoist', script, args, {
+        extraEnv: { ...extraEnv, FIXTURE_ARGS_LOG: logFile },
+      });
+      const lines = fs.existsSync(logFile)
+        ? fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean)
+        : [];
+      return { ...r, argLines: lines, createLine: lines.find((l) => l.startsWith('task add')) || '' };
+    } finally { cleanup(path.dirname(logFile)); }
+  }
+
+  test('todoist_CreateIssue_NoEnvOverrides_OmitsPriorityAndUncompletable', () => {
+    const r = runTodoistAndCaptureArgs('create-issue.sh', ['A story', 'A body', 'priority:medium']);
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.ok(!/--priority/.test(r.createLine), `priority should be omitted when unset: ${r.createLine}`);
+    assert.ok(!/--uncompletable/.test(r.createLine), `uncompletable should be omitted when unset: ${r.createLine}`);
+  });
+
+  test('todoist_CreateIssue_PriorityEnv_ForwardedToTd', () => {
+    const r = runTodoistAndCaptureArgs(
+      'create-issue.sh',
+      ['A story', 'A body', 'priority:high'],
+      { TRACKER_PRIORITY: 'p1' },
+    );
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--priority p1/);
+    // The text label still travels — native priority augments it, never replaces it.
+    assert.match(r.createLine, /--labels priority:high/);
+  });
+
+  test('todoist_CreateIssue_UncompletableEnv_ForwardedToTd', () => {
+    const r = runTodoistAndCaptureArgs(
+      'create-issue.sh',
+      ['Milestone: Foundations', 'A body', ''],
+      { TRACKER_UNCOMPLETABLE: '1' },
+    );
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--uncompletable/);
+  });
+
+  test('todoist_CreateIssue_InvalidPriority_FailsLoudly', () => {
+    const r = runTodoistAndCaptureArgs(
+      'create-issue.sh',
+      ['A story', 'A body', ''],
+      { TRACKER_PRIORITY: 'urgent' },
+    );
+    assert.notEqual(r.exitCode, 0, 'an unusable priority must fail, not be silently dropped');
+    assert.match(r.stderr, /TRACKER_PRIORITY/);
+    assert.equal(r.createLine, '', 'no task should be created on invalid input');
+  });
+
+  test('todoist_CreateSubIssue_PriorityEnv_ForwardedToTd', () => {
+    const r = runTodoistAndCaptureArgs(
+      'create-sub-issue.sh',
+      ['1234', 'A story', 'A body', 'priority:medium'],
+      { TRACKER_PRIORITY: 'p2' },
+    );
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.createLine, /--priority p2/);
+    assert.match(r.createLine, /--parent id:1234/);
+  });
+
+  test('todoist_CreateSubIssue_InvalidPriority_FailsLoudly', () => {
+    const r = runTodoistAndCaptureArgs(
+      'create-sub-issue.sh',
+      ['1234', 'A story', 'A body', ''],
+      { TRACKER_PRIORITY: 'p9' },
+    );
+    assert.notEqual(r.exitCode, 0, 'an unusable priority must fail, not be silently dropped');
+    assert.match(r.stderr, /TRACKER_PRIORITY/);
+  });
+
+  // The passthrough must be inert everywhere else: a backend with no such concept
+  // ignores the vars rather than failing, so /plan-features can set them unconditionally.
+  for (const adapter of ['github', 'local', 'ado']) {
+    test(`${adapter}_CreateIssue_TodoistOnlyEnvVars_Ignored`, () => {
+      const env = { TRACKER_PRIORITY: 'p1', TRACKER_UNCOMPLETABLE: '1' };
+      // The local adapter must run in a temp issues dir. runScript sets no LOCAL_ISSUES_DIR and
+      // no cwd, so it wrote a real "A story" item into this repo's tasks/issues/ on every run.
+      if (adapter === 'local') {
+        const ctx = runLocalScriptKeep('create-issue.sh', ['A story', 'A body', 'priority:medium'], env);
+        try {
+          assert.equal(ctx.exitCode, 0, `non-zero exit: ${ctx.stderr}`);
+        } finally { cleanup(ctx.root); }
+        return;
+      }
+      const r = runScript(adapter, 'create-issue.sh', ['A story', 'A body', 'priority:medium'], { extraEnv: env });
+      assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    });
+  }
 
   test('todoist_AssignIssue_HappyPath_AddsClaimedLabel', () => {
     const r = runScript('todoist', 'assign-issue.sh', ['1234']);
@@ -649,7 +933,7 @@ describe('failure-modes', () => {
         RETRY_BACKOFF_2: '0',
       };
       const result = spawnSync('bash', [path.join(adapterDir, 'get-issue.sh'), '1234'], {
-        encoding: 'utf8', env, cwd: tmp, timeout: 15000,
+        encoding: 'utf8', env, cwd: tmp, timeout: SCRIPT_TIMEOUT_MS,
       });
       assert.equal(result.status, 1);
       assert.match(result.stderr, /not found/i);
@@ -730,6 +1014,10 @@ describe('contract-presence', () => {
         'add-blocker.sh',
         'get-blockers.sh',
         'create-sub-issue.sh',
+        // The whole ticket (F2 #29)
+        'set-status.sh',
+        'get-comments.sh',
+        'get-attachments.sh',
       ];
       for (const f of required) {
         assert.ok(

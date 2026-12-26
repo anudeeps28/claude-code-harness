@@ -52,7 +52,11 @@ function makeRunner(ws) {
       RETRY_BACKOFF_2: '0',
     };
     const r = spawnSync('bash', [path.join(ws.adapterDir, script), ...args], {
-      encoding: 'utf8', env, cwd: ws.root, timeout: 15000,
+      // See conformance.test.js: `node --test` runs files concurrently and every call here spawns
+      // bash. Under that contention process startup alone can exceed 15s on Windows, which made
+      // this suite flaky in a way that looked like a real adapter failure. Only a genuine hang
+      // should trip this.
+      encoding: 'utf8', env, cwd: ws.root, timeout: 90000,
     });
     if (!expectFail) {
       assert.equal(r.status, 0, `${script} ${args.join(' ')} failed: ${r.stderr}`);
@@ -145,9 +149,17 @@ t('wayfinder_FullLifecycle_LocalTracker', () => {
 
     run('close-issue.sh', [String(mapId), 'way is clear']);
 
-    // ── Mirror hygiene: todo.md self-healed to "everything done" ─────
+    // ── Board: rebuilt on request, it shows "everything done" ─────
+    // Writes no longer rebuild todo.md (#66), so build it explicitly from the final registry.
     // (render-todo.sh keeps a recently-closed section by design — the
     // signal is the open/closed tally, not absence of closed titles)
+    const render = spawnSync('bash', [path.join(ws.root, 'lib', 'render-todo.sh'), ws.issuesDir], {
+      encoding: 'utf8',
+      env: { ...process.env, TODO_OUTPUT: path.join(ws.root, 'tasks', 'todo.md') },
+      cwd: ws.root,
+      timeout: 90000,
+    });
+    assert.equal(render.status, 0, render.stderr);
     const todo = fs.readFileSync(path.join(ws.root, 'tasks', 'todo.md'), 'utf8');
     assert.match(todo, /_0 open, 5 closed_/);
   } finally {

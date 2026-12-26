@@ -3,6 +3,15 @@ name: architect
 description: Design system architecture from a PRD or grill-summary — produces ARCHITECTURE.md with 8 sections (component diagram, platform rationale, cost model, data architecture, scalability, security, observability, disaster recovery). Cloud-agnostic with optional platform-specific extensions. Usage: /architect [<path-to-PRD-or-grill-summary>]
 ---
 
+## Interface
+
+**Inputs:** `/architect [<path-to-PRD-or-grill-summary>]`. Reads `rules/app-modules.md`, `CONTEXT.md`, `tasks/notes.md`, `tasks/cloud-context.md`, `tasks/compliance-owners.md`, `tasks/stories/<id>/research.md`, `tasks/stories/<id>/decision-brief.md` and the existing codebase.
+**Outputs:** `ARCHITECTURE.md` (`docs/ARCHITECTURE.md` in the enterprise pack, the repo root in the solo pack), the app's module list as the `## Architecture map` in `CONTEXT.md` (created when missing), approved ADR files in `docs/adr/`, an in-progress breadcrumb in `tasks/notes.md` that it marks done, and an entry under "Important Notes" or "Decisions" in `tasks/flags-and-notes.md` (plus one under "Active Blockers" when a section surfaced a blocker).
+**Callable parts:** none.
+**Never breaks:** it works through the 8 sections one at a time and never dumps them all at once. It never skips a section without saying why it is not applicable and confirming with the user, and never writes ADRs without approval. It never writes the architecture map without the user's approval of the module list, and never changes an existing map without showing the diff first. It never writes its breadcrumb to `todo.md`, a generated dashboard.
+
+---
+
 **Core Philosophy:** Architecture is the set of decisions that are expensive to change later. This skill forces those decisions to be explicit, costed, and stress-testable — not implicit in the code.
 
 **Triggers:** "design the architecture", "create an architecture doc", "architect this", "system design", "/architect"
@@ -80,7 +89,7 @@ Check for existing architecture patterns: frameworks in use, database types, mes
 ### 2c — Existing docs
 
 Read if they exist (skip silently if not):
-- `CONTEXT.md` — domain glossary and module map
+- `CONTEXT.md` — domain glossary and architecture map
 - `docs/adr/*.md` — prior architecture decisions
 - `tasks/cloud-context.md` — org cloud platform defaults
 - `tasks/compliance-owners.md` — named owners for regulated-data sign-offs (PHI/PII/SOC 2/PCI-DSS)
@@ -129,7 +138,20 @@ Present a Mermaid component diagram showing:
 
 Anchor module names in CONTEXT.md terminology if available.
 
-Ask: "Does this component topology match your mental model? Any services to add, remove, or rename?"
+Then propose the app's **module list** (`rules/app-modules.md`): one module per business area, a
+handful in all, plus one `shared` module at the bottom. Layers (screens, logic, data code) live inside
+each module, never as modules of their own. Show it as the map's four columns:
+
+| Module | Owns | May depend on | Way in |
+|---|---|---|---|
+| _billing_ | _invoices, payments_ | _orders, shared_ | _src/billing/index.ts_ |
+
+**Way in** is the language's normal front door (the rule's table). For an existing app, read the code
+first: propose its business areas as they are, and when it is split by layer (one `controllers/` and
+one `services/` folder for everything) say so; the move is proposed later as stories, never made here.
+
+Ask: "Does this component topology match your mental model? Any services to add, remove, or rename?
+And is this the right module list, with the right **May depend on** for each?"
 
 ### Section 2: Service / platform selection rationale
 
@@ -215,6 +237,24 @@ Fill in all template sections with the confirmed decisions. Replace placeholder 
 
 ---
 
+## Step 4b — Write the architecture map into CONTEXT.md
+
+Write the module list approved in Section 1 as the `## Architecture map` table at the top of
+`CONTEXT.md`, with exactly the four columns Module, Owns, May depend on and Way in, in that order and
+no other columns (`rules/app-modules.md`; the six-column map in `rules/modules.md` is the harness's own,
+never an app's).
+
+- **No `CONTEXT.md`:** create it with a `# CONTEXT.md` title and three sections: `## Architecture map`
+  (the approved rows), `## Domain glossary` and `## Codebase conventions`.
+- **A `CONTEXT.md` with no map:** add the `## Architecture map` section as its first section.
+- **An existing map:** if it already lists the same modules, change nothing. Otherwise show the diff
+  of the map and ask before writing. A change to an approved map is an interface change.
+
+Leave no placeholder rows. The per-module `README.md` files and the module check are not written
+here: the app's first `/implement` story sets them up.
+
+---
+
 ## Step 5 — Propose ADRs for key decisions
 
 Review the architecture decisions made. For any that meet all 3 ADR criteria:
@@ -266,6 +306,7 @@ Use the Edit tool — targeted appends, not rewrites.
 - Compliance Owner sign-off is mandatory when regulated data is in scope — not optional. Use named owners from `compliance-owners.md`. If the file doesn't exist, use placeholders and warn. The document cannot be marked Accepted without sign-off.
 - Cost estimates must include steady-state, burst, and unit economics. Vague cost notes ("it depends") are not acceptable.
 - Anchor module names and terminology in CONTEXT.md if present.
+- The module list follows `rules/app-modules.md` and is written to the CONTEXT.md map only after the user approves it.
 - If a Decision Brief exists, cross-reference dealbreaker assumptions in relevant sections.
 - If research.md exists, use verified/cited claims from it for technology decisions.
 - No emoji. Keep the format tight.

@@ -1,8 +1,9 @@
 // Code-platform adapter conformance suite.
 //
 // Validates that each code-platform adapter (github, azure-repos, none) honours
-// the 3-script interface defined in code-platform/README.md:
-//   get-pr-review-threads.sh, reply-pr-thread.sh, resolve-pr-thread.sh
+// the 5-script interface defined in code-platform/README.md:
+//   get-pr-review-threads.sh, reply-pr-thread.sh, resolve-pr-thread.sh, get-merged-pr.sh,
+//   get-pr-checks.sh
 //
 // The `none` backend must exit non-zero with a helpful message (D16: loud failure).
 //
@@ -17,7 +18,8 @@ const { spawnSync } = require('node:child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const CODE_PLATFORM_DIR = path.join(REPO_ROOT, 'code-platform');
-const FIXTURES_BIN = path.join(REPO_ROOT, 'trackers', '__tests__', 'fixtures', 'bin');
+// This module's own stub `gh` (answers only the calls the github adapter makes), not the trackers module's.
+const FIXTURES_BIN = path.join(__dirname, 'fixtures', 'bin');
 
 const HAS_BASH = (() => {
   try {
@@ -87,6 +89,8 @@ describe('code-platform-contract-presence', () => {
     'get-pr-review-threads.sh',
     'reply-pr-thread.sh',
     'resolve-pr-thread.sh',
+    'get-merged-pr.sh',
+    'get-pr-checks.sh',
   ];
 
   for (const adapter of ['github', 'azure-repos', 'none']) {
@@ -140,6 +144,8 @@ describe('code-platform-none-loud-failure', () => {
     'get-pr-review-threads.sh',
     'reply-pr-thread.sh',
     'resolve-pr-thread.sh',
+    'get-merged-pr.sh',
+    'get-pr-checks.sh',
   ];
 
   for (const script of CONTRACT_SCRIPTS) {
@@ -150,6 +156,81 @@ describe('code-platform-none-loud-failure', () => {
         `${script} must print a helpful error about no code platform`);
       assert.match(r.stderr, /Re-run the installer/i,
         `${script} must suggest re-running the installer`);
+    });
+  }
+});
+
+// ── get-merged-pr: the merged PRs of one branch ─────────────────────
+
+// Written here by hand from the stand-ins' data: feature/squashed is the only branch with a merged PR.
+const MERGED = {
+  github: { number: 102, headSha: '2222222222222222222222222222222222222222', mergedAt: '2026-12-01T10:00:00Z' },
+  'azure-repos': { number: 202, headSha: '5555555555555555555555555555555555555555', mergedAt: '2026-12-02T10:00:00Z' },
+};
+
+describe('code-platform-get-merged-pr', () => {
+  for (const [adapter, merged] of Object.entries(MERGED)) {
+    const lookup = (args, options) => runScript(adapter, 'get-merged-pr.sh', args, options);
+    const listed = (branch) => {
+      const r = lookup([branch]);
+      assert.equal(r.exitCode, 0, `${branch}: non-zero exit: ${r.stderr}`);
+      return JSON.parse(r.stdout);
+    };
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} lists a squash-merged PR in the shared shape`, () => {
+      assert.deepEqual(listed('feature/squashed'), [merged]);
+    });
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} prints [] for an open, a closed and an unknown branch`, () => {
+      for (const branch of ['feature/open', 'feature/closed', 'feature/none']) assert.deepEqual(listed(branch), [], branch);
+    });
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} leaves out a merged PR from a fork`, () => {
+      assert.deepEqual(listed('feature/forked'), []);
+    });
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} fails, never with a list, when the lookup fails`, () => {
+      const r = lookup(['feature/squashed'], { fixtureMode: 'lookup-fails' });
+      assert.notEqual(r.exitCode, 0, `it must fail: ${r.stdout}`);
+      assert.match(r.stderr, /\{"error":/);
+      assert.doesNotMatch(r.stdout, /\[/, 'a failed lookup is never printed as a list');
+    });
+
+    test(`AC5 get-merged-pr on every platform: ${adapter} with no branch exits 1 with a JSON error`, () => {
+      const r = lookup([]);
+      assert.equal(r.exitCode, 1, r.stderr);
+      assert.match(r.stderr, /\{"error":/);
+    });
+  }
+
+  test('AC5 get-merged-pr on every platform: none always fails and says no platform is configured', () => {
+    const r = runScript('none', 'get-merged-pr.sh', ['feature/squashed']);
+    assert.notEqual(r.exitCode, 0);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /\{"error": *"No code platform configured/);
+  });
+
+  // The stand-ins also hold a fork's merged PR from a branch of the same name, and an open PR.
+  const listedFor = (adapter, branch) => {
+    const r = runScript(adapter, 'get-merged-pr.sh', [branch]);
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+
+  for (const adapter of ['github', 'azure-repos']) {
+    test(`${adapter}_GetMergedPr_Merged_ListsTheThreeKeys (AC4)`, () => {
+      assert.deepEqual(listedFor(adapter, 'feature/1-x'), [{ number: 7, headSha: 'aaa111', mergedAt: '2026-01-02T03:04:05Z' }]);
+    });
+
+    test(`${adapter}_GetMergedPr_OpenPr_IsNotListed (AC4)`, () => {
+      assert.deepEqual(listedFor(adapter, 'feature/2-open'), []);
+    });
+
+    test(`${adapter}_GetMergedPr_FailedLookup_IsAnErrorNeverAnEmptyList (AC4)`, () => {
+      const r = runScript(adapter, 'get-merged-pr.sh', ['feature/1-x'], { fixtureMode: 'fail' });
+      assert.notEqual(r.exitCode, 0, `stdout: ${r.stdout}`);
+      assert.match(r.stderr, /\{"error":/);
+      assert.doesNotMatch(r.stdout, /\[/, 'no array is printed');
     });
   }
 });
@@ -170,5 +251,150 @@ describe('code-platform-github-happy-path', () => {
       assert.ok('content' in t, 'thread missing content');
       assert.ok('author' in t, 'thread missing author');
     }
+  });
+});
+
+// ── get-pr-checks.sh ─────────────────────────────────────────────────
+// The stubs answer only for PR 42 and for the jobs and builds it has, so an adapter that changes an argument
+// gets an error. The `gh` stub exits as the real one does: 1 when a check failed, 8 when one is pending.
+
+describe('code-platform-get-pr-checks', () => {
+  const checks = (adapter, args, options) => runScript(adapter, 'get-pr-checks.sh', args, options);
+  const listed = (adapter, options) => {
+    const r = checks(adapter, ['42'], options);
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    return jsonArray(r);
+  };
+  // Output that is not a JSON array fails as an assertion that shows what the script said, not as a parse error.
+  const jsonArray = ({ stdout, stderr }) => {
+    let parsed;
+    try { parsed = JSON.parse(stdout); } catch { parsed = undefined; }
+    assert.ok(Array.isArray(parsed), `stdout is not a JSON array: stdout ${JSON.stringify(stdout)}, stderr ${JSON.stringify(stderr)}`);
+    return parsed;
+  };
+  const assertError = (r) => {
+    assert.notEqual(r.exitCode, 0, `stdout: ${r.stdout}`);
+    assert.match(r.stderr, /\{"error":/);
+    assert.equal(r.stdout.trim(), '', 'no array and no log is printed');
+  };
+  const rows = (pairs) => pairs.map(([name, state]) => ({ name, state }));
+
+  const EXPECTED = {
+    github: rows([
+      ['Build', 'pass'], ['E2E (Node 20)', 'fail'], ['e2e-windows', 'pending'], ['e2e', 'pending'], ['Docs', 'skipped'],
+      ['Preview', 'skipped'], ['Deploy', 'fail'], ['Lint', 'pending'], ['Timed', 'fail'],
+    ]),
+    // The jobs of the PR's builds; a build policy with no build yet is pending under its own name. The
+    // reviewer policy, stages, phases and tasks are not checks.
+    'azure-repos': rows([
+      ['E2E (Node 20)', 'pass'], ['Unit', 'fail'], ['e2e-windows', 'pending'], ['e2e', 'pending'], ['Docs', 'skipped'],
+      ['Partly', 'fail'], ['Cancelled', 'fail'], ['Dropped', 'fail'], ['Nightly', 'pending'], ['Docs build', 'skipped'],
+    ]),
+  };
+
+  for (const adapter of ['github', 'azure-repos']) {
+    test(`${adapter}_GetPrChecks_NoArg_Exits1WithJsonError (AC4)`, () => {
+      const r = checks(adapter, []);
+      assert.equal(r.exitCode, 1);
+      assert.match(r.stderr, /\{"error":/);
+    });
+
+    test(`${adapter}_GetPrChecks_ListsEveryCheckWithOneOfFourStates (AC4)`, () => {
+      assert.deepEqual(listed(adapter), EXPECTED[adapter]);
+    });
+
+    test(`${adapter}_GetPrChecks_FailedLookup_IsAnErrorNeverAnEmptyList (AC4)`, () => {
+      assertError(checks(adapter, ['42'], { fixtureMode: 'fail' }));
+      assertError(checks(adapter, ['43']));
+      assertError(checks(adapter, ['42', 'e2e'], { fixtureMode: 'fail' }));
+    });
+
+    test(`${adapter}_GetPrChecks_UnknownCheck_IsAnError (AC4)`, () => {
+      assertError(checks(adapter, ['42', 'E2E']));
+    });
+  }
+
+  test('github_GetPrChecks_PendingExitOfGhIsNotAFailedLookup (AC4)', () => {
+    assert.deepEqual(listed('github', { fixtureMode: 'pending' }), rows([['Build', 'pass'], ['e2e', 'pending']]));
+  });
+
+  test('github_GetPrChecks_NoChecksReportedYet_IsAnEmptyList (AC4)', () => {
+    assert.deepEqual(listed('github', { fixtureMode: 'nochecks' }), []);
+  });
+
+  test('github_GetPrChecks_OneChecksLog (AC4)', () => {
+    const r = checks('github', ['42', 'E2E (Node 20)']);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.equal(r.stdout.trim(), 'log of job 222');
+  });
+
+  test('azure-repos_GetPrChecks_OneChecksLog (AC4)', () => {
+    const r = checks('azure-repos', ['42', 'E2E (Node 20)']);
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['build 501 log 11 line 1', 'build 501 log 11 line 2']);
+  });
+
+  test('azure-repos_GetPrChecks_UnknownStateOrResult_IsAnErrorNeverAPass (AC4)', () => {
+    for (const fixtureMode of ['unknown-result', 'unknown-state', 'no-result']) {
+      assertError(checks('azure-repos', ['42'], { fixtureMode }));
+    }
+  });
+
+  test('github_GetPrChecks_TwoChecksOfOneName_BothLogs (AC4)', () => {
+    const r = checks('github', ['42', 'e2e'], { fixtureMode: 'twice' });
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['log of job 224', 'log of job 230']);
+  });
+
+  test('azure-repos_GetPrChecks_TwoChecksOfOneName_BothLogs (AC4)', () => {
+    const r = checks('azure-repos', ['42', 'E2E (Node 20)'], { fixtureMode: 'twice' });
+    assert.equal(r.exitCode, 0, r.stderr);
+    assert.deepEqual(r.stdout.trim().split(/\r?\n/), [
+      'build 501 log 11 line 1', 'build 501 log 11 line 2', 'build 502 log 21 line 1', 'build 502 log 21 line 2',
+    ]);
+  });
+
+  // CI log text is data: a failed download prints no part of what had arrived, on either stream.
+  for (const adapter of ['github', 'azure-repos']) {
+    test(`${adapter}_GetPrChecks_LogDownloadBreaksOff_NoPartOfItIsPrinted (AC4)`, () => {
+      const r = checks(adapter, ['42', 'E2E (Node 20)'], { fixtureMode: 'log-breaks' });
+      assertError(r);
+      assert.doesNotMatch(r.stdout + r.stderr, /partial log line/);
+    });
+  }
+
+  // Build 501 ran the commit before the last push: its jobs, passed or failed, say nothing yet.
+  test('azure-repos_GetPrChecks_BuildOfAnOlderCommit_IsPending (AC4)', () => {
+    assert.deepEqual(listed('azure-repos', { fixtureMode: 'old-commit' }), rows([
+      ['E2E (Node 20)', 'pending'], ['Unit', 'pending'], ['e2e-windows', 'pending'], ['e2e', 'pending'], ['Docs', 'pending'],
+      ['Partly', 'pending'], ['Cancelled', 'fail'], ['Dropped', 'fail'], ['Nightly', 'pending'], ['Docs build', 'skipped'],
+    ]));
+  });
+
+  test('azure-repos_GetPrChecks_CommitCannotBeTold_IsAnError (AC4)', () => {
+    for (const fixtureMode of ['no-source', 'show-fail']) assertError(checks('azure-repos', ['42'], { fixtureMode }));
+  });
+
+  test('azure-repos_GetPrChecks_OneTimelineFails_NoPartialList (AC4)', () => {
+    assertError(checks('azure-repos', ['42'], { fixtureMode: 'timeline-fail' }));
+  });
+
+  test('azure-repos_GetPrChecks_FinishedBuildWithNoJobs_IsAnError (AC4)', () => {
+    for (const fixtureMode of ['empty-timeline', 'no-records']) assertError(checks('azure-repos', ['42'], { fixtureMode }));
+  });
+
+  // A queued or running build must stay in the list, or the PR reads as having nothing left to wait for.
+  test('azure-repos_GetPrChecks_UnfinishedBuildNeverVanishes (AC4)', () => {
+    const waiting = { name: 'Second build', state: 'pending' };
+    for (const fixtureMode of ['no-timeline-yet', 'no-jobs-yet', 'jobs-done-build-running']) {
+      const found = listed('azure-repos', { fixtureMode }).filter((c) => c.name === waiting.name);
+      assert.deepEqual(found, [waiting], fixtureMode);
+    }
+  });
+
+  test('azure-repos_GetPrChecks_CheckWithNoLog_IsAnError (AC4)', () => {
+    const r = checks('azure-repos', ['42', 'e2e']);
+    assertError(r);
+    assert.match(r.stderr, /no log/);
   });
 });

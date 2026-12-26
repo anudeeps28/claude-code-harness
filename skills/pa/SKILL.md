@@ -3,6 +3,15 @@ name: pa
 description: Personal assistant — answers questions about sprint status, blockers, PRs, and todos from your task files, then offers to update them in sync. Usage: /pa <question>. E.g. "/pa what's blocking me?", "/pa status of #10167", "/pa mark the N8N blocker resolved"
 ---
 
+## Interface
+
+**Inputs:** `/pa <question>` (for example `/pa what's blocking me?`, `/pa status of #10167`, `/pa mark the N8N blocker resolved`). Reads, as the question needs, `tasks/flags-and-notes.md`, `tasks/people.md`, `tasks/pr-queue.md`, `tasks/admin.md`, `tasks/notes.md`, `tasks/lessons.md`, `tasks/tracker-config.md`, the latest `tasks/sprint*.md`, and the open work list from the tracker adapter (`list-issues.sh`, `get-sprint-issues.sh`). Closing a tracked task runs `close-issue.sh` (every mode), then `render-todo.sh` after the close in both mode and on request in local mode; tracker mode has no `tasks/issues` or `tasks/todo.md`.
+**Outputs:** those task files, edited only after the person confirms: `tasks/flags-and-notes.md`, `tasks/people.md`, `tasks/pr-queue.md`, `tasks/admin.md` and the current `tasks/sprint<N>.md`; an ID-less session breadcrumb is appended to `tasks/notes.md`; closing a tracked task changes the task file under `tasks/issues` through `close-issue.sh` in local mode only (in both and tracker mode it closes the external item and writes no local file), and `render-todo.sh` regenerates `tasks/todo.md` when run (after the close in both mode, on request in local mode; tracker mode has no `tasks/issues` or `todo.md`). The report is a short synthesized answer, never a dump of file contents.
+**Callable parts:** none.
+**Never breaks:** it never updates a file without showing the proposed change and getting confirmation. It never updates one file in isolation: every affected file is changed together. It answers from the task files and never from memory, and never hand-edits the generated `tasks/todo.md`.
+
+---
+
 **Core Philosophy:** Answer from the task files, not from memory — then offer to update everything in sync, never one file in isolation.
 
 **Triggers:** "what's blocking", "status of #10167", "what am I working on today", "catch me up", "mark the N8N blocker resolved", "what's going on this sprint"
@@ -37,12 +46,12 @@ Use this routing table to decide which files to read. Match on keywords in the q
 | Story number `#XXXX` | current sprint file + `tasks/pr-queue.md` |
 | "PR", "branch", "merge", "pull request" | `tasks/pr-queue.md` + current sprint file |
 | Session/today NARRATIVE: "what am I working on today", "session", "where did we leave off" | `tasks/notes.md` (D12 — session narrative; the generated `todo.md` has no Current Session section) |
-| Open WORK list: "todo", "the board", "what's on my plate" | local/both mode: the generated `tasks/todo.md`. Tracker mode (no `todo.md`): `bash .claude/trackers/active/list-issues.sh` (all open items), or `bash .claude/trackers/active/get-sprint-issues.sh <N>` for sprint scope |
+| Open WORK list: "todo", "the board", "what's on my plate" | every mode: `bash .claude/trackers/active/list-issues.sh` (all open items), or `bash .claude/trackers/active/get-sprint-issues.sh <N>` for sprint scope. Do not read `tasks/todo.md` for this: in local mode it is rebuilt only on request and may be stale (#66) |
 | "sprint", "story", "next story", "what's left", "backlog" | current sprint file |
 | "admin", "meeting", "email", "coordination", "non-technical" *(team mode only)* | `tasks/admin.md` |
 | "rule", "lesson", "pattern", "git", "code rabbit" | `tasks/lessons.md` |
 | "tracker", "config", "API URL", "endpoint", "environment" | `tasks/tracker-config.md` (if it exists) |
-| "overview", "status", "what's going on", "catch me up", "everything" | all available key files: flags-and-notes, current sprint, pr-queue, plus people/admin if they exist. For open work: include `tasks/todo.md` only in local/both mode (generated dashboard/mirror); in tracker mode replace it with `bash .claude/trackers/active/list-issues.sh` |
+| "overview", "status", "what's going on", "catch me up", "everything" | all available key files: flags-and-notes, current sprint, pr-queue, plus people/admin if they exist. For open work: use `bash .claude/trackers/active/list-issues.sh` in every mode (`tasks/todo.md` may be stale) |
 
 **Detecting the current sprint file:** Look for the highest-numbered `sprintN.md` file in `tasks/` (e.g. `sprint4.md`, `sprint5.md`). Never hardcode a sprint number. Use a Glob on `tasks/sprint*.md` and pick the latest.
 
@@ -118,9 +127,9 @@ Every update touches multiple files. Never update just one file in isolation.
 |---|---|
 | Add a blocker waiting on a person | `tasks/flags-and-notes.md` (full detail) **+** `tasks/people.md` (one-liner under that person's Waiting On) |
 | Resolve a blocker | `tasks/flags-and-notes.md` (move to Resolved) **+** `tasks/people.md` (tick off the one-liner) |
-| Story status changes (branch pushed, PR raised, merged, etc.) | current sprint file (Master Status Table) **+** `tasks/pr-queue.md` (both stay local in every mode, D13). When the change means the story is DONE/merged, also close the tracker item via `bash .claude/trackers/active/close-issue.sh <ID> "<reason>"` (canonical in tracker/both; in local mode this closes the task file and regenerates `todo.md`). Do not mark `todo.md` by hand. |
+| Story status changes (branch pushed, PR raised, merged, etc.) | current sprint file (Master Status Table) **+** `tasks/pr-queue.md` (both stay local in every mode, D13). When the change means the story is DONE/merged, also close the tracker item via `bash .claude/trackers/active/close-issue.sh <ID> "<reason>"` (canonical in tracker/both; in local mode this closes the task file). Do not mark `todo.md` by hand. |
 | PR raised or merged | `tasks/pr-queue.md` **+** current sprint file (Master Status Table) |
-| Task completed in a session | If it is a TRACKED task (has an issue/task ID): `bash .claude/trackers/active/close-issue.sh <ID> "<reason>"` (all modes). LOCAL mode: close-issue.sh closes the task file AND regenerates `todo.md` (it calls render-todo.sh) — do NOT also hand-edit `todo.md`. BOTH mode: close-issue.sh closes the external item but does not refresh the local mirror, so follow it with `bash .claude/trackers/lib/render-todo.sh tasks/issues`. TRACKER mode: no `todo.md`. If it is an ID-less session breadcrumb ("I finished X today"): append a line to `tasks/notes.md` (D12). NEVER mark ✅ in `todo.md` (D9). |
+| Task completed in a session | If it is a TRACKED task (has an issue/task ID): `bash .claude/trackers/active/close-issue.sh <ID> "<reason>"` (all modes). LOCAL mode: close-issue.sh closes the task file; it no longer rebuilds `todo.md` (#66) — run `bash .claude/trackers/lib/render-todo.sh tasks/issues` if the user wants a fresh board, and never hand-edit `todo.md`. BOTH mode: close-issue.sh closes the external item but does not refresh the local mirror, so follow it with `bash .claude/trackers/lib/render-todo.sh tasks/issues`. TRACKER mode: no `todo.md`. If it is an ID-less session breadcrumb ("I finished X today"): append a line to `tasks/notes.md` (D12). NEVER mark ✅ in `todo.md` (D9). |
 | Person's involvement changes | `tasks/people.md` **+** `tasks/flags-and-notes.md` if any items are now unblocked |
 | Admin / coordination action taken | `tasks/admin.md` |
 
@@ -134,7 +143,7 @@ Every update touches multiple files. Never update just one file in isolation.
 ```
 YOUR_PROJECT_ROOT\tasks\flags-and-notes.md     ← required
 YOUR_PROJECT_ROOT\tasks\pr-queue.md            ← required
-YOUR_PROJECT_ROOT\tasks\todo.md                ← generated dashboard; present in local/both mode only, absent in tracker mode; never hand-edit (D9)
+YOUR_PROJECT_ROOT\tasks\todo.md                ← generated board; rebuilt only on request in local mode (may be stale), a mirror in both mode, absent in tracker mode; never hand-edit (D9)
 YOUR_PROJECT_ROOT\tasks\lessons.md             ← required
 YOUR_PROJECT_ROOT\tasks\  ← glob sprint*.md here to find current sprint file
 
@@ -142,7 +151,7 @@ YOUR_PROJECT_ROOT\tasks\people.md              ← optional (team mode)
 YOUR_PROJECT_ROOT\tasks\admin.md               ← optional (team mode)
 YOUR_PROJECT_ROOT\tasks\tracker-config.md      ← optional (environment URLs, API endpoints)
 ```
-If optional files don't exist, skip them silently — do not error. In tracker mode there is no `todo.md`; the open-task list comes from `bash .claude/trackers/active/list-issues.sh` instead.
+If optional files don't exist, skip them silently — do not error. The open-task list always comes from `bash .claude/trackers/active/list-issues.sh`, never from `todo.md`.
 
 **Project architecture docs (ground truth):**
 ```

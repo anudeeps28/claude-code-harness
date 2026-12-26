@@ -13,6 +13,7 @@ const {
   resolveSource,
   migrateUpdateConfig,
 } = require('../lib/source.js');
+const { hideUserInfo } = require('../lib/repo-url.js');
 
 // Fresh throwaway temp dir per call, tracked for cleanup.
 const tmpDirs = [];
@@ -153,6 +154,26 @@ test('resolveSource_PinnedNoVersion_Throws', () => {
     () => resolveSource({ channel: 'pinned', pinnedVersion: null }, { runGit: fakeGitSuccess(), mkTempDir: makeTmp }),
     /pinnedVersion is not set/,
   );
+});
+
+// ── a login in a URL ──────────────────────────────────────────────────────────
+
+test('hideUserInfo_HidesATokenWithASlashOrAQuote', () => {
+  assert.strictEqual(hideUserInfo("unable to access 'https://user:a/b'c@h.test/r/': 403"), "unable to access 'https://h.test/r/': 403");
+});
+
+test('resolveSource_NeverHandsALoginToGit_AndSaysHowToLogIn', () => {
+  let handed;
+  const runGit = (args) => { handed = args; return { status: 128, stdout: Buffer.from(''), stderr: Buffer.from('denied') }; };
+  assert.throws(() => resolveSource({ channel: 'latest', repoUrl: 'https://user:abc/d@h.test/r.git' }, { runGit, mkTempDir: makeTmp }),
+    (e) => /credential helper/.test(e.message) && /--local/.test(e.message) && !e.message.includes('abc'));
+  assert.ok(handed.includes('https://h.test/r.git'), handed.join(' '));
+});
+
+test('migrateUpdateConfig_TakesTheLoginOutOfTheOldClonesRemote', () => {
+  const runGit = () => ({ status: 0, stdout: Buffer.from('https://user:abc@h.test/r.git\n'), stderr: Buffer.from('') });
+  const { manifest } = migrateUpdateConfig({ answers: { harnessRepoPath: makeTmp() } }, { runGit });
+  assert.strictEqual(manifest.update.repoUrl, 'https://h.test/r');
 });
 
 // ── migrateUpdateConfig ───────────────────────────────────────────────────────

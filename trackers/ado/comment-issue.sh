@@ -15,7 +15,8 @@ if [ -z "$WORK_ITEM_ID" ] || [ -z "$TEXT" ]; then
   exit 1
 fi
 
-if [[ "$ADO_PROJECT" == "YOUR_ADO_PROJECT" ]]; then
+# A pattern, not the whole placeholder: the installer replaces every whole one in this file.
+if [[ "$ADO_PROJECT" == YOUR_ADO_* ]]; then
   echo '{"error": "ADO_PROJECT not configured. Run the installer or edit this script directly."}' >&2
   exit 1
 fi

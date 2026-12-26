@@ -22,20 +22,19 @@ If empty, re-run the installer. If files are present, check that each skill dire
 
 ### I need to change my ADO project name / repo after install
 
-Re-run the installer — it will detect the existing installation and offer to upgrade. Or find-and-replace manually:
+From the harness folder, run `--update` with the new value:
 
 ```bash
-# Mac/Linux
-grep -rn "OLD_PROJECT_NAME" .claude/ --include="*.sh" --include="*.md"
-sed -i 's/OLD_PROJECT_NAME/NEW_PROJECT_NAME/g' .claude/trackers/active/*.sh
-
-# Windows (PowerShell)
-Get-ChildItem .claude -Recurse -Include *.sh,*.md | Select-String "OLD_PROJECT_NAME"
+node install/install.js --update --project <project folder> --ado-project "..." --ado-repo "..."
 ```
+
+Give only the flags that change (`--ado-org-path` is the third). A global install takes `--global` in place of `--project <project folder>`. Do not edit the scripts instead: the next update writes the recorded value over a value typed into them.
 
 ### settings.json was overwritten — how do I rebuild it
 
-The installer backs up your existing `settings.json` to `settings.json.bak` before writing a new one. To restore:
+The installer backs up your existing `settings.json` to `settings.json.bak` before writing a new one. The next run
+replaces that backup, so a `settings.json` an install would replace, and an own `settings.json.bak`, are also copied to
+`~/.claude/.harness-kept/`, and the run prints where. To restore the backup:
 
 ```bash
 cp .claude/settings.json.bak .claude/settings.json
@@ -69,8 +68,8 @@ This creates a timestamped backup and removes skills, agents, hooks, rules, and 
 The safety hook (`hooks/safety-check.js`) is intentionally strict. If you're being blocked on a command you need:
 
 1. **Check the deny reason** — it's printed in the hook output
-2. **Allow specific patterns** — add an allowlist entry to the `RULES` array or add an early-return before the loop in `safety-check.js`. The existing `/temp/acr-build` allowlist is the pattern to follow.
-3. **Approve it manually** — Claude Code will prompt you to approve/deny when a hook blocks
+2. **Allow specific patterns** — add an allowlist entry to the `RULES` array or add an early-return before the loop in `safety-check.js`. The existing `/temp/acr-build` allowlist is the pattern to follow. A push to `main`/`master` and a force push are blocked on purpose and no allowlist entry lifts them: run those yourself in your own terminal
+3. **Run it yourself** — a blocked command gives no prompt to approve; if you really need it, run it in your own terminal. Only `git commit` and a push of a work branch prompt for approval
 
 ### The catalog is not rebuilding when I edit a skill
 
@@ -123,7 +122,7 @@ If you're getting a false positive, check the actual file content matches one of
 
 ### PR review commands say "no code platform configured"
 
-This means the `code-platform/active/` adapter is set to `none`. Skills like `/babysit-pr` need a code platform (GitHub or Azure Repos) to fetch and resolve review threads.
+This means the `code-platform/active/` adapter is set to `none`. Skills like `/babysit-pr` need a code platform (GitHub or Azure Repos) to fetch and resolve review threads. With `none`, the session-start worktree cleanup also leaves every worktree (it cannot look up whether the PR was merged), and `/implement` cannot follow a CI check.
 
 **Fix:** Re-run the installer and pick a code platform when asked "Where do your pull requests live?", or:
 
@@ -190,15 +189,13 @@ You can also import a retired `plan.md`:
 
 ### "ADO_PROJECT not configured" error
 
-This means the placeholder was never replaced during installation. Fix:
+This means the value was never set in the installed scripts. From the harness folder, run:
 
 ```bash
-# Check which scripts still have the placeholder
-grep -rn "YOUR_ADO_PROJECT" .claude/trackers/active/
-
-# Replace in all scripts
-sed -i 's/YOUR_ADO_PROJECT/ActualProjectName/g' .claude/trackers/active/*.sh
+node install/install.js --update --project <project folder> --ado-project "..."
 ```
+
+`--ado-repo` and `--ado-org-path` set the other two values the same way. A global install takes `--global` in place of `--project <project folder>`.
 
 ### get-sprint-issues.sh fails with authentication error
 
@@ -272,9 +269,9 @@ GitHub uses milestones instead of sprints. Ensure:
 
 ## Skills
 
-### /story fails at Phase 1 (can't read task files)
+### /implement fails at the start (can't read task files)
 
-The skill expects `tasks/lessons.md`, `tasks/todo.md`, etc. to exist. For project installs, the installer creates these. For global installs, you need to create them manually in your project:
+The skill expects `tasks/lessons.md` (or `tasks/notes.md` on the solo pack) to exist. For project installs, the installer creates these. For global installs, you need to create them manually in your project:
 
 ```bash
 mkdir -p tasks
@@ -303,7 +300,7 @@ cp path/to/claude-code-harness/templates/tasks/sprint-template.md tasks/
 
 ```bash
 # Check critical files exist
-ls .claude/skills/story/SKILL.md
+ls .claude/skills/implement/SKILL.md
 ls .claude/hooks/safety-check.js
 ls .claude/trackers/active/get-issue.sh
 
@@ -314,9 +311,13 @@ grep -rn "YOUR_" .claude/ --include="*.sh" --include="*.md" | grep -v CONFIGURE.
 bash .claude/trackers/active/get-issue.sh 12345
 ```
 
-### Claude Code says "no matching skill" when I type /story
+### Claude Code says "no matching skill" when I type a command
 
-Skills are only visible if they're in the correct directory structure:
+`/story` and `/run-tasks` were retired: use `/implement <id>` and `/implement --resume <id>`. An
+upgrade removes them from the install it updates. If they still appear, an older user-level install in
+`~/.claude/skills/` has them; update it too.
+
+Otherwise, skills are only visible if they're in the correct directory structure:
 - Global: `~/.claude/skills/<skill-name>/SKILL.md`
 - Project: `<project>/.claude/skills/<skill-name>/SKILL.md`
 

@@ -4,6 +4,15 @@ description: Drive a PR to zero review threads — fetch, categorize, fix, reply
 argument-hint: "/babysit-pr 17009"
 ---
 
+## Interface
+
+**Inputs:** `/babysit-pr <PR_ID>`. Reads the PR's review threads and the commit format in `tasks/lessons.md`.
+**Outputs:** no tasks/ files. Fix commits on the PR branch, holding only the files its fixes changed, replies to review threads, and a report of the threads handled.
+**Callable parts:** none.
+**Never breaks:** it never skips a gate and always waits for the person's explicit word. It never commits without "commit" at Gate 2, never posts replies without "send" at Gate 3, and never adds a `Co-Authored-By` line to a commit message. It commits only the files its fixes changed, and every commit and push goes through the password scan of `/implement`'s `bin/worktree.js`.
+
+---
+
 **Core Philosophy:** Drive a PR to zero review threads — analyze once, get your approval at every gate, fix and commit, and never post a reply or push code without your explicit word.
 
 **Triggers:** "babysit PR 17009", "fix Code Rabbit comments", "handle PR review", "clear review threads", "work through the CR cycle"
@@ -22,10 +31,10 @@ Read `YOUR_PROJECT_ROOT\tasks\lessons.md`. Note the "PR Comment Review Process" 
 
 Check you are on the right branch:
 ```bash
-cd YOUR_PROJECT_ROOT && git status && git branch --show-current
+cd YOUR_PROJECT_ROOT && git status && git branch --show-current && git rev-parse --abbrev-ref '@{upstream}'
 ```
 
-If the branch shown does not match PR #$ARGUMENTS, tell YOUR_NAME and stop.
+The local branch must track the PR's branch under the same name (upstream `origin/<the branch shown>`), because the push sends it to that name. If it does not, or the branch shown does not match PR #$ARGUMENTS, tell YOUR_NAME and stop.
 
 Initialize an **attempt tracker**: a map of `{file}:{lineStart}:{commentHash}` → count. Starts empty. Persists for the entire session — you update it every loop.
 
@@ -108,6 +117,11 @@ For each fix item, increment its `{file}:{lineStart}:{commentHash}` count in the
 
 ### 2B. Spawn the fixer
 
+First list what is already changed; Gate 2 needs it. Take this list once per loop, before the first fixer run, not again on a retry (it would then hold the first run's own changes):
+```bash
+git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false status --porcelain --untracked-files=all
+```
+
 Spawn a **`babysit-pr-fixer`** (foreground) with this prompt:
 > Apply these fix items to the YOUR_ORG codebase, then run full build and all tests.
 >
@@ -129,14 +143,30 @@ Output the fixer's full report (build status, test status, table of changes, out
 
 ## GATE 2 — Review Fixes Before Committing
 
-Show the diff:
+First check that the PR's branch has not moved:
 ```bash
-cd YOUR_PROJECT_ROOT && git diff
+git -C "YOUR_PROJECT_ROOT" fetch origin
+git -C "YOUR_PROJECT_ROOT" rev-list --count 'HEAD..@{upstream}'
 ```
 
-Output the diff under the heading:
+If the count is not `0`, or either command fails, the push would be refused: tell YOUR_NAME and stop, before any commit. Never force. The fixes stay uncommitted in the folder: YOUR_NAME can set them aside (`git stash -u`), bring the branch up to date, put them back (`git stash pop --index`; on a conflict the stash is kept and YOUR_NAME resolves it) and run `/babysit-pr` again. The fixer finds nothing to change on that rerun, so YOUR_NAME names them as fix files at Gate 2.
+
+The **fix files** are the files this loop's fixes changed: those `babysit-pr-fixer` reported (or `/debug`, when it took over), plus anything YOUR_NAME asked to change at this gate. A rename is two fix files, the old path and the new; a deletion is a fix file. Only fix files are committed. Put each path in its own single quotes; write a single quote inside a name as `'\''`.
+
+```bash
+git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false status --porcelain --untracked-files=all
+git -C "YOUR_PROJECT_ROOT" --literal-pathspecs -c core.quotePath=false diff HEAD -- '<fix files>'
+git -C "YOUR_PROJECT_ROOT" log --oneline HEAD --not --remotes=origin --
+```
+
+Output the diff of the fix files, with the content of any new one (the diff leaves untracked files out), under the heading:
 
 ### Changes to commit — PR #$ARGUMENTS
+
+Under it, name:
+- every other changed file, by name only: it is left out of the commit (a staged one must be committed or unstaged by YOUR_NAME first);
+- every fix file that already had changes in the 2B list: YOUR_NAME's own edits in it would be committed too;
+- every commit not on origin yet: **the push sends it too**.
 
 Then say **exactly**:
 
@@ -153,9 +183,26 @@ Do NOT commit until YOUR_NAME says "commit".
 
 When YOUR_NAME says "commit":
 
+Stage by path and go through `/implement`'s wrapper, which scans for passwords before a commit and before a push. Write the commit message (format from `tasks/lessons.md`, e.g. "Fix Code Rabbit review comments") to a file under the system temp folder. Run one command per call, and go on only when it succeeded:
+
 ```bash
-cd YOUR_PROJECT_ROOT && git add -A && git commit -m "Fix Code Rabbit review comments" && git push
+git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false diff --cached --name-only --no-renames
+node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" add -- '<fix files>'
+git -C "YOUR_PROJECT_ROOT" -c core.quotePath=false diff --cached --name-only --no-renames
+node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" commit -F '<message file>'
+node "YOUR_PROJECT_ROOT/.claude/skills/implement/bin/worktree.js" git -- -C "YOUR_PROJECT_ROOT" push -u origin '<the PR's branch>'
 ```
+
+Leave a path already staged as removed out of `add`. The staged list, read before `add` and again after it, must hold fix files only: if it shows anything else, stop there (nothing more is added or committed) and ask YOUR_NAME to commit or unstage it themselves.
+
+When the project has no `.claude/skills/implement`, the path is `~/.claude/skills/implement/bin/worktree.js` (a global install). With neither, stop and say so; never use plain git instead.
+
+What the wrapper answers:
+- **A find (exit 8, `password-found:`):** stop. Name each file, line and kind (gitleaks' rule), never the value, and ask YOUR_NAME what to do. Never open the value or the commit that holds it, never force, and add no ignore line or `gitleaks:allow` comment on your own.
+  - Before the commit: nothing was committed. A changed fix goes through Gate 2 again.
+  - At the push: nothing was pushed, but the commit is made. A new commit on top does not clear it, since the value stays in the earlier one; a real one must be changed now. YOUR_NAME decides: take it out of that commit themselves (an interactive rebase of the unpushed commits); or, if it has been changed or is not a real one, add the wrapper's `ignore line:` to `.gitleaksignore` under a comment with the reason, commit that file the same way, and push with `--scan-exempt '<that ignore line>'`. Both need YOUR_NAME's word.
+- **A `not scanned for passwords: ...` line** (for example `gitleaks is not installed`): tell YOUR_NAME that line as printed, also in your confirmation below.
+- **Any other failure** (a failed scan before a push is exit 9): stop and show the message. Never force a push.
 
 **CRITICAL: Never add "Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>" or any Co-Authored-By line to the commit message.**
 
@@ -244,6 +291,8 @@ bash "YOUR_PROJECT_ROOT/.claude/code-platform/active/get-pr-review-threads.sh" $
 - Never commit without "commit" at Gate 2
 - Never post replies without "send" at Gate 3
 - Never add "Co-Authored-By" to any commit message
+- Commit only the fix files, by path; never stage everything
+- Commit and push only through `/implement`'s `bin/worktree.js`, never plain git, never a force push
 - 3-attempt rule: same `{file}:{lineStart}:{commentHash}` seen 3 times across loops → skip and flag
 - If YOUR_NAME says **"stop"** at any point → stop immediately, summarize current state (which threads are fixed/replied/pending) and wait
 - Follow the commit format from `tasks/lessons.md`

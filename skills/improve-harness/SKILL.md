@@ -3,6 +3,15 @@ name: improve-harness
 description: Self-improvement loop for the harness. Reads recent sessions, evaluations, blockers, and lessons, surfaces recurring friction patterns, and proposes specific harness edits. Never auto-applies. Usage: /improve-harness [days]
 ---
 
+## Interface
+
+**Inputs:** `/improve-harness [days]` (default 7-day lookback). Reads `tasks/sessions.jsonl`, `tasks/lessons.md`, `tasks/flags-and-notes.md`, `tasks/stories/*/evaluation.md`, and per story `tasks/stories/<id>/acceptance.md` and `tasks/stories/<id>/executor-state.md`.
+**Outputs:** `tasks/improve-harness-<YYYY-MM-DD>.md` (the proposal for the person to review), and, once they agree, an update to the marker in `tasks/lessons.md`. Its report names the proposal file and the proposal count.
+**Callable parts:** none.
+**Never breaks:** it never auto-applies a proposal; the person decides what lands in the harness repo. It proposes edits to the harness source (skills, agents, hooks, rules), never to the project's `tasks/` files, and never re-includes previous `tasks/improve-harness-*.md` proposals in its reads.
+
+---
+
 **Core Philosophy:** The harness should learn from its own use. Friction patterns are signal — surface them with evidence, propose concrete edits, and let the user decide what lands in the harness repo.
 
 **Triggers:** User runs `/improve-harness` (default 7-day lookback) or `/improve-harness <N>` (custom days).
@@ -49,7 +58,7 @@ Read these in **parallel** (use the Read tool with multiple calls in one message
    - The "Decisions" column (fix/skip per finding)
    - **Skip stories whose evaluation.md doesn't exist** — they're in-progress, not signal.
 
-5. **Story executor states** — for each story above, also read `tasks/stories/<id>/executor-state.md` "Local Test Result" section. This carries the acceptance verdict (the acceptance-test-agent doesn't write its own file).
+5. **Story executor states** — for each story above, also read `tasks/stories/<id>/acceptance.md`, where `/implement` saves the acceptance-test-agent's report (the acceptance verdict), and the `step:` and `## Red evidence` in `tasks/stories/<id>/executor-state.md` (how far the run got, and the recorded reds). Skip a story whose `acceptance.md` does not exist.
 
 If `tasks/` doesn't exist or `sessions.jsonl` is empty, output `✅ Nothing to analyze yet — no session history.` and stop.
 
@@ -63,13 +72,13 @@ For each pattern below, **count occurrences in the window**. A pattern only qual
 
 Group `sessions.jsonl` entries by `story_id`. If any story_id appears ≥ 3 times → flag.
 
-**Hypothesis:** the story was under-planned or under-evaluated. **Proposal target:** `agents/story-plan-agent.md` (tighten the planning checklist) or `agents/evaluator-agent.md` (add an early-exit check for the failure mode).
+**Hypothesis:** the story was under-planned or under-evaluated. **Proposal target:** `agents/implement-planner-agent.md` (tighten the planning rules) or `agents/evaluator-agent.md` (add an early-exit check for the failure mode).
 
 ### Pattern 2 — Recurring evaluator finding category
 
 Across all evaluation.md files in the window, group adversarial findings by Category column. If any category appears in ≥ 2 different stories → flag.
 
-**Hypothesis:** the executor keeps producing the same class of bug; the evaluator catches it but the planner doesn't prevent it. **Proposal target:** add a rule under `rules/` (e.g. `rules/code-style.md` for style issues, `rules/security.md` for security), or extend the executor's prompt in `agents/story-executor-agent.md` to pre-empt the class.
+**Hypothesis:** the builder keeps producing the same class of bug; the evaluator catches it but the planner doesn't prevent it. **Proposal target:** add a rule under `rules/` (e.g. `rules/code-style.md` for style issues, `rules/security.md` for security), or extend the builder's prompt in `agents/story-builder.md` to pre-empt the class.
 
 ### Pattern 3 — Persistent blocker
 
@@ -224,7 +233,7 @@ Once written, the learning enters the proactive loop automatically:
 3. **Auto-archive**: learnings that drop to score ≤ -2 are moved to `archived/`
 4. **Promotion**: learnings with score ≥ 5 are flagged by `/calibrate` as candidates for permanent rules
 
-Report what was written: `Wrote <N> learnings (<P> project, <G> global). Run /calibrate to see their effectiveness over time.`
+Report what was written: `Wrote <N> learnings (<P> project, <G> global). Next: /calibrate — shows their effectiveness over time.`
 
 ---
 
@@ -237,7 +246,7 @@ If any pattern qualifies and the user wants to track it in the issue tracker, of
 For each approved proposal, create an issue via the tracker adapter:
 
 ```bash
-bash trackers/active/create-issue.sh "<title>" "<body>" "agent-feedback"
+TRACKER_ITEM_TYPE=Task bash trackers/active/create-issue.sh "<title>" "<body>" "agent-feedback"
 ```
 
 **Ticket structure:**
@@ -245,7 +254,7 @@ bash trackers/active/create-issue.sh "<title>" "<body>" "agent-feedback"
 ```markdown
 ## Agent Feedback
 
-- **Skill or agent:** [e.g., story-executor-agent, evaluator-agent]
+- **Skill or agent:** [e.g., story-builder, evaluator-agent]
 - **Work item:** [story ID or "N/A" if pattern is cross-story]
 - **What happened:** [observed behavior — cite evidence from evaluation.md or executor-state.md]
 - **What should have happened:** [expected behavior per the skill/agent spec]

@@ -3,6 +3,15 @@ name: calibrate
 description: Learning effectiveness dashboard. Shows how learnings are performing, promotes high-scoring ones to permanent rules, archives ineffective ones. Usage: /calibrate
 ---
 
+## Interface
+
+**Inputs:** `/calibrate`. Reads `tasks/sessions.jsonl` and the learnings in `.claude/learnings/*.json` and `~/.claude/learnings/*.json`, archived ones included.
+**Outputs:** no tasks/ files. A learning-effectiveness dashboard; a promotion edit to a rule file or an archive of a learning only after the person confirms.
+**Callable parts:** none.
+**Never breaks:** it never auto-promotes or auto-archives; it always asks first. It never fabricates data when `sessions.jsonl` or the learnings files do not exist.
+
+---
+
 **Core Philosophy:** The proactive learning loop should be transparent. This skill shows what the harness has learned, whether those learnings are helping, and lets you promote or prune them.
 
 **Triggers:** User runs `/calibrate`.
@@ -21,7 +30,7 @@ Read learnings from both scopes in **parallel**:
 2. **Global learnings** — `~/.claude/learnings/*.json`
 3. **Archived learnings** — `.claude/learnings/archived/*.json` and `~/.claude/learnings/archived/*.json`
 
-If no learnings exist in either scope, output `✅ No learnings recorded yet. Run /improve-harness to extract patterns from your session history.` and stop.
+If no learnings exist in either scope, output `✅ No learnings recorded yet. Next: /improve-harness — extracts patterns from your session history.` and stop.
 
 ---
 
