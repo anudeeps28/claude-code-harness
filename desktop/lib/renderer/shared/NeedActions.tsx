@@ -1,6 +1,7 @@
-// What a need is called and what can be done about it, read-only: answering and opening are later stories.
-// The Board and Focus each give these buttons their own size.
+// What a need is called and what can be done about it. Only the answers to "Is it finished?" work; answering the rest and
+// opening are later stories. The Board and Focus each give these buttons their own size.
 import type { BoardCard, NeedKind } from '../../worker-client/index.js';
+import { ActionButton, routeOf } from './ActionButton.js';
 import { NotYet } from './NotYet.js';
 
 type Need = NonNullable<BoardCard['need']>;
@@ -17,6 +18,7 @@ const KINDS: Readonly<Record<NeedKind, { readonly name: string; readonly actions
     name: 'Stuck',
     actions: [{ label: 'I added it · retry', className: 'primary' }, { label: 'Park it, free the slot' }, { label: 'Open' }],
   },
+  finished: { name: 'Is it finished?', actions: [] },
 };
 
 const kindOf = (need: Need) => KINDS[need.kind] ?? KINDS.question;
@@ -24,17 +26,24 @@ const kindOf = (need: Need) => KINDS[need.kind] ?? KINDS.question;
 // A card the worker says needs you, without saying what for, still has a name for it.
 export const kindName = (need: BoardCard['need']): string => (need === null ? 'Needs you' : kindOf(need).name);
 
+type Answer = Need['answers'][number];
+
+const words = ({ label, recommended }: Answer): string => (recommended ? `${label} · recommended` : label);
+
+// An answer to "Is it finished?" goes to the worker, naming the question that was on the card.
+function answerButton({ project, fid }: BoardCard, need: Need, answer: Answer) {
+  if (need.kind !== 'finished') return <NotYet key={answer.id} className="need-button">{words(answer)}</NotYet>;
+  const route = `${answer.id === 'yes' ? 'finished' : 'more'}?need=${encodeURIComponent(need.ids?.[0] ?? '')}`;
+  return <ActionButton key={answer.id} className="need-button" label={words(answer)} path={routeOf(project, fid, route)} />;
+}
+
 // The answers a question offers, then what can be done about this kind of need.
-export function NeedActions({ need }: { readonly need: Need }) {
+export function NeedActions({ card, need }: { readonly card: BoardCard; readonly need: Need }) {
   return (
     <div className="need-actions">
       {need.answers.length > 0 && (
         <div className="need-answers" role="group" aria-label="Answers">
-          {need.answers.map((answer) => (
-            <NotYet key={answer.id} className="need-button">
-              {answer.recommended ? `${answer.label} · recommended` : answer.label}
-            </NotYet>
-          ))}
+          {need.answers.map((answer) => answerButton(card, need, answer))}
         </div>
       )}
       {kindOf(need).actions.map((action) => (

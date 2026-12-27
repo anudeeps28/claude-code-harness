@@ -10,6 +10,7 @@ import { useToldConnection } from './connection/useConnection.js';
 import { Focus, type FocusProps } from './focus/Focus.js';
 import type { Kept } from './focus/place.js';
 import { NOT_YET } from './shared/NotYet.js';
+import { Buttons, buttonsFor } from './shared/ActionButton.js';
 import { systemName, wording } from './shared/platform.js';
 import { useLook } from './shared/theme.js';
 import type { Asked } from './shared/useAsked.js';
@@ -107,9 +108,11 @@ export function App() {
         <main className="content">
           <ConnectionView {...connection} shown={shown}>
             <div data-screen={atHome ? view.home : view.screen} data-run={view.run}>
-              <MovedCards.Provider value={{ ...marks, pointed }}>
-                <HomeContent state={state} {...(atHome ? { screen: view.home } : {})} focus={focus} />
-              </MovedCards.Provider>
+              <Buttons.Provider value={buttonsFor(address, board)}>
+                <MovedCards.Provider value={{ ...marks, pointed }}>
+                  <HomeContent state={state} {...(atHome ? { screen: view.home } : {})} focus={focus} />
+                </MovedCards.Provider>
+              </Buttons.Provider>
               {!atHome && <p className="connection-box">{NOT_YET}</p>}
             </div>
           </ConnectionView>

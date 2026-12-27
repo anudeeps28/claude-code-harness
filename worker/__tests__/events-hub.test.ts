@@ -462,7 +462,7 @@ function blockedIssue(id: string, title: string, blockedBy: string): string {
   return issueText(id, title).replace('blocked_by: []', `blocked_by: [${blockedBy}]`);
 }
 
-test('a card waiting on a Feature updates live when that Feature is merged (AC1, NEW-1)', async () => {
+test('a Feature that another waits for asks live once it is merged, and the other goes on waiting (AC1, NEW-1)', async () => {
   // F1 is in a PR on a real feature branch; F2 is a tracker item blocked by F1.
   const repo = tempRepoWithBranch({}, false);
   const folder = repo.folder;
@@ -496,13 +496,15 @@ test('a card waiting on a Feature updates live when that Feature is merged (AC1,
     hub.notify({ project: 'proj', relPath: 'tasks/features/F1/progress.log' });
     // This event waits for the project's lookup script (bash and git), which a busy machine can slow past
     // 1000 ms; the 1000 ms limit itself is checked by the AC5 tests in this file, which start no program.
-    const frame = await waitFor(
-      () => c.parser.frames.find((f) => (f.event === 'issue' || f.event === 'feature') && (f.data as { card?: { fid?: string } }).card?.fid === 'F2'),
+    type Shown = { fid?: string; status?: string; need?: { kind?: string } | null };
+    const asks = await waitFor(
+      () => c.parser.frames.map((f) => (f.data as { card?: Shown }).card).find((card) => card?.fid === 'F1' && card.need?.kind === 'finished'),
       5000,
-      'an event for the dependent card F2',
+      'an event for F1 that asks if it is finished',
     );
-    const status = (frame.data as { card: { status: string } }).card.status;
-    assert.ok(!status.startsWith('Starts after'), `F2's status no longer waits, got "${status}"`);
+    assert.equal(asks.fid, 'F1');
+    const now = await boardOf([{ id: 'proj', path: folder }])();
+    assert.match(now.columns.upNext.find((card) => card.fid === 'F2')?.status ?? '', /^Starts after Live feature is /, 'F2 goes on waiting');
   } finally {
     hub.close();
     c.stream.destroy();

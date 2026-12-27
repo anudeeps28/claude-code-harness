@@ -8,6 +8,7 @@ import type { Timings } from '../lib/server.js';
 import { cleanup, request, tempHome, useToken } from './helpers.js';
 import { runProject } from './run-helpers.js';
 import { blockedFeature, blockerFeature, cardSaying, eventually, lookupStandIn, squashOnMain } from './queue-helpers.js';
+import { sayYes } from './finished-helpers.js';
 import { writeProjectsFile } from './sse.js';
 import { DONE } from './step-helpers.js';
 import { makeStub } from './stub.js';
@@ -53,6 +54,9 @@ test('AC3 the timer alone picks up a merge: no restart and no change of the list
     // Outside tasks/, so no watcher tells of it.
     squashOnMain(project);
     lookup.merged('feature/B1-live');
+    const asked = lookup.calls().length;
+    await eventually(() => (lookup.calls().length > asked ? true : undefined), 'the timer alone asks again');
+    await sayYes(worker.port, 'B1');
     await worker.built('F1');
   } finally {
     await worker.dispose();

@@ -23,6 +23,10 @@ interface Entry {
   // When it was last asked (ms), answered or not.
   readonly attempted: number;
   readonly failed: boolean;
+  // A lookup has ended: something is known, if only that there is nothing to know.
+  readonly settled?: boolean;
+  // The last answer was that there is no code platform to ask.
+  readonly none?: boolean;
   readonly running?: Promise<void>;
 }
 
@@ -112,14 +116,17 @@ function store(project: Project, branch: string, answer: PrAnswer): void {
 // What a card shows of an entry, to tell whether it changed.
 const shown = ({ answer, failed }: Entry): string => JSON.stringify([answer?.prs, answer?.complete, failed]);
 
+const hasScript = ({ path: dir }: Project): boolean => findFirstPlatformScript(dir, [BRANCH_SCRIPT, MERGED_SCRIPT]) !== null;
+
 function settle(project: Project, branch: string, asked: number, said: Said): void {
   const key = keyOf(project.path, branch);
   const before = entries.get(key) ?? NEVER;
   const answer = typeof said === 'string' ? before.answer : { ...said, asked };
-  const after: Entry = { attempted: asked, failed: said === 'failed', ...(answer === undefined ? {} : { answer }) };
+  const after: Entry = { attempted: asked, failed: said === 'failed', none: said === 'none', settled: true, ...(answer === undefined ? {} : { answer }) };
   put(key, after);
   if (typeof said !== 'string') store(project, branch, { ...said, asked });
-  if (shown(before) !== shown(after)) announce(project.id);
+  // The end of the first lookup is news too where there was one to wait for: until then a card asks nothing.
+  if (shown(before) !== shown(after) || (before.settled !== true && hasScript(project))) announce(project.id);
 }
 
 function start(project: Project, branch: string): Promise<void> {
@@ -161,6 +168,18 @@ export async function askPrs(project: Project, branch: string, since?: number): 
 export function notAsked(project: Project, branch: string): boolean {
   const { failed, answer } = entryOf(project, branch);
   return failed && (answer === undefined || Date.now() - answer.asked >= keptFor());
+}
+
+// The first lookup of the branch is on: nothing is known yet, not even that it cannot be asked. Never with no script.
+export function firstLookupOn(project: Project, branch: string): boolean {
+  const { running, settled, answer } = entryOf(project, branch);
+  return running !== undefined && settled !== true && answer === undefined && hasScript(project);
+}
+
+// There is no way to look PRs up at all: no script, or the platform `none`. A lookup that is still on or failed says
+// nothing of that.
+export function noLookup(project: Project, branch: string | null): boolean {
+  return !hasScript(project) || (branch !== null && entryOf(project, branch).none === true);
 }
 
 export const knownPrs = (project: Project, branch: string): PrAnswer | undefined => entryOf(project, branch).answer;

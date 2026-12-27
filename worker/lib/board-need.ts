@@ -1,7 +1,7 @@
 // What a card that needs you carries: the question with its answers, the plan gate's counts or the stuck story's cause.
 import type { FeatureFacts } from './board-files.js';
 import { NEED_ITEMS } from './board-types.js';
-import type { Need } from './board-types.js';
+import type { ASKED, Need } from './board-types.js';
 import { needItems } from './need-ids.js';
 import type { ProgressLine } from './readers/progress-log.js';
 
@@ -10,7 +10,7 @@ const TEXT_LIMIT = 1000;
 
 const capped = (text: string): string => (text.length > TEXT_LIMIT ? `${text.slice(0, TEXT_LIMIT)}…` : text);
 
-export const counted = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const counted = (n: number, word: string, plural = `${word}s`): string => `${n} ${n === 1 ? word : plural}`;
 
 // A story's place in the Feature, from 1; null when the Feature does not list it.
 function placeOf(facts: FeatureFacts, sid: string | undefined): number | null {
@@ -60,7 +60,10 @@ function toAnswer(raw: unknown): Need['answers'][number] | null {
   return { id, label: capped(label), recommended: o['recommended'] === true };
 }
 
-type Words = Omit<Need, 'ids' | typeof NEED_ITEMS>;
+type Words = Omit<Need, 'ids' | typeof NEED_ITEMS | typeof ASKED>;
+
+// The kinds a Feature's files ask for; "Is it finished?" is worked out from git (lib/finished.ts).
+export type FileKind = Exclude<Need['kind'], 'finished'>;
 
 function questionNeed(facts: FeatureFacts): Words {
   const open = facts.openQuestions;
@@ -125,13 +128,13 @@ function gateBody(facts: FeatureFacts): string {
   return `${stories} ${stories === 1 ? 'story' : 'stories'}${coverage}. ${questions}`;
 }
 
-function wordsOf(kind: Need['kind'], facts: FeatureFacts, title: string): Words {
+function wordsOf(kind: FileKind, facts: FeatureFacts, title: string): Words {
   if (kind === 'question') return questionNeed(facts);
   if (kind === 'planGate') return { kind, text: `The plan for ${title} is ready for you.`, body: gateBody(facts), answers: [] };
   return { kind, text: `${title} is stuck.`, body: stuckCause(facts) ?? 'Stuck', answers: [] };
 }
 
-export function needOf(kind: Need['kind'], facts: FeatureFacts, title: string, project: string): Need {
+export function needOf(kind: FileKind, facts: FeatureFacts, title: string, project: string): Need {
   const items = needItems(project, facts, (sid) => stuckCause(facts, sid));
   return { ...wordsOf(kind, facts, title), ids: items.map((item) => item.id), [NEED_ITEMS]: items };
 }

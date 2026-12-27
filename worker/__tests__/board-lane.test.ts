@@ -324,16 +324,16 @@ test('an open question or a live run that waits takes a Feature out of Merged (A
   }
 });
 
-test('a feature that waited on one merged without a pr-opened line is free at once (AC5)', async () => {
+test('a feature that waits on one merged without a pr-opened line waits until that one is said finished (AC5)', async () => {
   const repo = tempRepoWithBranch({}, true);
   try {
     addFeature(repo.folder, 'shipped', { stories: done(repo.sha), phase: 'shipping' });
     addIssue(repo.folder, 'next', 'Waiting feature', ['shipped']);
     const board = await boardOf(repo.folder);
-    assert.equal(columnOf(board, 'shipped'), 'merged', 'companion: git says it is merged');
-    // With no task file of the blocker closed: git alone says it is merged.
-    const free = cardOf(board, 'next');
-    assert.deepEqual([free.waitsOn, free.line], [null, 'Needs a plan']);
+    const shipped = cardOf(board, 'shipped');
+    assert.deepEqual([columnOf(board, 'shipped'), shipped.lane], ['needsYou', 'merged'], 'git says it is merged');
+    assert.equal(shipped.need?.kind, 'finished');
+    assert.match(cardOf(board, 'next').line, /^Starts after .+ is /);
   } finally {
     cleanup(path.dirname(repo.folder));
   }

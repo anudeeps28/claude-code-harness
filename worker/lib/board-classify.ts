@@ -1,12 +1,13 @@
 // The cards of a Feature, one for each thing it can show (DESIGN.md section 2); lib/board-place.ts picks among them.
 import type { FeatureFacts } from './board-files.js';
 import { STARTING, WRITING_PLAN, ago, gateLine, prLine, questionLine, runningLine, span, stuckLine } from './board-line.js';
-import { needOf } from './board-need.js';
+import { counted, needOf } from './board-need.js';
+import type { FileKind } from './board-need.js';
 import { NEEDS_READ } from './board-types.js';
-import type { Bar, BoardCard, BoardStory, Dot, Lane, Need } from './board-types.js';
+import type { Bar, BoardCard, BoardStory, Dot, Lane } from './board-types.js';
 import type { CardControl } from './control-view.js';
 import { atGate } from './readers/feature-state.js';
-import { isClosed } from './proof.js';
+import { isAllIn, isClosed, prLinesOf } from './proof.js';
 import type { peekProof, Proof, RefsOf } from './proof.js';
 import { usableBase } from './readers/git-proof.js';
 import { lastRunEvent } from './readers/progress-log.js';
@@ -24,6 +25,16 @@ export interface Placed {
   readonly warnings?: readonly string[];
   // What asks for the person, and the Feature's newest sign of life (ms).
   readonly open?: { readonly status: string; readonly since: number };
+  // What the card was made from, for what depends on other cards (lib/finished.ts).
+  readonly of?: About;
+}
+
+export interface About {
+  // As the files say them.
+  readonly facts: FeatureFacts;
+  readonly proof: Proof;
+  // Its build has started: it no longer waits for what blocks it.
+  readonly begun: boolean;
 }
 
 const MINUTE = 60 * 1000;
@@ -73,7 +84,8 @@ export function hasRun(facts: FeatureFacts): boolean {
 // Whether something of the Feature has been worked on: a story has left pending by its files, or git has a save.
 export const storyMoved = (facts: FeatureFacts, proof: Proof | null): boolean => hasRun(facts) || (proof?.saves?.size ?? 0) > 0;
 
-// Whether work on it has begun: that, or its branch has a folder of its own.
+// Whether work on it has begun: that, or its branch has a folder of its own. It only says whether the card is read-only,
+// so no run of the worker's and no PR count here (those are `hasStarted` and `isPastWaiting` in lib/board-place.ts).
 export const workBegun = (facts: FeatureFacts, proof: Proof | null): boolean =>
   proof?.started === true || storyMoved(facts, proof);
 
@@ -87,7 +99,7 @@ interface CardOptions {
   // The text under the title, when it is not the status.
   readonly line?: string;
   readonly lane: Lane;
-  readonly need?: Need['kind'];
+  readonly need?: FileKind;
   // The card's open question is shown on a story bar.
   readonly asked?: boolean;
   readonly stale?: boolean;
@@ -147,12 +159,13 @@ export function card(facts: FeatureFacts, ctx: Context, options: CardOptions): B
     position: null,
     control: null,
     lastMessage: null,
+    started: [],
   };
 }
 
 // The work is finished and no PR was opened: it is never Merged, and closing its task is what completes it.
 export function finishedWithoutPr(facts: FeatureFacts, ctx: Context, proof: Proof): Placed | null {
-  const logged = facts.log.some((l) => l.event === 'pr-opened');
+  const logged = prLinesOf(facts).length > 0;
   if (proof.broughtByPr || (logged && !proof.answered) || lastRunEvent(facts.log) !== 'run-finished') return null;
   if (ctx.task?.state === 'closed') return { column: 'completed', card: card(facts, ctx, { status: NO_PR, dot: 'done', lane: 'completed' }) };
   // It had a PR, which was closed: a stopped build (lib/board-place.ts).
@@ -161,11 +174,19 @@ export function finishedWithoutPr(facts: FeatureFacts, ctx: Context, proof: Proo
   return { column: 'needsYou', card: card(facts, ctx, { status: `${NO_PR} · ${next}`, dot: 'ask', lane: 'running' }) };
 }
 
+// After a Yes where not all is proven: how many stories are known to be left out, else only that the person said so.
+function saidWords(said: Proof['yes']): string {
+  if (said === undefined) return '';
+  return said.without === 0 ? ' · you said it is finished' : ` · finished without ${counted(said.without, 'story', 'stories')}`;
+}
+
 export function mergedCard(facts: FeatureFacts, ctx: Context, proof: Proof): Placed {
+  // Merged on the person's Yes, although not all is in: from the time of that Yes.
+  const said = isAllIn(proof) ? undefined : proof.yes;
   // The time comes from git or the code platform; the log's last line is only the fallback for one they did not give.
-  const merged = Math.min(proof.mergedAt ?? stamp(facts.log[facts.log.length - 1]?.ts ?? '') ?? ctx.now, ctx.now);
+  const merged = Math.min(said?.at ?? proof.mergedAt ?? stamp(facts.log[facts.log.length - 1]?.ts ?? '') ?? ctx.now, ctx.now);
   const column = ctx.now - merged > DAY ? 'completed' : 'merged';
-  const words = `Merged ${ago(ctx.now - merged)}`;
+  const words = `Merged ${ago(ctx.now - merged)}${saidWords(said)}`;
   return { column, card: card(facts, ctx, { status: words, dot: 'done', line: words, lane: column }) };
 }
 

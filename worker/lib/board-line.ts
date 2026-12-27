@@ -31,8 +31,9 @@ export function ago(ms: number): string {
   return ms < MINUTE ? 'just now' : `${span(ms)} ago`;
 }
 
-export function startsAfter(title: string): string {
-  return `Starts after ${title} is merged`;
+// "finished": it is merged, and only the person's Yes is missing.
+export function startsAfter(title: string, merged = false): string {
+  return `Starts after ${title} is ${merged ? 'finished' : 'merged'}`;
 }
 
 export function gateLine(facts: FeatureFacts): string {

@@ -13,6 +13,7 @@ import type { Project } from './projects.js';
 import { addToQueue, checkAddable, dropFromQueue, readQueue, removeFromQueue, reorderQueue } from './queue.js';
 import type { QueueEntry, QueueKey } from './queue.js';
 import { readTrackerItems } from './readers/tracker-local.js';
+import { refusedByFiles } from './run-checks.js';
 import { entryOf, readRuns, readSavedRuns, runKey } from './runs-file.js';
 import type { Runs } from './runs.js';
 import { readRunSettings } from './settings.js';
@@ -63,9 +64,18 @@ export interface Scheduler {
   stop(): Promise<void>;
 }
 
+interface Hold {
+  readonly ms: number;
+  readonly until: number;
+  // Only until its files allow the start.
+  readonly byFiles?: boolean;
+  // Why the start failed; null when that was its files, as those are read again at every look.
+  readonly failure: string | null;
+}
+
 interface State extends Said {
   // Entry key -> how long its failed start is held back, and until when.
-  holds: ReadonlyMap<string, { readonly ms: number; readonly until: number }>;
+  holds: ReadonlyMap<string, Hold>;
   // Counts the new orders the person gave.
   order: number;
   started: boolean;
@@ -77,6 +87,19 @@ interface State extends Said {
 
 // The entry may no longer be started as it was decided: that start is given up, without a word of its own on the card.
 class Overtaken extends Error {}
+
+// Given up because an earlier entry may be started now: the next pass starts from the front.
+class EarlierFreed extends Overtaken {}
+
+// What a pass knows of the entries it has looked at so far.
+interface Pass {
+  // The new orders there had been when it began.
+  readonly order: number;
+  // One of them was turned away for want of a slot.
+  readonly turnedAway: boolean;
+  // Those that waited for a blocker or were refused by their files.
+  readonly held: readonly { readonly project: Project; readonly entry: QueueEntry }[];
+}
 
 const without = <T>(map: ReadonlyMap<string, T>, key: string): ReadonlyMap<string, T> =>
   new Map([...map].filter(([other]) => other !== key));
@@ -96,6 +119,19 @@ function leave(options: SchedulerOptions, state: State, entry: QueueEntry): void
   options.changed(entry.project, entry.fid);
 }
 
+// Whether nothing the Feature waits for holds it any more, by its files and what is proven: it never waits for a lookup.
+function isReleased(project: Project, fid: string): boolean {
+  const items = readTrackerItems(project.path);
+  return unstartable(fid, items) === null && waitingNow(project, fid, items) === null;
+}
+
+// Whether an entry the pass left behind may be started now, as its blocker was finished or its plan approved meanwhile: it
+// goes first. The next pass asks every lookup about it, so it is left behind again only with a proof that this reads too: a
+// pass is repeated only after a change or a first proof.
+const earlierFreed = (home: string, pass: Pass): boolean =>
+  pass.held.some(({ project, entry: { fid, kind } }) =>
+    refusedByFiles(home, project, fid, kind) === null && (kind === 'plan' || isReleased(project, fid)));
+
 // Whether the entry may still be started as the pass that began with `order` decided. Read from the files, as another
 // worker on the home may have changed them, and at once, so that nothing changes between the answer and the start.
 function stillWanted(home: string, state: State, project: Project, entry: QueueEntry, order: number): boolean {
@@ -105,16 +141,16 @@ function stillWanted(home: string, state: State, project: Project, entry: QueueE
   if (!readQueue(home).items.some((e) => same(e) && e.parked !== true)) return false;
   // A planning request needs only a free slot.
   if (entry.kind === 'plan') return true;
-  const items = readTrackerItems(project.path);
-  return unstartable(entry.fid, items) === null && waitingNow(project, entry.fid, items) === null;
+  return isReleased(project, entry.fid);
 }
 
-async function startEntry(options: SchedulerOptions, state: State, project: Project, entry: QueueEntry, order: number): Promise<void> {
+async function startEntry(options: SchedulerOptions, state: State, project: Project, entry: QueueEntry, pass: Pass): Promise<void> {
   const { home, runs } = options;
   const key = runKey(project.id, entry.fid);
   const base = loadFeature(project.path, project.id, entry.fid).value?.state.header['base'] || 'main';
   const still = (): void => {
-    if (!stillWanted(home, state, project, entry, order)) throw new Overtaken();
+    if (!stillWanted(home, state, project, entry, pass.order)) throw new Overtaken();
+    if (earlierFreed(home, pass)) throw new EarlierFreed();
   };
   const plan = entry.kind === 'plan';
   // Main is brought up to date for a build only.
@@ -136,19 +172,38 @@ async function startEntry(options: SchedulerOptions, state: State, project: Proj
   leave(options, state, entry);
 }
 
-function failed(options: SchedulerOptions, state: State, entry: QueueEntry, error: unknown): void {
+// Holds the entry back, each time twice as long.
+function holdBack(options: SchedulerOptions, state: State, key: string, { first, most, byFiles = false, failure = null }: { first: number; most: number; byFiles?: boolean; failure?: string | null }): void {
+  const ms = Math.min(most, Math.max(first, (state.holds.get(key)?.ms ?? 0) * 2));
+  state.holds = new Map([...state.holds, [key, { ms, until: Date.now() + ms, byFiles, failure }]]);
+  // What was refused may be put right without any change the watcher sees.
+  setTimeout(() => wake(options, state), ms).unref();
+}
+
+const isHeldBack = (state: State, key: string): boolean => (state.holds.get(key)?.until ?? 0) > Date.now();
+
+// Says what the files refuse the entry for, and looks again as after a refused start; once they allow it, nothing is left
+// to wait for.
+function sayRefused(options: SchedulerOptions, state: State, entry: QueueEntry, refused: string | null): void {
+  const key = runKey(entry.project, entry.fid);
+  if (refused === null) {
+    if (state.holds.get(key)?.byFiles === true) state.holds = without(state.holds, key);
+    return;
+  }
+  if (!isHeldBack(state, key)) holdBack(options, state, key, { first: HOLD_MS, most: LONG_HOLD_MS, byFiles: true });
+  say(options, state, entry, refused);
+}
+
+function failed(options: SchedulerOptions, state: State, project: Project, entry: QueueEntry, error: unknown): void {
   if (error instanceof Overtaken) return;
   const refused = error instanceof HttpError;
   if (!refused) console.error(`up next: ${entry.project}/${entry.fid} could not be started: ${(error as Error).message}`);
   const costly = !refused || error instanceof CostlyRefusal;
-  const first = costly ? LONG_HOLD_MS : HOLD_MS;
-  const most = costly ? MAX_HOLD_MS : LONG_HOLD_MS;
-  const key = runKey(entry.project, entry.fid);
-  const ms = Math.min(most, Math.max(first, (state.holds.get(key)?.ms ?? 0) * 2));
-  state.holds = new Map([...state.holds, [key, { ms, until: Date.now() + ms }]]);
-  // What was refused may be put right without any change the watcher sees.
-  setTimeout(() => wake(options, state), ms).unref();
-  say(options, state, entry, refused ? error.message : `Could not start: ${(error as Error).message}`);
+  const [first, most] = costly ? [LONG_HOLD_MS, MAX_HOLD_MS] : [HOLD_MS, LONG_HOLD_MS];
+  const why = refused ? error.message : `Could not start: ${(error as Error).message}`;
+  const byItsFiles = refused && refusedByFiles(options.home, project, entry.fid, entry.kind) === why;
+  holdBack(options, state, runKey(entry.project, entry.fid), { first, most, failure: byItsFiles ? null : why });
+  say(options, state, entry, why);
 }
 
 // How much longer the entry is left to the worker that added it: nothing when that is this one, or it has gone.
@@ -170,12 +225,12 @@ async function shippedSince(project: Project, entry: QueueEntry): Promise<boolea
   return proof !== null && (isMerged(proof) || proof.openPr !== null);
 }
 
-// What a pass learns from one entry: 'full' when it waits for a slot only, 'freed' when a slot has come free since an
-// earlier entry was turned away for want of one, so that the pass is over.
-type Considered = 'full' | 'freed' | void;
+// What a pass learns from one entry: 'full' when it waits for a slot only, 'held' when it waits for a blocker or its
+// files refuse it, 'freed' when what an earlier entry waited for has come since, so that the pass is over.
+type Considered = 'full' | 'held' | 'freed' | void;
 
 async function consider(
-  options: SchedulerOptions, state: State, project: Project, entry: QueueEntry, order: number, turnedAway: boolean,
+  options: SchedulerOptions, state: State, project: Project, entry: QueueEntry, pass: Pass,
 ): Promise<Considered> {
   const { home } = options;
   const key = runKey(project.id, entry.fid);
@@ -195,21 +250,28 @@ async function consider(
   }
   const items = readTrackerItems(project.path);
   const held = entry.kind === 'plan' ? null : (unstartable(entry.fid, items) ?? (await waitingFor(project, entry.fid, items)));
-  const total = readRunSettings(home).slots;
   // A Feature merged since its run ended holds no slot.
   await proveEnded(home, readProjects(home), saved.runs);
+  // Said whether or not a slot is free: it would not start in one.
+  const refused = refusedByFiles(home, project, entry.fid, entry.kind);
+  sayRefused(options, state, entry, refused);
+  if (refused !== null) return 'held';
+  const total = readRunSettings(home).slots;
   // The board works out what holds a Feature by itself, so only a failed start is kept here.
   const projects = readProjects(home);
   if (held !== null || !hasRoom(projects, saved, key, total)) {
     say(options, state, entry, null);
-    return held === null ? 'full' : undefined;
+    return held === null ? 'full' : 'held';
   }
-  if ((state.holds.get(key)?.until ?? 0) > Date.now() || state.closed) return;
+  // The files allow it, so what they refused before is no longer said: only why its last start failed.
+  say(options, state, entry, state.holds.get(key)?.failure ?? null);
+  if (isHeldBack(state, key) || state.closed) return;
   // A new order given while the lookup was out: the next pass decides.
-  if (state.order !== order) return;
+  if (state.order !== pass.order) return;
   // With no slot to give, only an entry that holds one already has room. Any other would take the earlier entry's.
-  if (turnedAway && !hasRoom(projects, saved, key, 0)) return 'freed';
-  await startEntry(options, state, project, entry, order);
+  if (pass.turnedAway && !hasRoom(projects, saved, key, 0)) return 'freed';
+  if (earlierFreed(home, pass)) return 'freed';
+  await startEntry(options, state, project, entry, pass);
 }
 
 // For a parked build an open PR is not the end of it: only one that is over, or merged, leaves.
@@ -223,11 +285,10 @@ async function passOnce(options: SchedulerOptions, state: State): Promise<void> 
   saveFreed(options.home);
   const { items, problem } = readQueue(options.home);
   if (problem !== undefined) return console.warn(`up next: ${problem}`);
-  const { order } = state;
-  let turnedAway = false;
+  let pass: Pass = { order: state.order, turnedAway: false, held: [] };
   for (const entry of items) {
     // A new order makes this pass stale; the change has asked for the next one.
-    if (state.closed || state.order !== order) return;
+    if (state.closed || state.order !== pass.order) return;
     const project = readProjects(options.home).find((p) => p.id === entry.project);
     // An entry may have left, or been parked, while the one before it was started.
     const current = readQueue(options.home).items.find((e) => e.project === entry.project && e.fid === entry.fid);
@@ -238,15 +299,20 @@ async function passOnce(options: SchedulerOptions, state: State): Promise<void> 
         if (await parkedIsOver(options.home, project, current.fid)) leave(options, state, current);
         continue;
       }
-      const found = await consider(options, state, project, current, order, turnedAway);
+      const found = await consider(options, state, project, current, pass);
       // The next pass starts from the front.
       if (found === 'freed') {
         state.again = true;
         return;
       }
-      turnedAway ||= found === 'full';
+      if (found === 'full') pass = { ...pass, turnedAway: true };
+      if (found === 'held') pass = { ...pass, held: [...pass.held, { project, entry: current }] };
     } catch (error) {
-      failed(options, state, current, error);
+      if (error instanceof EarlierFreed) {
+        state.again = true;
+        return;
+      }
+      failed(options, state, project, current, error);
     }
   }
 }

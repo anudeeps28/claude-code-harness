@@ -1,6 +1,6 @@
 // `event: need`: what each connection of the stream has been told of, and what on a board is new for it.
 import type { Writable } from 'node:stream';
-import { NEED_ITEMS, NEEDS_READ } from './board-types.js';
+import { ASK_PENDING, NEED_HELD, NEED_ITEMS, NEEDS_READ } from './board-types.js';
 import type { Board, BoardCard } from './board-types.js';
 import { cardKey, frame, locate } from './events-owed.js';
 import { leadOf, plainLine } from './need-ids.js';
@@ -40,14 +40,15 @@ function announcement(card: BoardCard, told: ReadonlySet<string>): string | null
 }
 
 // An id is forgotten once its Feature's card is there, was read whole and no longer lists it, so that a question
-// asked again under its id is new. A stuck id with its time never comes again, and is kept.
+// asked again under its id is new. A stuck id with its time never comes again, and is kept; so is a question's id while
+// the card cannot say yet whether it asks.
 function withoutClosed(told: ReadonlySet<string>, cards: readonly BoardCard[]): ReadonlySet<string> {
   const read = cards.filter((card) => card[NEEDS_READ] === true)
-    .map((card) => ({ lead: leadOf(card.project, card.fid), ids: card.need?.ids ?? [] }));
+    .map((card) => ({ lead: leadOf(card.project, card.fid), ids: card.need?.ids ?? [], pending: card[ASK_PENDING] === true }));
   const isClosed = (id: string): boolean => {
     if (untimedOf(id) !== undefined && !UNTIMED.test(id)) return false;
     const own = read.find((card) => id.startsWith(card.lead));
-    if (own === undefined) return false;
+    if (own === undefined || (own.pending && id.startsWith(`${own.lead}finished:`))) return false;
     const untimed = untimedOf(id);
     return !own.ids.some((listed) => listed === id || (untimed !== undefined && listed.startsWith(untimed)));
   };
@@ -65,7 +66,8 @@ export function createNeedTracker() {
     if (before === undefined) return [];
     const ready = locate(board).map((entry) => entry.card).filter((card) => !waiting.has(cardKey(card)));
     const told = withoutClosed(before, ready);
-    const cards = ready.filter((card) => card.need !== null);
+    // A held need is neither announced nor taken as told.
+    const cards = ready.filter((card) => card.need !== null && card[NEED_HELD] !== true);
     const frames = cards.flatMap((card) => announcement(card, told) ?? []);
     clients.set(client, withSeen(told, idsOf(cards)));
     return frames;

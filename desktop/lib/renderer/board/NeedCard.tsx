@@ -1,7 +1,8 @@
-// One decision that waits for you, read-only: answering and opening are later stories.
+// One decision that waits for you. Opening it is a later story.
 import type { BoardCard } from '../../worker-client/index.js';
 import { Dot } from '../shared/Dot.js';
 import { dotOf } from '../shared/dots.js';
+import { FeatureActions } from '../shared/FeatureActions.js';
 import { kindName, NeedActions } from '../shared/NeedActions.js';
 import { NotYet } from '../shared/NotYet.js';
 import { useMovedClasses } from './moved.js';
@@ -20,9 +21,10 @@ export function NeedCard({ card }: { readonly card: BoardCard }) {
         <span className="need-project">{card.project}</span>
       </div>
       <NotYet className="need-name">{card.title}</NotYet>
-      {need?.kind === 'question' && <span className="need-ask">{need.text}</span>}
+      {(need?.kind === 'question' || need?.kind === 'finished') && <span className="need-ask">{need.text}</span>}
       <p className="need-body">{need === null ? card.line : need.body}</p>
-      {need !== null && <NeedActions need={need} />}
+      {need !== null && <NeedActions card={card} need={need} />}
+      <FeatureActions card={card} className="need-button" />
     </article>
   );
 }

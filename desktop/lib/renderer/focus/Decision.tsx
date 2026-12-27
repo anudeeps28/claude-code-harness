@@ -3,7 +3,9 @@ import type { BoardCard } from '../../worker-client/index.js';
 import { Button } from '../shared/Button.js';
 import { Dot } from '../shared/Dot.js';
 import { dotOf } from '../shared/dots.js';
+import { FeatureActions } from '../shared/FeatureActions.js';
 import { kindName, NeedActions } from '../shared/NeedActions.js';
+import { keyOf } from '../shared/shown.js';
 
 export interface DecisionProps {
   readonly card: BoardCard;
@@ -30,7 +32,8 @@ export function Decision({ card, at, count, onAt }: DecisionProps) {
       </div>
       <h2>{need === null ? card.title : need.text}</h2>
       <p>{need === null ? card.line : need.body}</p>
-      {need !== null && <NeedActions need={need} />}
+      {need !== null && <NeedActions key={keyOf(card)} card={card} need={need} />}
+      <FeatureActions key={`feature:${keyOf(card)}`} card={card} className="need-button" />
     </section>
   );
 }

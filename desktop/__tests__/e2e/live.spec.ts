@@ -24,7 +24,7 @@ function writeWorld(home: string, more: (project: string) => void): string {
 }
 
 const column = (page: Page, name: string) => page.locator(`main section[aria-label="Board"] [aria-label="${name}"]`);
-const cardIn = (page: Page, name: string, title: string) => column(page, name).getByRole('button').filter({ hasText: title });
+const cardIn = (page: Page, name: string, title: string) => column(page, name).locator('button.board-card').filter({ hasText: title });
 
 async function connected(opened: OpenApp): Promise<Page> {
   const page = await opened.app.firstWindow();
@@ -60,7 +60,7 @@ async function watchCards(page: Page): Promise<void> {
     Object.assign(window, { seen });
     const look = () => {
       const areas = [
-        ...['Up next', 'Running', 'In PR', 'Merged'].map((name) => [name, `main section[aria-label="Board"] [aria-label="${name}"] button`]),
+        ...['Up next', 'Running', 'In PR', 'Merged'].map((name) => [name, `main section[aria-label="Board"] [aria-label="${name}"] button.board-card`]),
         ['Needs you', 'main section[aria-label="Needs you"] article'],
       ] as const;
       for (const [area, selector] of areas) {
@@ -262,7 +262,7 @@ test('the board heals after the worker is gone (AC5)', async () => {
     try {
       const page = await connected(opened);
       const header = (word: string) => page.locator('header').getByText(word, { exact: true });
-      const cards = page.locator('main section[aria-label="Board"] button, main section[aria-label="Needs you"] article')
+      const cards = page.locator('main section[aria-label="Board"] button.board-card, main section[aria-label="Needs you"] article')
         .filter({ visible: true });
       await expect(header('Live')).toBeVisible();
       await expect(cardIn(page, 'Up next', 'Moving feature')).toBeVisible();

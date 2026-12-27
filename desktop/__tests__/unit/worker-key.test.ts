@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { createPings, type Pings } from '../../lib/main/pings.js';
+import { closingHeader } from '../../lib/main/requests.js';
 import { keyFile, readKey, withKey } from '../../lib/main/worker-key.js';
 import { board } from './support/board-worker.js';
 
@@ -45,6 +46,14 @@ test('a request to the worker carries one key, the real one, and none when there
   expect(withKey(`${WORKER}/api/board`, WORKER, headers, () => KEY)).toEqual({ accept: 'x', Authorization: `Bearer ${KEY}` });
   expect(headers, 'what was given is left as it was').toEqual({ authorization: 'Bearer made-up', accept: 'x' });
   expect(withKey(`${WORKER}/api/board`, WORKER, { accept: 'x' }, () => null)).toEqual({ accept: 'x' });
+});
+
+test('every request to the worker closes its connection, the event stream too, so that nothing is sent twice', () => {
+  for (const path of ['/api/health', '/api/board', '/api/events?known=a', '/api/features/proj/B1/finished?need=a']) {
+    expect(closingHeader(`${WORKER}${path}`, WORKER), path).toEqual({ Connection: 'close' });
+  }
+  expect(closingHeader('app://harness/', WORKER)).toEqual({});
+  expect(closingHeader(`${WORKER}/api/board`, null)).toEqual({});
 });
 
 test('the key file lies in the home the worker uses, and only a real key is read from it (AC4)', () => {

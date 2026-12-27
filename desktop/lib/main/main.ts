@@ -9,7 +9,7 @@ import { bringToFront } from './bring-to-front.js';
 import { NEVER_START_SWITCH } from './launch-flags.js';
 import { type AppLog, createLog } from './log.js';
 import type { Pings } from './pings.js';
-import { mayRequest } from './requests.js';
+import { closingHeader, mayRequest } from './requests.js';
 import { APP_ORIGIN, registerScheme, serveScheme } from './scheme.js';
 import { createSystemPings } from './system-pings.js';
 import { startedFromTerminal } from './worker-env.js';
@@ -75,7 +75,9 @@ function refuseOtherRequests(): void {
 // Added below the page, which never sees the key and whose request stays one the worker answers without asking first.
 function sendWorkerKey(): void {
   session.defaultSession.webRequest.onBeforeSendHeaders((details, send) => {
-    send({ requestHeaders: { ...withKey(details.url, workerAddress(), details.requestHeaders, workerKey) } });
+    const worker = workerAddress();
+    const headers = withKey(details.url, worker, details.requestHeaders, workerKey);
+    send({ requestHeaders: { ...headers, ...closingHeader(details.url, worker) } });
   });
 }
 

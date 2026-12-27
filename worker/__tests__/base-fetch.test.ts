@@ -64,16 +64,17 @@ function behind(into = 'main') {
   };
 }
 
-test('AC7 a clone behind origin: the waiting Feature gets free with no fetch by anyone else', async () => {
+test('AC7 a clone behind origin: the merge is seen with no fetch by anyone else', async () => {
   const made = behind();
   lookupStandIn(made.folder).merged(BRANCH, made.head);
   const main = made.ref('main');
   try {
     assert.equal(made.ref('origin/main'), main, 'companion: origin/main is behind');
-    assert.equal(await waits(made.folder), null);
+    // Merged and not said to be finished: the one that waits goes on waiting (story 6jG5GQRCQP6Hc7H2).
+    assert.match(String(await waits(made.folder)), /^Starts after Feature F1 is /);
     assert.equal(made.ref('origin/main'), made.squashed);
     assert.deepEqual([made.ref('main'), gitAt(made.folder, ['status', '--porcelain'])], [main, ''], 'only origin/main has moved');
-    assert.equal(await waits(made.folder), null);
+    assert.equal(isMerged(await peek(made.folder)), true);
     assert.equal(made.fetches(), 1);
   } finally {
     made.dispose();

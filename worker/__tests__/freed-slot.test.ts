@@ -97,8 +97,17 @@ async function buildingF1(config: StubConfig) {
     const [card, { slots }] = [await shownCard(port, 'proj', 'F1'), await shownBoard(port)];
     return { lane: card.lane, status: card.status, inUse: slots.inUse };
   };
-  assert.equal((await request(port, 'POST', '/api/features/proj/F1/start')).status, 202);
-  await settles(builds, 1, 'F1 is built');
+  const dispose = async (): Promise<void> => {
+    stub.dispose();
+    await local.dispose();
+  };
+  try {
+    assert.equal((await request(port, 'POST', '/api/features/proj/F1/start')).status, 202);
+    await settles(builds, 1, 'F1 is built');
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
   let saved: string | undefined;
   const head = (): string => (saved ??= save(project, LIVE, 'S1'));
   return {
@@ -106,10 +115,7 @@ async function buildingF1(config: StubConfig) {
     prIs: (state: 'open' | 'closed', at = head()): void => platform.set(LIVE, [pr(41, state, at)]),
     // The first one was closed.
     secondPrOpens: (): void => platform.set(LIVE, [pr(41, 'closed', head()), pr(42, 'open', head())]),
-    dispose: async () => {
-      stub.dispose();
-      await local.dispose();
-    },
+    dispose,
   };
 }
 
@@ -283,13 +289,18 @@ test('AC4 only a PR known to be closed makes a freed build stopped: one merged b
 // F1 built once, with its PR and its end in the log; the PR has been closed, or is still open.
 async function builtBefore(now: 'open' | 'closed') {
   const f1 = await buildingF1({ script: [{ claim: true }, ...logs([prOpened(41), FINISHED]), { gate: 'end' }, { fail: 'the program ended' }] });
-  f1.prIs('open');
-  await settles(async () => (await f1.shown()).status, 'PR #41', 'its PR is open');
-  f1.stub.signal('end');
-  await settles(f1.shown, { lane: 'inPr', status: 'PR #41', inUse: 0 }, 'the first build has ended');
-  if (now === 'closed') {
-    f1.prIs('closed');
-    await settles(async () => (await shownCard(f1.port, 'proj', 'F1')).line.includes(CLOSED), true, 'its PR is closed');
+  try {
+    f1.prIs('open');
+    await settles(async () => (await f1.shown()).status, 'PR #41', 'its PR is open');
+    f1.stub.signal('end');
+    await settles(f1.shown, { lane: 'inPr', status: 'PR #41', inUse: 0 }, 'the first build has ended');
+    if (now === 'closed') {
+      f1.prIs('closed');
+      await settles(async () => (await shownCard(f1.port, 'proj', 'F1')).line.includes(CLOSED), true, 'its PR is closed');
+    }
+  } catch (error) {
+    await f1.dispose();
+    throw error;
   }
   return {
     ...f1,

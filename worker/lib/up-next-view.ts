@@ -4,6 +4,7 @@ import { prsWarnings } from './branch-prs.js';
 import { READY } from './board-line.js';
 import { controlsOf } from './control-view.js';
 import type { CardControl } from './control-view.js';
+import { readFinished } from './finished-file.js';
 import { readProjects } from './projects.js';
 import type { Project } from './projects.js';
 import { positionsOf, readQueue } from './queue.js';
@@ -123,7 +124,7 @@ export function upNextView(home: string, said: Said): UpNextView {
     ]),
     unapproved: new Set(runs.filter((r) => r.unapproved === true).map((r) => runKey(r.project, r.fid))),
     leftOn: new Map(runs.flatMap((r) => (r.leftOn === undefined || r.leftOn.length === 0 ? [] : [[runKey(r.project, r.fid), r.leftOn] as const]))),
-    warnings: [...warnings, ...[problem, saved.problem].filter((why) => why !== undefined), ...unknownWarnings(saved), ...prsWarnings()],
+    warnings: [...warnings, ...[problem, saved.problem, readFinished(home).problem].filter((why) => why !== undefined), ...unknownWarnings(saved), ...prsWarnings()],
   };
 }
 

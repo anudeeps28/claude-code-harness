@@ -4,7 +4,12 @@ import type { Pr } from './prs-file.js';
 import { branchStarting, entered, findSha, fullSha, holds, isIn, namedOnBase, offBase, storySaves, tipsOf, usableBase } from './readers/git-proof.js';
 import type { Refs, Save } from './readers/git-proof.js';
 
+// Why it cannot be told whether the work is in: no base to compare with, commits git cannot read, a branch name that cannot be used, git that
+// failed on a commit the files name, or a merged PR that cannot be confirmed.
+export type CannotTell = 'base' | 'log' | 'branch' | 'commit' | 'pr';
+
 export interface Weighed {
+  readonly why?: CannotTell;
   readonly there: readonly string[];
   readonly missing: readonly string[];
   readonly unknown: readonly string[];
@@ -20,6 +25,8 @@ export interface Weighed {
   readonly saves: ReadonlyMap<string, string> | null;
   // The reading was finished: a story that is not in `saves` has no save. False says nothing about those.
   readonly allRead: boolean;
+  // Each story with a save on the base, whether or not all its work is in.
+  readonly landed: readonly string[];
 }
 
 export const baseOf = ({ state }: FeatureFacts): string => state.header['base'] || 'main';
@@ -69,10 +76,10 @@ async function wentIn(dir: string, refs: Refs, pr: Pr, bases: readonly string[])
   return namedOnBase(dir, pr.number, pr.mergedAt, bases);
 }
 
-async function gather(dir: string, refs: Refs, facts: FeatureFacts, merged: readonly Pr[]): Promise<Evidence | null> {
+async function gather(dir: string, refs: Refs, facts: FeatureFacts, merged: readonly Pr[]): Promise<Evidence | 'base' | 'log'> {
   const base = baseOf(facts);
   const bases = (await usableBase(dir, base)) ? tipsOf(refs, base) : [];
-  if (bases.length === 0) return null;
+  if (bases.length === 0) return 'base';
   const branch = featureBranchOf(refs, facts);
   const tips = branch === null ? [] : tipsOf(refs, branch);
   // A PR with no known base never counts by itself.
@@ -80,7 +87,7 @@ async function gather(dir: string, refs: Refs, facts: FeatureFacts, merged: read
   const { heads, lacking } = await headsOf(dir, refs, merged.filter((_, i) => counts[i]));
   const untold = counts.includes(false);
   const [baseSaves, loose] = await Promise.all([storySaves(dir, bases), offBase(dir, [...tips, ...heads.map((h) => h.sha)], bases)]);
-  if (baseSaves === null || loose === null) return null;
+  if (baseSaves === null || loose === null) return 'log';
   const branchUnread = branch !== null && (await usableBase(dir, branch)) !== true;
   return { dir, bases, baseSaves, loose, heads, lacking, untold, branchGone: tips.length === 0, branchUnread, tips };
 }
@@ -186,7 +193,7 @@ async function lastIn(evidence: Evidence, base: string, commits: readonly Commit
 
 const cannotTell = (stories: readonly string[], saves: Weighed['saves']): Weighed => ({
   there: [], missing: [], unknown: stories, whole: false, mergedPr: false, broughtByPr: false, untold: false, lacking: [], at: null, saves,
-  allRead: false,
+  allRead: false, landed: [],
 });
 
 // With no base to compare against, the saves on the branch still count.
@@ -201,10 +208,12 @@ async function branchSaves(dir: string, refs: Refs | null, facts: FeatureFacts):
 export async function weigh(dir: string, facts: FeatureFacts, refs: Refs | null, stories: readonly string[], prs: readonly Pr[]): Promise<Weighed> {
   const base = baseOf(facts);
   const merged = prs.filter((pr) => pr.state === 'merged' && (pr.base === null || pr.base === base));
-  const evidence = refs === null ? null : await gather(dir, refs, facts, merged);
+  const evidence = refs === null ? 'base' : await gather(dir, refs, facts, merged);
   const mergedPr = merged.length > 0;
-  if (refs === null || evidence === null) {
-    return { ...cannotTell(stories, await branchSaves(dir, refs, facts)), mergedPr, broughtByPr: mergedPr };
+  if (refs === null || typeof evidence === 'string') {
+    // With no reading of git at all there is nothing to name.
+    const why = refs === null || typeof evidence !== 'string' ? {} : { why: evidence };
+    return { ...cannotTell(stories, await branchSaves(dir, refs, facts)), ...why, mergedPr, broughtByPr: mergedPr };
   }
   const loose = await Promise.all(evidence.loose.map(async (save) => ({ ...save, ...(await commitAt(evidence, save.sha)) })));
   const found = await Promise.all(stories.map((sid) => storyOf(evidence, refs, facts, sid, loose)));
@@ -213,17 +222,20 @@ export async function weigh(dir: string, facts: FeatureFacts, refs: Refs | null,
   const whole = loose.every(came);
   const all = notThere.length === 0 && whole;
   const sure = evidence.lacking.length === 0 && !evidence.untold;
+  const why: CannotTell | undefined = evidence.branchUnread ? 'branch' : found.some((s) => s.untold === true) ? 'commit' : sure ? undefined : 'pr';
   return {
     there,
     missing: sure ? notThere : [],
     unknown: sure ? [] : notThere,
     whole,
     mergedPr,
+    ...(why === undefined ? {} : { why }),
     broughtByPr: mergedPr && (await broughtByPr(evidence, found.flatMap((s) => s.seen))),
     untold: evidence.untold,
     lacking: evidence.lacking,
     at: all ? await lastIn(evidence, base, [...found.flatMap((s) => s.commits), ...loose]) : null,
     saves: new Map(found.flatMap((s) => (s.save === null ? [] : [[s.sid, s.save] as const]))),
     allRead: sure && !evidence.branchUnread && found.every((s) => s.untold !== true),
+    landed: stories.filter((sid) => evidence.baseSaves.some((save) => save.stories.includes(sid))),
   };
 }

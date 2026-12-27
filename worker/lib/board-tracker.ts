@@ -65,9 +65,9 @@ function waitingCard(project: Project, placed: Placed, items: readonly TrackerIt
     const note = view.notes.get(key);
     return withCard(placed, saying(note === undefined ? WRITING_PLAN : `${WRITING_PLAN} · ${note}`));
   }
-  // An approved Feature that nobody put in Up next will not start, whatever it waits for. A paused run stays "Paused":
-  // planning waits for no blocker, and a paused build is in Running.
-  const held = status === NOT_QUEUED || placed.card.control !== null ? null : heldBy(project, fid, items);
+  // An approved Feature that nobody put in Up next says what it waits for too. A paused run stays "Paused": planning
+  // waits for no blocker, and a paused build is in Running.
+  const held = placed.card.control !== null ? null : heldBy(project, fid, items);
   return held === null ? placed : withCard(placed, saying(held.why));
 }
 
@@ -119,6 +119,7 @@ function fromItem(project: Project, item: TrackerItem, items: readonly TrackerIt
     position: null,
     control: null,
     lastMessage: null,
+    started: [],
   };
   return { column: 'upNext', card };
 }

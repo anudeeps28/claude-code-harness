@@ -1,9 +1,11 @@
-// A run that ended before its PR or its finish keeps its slot, and its card says so (story 6j2VRh5Jr3ChMJM2: AC2).
+// A run that ended before its PR or its finish keeps its slot, and its card says so (story 6j2VRh5Jr3ChMJM2: AC2; story
+// 6jG5GQRCQP6Hc7H2: AC13).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { claimFeature, features, runProject, startRig, writeFeature } from './run-helpers.js';
+import { answer, asking, waiter } from './finished-helpers.js';
 import { branchOf, feature, mergeCommit, save } from './proof-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { request } from './helpers.js';
@@ -185,4 +187,46 @@ test('AC2 a second session that ends before it claims keeps the slot, although t
   } finally {
     await rig.dispose();
   }
+});
+
+// B1's build is on, with its one story saved; F2 waits for it. `check` runs after the build has ended and B1 is merged.
+async function mergedAfterItsRun(check: (port: number) => Promise<void>): Promise<void> {
+  const project = runProject('proj', {});
+  writeFeature(project, 'B1');
+  const sha = save(project, branchOf('B1'), 'b-1');
+  feature(project, 'B1', { stories: ['b-1'] });
+  waiter(project, 'F2', 'Dark mode', ['B1']);
+  const rig = await startRig({ stub: { script: finishingScript(null) }, projects: { proj: project } });
+  try {
+    await queue(rig, 'proj', 'B1');
+    const record = await built(rig, 'B1');
+    assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 1, total: 5 }, 'it holds one while its run is on');
+    mergeCommit(project, sha);
+    finish(rig, 'B1');
+    await gone(record.pid);
+    await cardSaying(rig.worker.port, 'proj', 'B1', /^Merged/);
+    await check(rig.worker.port);
+  } finally {
+    await rig.dispose();
+  }
+}
+
+const slotsBecomeFree = (port: number): Promise<true> =>
+  eventually(async () => ((await board(port)).slots as { inUse: number }).inUse === 0 || undefined, 'no slot is in use');
+
+test('AC13 a question about a merged Feature holds no slot', async () => {
+  await mergedAfterItsRun(async (port) => {
+    await slotsBecomeFree(port);
+  });
+});
+
+test('AC13 neither answer to the question takes a slot', async () => {
+  await mergedAfterItsRun(async (port) => {
+    await asking(port, 'B1');
+    await slotsBecomeFree(port);
+    await answer(port, 'B1', 'more');
+    assert.deepEqual((await board(port)).slots, { inUse: 0, total: 5 }, 'after the No');
+    await answer(port, 'B1', 'finished');
+    assert.deepEqual((await board(port)).slots, { inUse: 0, total: 5 }, 'after the Yes');
+  });
 });

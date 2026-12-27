@@ -1,9 +1,10 @@
 // What git and the code platform prove about one Feature: the only place that says what is merged.
 import { fetchBaseFor } from './base-fetch.js';
 import type { AnswerAsked } from './base-fetch.js';
-import { askPrs, knownPrs, peekPrs } from './branch-prs.js';
+import { askPrs, knownPrs, notAsked, peekPrs } from './branch-prs.js';
 import type { Pr, PrAnswer } from './branch-prs.js';
 import type { FeatureFacts } from './board-files.js';
+import { answerFor, yesHolds } from './finished-file.js';
 import { isLookupBranch } from './merged-prs.js';
 import { announce, keptFor } from './platform-lookup.js';
 import type { Project } from './projects.js';
@@ -12,7 +13,7 @@ import { planStories } from './readers/plan-stories.js';
 import type { Refs } from './readers/git-proof.js';
 import type { StoryState } from './readers/feature-state.js';
 import { baseOf, featureBranchOf, weigh } from './work-proof.js';
-import type { Weighed } from './work-proof.js';
+import type { CannotTell, Weighed } from './work-proof.js';
 
 export interface Proof {
   // Every story of the plan, by id: those of plan.md and of feature-state.md together.
@@ -28,6 +29,8 @@ export interface Proof {
   readonly closed?: readonly number[];
   // The last merged PR while what it brought in cannot be told yet, as this clone lacks its last commit.
   readonly unprovenPr?: number;
+  // A merged PR's last commit is not in this clone.
+  readonly lacking?: boolean;
   // When the last work came in (ms).
   readonly mergedAt: number | null;
   // No other commit of the Feature's branch is missing on the base.
@@ -49,6 +52,18 @@ export interface Proof {
   readonly saves: ReadonlyMap<string, string> | null;
   // git was read to the end: a story that is not in `saves` has no save.
   readonly allRead: boolean;
+  // What kept git or the code platform from telling.
+  readonly why?: CannotTell;
+  // How many `pr-opened` lines the log has, and whether the code platform's list of PRs was known.
+  readonly prLines?: number;
+  readonly prListed?: boolean;
+  // Each story with a save on the base, whether or not all its work is in.
+  readonly landed?: readonly string[];
+  // The last commit of the Feature's branch, here and on origin, and the highest number of a PR of it that is known.
+  readonly tips?: readonly string[];
+  readonly lastPr?: number;
+  // The person's Yes to "Is it finished?", while it holds (lib/finished-file.ts).
+  readonly yes?: { readonly at: number; readonly without: number };
 }
 
 export type RefsOf = () => Promise<Refs | null>;
@@ -72,9 +87,12 @@ export function readingsOnce(): Readings {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// The log's lines that say a PR was opened.
+export const prLinesOf = ({ log }: FeatureFacts) => log.filter((l) => l.event === 'pr-opened');
+
 // The last `pr-opened` line's time (ms); NaN for one with no readable time, null with no such line.
-function loggedAt({ log }: FeatureFacts): number | null {
-  const line = [...log].reverse().find((l) => l.event === 'pr-opened');
+function loggedAt(facts: FeatureFacts): number | null {
+  const line = prLinesOf(facts).at(-1);
   return line === undefined ? null : Date.parse(line.ts);
 }
 
@@ -89,6 +107,7 @@ interface Look {
   readonly branch: string | null;
   readonly logged: number | null;
   readonly started: boolean | null;
+  readonly tips: readonly string[];
 }
 
 async function lookAt(project: Project, facts: FeatureFacts, refsOf: RefsOf): Promise<Look> {
@@ -101,6 +120,7 @@ async function lookAt(project: Project, facts: FeatureFacts, refsOf: RefsOf): Pr
   const branch = featureBranchOf(refs, facts);
   return {
     project, facts, stories, unread: planned.unread, refs, logged, started,
+    tips: all === null || branch === null || branch === baseOf(facts) ? [] : tipsOf(all, branch),
     branch: branch !== null && isLookupBranch(branch) ? branch : null,
   };
 }
@@ -143,9 +163,13 @@ function proofOf(look: Look, work: Weighed, answer: PrAnswer | undefined): Proof
     closedPr: last?.state === 'closed' ? last.number : null,
     closed: prs.filter((pr) => pr.state === 'closed').map((pr) => pr.number),
     ...(last?.state === 'merged' && work.mergedPr && work.unknown.length > 0 ? { unprovenPr: last.number } : {}),
+    ...(work.lacking.length > 0 ? { lacking: true } : {}),
     mergedAt: work.at,
     whole: work.whole,
     byLog: logged !== null && !answered && !allIn,
+    prLines: prLinesOf(look.facts).length,
+    prListed: answer !== undefined && look.branch !== null && !notAsked(look.project, look.branch),
+    ...(work.why === undefined ? {} : { why: work.why }),
     mergedPr: work.mergedPr,
     broughtByPr: work.broughtByPr,
     ...(unread === undefined ? {} : { unread }),
@@ -154,6 +178,9 @@ function proofOf(look: Look, work: Weighed, answer: PrAnswer | undefined): Proof
     started: look.started,
     saves: work.saves,
     allRead: work.allRead,
+    landed: work.landed,
+    tips: look.tips,
+    lastPr: highest(prs)?.number ?? 0,
   };
 }
 
@@ -188,9 +215,13 @@ export function putRight(facts: FeatureFacts, { saves, allRead }: Proof, buildin
   return { ...facts, state: { ...facts.state, stories: shown } };
 }
 
-export function isMerged(proof: Proof): boolean {
+// All its work is on the base branch, whatever the person says of it.
+export function isAllIn(proof: Proof): boolean {
   return proof.unread === undefined && proof.stories.length > 0 && proof.there.length === proof.stories.length && proof.whole && proof.openPr === null && !proof.byLog;
 }
+
+// Merged: all its work is in, or the person said that it is finished without the rest.
+export const isMerged = (proof: Proof): boolean => proof.yes !== undefined || isAllIn(proof);
 
 // Its last PR is known to be closed without a merge, and nothing since says there is another.
 export const isClosed = (proof: Proof): boolean =>
@@ -201,11 +232,21 @@ let proven: ReadonlyMap<string, Proof> = new Map();
 
 const keyOf = (project: Project, fid: string): string => `${project.path}\n${fid}`;
 
-export const lastProof = (project: Project, fid: string): Proof | undefined => proven.get(keyOf(project, fid));
+// With the person's Yes where it holds, read each time, so that a click counts at once.
+function withYes(project: Project, fid: string, proof: Proof): Proof {
+  const answer = answerFor(project.path, fid);
+  if (answer === undefined || !yesHolds(answer, proof)) return proof;
+  return { ...proof, yes: { at: answer.at, without: (answer.without ?? answer.leftOut).length } };
+}
+
+export function lastProof(project: Project, fid: string): Proof | undefined {
+  const proof = proven.get(keyOf(project, fid));
+  return proof === undefined ? undefined : withYes(project, fid, proof);
+}
 
 function remember(look: Look, proof: Proof): Proof {
   proven = new Map([...proven, [keyOf(look.project, look.facts.fid), proof]]);
-  return proof;
+  return withYes(look.project, look.facts.fid, proof);
 }
 
 interface Judged {
@@ -220,7 +261,7 @@ async function judge(look: Look, answer: PrAnswer | undefined): Promise<Judged> 
   const proof = proofOf(look, work, answer);
   const stale = work.untold && look.branch !== null && answer !== undefined ? { branch: look.branch, asked: answer.asked } : null;
   // A commit of a merged PR that this clone lacks matters only while something is not proven without it.
-  return { proof, lacking: isMerged(proof) ? [] : work.lacking, stale };
+  return { proof, lacking: isAllIn(proof) ? [] : work.lacking, stale };
 }
 
 const fetchAll = async (dir: string, shas: readonly string[]): Promise<boolean> =>
@@ -246,7 +287,7 @@ export async function proveFeature(project: Project, facts: FeatureFacts): Promi
 // open. A `pr-opened` line newer than the answer has it asked at once.
 function due(look: Look, proof: Proof, answer: PrAnswer | undefined): boolean {
   if (look.logged !== null && answer !== undefined && look.logged > answer.asked) return true;
-  if (!isMerged(proof)) return true;
+  if (!isAllIn(proof)) return true;
   return answer === undefined && !(proof.mergedAt !== null && Date.now() - proof.mergedAt > DAY_MS);
 }
 

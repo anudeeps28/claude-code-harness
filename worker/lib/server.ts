@@ -11,6 +11,8 @@ import { buildBoard } from './board.js';
 import { keepPrAnswersIn } from './branch-prs.js';
 import type { Board, BoardCard } from './board-types.js';
 import { controlRoute } from './control-routes.js';
+import { keepFinishedIn } from './finished-file.js';
+import { createFinishedRoutes } from './finished-routes.js';
 import { createGateRoutes } from './gate-routes.js';
 import { entryOf, readRuns } from './runs-file.js';
 import { readingsOnce } from './proof.js';
@@ -47,6 +49,7 @@ interface Live {
   readonly runs: Runs;
   readonly scheduler: Scheduler;
   readonly gates: ReturnType<typeof createGateRoutes>;
+  readonly finished: ReturnType<typeof createFinishedRoutes>;
   readonly streams: RunStreams;
   readonly steps: Steps;
 }
@@ -224,6 +227,9 @@ async function featureRoutes(request: Request, live: Live): Promise<void> {
   const asked = { res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query: queryOf(request) };
   if (await runRoute(asked, live.scheduler, live.streams)) return;
   if (await live.gates(asked, request.req)) return;
+  const changed = (project: string, fid: string): void => live.hub.notify({ project, relPath: `tasks/features/${fid}/` });
+  const card = (project: Project, fid: string) => cardOf(home, live, project, fid);
+  if (await live.finished(asked, { scheduler: live.scheduler, card, changed })) return;
   if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(home, live, project, fid) })) return;
   if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live);
 }
@@ -319,6 +325,7 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
     projects: () => readProjects(home),
   });
   keepPrAnswersIn(home);
+  keepFinishedIn(home);
   const streams = createRunStreams();
   const steps = createSteps(streams.step);
   const changed = (project: string, fid: string): void => hub.notify({ project, relPath: `tasks/features/${fid}/` });
@@ -338,12 +345,15 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
   });
   for (const project of initial) void syncProject(project);
   return {
-    live: { hub, watcher, runs, scheduler, gates: createGateRoutes({ home, runs, scheduler }, BODY_LIMIT), streams, steps },
+    live: {
+      hub, watcher, runs, scheduler, gates: createGateRoutes({ home, runs, scheduler }, BODY_LIMIT), finished: createFinishedRoutes(), streams, steps,
+    },
     teardown: () => {
       stopPlanSync();
       watcher.close();
       hub.close();
       keepPrAnswersIn(null);
+      keepFinishedIn(null);
       streams.close();
     },
   };

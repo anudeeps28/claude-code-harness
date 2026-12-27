@@ -1,16 +1,17 @@
-// What a Feature waits for: each id of the blocked_by line of its task file. A blocker is finished when it is merged
-// (lib/proof.ts) or, with no PR and none of its stories on the base, when its own task file is closed. Anything that
-// cannot be told keeps the Feature waiting.
+// What a Feature waits for: each id of the blocked_by line of its task file. A blocker is finished while the person's
+// Yes to "Is it finished?" holds (lib/proof.ts) or, with no PR and none of its stories on the base, when its own task file
+// is closed. Anything that cannot be told keeps the Feature waiting.
 import path from 'node:path';
 import { loadFeature } from './board-files.js';
 import type { FeatureFacts } from './board-files.js';
+import { hasRun } from './board-classify.js';
 import { startsAfter } from './board-line.js';
 import type { WaitsOn } from './board-types.js';
 import { ID_PATTERN } from './common.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
 import { notAsked } from './branch-prs.js';
 import type { Project } from './projects.js';
-import { isMerged, lastProof, proveFeature } from './proof.js';
+import { isAllIn, lastProof, prLinesOf, proveFeature } from './proof.js';
 import type { Proof } from './proof.js';
 import { lastRunEvent } from './readers/progress-log.js';
 import type { TrackerItem } from './readers/tracker-local.js';
@@ -42,8 +43,6 @@ function unreadable(project: Project, id: string): string | null {
   return null;
 }
 
-const hasPr = (facts: FeatureFacts): boolean => facts.log.some((l) => l.event === 'pr-opened');
-
 function blockerOf(project: Project, id: string, items: readonly TrackerItem[]): Blocker {
   const item = items.find((i) => i.id === id);
   if (!ID_PATTERN.test(id)) return { id, name: id, broken: 'blocked_by names something that is not an id', facts: null, item };
@@ -54,8 +53,8 @@ function blockerOf(project: Project, id: string, items: readonly TrackerItem[]):
   return { id, name, facts, item, ...(problem === null ? {} : { broken: problem }) };
 }
 
-const waits = (blocker: Blocker, note?: string): string =>
-  `${startsAfter(blocker.name)}${note === undefined ? '' : ` · ${note}`}`;
+const waits = (blocker: Blocker, note?: string, merged = false): string =>
+  `${startsAfter(blocker.name, merged)}${note === undefined ? '' : ` · ${note}`}`;
 
 function hopeless({ id, facts, item }: Blocker): string | undefined {
   const none = item === undefined && (facts === null || facts.hasState === false || lastRunEvent(facts.log) === 'run-finished');
@@ -64,18 +63,32 @@ function hopeless({ id, facts, item }: Blocker): string | undefined {
 
 // With nothing proven: a PR in the log is waited for, and without one only a closed task counts.
 function byFiles(blocker: Blocker): string | null {
-  if (blocker.facts !== null && hasPr(blocker.facts)) return waits(blocker);
+  if (blocker.facts !== null && prLinesOf(blocker.facts).length > 0) return waits(blocker);
   return blocker.item?.state === 'closed' ? null : waits(blocker, hopeless(blocker));
 }
 
+// Something of it is on the base branch already: a story there, a save of one, or a merged PR.
+export const hasComeIn = (proof: Proof): boolean => proof.there.length > 0 || (proof.landed?.length ?? 0) > 0 || proof.mergedPr;
+
+// Wider than `hasComeIn`, as a closed task must not end a wait for work that may still come in: also an open PR, one the
+// log names, or work that git cannot judge.
+export function cameAtAll(proof: Proof, facts: FeatureFacts): boolean {
+  const cannotJudge = proof.saves === null || proof.why === 'base' || proof.why === 'log' || proof.why === 'branch';
+  return proof.openPr !== null || proof.byLog || hasComeIn(proof) || (cannotJudge && hasRun(facts));
+}
+
+// Whether a blocker is finished, lookups aside: the person's Yes holds, or nothing of it came and its task is closed.
+export const isFinished = (proof: Proof, facts: FeatureFacts, item: TrackerItem | undefined): boolean =>
+  proof.yes !== undefined || (!cameAtAll(proof, facts) && item?.state === 'closed');
+
 function byProof(project: Project, blocker: Blocker, proof: Proof): string | null {
   // A lookup that failed is never taken for an answer.
-  const failed = proof.branch !== null && notAsked(project, proof.branch);
-  if (isMerged(proof)) return failed ? waits(blocker, NOT_ASKED) : null;
-  const begun = proof.openPr !== null || proof.mergedPr || proof.byLog || proof.there.length > 0;
-  if (failed) return waits(blocker, NOT_ASKED);
-  if (!begun) return blocker.item?.state === 'closed' ? null : waits(blocker, hopeless(blocker));
-  return waits(blocker, proof.byLog && proof.branch === null ? 'its feature-state.md names no usable branch' : undefined);
+  if (proof.branch !== null && notAsked(project, proof.branch)) return waits(blocker, NOT_ASKED);
+  const facts = blocker.facts as FeatureFacts;
+  if (isFinished(proof, facts, blocker.item)) return null;
+  if (!cameAtAll(proof, facts)) return waits(blocker, hopeless(blocker));
+  const unnamed = proof.byLog && proof.branch === null ? 'its feature-state.md names no usable branch' : undefined;
+  return waits(blocker, unnamed, isAllIn(proof));
 }
 
 // Why the Feature waits for this one, or null.

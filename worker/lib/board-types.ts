@@ -1,4 +1,5 @@
 // The /api/board shape of worker/README.md's Interface.
+import type { Covered } from './finished-file.js';
 import type { peekProof, Readings } from './proof.js';
 import type { Project } from './projects.js';
 import type { UpNextView } from './up-next-view.js';
@@ -32,12 +33,25 @@ export interface BoardCard {
   readonly waitsOn: WaitsOn | null;
   readonly need: Need | null;
   readonly [NEEDS_READ]?: boolean;
+  readonly [ASK_PENDING]?: boolean;
+  readonly [NEED_HELD]?: boolean;
   // The number in Up next, from 1; null for a card that has none.
   readonly position: number | null;
   // null for a card no control has touched; a run that ended by itself and whose processes will not stop is `pausing`.
   readonly control: 'pausing' | 'paused' | 'parked' | null;
   // The run's last message on a "Waiting on you" card.
   readonly lastMessage: string | null;
+  // The Features that started although this one, which they wait for, is not finished. Every card of the board has the
+  // list; a test that makes a card by hand may leave it out.
+  readonly started?: readonly Started[];
+}
+
+export interface Started {
+  readonly project: string;
+  readonly fid: string;
+  readonly title: string;
+  // A run of this worker can be paused.
+  readonly canPause: boolean;
 }
 
 export type Lane = 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
@@ -53,6 +67,12 @@ export interface WaitsOn {
 export const NEED_ITEMS = Symbol('needItems');
 // True on a card built from a Feature whose files of needs were all read.
 export const NEEDS_READ = Symbol('needsRead');
+// What the question "Is it finished?" on a card was asked about: an answer covers that.
+export const ASKED = Symbol('asked');
+// The first lookup of the Feature's PRs is on: whether it asks "is it finished?" is not known yet.
+export const ASK_PENDING = Symbol('askPending');
+// Its stuck need may give way to that question once the lookup is over, so it is not announced yet.
+export const NEED_HELD = Symbol('needHeld');
 
 export interface NeedItem {
   readonly id: string;
@@ -63,11 +83,12 @@ export interface NeedItem {
 
 export interface Need {
   readonly [NEED_ITEMS]?: readonly NeedItem[];
-  readonly kind: 'question' | 'planGate' | 'stuck';
+  readonly [ASKED]?: Covered;
+  readonly kind: 'question' | 'planGate' | 'stuck' | 'finished';
   readonly text: string;
   readonly body: string;
   readonly answers: readonly { readonly id: string; readonly label: string; readonly recommended: boolean }[];
-  // One lasting id for each open question, plan gate or stuck story of the Feature.
+  // One lasting id for each open question, plan gate, stuck story or "Is it finished?" of the Feature.
   readonly ids: readonly string[];
 }
 

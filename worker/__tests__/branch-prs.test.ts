@@ -5,6 +5,7 @@ import { request, FIXTURE_TIME } from './helpers.js';
 import { waitingFor } from '../lib/blockers.js';
 import { readTrackerItems } from '../lib/readers/tracker-local.js';
 import { runProject } from './run-helpers.js';
+import { sayYes } from './finished-helpers.js';
 import { blockedFeature, built, eventually, lookupStandIn, queueItems, runOf } from './queue-helpers.js';
 import { startServer } from '../lib/server.js';
 import {
@@ -91,6 +92,8 @@ test('AC3 a waiting Feature does not start on an old answer: it says that GitHub
     assert.equal(reply.status, 202, reply.text);
   };
   try {
+    // The person says Yes while the answer is new.
+    await sayYes(server.port, 'B1');
     await settles(async () => (await shownCard(server.port, 'proj', 'B1')).column, 'merged', 'companion: merged by the answer');
     platform.fail(true);
     // Timing is the criterion: the answer must be older than it may be.
@@ -156,12 +159,16 @@ for (const [name, install] of [['no platform scripts', false], ['the scripts of 
     blockedFeature(folder, 'F9', ['F1']);
     const worker = await localWorker({ proj: folder });
     try {
-      await settles(async () => (await shownCard(worker.port, 'proj', 'F1')).column, 'merged', 'git says it is in');
+      // F9 waits for it, so its card asks if it is finished.
+      await settles(async () => {
+        const card = await shownCard(worker.port, 'proj', 'F1');
+        return [card.lane, card.need?.kind];
+      }, ['merged', 'finished'], 'git says it is in');
       const other = await shownCard(worker.port, 'proj', 'F2');
       assert.deepEqual([other.column, other.status, other.line], ['upNext', 'Approved · not in Up next', 'Approved · not in Up next']);
       assert.deepEqual((await shownBoard(worker.port)).warnings, []);
       const freed = await waitingFor({ id: 'proj', path: folder }, 'F9', readTrackerItems(folder));
-      assert.equal(freed, null, 'a blocker that git shows merged frees the one that waits');
+      assert.match(String(freed), /^Starts after Feature F1 is /, 'merged is not enough without the Yes');
     } finally {
       await worker.dispose();
     }

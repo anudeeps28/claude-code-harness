@@ -155,7 +155,7 @@ test('AC4 a plan.md that is there and cannot be read: never merged, frees nobody
   try {
     fs.rmSync(planOf(folder));
     assert.equal(isMerged(await proven(folder)), true, 'companion: with no plan.md at all it is merged');
-    assert.equal(await waits(), null, 'and frees the one that waits');
+    assert.match(String(await waits()), /^Starts after Feature F1 is /, 'merged is not enough without the Yes');
     // A folder where the file should be: it cannot be read on any system.
     fs.mkdirSync(planOf(folder));
     assert.equal(isMerged(await proven(folder)), false);

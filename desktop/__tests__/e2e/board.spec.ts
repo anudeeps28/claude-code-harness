@@ -14,7 +14,7 @@ const picture = (page: Page, name: string) => page.screenshot({
 });
 
 const column = (page: Page, title: string) => page.locator(`main section[aria-label="Board"] [aria-label="${title}"]`);
-const cards = (page: Page, title: string) => column(page, title).getByRole('button');
+const cards = (page: Page, title: string) => column(page, title).locator('button.board-card');
 const card = (page: Page, title: string, words: string) => cards(page, title).filter({ hasText: words });
 const needs = (page: Page) => page.locator('main section[aria-label="Needs you"]');
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Projects' });

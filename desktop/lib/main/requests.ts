@@ -15,6 +15,12 @@ export function isWorkerRequest(url: string, workerAddress: string | null): bool
   return workerAddress !== null && parsed(url)?.origin === new URL(workerAddress).origin;
 }
 
+// The browser engine sends a request again by itself, a POST too, when a connection it used before is closed with no
+// answer. One press is one request, so no connection to the worker is kept for a later one.
+export function closingHeader(url: string, workerAddress: string | null): Readonly<Record<string, string>> {
+  return isWorkerRequest(url, workerAddress) ? { Connection: 'close' } : {};
+}
+
 export function mayRequest(url: string, workerAddress: string | null): boolean {
   const asked = parsed(url);
   if (asked === null) return false;

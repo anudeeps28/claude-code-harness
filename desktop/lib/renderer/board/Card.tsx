@@ -1,4 +1,5 @@
-// One feature on the board. Opening it is not built yet, so a click says so.
+// One feature on the board. Opening it is not built yet, so a click says so. Its buttons stand in its frame,
+// beside its own button, never inside it.
 import { useState } from 'react';
 import type { BoardCard } from '../../worker-client/index.js';
 import { Button } from '../shared/Button.js';
@@ -6,6 +7,7 @@ import { Dot } from '../shared/Dot.js';
 import { LinkIcon } from '../shared/icons.js';
 import { NOT_YET } from '../shared/NotYet.js';
 import { dotOf } from '../shared/dots.js';
+import { FeatureActions, useHasActions } from '../shared/FeatureActions.js';
 import type { Link } from './hover.js';
 import { useMovedClasses } from './moved.js';
 import { keyOf } from '../shared/shown.js';
@@ -37,26 +39,35 @@ export function Card(props: CardProps) {
     setAsked(false);
     onPoint(false);
   };
+  const framed = useHasActions(card);
+  const look = [classes(props), movedClasses].filter(Boolean).join(' ');
   return (
-    <Button
-      className={[classes(props), movedClasses].filter(Boolean).join(' ')}
-      data-place={`card:${keyOf(card)}`}
-      title={card.readOnly ? card.readOnlyReason ?? undefined : undefined}
-      onClick={() => setAsked(true)}
+    // With no buttons the wrapper takes no box and the card's button is the card. With some, the wrapper is the
+    // card and holds the button and them. It stays in both, so that the button is never drawn anew.
+    <div
+      className={framed ? `${look} board-framed` : 'board-slot'}
       onMouseEnter={() => onPoint(true)}
       onMouseLeave={leave}
       onFocus={() => onPoint(true)}
       onBlur={leave}
     >
-      <span className="board-card-head">
-        <Dot status={status} word={word} />
-        <span className="board-card-title">{card.title}</span>
-      </span>
-      <span className="board-card-project">{card.project}</span>
-      <StoryBar stories={card.stories} />
-      <span className="board-card-line num">{card.line}</span>
-      {link.label !== undefined && <span className="board-card-link"><LinkIcon />{link.label}</span>}
-      {asked && <span className="board-card-asked" role="status">{NOT_YET}</span>}
-    </Button>
+      <Button
+        className={framed ? 'board-card' : look}
+        data-place={`card:${keyOf(card)}`}
+        title={card.readOnly ? card.readOnlyReason ?? undefined : undefined}
+        onClick={() => setAsked(true)}
+      >
+        <span className="board-card-head">
+          <Dot status={status} word={word} />
+          <span className="board-card-title">{card.title}</span>
+        </span>
+        <span className="board-card-project">{card.project}</span>
+        <StoryBar stories={card.stories} />
+        <span className="board-card-line num">{card.line}</span>
+        {link.label !== undefined && <span className="board-card-link"><LinkIcon />{link.label}</span>}
+        {asked && <span className="board-card-asked" role="status">{NOT_YET}</span>}
+      </Button>
+      {framed && <FeatureActions card={card} className="card-button" />}
+    </div>
   );
 }

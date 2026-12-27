@@ -2,13 +2,13 @@
 // decides: all its work is on the base branch; it has an open PR; its build has started; none of these (Up next).
 import type { FeatureFacts } from './board-files.js';
 import {
-  card, finishedWithoutPr, fromRun, holding, inPrCard, isStarted, mergedCard, needsYou, running, stopped, storyMoved,
+  card, finishedWithoutPr, fromRun, hasRun, holding, inPrCard, isStarted, mergedCard, needsYou, running, stopped, storyMoved,
   waiting, withWords, workBegun, writing,
 } from './board-classify.js';
 import type { Context, Placed } from './board-classify.js';
 import type { Lane } from './board-types.js';
 import type { CardControl } from './control-view.js';
-import { isClosed, isMerged, peekProof, putRight } from './proof.js';
+import { isAllIn, isClosed, isMerged, peekProof, prLinesOf, putRight } from './proof.js';
 import type { Proof } from './proof.js';
 import { lastRunEvent } from './readers/progress-log.js';
 
@@ -110,6 +110,16 @@ function answer(facts: FeatureFacts, ctx: Context, { shown, finished, closed, la
   return byRun(facts, ctx, said, lane);
 }
 
+// Whether its blockers no longer hold it. Wider than `hasStarted`, which says whether a build is on now or has its own
+// folder: files that show a run, a save on its own branch or a PR count too. A save on the base alone does not, as story
+// numbers come again in other Features. A parked one waits again.
+function isPastWaiting(facts: FeatureFacts, ctx: Context, proof: Proof): boolean {
+  if (ctx.controls?.get(`${ctx.project}/${facts.fid}`)?.control === 'parked') return false;
+  const onBranch = (proof.tips?.length ?? 0) > 0 && (proof.saves?.size ?? 0) > 0;
+  const shipped = proof.openPr !== null || proof.mergedPr || prLinesOf(facts).length > 0;
+  return hasStarted(facts, ctx, proof) || hasRun(facts) || onBranch || shipped;
+}
+
 export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> {
   const proof = await (ctx.prove ?? peekProof)({ id: ctx.project, path: ctx.dir }, facts, ctx.refs);
   const building = hasStarted(facts, ctx, proof);
@@ -118,8 +128,11 @@ export async function place(facts: FeatureFacts, ctx: Context): Promise<Placed> 
   const merged = await shipped(right, context, proof);
   const finished = merged === null ? finishedWithoutPr(right, context, proof) : null;
   const shown = merged ?? finished;
+  // Finished on the person's Yes: what its files still ask of the stories left out is over.
+  const done = finished !== null || (proof.yes !== undefined && !isAllIn(proof));
   const closed = wasStopped(right, ctx, proof);
   const lane = shown?.card.lane ?? (building || closed ? 'running' : 'upNext');
-  const placed = progress(answer(right, context, { shown, finished: finished !== null, closed, lane }), proof);
-  return proof.unread === undefined ? placed : { ...placed, warnings: [...(placed.warnings ?? []), `${ctx.project}: ${proof.unread}`] };
+  const placed = progress(answer(right, context, { shown, finished: done, closed, lane }), proof);
+  const of = { facts, proof, begun: isPastWaiting(facts, ctx, proof) };
+  return proof.unread === undefined ? { ...placed, of } : { ...placed, of, warnings: [...(placed.warnings ?? []), `${ctx.project}: ${proof.unread}`] };
 }

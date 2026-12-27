@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, git, request } from './helpers.js';
+import { closeTask } from './finished-helpers.js';
 import { claimFeature, features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import {
@@ -211,15 +212,15 @@ test('AC7 a new order given during a fetch decides what starts', async () => {
 
 test('AC7 a new order given during a merge lookup decides what starts', async () => {
   const project = runProject('proj', features('F1', 'F2'));
-  blockerFeature(project, 'B1', 'Base feature', true);
+  // A merge alone frees nobody, so B1 is finished with no PR: its task is closed.
+  blockerFeature(project, 'B1', 'Base feature', false);
+  closeTask(project, 'B1');
   blockedFeature(project, 'F1', ['B1']);
-  // The lookup answers "merged", once the file `go` is there.
+  // The lookup answers "no PR", once the file `go` is there.
   const dir = path.join(project, '.claude', 'code-platform', 'active');
   const at = (name: string) => path.join(dir, name);
   fs.mkdirSync(dir, { recursive: true });
-  const head = git(project, ['rev-parse', 'refs/heads/feature/B1-live']);
-  const merged = `echo '[{"number":7,"headSha":"${head}","mergedAt":"2026-12-10T10:00:00Z"}]'`;
-  const script = ['#!/bin/bash', 'here="$(dirname "$0")"', ': > "$here/waiting"', 'while [ ! -f "$here/go" ]; do sleep 0.1; done', merged, ''];
+  const script = ['#!/bin/bash', 'here="$(dirname "$0")"', ': > "$here/waiting"', 'while [ ! -f "$here/go" ]; do sleep 0.1; done', "echo '[]'", ''];
   fs.writeFileSync(at('get-merged-pr.sh'), script.join('\n'), { mode: 0o755 });
   const rig = await startRig({ stub: { hold: true }, settings: { slots: 1 }, projects: { proj: project } });
   try {

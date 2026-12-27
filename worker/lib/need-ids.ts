@@ -1,4 +1,4 @@
-// The lasting ids of a Feature's needs (each open question, its plan gate, each stuck story), the sentence that
+// The lasting ids of a Feature's needs (each open question, its plan gate, each stuck story, "Is it finished?"), the sentence that
 // announces each one, and the ids a stream's client says it already knows.
 import { createHash } from 'node:crypto';
 import type { FeatureFacts } from './board-files.js';
@@ -51,7 +51,7 @@ export function needItems(
 }
 
 const PART = '[A-Za-z0-9._~-]{1,255}';
-const KNOWN_ID = new RegExp(`^${PART}/${PART}/(?:question:${PART}|planGate|stuck:${PART}:[0-9A-Za-z:.+-]{0,40})$`);
+const KNOWN_ID = new RegExp(`^${PART}/${PART}/(?:question:${PART}|planGate|finished:[0-9a-f]{1,64}|stuck:${PART}:[0-9A-Za-z:.+-]{0,40})$`);
 
 // ?known=<id>,<id>: null when it is not sent, none when it is empty.
 export function parseKnown(value: string | null): readonly string[] | null {

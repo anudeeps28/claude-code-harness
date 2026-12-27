@@ -1,15 +1,18 @@
-// Which Feature of Up next starts, and when (story 6j2VRh5Jr3ChMJM2: AC1, AC2, AC6, AC9, AC10).
+// Which Feature of Up next starts, and when (story 6j2VRh5Jr3ChMJM2: AC1, AC2, AC6, AC9, AC10; story
+// 6jG5GQRCQP6Hc7H2: AC4, AC5, AC6).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { allGone } from './control-helpers.js';
+import { answer, answerIds, asking, cardWhen, closeTask, DAY_MS, heartbeat, mergedFeature, named, sayYes, waiter, words } from './finished-helpers.js';
+import { branchOf, branchPrs, feature, mergeCommit, saveIn, worktree } from './proof-helpers.js';
 import { cleanup, git, ownFolder, request, spawnWorkerExpectExit, tempHome } from './helpers.js';
 import { features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import {
   addOrigin, blockedFeature, blockerFeature, board, built, builtFids, cardOf, cardSaying, eventually, finish, finishingScript, lookedAt,
-  lookupStandIn, NOT_QUEUED, NO_PR, queue, queueFile, queueItems, READY, runOf, wake,
+  lookupStandIn, NOT_QUEUED, NO_PR, putQueue, queue, queueFile, queueItems, READY, runOf, wake,
 } from './queue-helpers.js';
 import { featureState, RUNNING_S1 } from './sse.js';
 import { isAlive } from './stub.js';
@@ -391,6 +394,130 @@ test('AC10 no task file, no start, and the card says why', async () => {
     writeTask(project, 'F1');
     await built(rig, 'F1');
   } finally {
+    await rig.dispose();
+  }
+});
+
+// B1, "Feature B1", is merged; F2 waits for it.
+function waitsForMerged(when?: number): string {
+  const project = runProject('proj', features('S8', 'S9', 'S10'));
+  mergedFeature(project, 'B1', 'Feature B1', ['b-1'], when);
+  waiter(project, 'F2', 'Dark mode', ['B1']);
+  branchPrs(project);
+  return project;
+}
+
+const reasonOf = async (port: number, fid: string): Promise<string> =>
+  String((await queueItems(port)).find((i) => i.fid === fid)?.reason);
+
+async function reasonBecomes(port: number, fid: string, wanted: RegExp): Promise<void> {
+  let last = '';
+  await eventually(async () => {
+    last = await reasonOf(port, fid);
+    return wanted.test(last) ? true : undefined;
+  }, `${fid} waits saying ${String(wanted)}`, () => `; it says "${last}"`);
+}
+
+// Queues `fid` behind everything and waits for its build: the scheduler has then looked at all that is ahead of it.
+async function sentinel(rig: Rig, fid: string): Promise<void> {
+  await queue(rig, 'proj', fid);
+  await built(rig, fid);
+}
+
+test('AC4 a Yes lets the next one start, with its plan and its turn', async () => {
+  const project = waitsForMerged();
+  waiter(project, 'F3', 'Not approved', ['B1']);
+  writeTask(project, 'B9', 'Other');
+  waiter(project, 'F4', 'Two blockers', ['B1', 'B9']);
+  waiter(project, 'F5', 'No slot', ['B1']);
+  const rig = await startRig({ stub: { hold: true }, settings: { slots: 3 }, projects: { proj: project } });
+  try {
+    const { port } = rig.worker;
+    await queue(rig, 'proj', 'F2');
+    // Two looks of the scheduler, each with a slot free for Dark mode.
+    await sentinel(rig, 'S8');
+    await sentinel(rig, 'S9');
+    assert.equal(runOf(rig, 'F2'), undefined, 'nothing starts without the Yes');
+
+    for (const fid of ['F3', 'F4', 'F5']) await queue(rig, 'proj', fid);
+    const state = path.join(project, 'tasks', 'features', 'F3', 'feature-state.md');
+    fs.writeFileSync(state, fs.readFileSync(state, 'utf8').replace('plan-approved: yes', 'plan-approved: no'));
+    const items = ['F3', 'F4', 'F2', 'F5'].map((fid) => ({ project: 'proj', fid }));
+    assert.equal((await putQueue(port, { items })).status, 200);
+
+    await sayYes(port, 'B1');
+    await built(rig, 'F2');
+    await reasonBecomes(port, 'F3', /the plan of F3 is not approved yet/);
+    await reasonBecomes(port, 'F4', /^Starts after Other is merged/);
+    await reasonBecomes(port, 'F5', new RegExp(`^${READY}$`));
+    const saved = JSON.parse(fs.readFileSync(path.join(rig.home, 'runs.json'), 'utf8')) as { runs: { fid: string }[] };
+    assert.deepEqual(saved.runs.map((r) => r.fid).sort(), ['F2', 'S8', 'S9']);
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC5 a No keeps it waiting until the new story is merged too', async () => {
+  const project = waitsForMerged(Date.now() - 2 * DAY_MS);
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  try {
+    const { port } = rig.worker;
+    await queue(rig, 'proj', 'F2');
+    // Merged two days ago: without the question it would be in Completed.
+    assert.equal((await asking(port, 'B1')).column, 'needsYou');
+
+    await answer(port, 'B1', 'more');
+    const no = await cardWhen(port, 'B1', 'the card says how to add more', (c) => words(c).includes('You want to add more to Feature B1.'));
+    assert.deepEqual([no.column, no.lane], ['needsYou', 'completed']);
+    assert.ok(words(no).includes("/implement B1 --add '<what you want>'"), words(no));
+    assert.ok(answerIds(no).includes('yes'), 'the Yes is still offered');
+    await sentinel(rig, 'S8');
+    assert.equal(runOf(rig, 'F2'), undefined, 'a No starts nothing');
+
+    // The new story is written down and built.
+    const work = worktree(project, branchOf('B1'));
+    feature(project, 'B1', { stories: ['b-1', 'b-2'] });
+    named(project, 'B1', 'Feature B1');
+    heartbeat(project, 'B1', 0);
+    const building = await cardWhen(port, 'B1', 'Feature B1 is being built again', (c) => c.column === 'running');
+    assert.equal(building.need, null);
+    await sentinel(rig, 'S9');
+    assert.equal(runOf(rig, 'F2'), undefined, 'it waits while the new story is built');
+
+    saveIn(work, 'b-2');
+    mergeCommit(project, branchOf('B1'));
+    const again = await asking(port, 'B1');
+    assert.equal(again.need?.text, 'Feature B1 is merged. Is it finished?');
+    await sentinel(rig, 'S10');
+    assert.equal(runOf(rig, 'F2'), undefined, 'the merge alone starts nothing');
+
+    await sayYes(port, 'B1');
+    await built(rig, 'F2');
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC6 no click, no start', async () => {
+  const project = waitsForMerged(Date.now() - 2 * DAY_MS);
+  closeTask(project, 'B1');
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  let next: Awaited<ReturnType<Rig['again']>> | undefined;
+  try {
+    await queue(rig, 'proj', 'F2');
+    await rig.worker.stop();
+    next = await rig.again();
+    const reply = await request(next.port, 'POST', '/api/features/proj/S8/start');
+    assert.equal(reply.status, 202, reply.text);
+    await built(rig, 'S8');
+    assert.equal(runOf(rig, 'F2'), undefined, 'nothing starts without the person');
+    assert.equal(rig.stub.runs().length, 1, 'only the one behind it');
+
+    // It could start all along: the Yes is all it lacked.
+    await sayYes(next.port, 'B1');
+    await built(rig, 'F2');
+  } finally {
+    await next?.stop();
     await rig.dispose();
   }
 });

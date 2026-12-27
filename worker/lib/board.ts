@@ -5,6 +5,7 @@ import { place } from './board-place.js';
 import type { Column, Placed } from './board-classify.js';
 import { slotsInUse, summarize } from './board-summary.js';
 import { withTracker } from './board-tracker.js';
+import { askFinished } from './finished.js';
 import type { Board, BoardCard, BoardOptions } from './board-types.js';
 import { readingsOnce } from './proof.js';
 import type { Project } from './projects.js';
@@ -44,7 +45,9 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
       return [place(r.value, { ...context, task: items.find((i) => i.id === fid) })];
     }),
   );
-  const tracked = withTracker(project, placed, items, upNext);
+  const tracked = askFinished(project, withTracker(project, placed, items, upNext), items, {
+    now, upNext, workerRuns: options.workerRuns,
+  });
   const loadWarnings = loaded.flatMap((r) => r.warnings);
   // A plan.md that cannot be read may be named by both.
   const placedWarnings = placed.flatMap((p) => p.warnings ?? []).filter((w) => !loadWarnings.includes(w));

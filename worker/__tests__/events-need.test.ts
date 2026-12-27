@@ -9,9 +9,10 @@ import { buildBoard } from '../lib/board.js';
 import type { Board } from '../lib/board.js';
 import { createEventHub } from '../lib/events.js';
 import { startServer } from '../lib/server.js';
-import { addFeature, allCards, atStep, emptyProject, question } from './board-world.js';
+import { branchOf, feature, gitAt, mergeCommit, save } from './proof-helpers.js';
+import { addFeature, addIssue, allCards, atStep, emptyProject, question } from './board-world.js';
 import type { Story } from './board-world.js';
-import { cleanup, postJson, tempHome, useToken } from './helpers.js';
+import { cleanup, postJson, request, tempHome, useToken } from './helpers.js';
 import { SseParser, now, openEvents, waitFor, writeProjectsFile } from './sse.js';
 import type { SseClient } from './sse.js';
 
@@ -454,4 +455,28 @@ test('the announcement is not lost when the board hands on a copy of the need (A
     stream.destroy();
     cleanup(path.dirname(project));
   }
+});
+
+test('AC3 a merged Feature that another waits for is announced once, and not again after a No', async () => {
+  await inWorld(async ({ project, serve, connect }) => {
+    gitAt(project, ['init', '-q', '-b', 'main']);
+    fs.writeFileSync(path.join(project, '.gitignore'), 'tasks/\n');
+    gitAt(project, ['add', '.gitignore']);
+    gitAt(project, ['commit', '-q', '-m', 'base']);
+    feature(project, 'B1', { stories: ['b-1'] });
+    addIssue(project, 'B1', 'Feature B1');
+    mergeCommit(project, save(project, branchOf('B1'), 'b-1'));
+    const port = await serve();
+    const client = await connect(port);
+    addIssue(project, 'F2', 'Waiting feature', ['B1']);
+    const [first] = await announced(client, 1, 'the announcement of the question');
+    assert.deepEqual([first?.fid, first?.kind, first?.ids.length], ['B1', 'finished', 1]);
+    const again = await connect(port, known(first?.ids ?? []));
+    assert.equal(again.status, 200, 'its id is one a client may say it knows');
+
+    const reply = await request(port, 'POST', `/api/features/proj/B1/more?need=${encodeURIComponent(first?.ids[0] ?? '')}`);
+    assert.equal(reply.status, 202, reply.text);
+    await pause(QUIET_MS);
+    assert.deepEqual([needsOf(client).length, needsOf(again).length], [1, 0]);
+  });
 });

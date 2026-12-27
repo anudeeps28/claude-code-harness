@@ -207,11 +207,11 @@ export function isListening(port: number): Promise<boolean> {
 
 export interface Worker { readonly port: number; readonly pid: number; readonly stop: () => Promise<void> }
 
-export async function startWorker(home: string, onPort = 0): Promise<Worker> {
+export async function startWorker(home: string, onPort = 0, more: Record<string, string> = {}): Promise<Worker> {
   const main = path.join(repoRoot, 'worker', 'dist', 'lib', 'main.js');
   if (!fs.existsSync(main)) throw new Error(`${main} is missing: run "npm --prefix worker run build" first`);
   const child = spawn(process.execPath, [main], {
-    env: { ...process.env, HARNESS_HOME: home, HARNESS_WORKER_PORT: String(onPort) },
+    env: { ...process.env, ...more, HARNESS_HOME: home, HARNESS_WORKER_PORT: String(onPort) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
@@ -307,4 +307,109 @@ function collect(child: ChildProcess): Promise<Run> {
       resolve({ code, output });
     });
   });
+}
+
+// Which question Feature 1's card has: two stories that nobody works on, a skipped story the app cannot judge, or all
+// of it merged.
+export type Ending = 'storiesLeft' | 'cannotTell' | 'merged';
+
+const ENDINGS: Readonly<Record<Ending, { readonly stories: readonly string[]; readonly saved: number }>> = {
+  storiesLeft: { stories: ['committed', 'committed', 'committed', 'pending', 'pending'], saved: 3 },
+  cannotTell: { stories: ['committed', 'skipped'], saved: 1 },
+  merged: { stories: ['committed', 'committed'], saved: 2 },
+};
+
+export interface FinishedWorld {
+  readonly project: string;
+  // A worker on this home, with the stand-in `claude`, and with nothing of the person's own installed.
+  readonly start: () => Promise<Worker>;
+  // Puts Feature 2 in Up next, as a person did earlier.
+  readonly queueSecond: (worker: Worker) => Promise<void>;
+  // The ids of the programs started to build Feature 2.
+  readonly builds: () => number[];
+  // A story more for Feature 1, being built in a terminal in its own folder.
+  readonly addStory: () => void;
+  // The line /implement writes when Feature 2's step is done.
+  readonly finishStep: () => void;
+  // Ends what is left of the stand-in's programs.
+  readonly endBuilds: () => void;
+}
+
+// One real repository, "ends": "Feature 1" (B1) and "Feature 2" (F2), approved, not started, which waits for it.
+export function writeFinishedWorld(home: string, ending: Ending): FinishedWorld {
+  const project = path.join(home, 'fixtures', 'ends');
+  const { stories, saved } = ENDINGS[ending];
+  const sids = stories.map((_, i) => `b${i + 1}`);
+  fs.mkdirSync(project, { recursive: true });
+  git(project, 'init', '-q', '-b', 'main');
+  writeFile(path.join(project, '.gitignore'), 'tasks/\n.claude/\n');
+  git(project, 'add', '.gitignore');
+  git(project, 'commit', '-q', '-m', 'base');
+  fs.cpSync(path.join(repoRoot, 'skills', 'implement', 'bin'), path.join(project, '.claude', 'skills', 'implement', 'bin'), { recursive: true });
+  writeFile(path.join(project, '.claude', 'code-platform', 'active', 'get-branch-prs.sh'), "#!/bin/bash\necho '[]'\n");
+
+  const save = (sid: string) => {
+    writeFile(path.join(project, `${sid}.txt`), 'work\n');
+    git(project, 'add', `${sid}.txt`);
+    git(project, 'commit', '-q', '-m', `Work\n\nStory: #${sid}`);
+  };
+  git(project, 'checkout', '-q', '-b', 'feature/B1-work', 'main');
+  sids.slice(0, saved).forEach(save);
+  git(project, 'checkout', '-q', 'main');
+  git(project, 'merge', '-q', '--no-ff', '-m', 'merge', 'feature/B1-work');
+
+  const first = (more: readonly string[], ids: readonly string[]) =>
+    writeFeature(project, 'B1', { title: 'Feature 1', stories: more, sids: ids, minutesAgo: 60 });
+  first(stories, sids);
+  writeIssue(project, 'B1', 'Feature 1');
+  writeFeature(project, 'F2', { title: 'Feature 2', sids: ['f1', 'f2'], minutesAgo: 60 });
+  writeIssue(project, 'F2', 'Feature 2', 'B1');
+
+  const claude = path.join(home, 'claude');
+  const fixtures = path.join(repoRoot, 'worker', '__tests__', 'fixtures');
+  const program = path.join(claude, 'claude-stub.mjs');
+  fs.mkdirSync(claude, { recursive: true });
+  fs.copyFileSync(path.join(fixtures, 'stub-claude.mjs'), program);
+  fs.copyFileSync(path.join(fixtures, 'still-there.cjs'), path.join(claude, 'still-there.cjs'));
+  writeFile(path.join(claude, 'stub.json'), JSON.stringify({ script: [{ claim: true }], hold: true, stayAlive: true }));
+  writeFile(path.join(home, 'settings.json'), JSON.stringify({ claudePath: program }));
+  writeFile(path.join(home, 'projects.json'), JSON.stringify({ projects: [{ id: 'ends', path: project }] }));
+  const userHome = path.join(home, 'user');
+  fs.mkdirSync(userHome, { recursive: true });
+
+  const started = () => fs.readdirSync(claude).flatMap((name) => {
+    const run = /^run-(\d+\.\d+)\.json$/.exec(name);
+    return run ? [{ id: run[1]!, pid: Number(run[1]!.split('.')[0]) }] : [];
+  });
+  const told = (id: string): string => {
+    const file = path.join(claude, `stdin-${id}.txt`);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  return {
+    project,
+    start: () => startWorker(home, 0, { HOME: userHome, USERPROFILE: userHome }),
+    queueSecond: async (worker) => {
+      const token = fs.readFileSync(path.join(home, 'token'), 'utf8').trim();
+      const reply = await fetch(`http://127.0.0.1:${worker.port}/api/features/ends/F2/start`,
+        { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+      if (reply.status !== 202) throw new Error(`Feature 2 was not put in Up next: ${await reply.text()}`);
+    },
+    builds: () => started().filter((run) => told(run.id).includes('/implement --resume F2"')).map((run) => run.pid),
+    addStory: () => {
+      git(project, 'worktree', 'add', '-q', path.join(home, 'fixtures', 'ends-B1'), 'feature/B1-work');
+      first([...stories, 'pending'], [...sids, `b${sids.length + 1}`]);
+      writeFile(path.join(project, 'tasks', 'features', 'B1', 'heartbeat'), '');
+    },
+    finishStep: () => fs.appendFileSync(path.join(project, 'tasks', 'features', 'F2', 'progress.log'),
+      `[harness] ts=${new Date().toISOString()} feature=F2 event=step phase=coding detail="sample"\n`),
+    endBuilds: () => {
+      for (const { pid } of started()) {
+        try {
+          process.kill(pid, 'SIGKILL');
+        } catch {
+          // Already ended, as the worker's stop leaves it.
+        }
+      }
+    },
+  };
 }

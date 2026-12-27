@@ -118,8 +118,13 @@
   font-weight: 600;
 }
 
-/* Switched off until the screens and answers of later stories. */
-.decision .need-button:disabled {
+.decision .need-button {
+  cursor: pointer;
+}
+
+/* Switched off: an answer of a later story, or a press that is waiting for the worker. */
+.decision .need-button:disabled,
+.decision .need-button[aria-disabled='true'] {
   cursor: not-allowed;
   opacity: 0.6;
 }

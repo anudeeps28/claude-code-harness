@@ -88,6 +88,25 @@ function apiKeyOf(settings: RunSettings): string | null {
   return key;
 }
 
+// What the files alone allow: the settings a run is started with, or a refusal that stays until they are changed.
+function allowedByFiles(home: string, project: Project, fid: string, kind: PrepareOptions['kind']): RunSettings {
+  const settings = settingsOf(home, kind);
+  checkApproval(project, fid, kind);
+  apiKeyOf(settings);
+  return settings;
+}
+
+// Why a start would be refused for as long as the files stay as they are, or null. It starts nothing and never waits.
+export function refusedByFiles(home: string, project: Project, fid: string, kind: PrepareOptions['kind']): string | null {
+  try {
+    allowedByFiles(home, project, fid, kind);
+    return null;
+  } catch (error) {
+    if (error instanceof HttpError) return error.message;
+    throw error;
+  }
+}
+
 export async function prepareRun(
   home: string,
   project: Project,
@@ -95,8 +114,7 @@ export async function prepareRun(
   saved: RunEntry | undefined,
   { waits, resumes = false, kind }: PrepareOptions = {},
 ): Promise<Prepared> {
-  const settings = settingsOf(home, kind);
-  checkApproval(project, fid, kind);
+  const settings = allowedByFiles(home, project, fid, kind);
   const claim = claimOf(project, fid);
   const { takeOver, ...session } = resumes
     ? await resumedSession(project, fid, claim, saved)
@@ -113,8 +131,7 @@ export async function prepareRun(
 
 // Throws when what `prepareRun` allowed no longer holds. It never waits, so the program can start right after it.
 export function recheck(home: string, project: Project, fid: string, prepared: Prepared, kind: PrepareOptions['kind']): void {
-  const settings = settingsOf(home, kind);
-  checkApproval(project, fid, kind);
+  const settings = allowedByFiles(home, project, fid, kind);
   if (claimOf(project, fid)?.mark !== prepared.claimBefore) throw refuse(`another session has just claimed ${fid}`);
   if (!isDeepStrictEqual(settings, prepared.settings)) throw refuse('settings.json was changed during the start: it is tried again');
 }
