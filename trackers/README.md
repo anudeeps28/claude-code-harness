@@ -233,6 +233,10 @@ Todoist doesn't have native equivalents for all GitHub/ADO concepts. The adapter
 | Label | Label |
 | Milestone | Uncompletable parent task |
 
+`close-issue.sh` takes the star off an uncompletable card (the leading `* ` in its title) before it
+completes the card, because `td` exits 0 on a starred card without completing it. It refuses, and
+changes nothing, while the card still has an open sub-task.
+
 ### Environment overrides on item creation
 
 `create-issue.sh` and `create-sub-issue.sh` read two optional env vars. Like the ADO ones above they
