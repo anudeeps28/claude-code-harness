@@ -59,7 +59,7 @@ function columnsOf(placed: readonly Placed[]): Record<Column, BoardCard[]> {
   const of = (column: Column): BoardCard[] => placed.filter((p) => p.column === column).map((p) => p.card);
   return {
     needsYou: of('needsYou'), upNext: of('upNext').sort(byPosition), running: of('running'), inPr: of('inPr'), merged: of('merged'),
-    completed: of('completed'),
+    completed: of('completed'), parked: of('parked'),
   };
 }
 
@@ -86,6 +86,7 @@ export async function buildBoard(projects: readonly Project[], options: BoardOpt
       running: columns.running.length,
       inPr: columns.inPr.length,
       merged: columns.merged.length,
+      parked: columns.parked.length,
     },
     warnings: [...shown.flatMap((b) => b.warnings), ...(upNext?.warnings ?? [])],
   };

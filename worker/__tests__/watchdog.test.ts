@@ -21,7 +21,8 @@ import {
 } from './turn-helpers.js';
 
 const LIMIT_MS = 4000;
-const STUCK = /^No new step for 0 min$/;
+// Any whole number: a test that looks late sees more minutes. The count itself is pinned by the 34 minutes tests.
+const STUCK = /^No new step for \d+ min$/;
 const COMMAND = /^A command is still running( · no origin: .*)?$/;
 
 // Far longer than the limit and than a slow machine needs to get the second run stuck.

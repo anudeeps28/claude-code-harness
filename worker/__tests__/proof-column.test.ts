@@ -281,10 +281,10 @@ test('AC4 a parked Feature asks for nothing, so it is never in Needs you', async
       const { column, card } = await look(world.folder, { upNext: parked, ...given(world.proof) });
       found[lane] = [asks, column, card.lane, card.need];
     }
-    // Parked keeps it out of Running; work that is on main or in an open PR still shows.
+    // Parked keeps it out of Up next and Running; work that is on main or in an open PR still shows.
     assert.deepEqual(found, {
-      upNext: ['needsYou', 'upNext', 'upNext', null],
-      running: ['needsYou', 'upNext', 'upNext', null],
+      upNext: ['needsYou', 'parked', 'parked', null],
+      running: ['needsYou', 'parked', 'parked', null],
       inPr: ['needsYou', 'inPr', 'inPr', null],
       merged: ['needsYou', 'merged', 'merged', null],
     });

@@ -116,7 +116,7 @@ test('three decisions, one at a time, all reached both ways (AC1)', async () => 
   expect(labels()).toEqual([['Review the plan', true]]);
   next();
   third();
-  expect(labels()).toEqual([['I added it · retry', true], ['Park it, free the slot', true], ['Open', true]]);
+  expect(labels()).toEqual([['I added it · retry', true], ['Park it, free the slot', false], ['Open', true]]);
   previous();
   second();
   previous();

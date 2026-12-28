@@ -8,7 +8,8 @@ import { readRuns } from '../lib/runs-file.js';
 import { proveEnded, saveFreed } from '../lib/slots.js';
 import { accepted } from './control-helpers.js';
 import { answered, nextRuns, question } from './gate-helpers.js';
-import { request, spawnWorker } from './helpers.js';
+import { cleanup, request, spawnWorker, tempHome } from './helpers.js';
+import { writeProjectsFile } from './sse.js';
 import {
   branchOf, branchPrs, feature, isolateHome, localWorker, mergeCommit, pr, prOpened, repo, save, saveIn, settles, shownBoard, shownCard, stirs, worktree,
 } from './proof-helpers.js';
@@ -468,5 +469,37 @@ test('AC7 only a pass of Up next tries again to save a freed slot, not each read
   } finally {
     writes.restore();
     await worker.dispose();
+  }
+});
+
+test('AC5 a second build after a closed PR that a crash of the worker ended reads "Paused" at the next start', async () => {
+  const project = runProject('proj');
+  const platform = branchPrs(project);
+  platform.set(LIVE, [pr(41, 'closed', save(project, LIVE, 'S1'))]);
+  // The first build's PR and end, long before the second one starts.
+  for (const event of [prOpened(41), FINISHED]) {
+    fs.appendFileSync(path.join(project, 'tasks', 'features', 'F1', 'progress.log'), `[harness] ts=2026-12-10T10:00:00Z feature=F1 ${event}\n`);
+  }
+  const stub = makeStub({ script: [{ claim: true }, STAY] });
+  const home = tempHome();
+  writeProjectsFile(home, [{ id: 'proj', path: project }]);
+  fs.writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ claudePath: stub.path }));
+  const env = { HOME: userHome, USERPROFILE: userHome };
+  let worker = await spawnWorker({ home, env });
+  try {
+    const started = await request(worker.port, 'POST', '/api/features/proj/F1/start');
+    assert.equal(started.status, 202, started.text);
+    await settles(() => stub.runs().filter((r) => stub.claimOutput(r) !== '').length, 1, 'the second build is on');
+    await worker.crash();
+    worker = await spawnWorker({ home, env });
+    const shown = async () => {
+      const card = await shownCard(worker.port, 'proj', 'F1');
+      return { status: card.status, closed: card.line.includes('PR #41 was closed without merging'), inUse: (await shownBoard(worker.port)).slots.inUse };
+    };
+    await settles(shown, { status: 'Paused', closed: true, inUse: 1 }, 'the next worker says it is paused');
+  } finally {
+    await worker.stop();
+    stub.dispose();
+    cleanup(path.dirname(home), path.dirname(project));
   }
 });

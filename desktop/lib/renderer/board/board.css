@@ -112,6 +112,11 @@
   font-weight: 500;
 }
 
+/* A run's last message keeps its own lines. */
+.need-waiting .need-ask {
+  white-space: pre-wrap;
+}
+
 .need-body {
   margin: 0;
   line-height: 1.5;
@@ -343,6 +348,12 @@
   font-weight: 500;
 }
 
+.board-card-position {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--dim);
+}
+
 .board-card-project {
   font-size: var(--fs-sm);
   color: var(--dim);
@@ -407,4 +418,76 @@
 
 .density-compact .board-framed > .feature-actions {
   padding: 0 10px 9px;
+}
+
+/* The Parked row, under the columns: two entries side by side, one below the other when the window is narrow. */
+.parked {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.parked h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.parked-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(max(340px, calc(50% - 5px)), 100%), 1fr));
+  gap: 10px;
+}
+
+.parked-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunk);
+  overflow-wrap: anywhere;
+}
+
+.parked-entry.is-moved {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.parked-words {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.parked-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.parked-name {
+  font-weight: 600;
+}
+
+.parked-project {
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+
+.parked-line {
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* An entry's buttons take a line of their own when the words would get too narrow beside them. */
+.parked-entry > .feature-actions {
+  max-width: 100%;
 }

@@ -17,6 +17,7 @@ export interface DecisionProps {
 
 export function Decision({ card, at, count, onAt }: DecisionProps) {
   const { need } = card;
+  const body = need === null ? card.line : need.body;
   const { status, word } = dotOf(card.dot);
   // Past either end the list starts again at the other.
   const step = (by: number) => onAt((at + by + count) % count);
@@ -31,7 +32,7 @@ export function Decision({ card, at, count, onAt }: DecisionProps) {
         <Button className="decision-step" data-place="decision:next" aria-label="Next decision" onClick={() => step(1)}>›</Button>
       </div>
       <h2>{need === null ? card.title : need.text}</h2>
-      <p>{need === null ? card.line : need.body}</p>
+      {body !== '' && <p>{body}</p>}
       {need !== null && <NeedActions key={keyOf(card)} card={card} need={need} />}
       <FeatureActions key={`feature:${keyOf(card)}`} card={card} className="need-button" />
     </section>

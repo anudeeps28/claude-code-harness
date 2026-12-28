@@ -10,6 +10,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/). This project adh
 
 ### Added
 
+- **The board shows the queue, a Parked row and waiting runs (Feature #6j2VQPRQQ8Xff9r2).** Up next is numbered in the queue's order. A run that waits for you is a "Waiting on you" card with its last message, and it pings like the other needs. Parked features stand in their own row under the columns, with their stories done and a working Resume; the title row counts them. Park works on paused and stuck cards. A program a run may have left on is named under the card's title and on its Needs-you card. In the worker's board, `parked` is a list and a lane of its own.
+
 - **Stories after a merge get their own pull request (Feature #6j2VQPRQQ8Xff9r2).** When a Feature's PR is merged and stories are still to be built, added or left over, they are built on the same branch, with the base branch brought in first, and go out in a new PR that lists only them and names the earlier ones. The code platform is asked which PR takes a push (`pr-target.js`); nothing is pushed for one that is merged or closed. The app keeps the build's slot until the new PR is open.
 
 - **A story you add joins the Feature's plan (Feature #6j2VQPRQQ8Xff9r2).** `/implement <fid> --add '<what you want>'` puts a story into a Feature whose plan is approved, also after its PR was merged. Your words are its source line; it has its own tracker item and a plan gate of its own, and nothing is built until you approve it; "drop it" at the gate takes it back. A merged story is never built again, and the run of a finished or paused Feature gives up its claim at once.

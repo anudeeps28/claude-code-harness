@@ -18,8 +18,8 @@ export function card(project: string, fid: string, title: string, more: Readonly
   };
 }
 
-export const counts = (needsYou: number, upNext: number, running: number, inPr: number, merged: number) =>
-  ({ needsYou, upNext, running, inPr, merged });
+export const counts = (needsYou: number, upNext: number, running: number, inPr: number, merged: number, parked = 0) =>
+  ({ needsYou, upNext, running, inPr, merged, parked });
 
 export const project = (id: string, dot: string, open: number, byLane: ReturnType<typeof counts>) =>
   ({ id, path: `/tmp/sample/${id}`, dot, open, counts: byLane });
@@ -33,13 +33,16 @@ export interface BoardData {
   readonly running?: readonly CardData[];
   readonly inPr?: readonly CardData[];
   readonly merged?: readonly CardData[];
+  readonly parked?: readonly CardData[];
+  // The worker's count of parked Features, when a test gives one that is not the length of the list.
+  readonly parkedCount?: number;
   readonly completed?: readonly CardData[];
 }
 
 export function board(data: BoardData = {}) {
   const columns = {
     needsYou: data.needsYou ?? [], upNext: data.upNext ?? [], running: data.running ?? [], inPr: data.inPr ?? [],
-    merged: data.merged ?? [],
+    merged: data.merged ?? [], parked: data.parked ?? [],
   };
   return {
     projects: data.projects ?? [],
@@ -47,7 +50,8 @@ export function board(data: BoardData = {}) {
     slots: data.slots ?? { inUse: 0, total: 5 },
     columns,
     completed: data.completed ?? [],
-    counts: counts(columns.needsYou.length, columns.upNext.length, columns.running.length, columns.inPr.length, columns.merged.length),
+    counts: counts(columns.needsYou.length, columns.upNext.length, columns.running.length, columns.inPr.length, columns.merged.length,
+      data.parkedCount ?? columns.parked.length),
     warnings: [],
   };
 }
@@ -71,8 +75,11 @@ async function activityBody(activity: Activity, project: string | null) {
   return events === undefined ? undefined : { events };
 }
 
+// What the worker answers a press with: each POST is listed, and accepted unless `refusal` gives the words.
+export interface Presses { readonly posted: string[]; readonly refusal?: string }
+
 // `data` answers /api/board; with `later` it answers only the first time, and `later` every time after.
-export async function boardWorker(data: unknown, later: unknown = data, activity: Activity = NO_EVENTS) {
+export async function boardWorker(data: unknown, later: unknown = data, activity: Activity = NO_EVENTS, presses?: Presses) {
   let asked = 0;
   const cors = { 'access-control-allow-origin': '*' };
   const server = http.createServer(async (req, res) => {
@@ -80,6 +87,12 @@ export async function boardWorker(data: unknown, later: unknown = data, activity
     if (path === '/api/events') {
       res.writeHead(200, { ...cors, 'content-type': 'text/event-stream' });
       res.write(`event: board\ndata: ${JSON.stringify(data)}\n\n`);
+      return;
+    }
+    if (presses !== undefined && req.method === 'POST') {
+      presses.posted.push(path);
+      res.writeHead(presses.refusal === undefined ? 202 : 409, { ...cors, 'content-type': 'application/json' })
+        .end(JSON.stringify(presses.refusal === undefined ? {} : { error: presses.refusal }));
       return;
     }
     const body = path === '/api/health' ? { ok: true, version: '0.1.0' }
@@ -118,8 +131,8 @@ export function cardIn(title: string, words: string): HTMLElement {
 }
 
 // The app, connected to the stand-in, once its board has arrived.
-export async function openBoard(data: ReturnType<typeof board>, activity?: Activity) {
-  const worker = await boardWorker(data, data, activity);
+export async function openBoard(data: ReturnType<typeof board>, activity?: Activity, presses?: Presses) {
+  const worker = await boardWorker(data, data, activity, presses);
   window.location.hash = worker.ready;
   const view = render(createElement(App));
   await waitFor(() => expect(page.queryByRole('region', { name: 'Board' })).not.toBeNull(), { timeout: 10_000 });

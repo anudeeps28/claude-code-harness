@@ -3,8 +3,8 @@ import { listOf, numbers, object, texts } from './shape.js';
 
 export type CardDot = 'ask' | 'live' | 'stuck' | 'pr' | 'hollow' | 'done';
 export type StoryBarState = 'done' | 'inProgress' | 'question' | 'stuck' | 'empty';
-export type CardLane = 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
-export type NeedKind = 'question' | 'planGate' | 'stuck' | 'finished';
+export type CardLane = 'upNext' | 'running' | 'inPr' | 'merged' | 'completed' | 'parked';
+export type NeedKind = 'question' | 'planGate' | 'stuck' | 'finished' | 'waiting';
 
 // A Feature that started although the one it waits for is not finished.
 export interface Started {
@@ -36,6 +36,8 @@ export interface BoardCard {
     readonly ids?: readonly string[];
   } | null;
   readonly control?: 'pausing' | 'paused' | 'parked' | null;
+  // The number in Up next, from 1; null for a card that has none.
+  readonly position?: number | null;
   // A terminal build in Running with no new step for 30 minutes.
   readonly stale?: boolean;
   readonly started?: readonly Started[];
@@ -47,6 +49,8 @@ export interface Counts {
   readonly running: number;
   readonly inPr: number;
   readonly merged: number;
+  // Absent from an older worker, which has no parked list either: none.
+  readonly parked?: number;
 }
 
 export interface Summary {
@@ -59,13 +63,17 @@ export interface Board {
   readonly projects: readonly (Summary & { readonly id: string })[];
   readonly all: Summary;
   readonly slots: { readonly inUse: number; readonly total: number };
-  readonly columns: Readonly<Record<keyof Counts, readonly BoardCard[]>>;
+  readonly columns: Readonly<Record<Exclude<keyof Counts, 'parked'>, readonly BoardCard[]>>
+    & { readonly parked?: readonly BoardCard[] };
 }
 
 const COLUMNS = ['needsYou', 'upNext', 'running', 'inPr', 'merged'] as const;
 
+const isAbsentOr = (value: unknown, is: (there: unknown) => boolean): boolean => value === undefined || is(value);
+
 const isSummary = (value: unknown): boolean =>
-  texts(value, 'dot') && numbers(value, 'open') && numbers(object(value)['counts'], ...COLUMNS);
+  texts(value, 'dot') && numbers(value, 'open') && numbers(object(value)['counts'], ...COLUMNS)
+  && isAbsentOr(object(object(value)['counts'])['parked'], (parked) => typeof parked === 'number');
 
 // The fields that may be null must still be there: a card without them is not one this app can show.
 const isWaitsOn = (value: unknown): boolean => value === null || texts(value, 'project', 'fid', 'title');
@@ -87,11 +95,12 @@ const isStarted = (value: unknown): boolean => value === undefined
 const CONTROLS: ReadonlySet<unknown> = new Set([undefined, null, 'pausing', 'paused', 'parked']);
 
 const isCard = (value: unknown): boolean => {
-  const { stories, readOnly, readOnlyReason, waitsOn, need, started, control, stale } = object(value);
+  const { stories, readOnly, readOnlyReason, waitsOn, need, started, control, stale, position } = object(value);
   return texts(value, 'project', 'fid', 'title', 'dot', 'line', 'lane')
     && listOf(stories, (story) => texts(story, 'sid', 'bar'))
     && typeof readOnly === 'boolean' && (readOnlyReason === null || typeof readOnlyReason === 'string')
     && (stale === undefined || typeof stale === 'boolean') && CONTROLS.has(control)
+    && isAbsentOr(position, (number) => number === null || typeof number === 'number')
     && isWaitsOn(waitsOn) && isNeed(need) && isStarted(started);
 };
 
@@ -99,7 +108,8 @@ const isCard = (value: unknown): boolean => {
 export function asBoard(data: unknown): Board | undefined {
   const { projects, all, slots, columns } = object(data);
   const listed = listOf(projects, (project) => texts(project, 'id') && isSummary(project));
-  const cards = COLUMNS.every((name) => listOf(object(columns)[name], isCard));
+  const cards = COLUMNS.every((name) => listOf(object(columns)[name], isCard))
+    && isAbsentOr(object(columns)['parked'], (parked) => listOf(parked, isCard));
   const counted = numbers(slots, 'inUse', 'total');
   return listed && cards && counted && isSummary(all) ? data as Board : undefined;
 }

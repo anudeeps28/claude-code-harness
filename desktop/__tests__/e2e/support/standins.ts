@@ -25,10 +25,10 @@ export async function program(
 }
 
 // A board with nothing on it, in the shape of worker/README.md's Interface.
-const NONE = { needsYou: 0, upNext: 0, running: 0, inPr: 0, merged: 0 };
+const NONE = { needsYou: 0, upNext: 0, running: 0, inPr: 0, merged: 0, parked: 0 };
 const EMPTY_BOARD = JSON.stringify({
   projects: [], all: { dot: 'done', open: 0, counts: NONE }, slots: { inUse: 0, total: 5 },
-  columns: { needsYou: [], upNext: [], running: [], inPr: [], merged: [] }, completed: [], counts: NONE, warnings: [],
+  columns: { needsYou: [], upNext: [], running: [], inPr: [], merged: [], parked: [] }, completed: [], counts: NONE, warnings: [],
 });
 
 const AS_THE_APP_IS_ANSWERED =

@@ -149,3 +149,23 @@ test('a need carries one lasting id for each open question, plan gate and stuck 
     cleanup(path.dirname(project));
   }
 });
+
+test('waiting on you carries the last message (AC2)', async () => {
+  const project = emptyProject('proj');
+  const message = 'Shall I keep the <b>old</b> names?';
+  try {
+    addFeature(project, 'asks', { title: 'Asking feature', stories: atStep('code') });
+    const boardWith = (lastMessage: string) => buildBoard([{ id: 'proj', path: project }], {
+      now: new Date(T0 + 5 * MINUTE), workerRuns: new Set(['proj/asks']), live: new Map([['proj/asks', { kind: 'waiting', lastMessage }]]),
+    });
+    const board = await boardWith(message);
+    const need = cardOf(board, 'asks').need;
+    assert.deepEqual([need?.kind, need?.text, need?.answers], ['waiting', message, []]);
+    assert.equal(need?.ids.length, 1);
+    assert.match(need?.ids[0] ?? '', /^proj\/asks\//);
+    assert.deepEqual(idsOf(await boardWith(message), 'asks'), need?.ids, 'the same wait keeps its id');
+    assert.notDeepEqual(idsOf(await boardWith('And the new ones?'), 'asks'), need?.ids, 'another wait has another id');
+  } finally {
+    cleanup(path.dirname(project));
+  }
+});

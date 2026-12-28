@@ -120,7 +120,7 @@ test('AC10 your place in the list beats a branch and folder, a PR beats your pla
     const saved = JSON.parse(queueFile(rig.home)) as { items: ReadonlyArray<{ fid: string }> };
     const items = saved.items.map((item) => (item.fid === 'F4' ? { ...item, parked: true } : item));
     writeWhole(file, JSON.stringify({ ...saved, items }));
-    assert.deepEqual(await shown('F4'), ['upNext', null], 'F4: parked, although its branch and folder are there');
+    assert.deepEqual(await shown('F4'), ['parked', null], 'F4: parked, although its branch and folder are there');
     mergeCommit(project, work['F4']!.head);
     await columnIs('F4', 'merged', 'F4: merged beats its place');
 

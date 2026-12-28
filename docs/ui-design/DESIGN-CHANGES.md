@@ -130,7 +130,7 @@ planning view).
 - **Stop now** is on the run bar from the start while pausing: it stops immediately, and resume redoes
   that step.
 - **Park:** same as pause, then frees the slot. The card goes back to Up next, unnumbered, "Parked by
-  you".
+  you". *(Replaced: a parked feature is now in the Parked row under the columns, `DESIGN.md` §4.1.)*
 
 ### B3. Queue rule wording
 

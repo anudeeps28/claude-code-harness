@@ -2,13 +2,16 @@
 // stuck, then needs you, working, PR, waiting, done.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { buildBoard } from '../lib/board.js';
+import { upNextView } from '../lib/up-next-view.js';
 import { MINUTE, T0, addFeature, atStep, emptyProject, question } from './board-world.js';
-import { cleanup, gitFixtureProject, ownFolder } from './helpers.js';
+import { cleanup, gitFixtureProject, ownFolder, tempHome } from './helpers.js';
+import { writeProjectsFile } from './sse.js';
 
 const counts = (needsYou: number, upNext: number, running: number, inPr: number, merged: number) =>
-  ({ needsYou, upNext, running, inPr, merged });
+  ({ needsYou, upNext, running, inPr, merged, parked: 0 });
 
 test('worst dot and open count per project (AC2, AC6)', async () => {
   const stuck = emptyProject('stuck');
@@ -61,5 +64,24 @@ test('worst dot and open count per project (AC2, AC6)', async () => {
     assert.deepEqual(both.all, { dot: 'live', open: 3, counts: counts(0, 1, 1, 1, 0) });
   } finally {
     cleanup(...[stuck, asks, working, pr.folder, waiting.folder, done.folder, nothing].map((f) => path.dirname(f)));
+  }
+});
+
+test('parked Features are counted as parked, not in up next (AC8)', async () => {
+  const project = emptyProject('proj');
+  const home = tempHome();
+  try {
+    writeProjectsFile(home, [{ id: 'proj', path: project }]);
+    addFeature(project, 'ready', {});
+    addFeature(project, 'one', {});
+    addFeature(project, 'two', {});
+    const items = ['one', 'two'].map((fid) => ({ project: 'proj', fid, parked: true }));
+    fs.writeFileSync(path.join(home, 'queue.json'), JSON.stringify({ items }));
+    const upNext = upNextView(home, { reasons: new Map(), notes: new Map() });
+    const board = await buildBoard([{ id: 'proj', path: project }], { now: new Date(T0 + 5 * MINUTE), workerRuns: new Set(), upNext });
+    const wanted = { ...counts(0, 1, 0, 0, 0), parked: 2 };
+    assert.deepEqual([board.counts, board.all.counts, board.projects[0]?.counts], [wanted, wanted, wanted]);
+  } finally {
+    cleanup(path.dirname(home), path.dirname(project));
   }
 });

@@ -17,6 +17,7 @@ export function summarize(placed: readonly Placed[]): Summary {
       running: inLane('running'),
       inPr: inLane('inPr'),
       merged: inLane('merged'),
+      parked: inColumn('parked'),
     },
   };
 }

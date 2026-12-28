@@ -54,7 +54,7 @@ export interface Started {
   readonly canPause: boolean;
 }
 
-export type Lane = 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
+export type Lane = 'upNext' | 'running' | 'inPr' | 'merged' | 'completed' | 'parked';
 
 export interface WaitsOn {
   readonly project: string;
@@ -84,11 +84,11 @@ export interface NeedItem {
 export interface Need {
   readonly [NEED_ITEMS]?: readonly NeedItem[];
   readonly [ASKED]?: Covered;
-  readonly kind: 'question' | 'planGate' | 'stuck' | 'finished';
+  readonly kind: 'question' | 'planGate' | 'stuck' | 'finished' | 'waiting';
   readonly text: string;
   readonly body: string;
   readonly answers: readonly { readonly id: string; readonly label: string; readonly recommended: boolean }[];
-  // One lasting id for each open question, plan gate, stuck story or "Is it finished?" of the Feature.
+  // One lasting id for each open question, plan gate, stuck story, "Is it finished?" or wait of the Feature.
   readonly ids: readonly string[];
 }
 
@@ -110,6 +110,8 @@ export interface Board {
     readonly running: readonly BoardCard[];
     readonly inPr: readonly BoardCard[];
     readonly merged: readonly BoardCard[];
+    // Features the person parked, which the board shows apart from the four columns.
+    readonly parked: readonly BoardCard[];
   };
   // Features merged more than a day before `now`, and those finished without a PR whose task is closed.
   readonly completed: readonly BoardCard[];
@@ -119,6 +121,7 @@ export interface Board {
     readonly running: number;
     readonly inPr: number;
     readonly merged: number;
+    readonly parked: number;
   };
   readonly warnings: readonly string[];
 }

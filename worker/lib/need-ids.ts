@@ -1,4 +1,4 @@
-// The lasting ids of a Feature's needs (each open question, its plan gate, each stuck story, "Is it finished?"), the sentence that
+// The lasting ids of a Feature's needs (each open question, its plan gate, each stuck story, "Is it finished?", wait), the sentence that
 // announces each one, and the ids a stream's client says it already knows.
 import { createHash } from 'node:crypto';
 import type { FeatureFacts } from './board-files.js';
@@ -18,9 +18,11 @@ export function plainLine(text: string, limit = SENTENCE_LIMIT): string {
   return line.length > limit ? `${line.slice(0, limit)}…` : line;
 }
 
+const hashOf = (raw: string): string => createHash('sha256').update(raw).digest('hex').slice(0, 16);
+
 // One part of an id, with no comma or slash: a name that is not plain stands as its hash.
 const part = (raw: string): string =>
-  (/^[A-Za-z0-9._-]{1,100}$/.test(raw) ? raw : `~${createHash('sha256').update(raw).digest('hex').slice(0, 16)}`);
+  (/^[A-Za-z0-9._-]{1,100}$/.test(raw) ? raw : `~${hashOf(raw)}`);
 
 // When the story got stuck: the time of its latest story-stuck line, empty when none is written yet.
 function stuckAt(facts: FeatureFacts, sid: string): string {
@@ -30,6 +32,11 @@ function stuckAt(facts: FeatureFacts, sid: string): string {
 
 // What every id of one Feature's needs begins with.
 export const leadOf = (project: string, fid: string): string => `${part(project)}/${part(fid)}/`;
+
+// A run that waits for the person, named by what it last said.
+export const waitingItem = (project: string, fid: string, lastMessage: string): NeedItem => ({
+  id: `${leadOf(project, fid)}waiting:${hashOf(lastMessage)}`, kind: 'waiting', text: plainLine(`Waiting on you: ${lastMessage}`),
+});
 
 export function needItems(
   project: string, facts: FeatureFacts, causeOf: (sid: string) => string | null,
@@ -51,7 +58,7 @@ export function needItems(
 }
 
 const PART = '[A-Za-z0-9._~-]{1,255}';
-const KNOWN_ID = new RegExp(`^${PART}/${PART}/(?:question:${PART}|planGate|finished:[0-9a-f]{1,64}|stuck:${PART}:[0-9A-Za-z:.+-]{0,40})$`);
+const KNOWN_ID = new RegExp(`^${PART}/${PART}/(?:question:${PART}|planGate|finished:[0-9a-f]{1,64}|waiting:[0-9a-f]{1,64}|stuck:${PART}:[0-9A-Za-z:.+-]{0,40})$`);
 
 // ?known=<id>,<id>: null when it is not sent, none when it is empty.
 export function parseKnown(value: string | null): readonly string[] | null {

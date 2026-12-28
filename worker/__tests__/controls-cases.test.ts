@@ -304,7 +304,7 @@ test('AC4 Park on a build that stopped by itself frees the slot at once', async 
     assert.deepEqual([answer.status, answer.control, answer.position], [PARKED_AT_CODE, 'parked', null]);
     await newRun(rig, 'F2');
     const parked = await card(port, 'F1');
-    assert.deepEqual([parked.column, parked.status, parked.position], ['upNext', PARKED_AT_CODE, null]);
+    assert.deepEqual([parked.column, parked.status, parked.position], ['parked', PARKED_AT_CODE, null]);
     assert.deepEqual((await board(port)).slots, { inUse: 1, total: 1 });
   } finally {
     await rig.dispose();

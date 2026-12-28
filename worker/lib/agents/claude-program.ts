@@ -1,6 +1,7 @@
 // Where the `claude` program is, and what starts it without a shell.
 import fs from 'node:fs';
 import path from 'node:path';
+import { nodeEnv } from '../child-env.js';
 import { findOnPath } from '../git.js';
 
 interface Program {
@@ -32,3 +33,7 @@ export function programOf(claudePath: string): Program | null {
   if (file === null || !isFile(file)) return null;
   return /\.[cm]?js$/i.test(file) ? { program: process.execPath, prefix: [file] } : { program: file, prefix: [] };
 }
+
+// A `claude` that is a script is run by the worker's own program, as any Node script of the worker's.
+export const envFor = ({ program }: Program, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
+  (program === process.execPath ? nodeEnv(env) : env);

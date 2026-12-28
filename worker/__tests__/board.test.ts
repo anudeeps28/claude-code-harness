@@ -100,7 +100,7 @@ test('counts and projects add up over two projects (AC3)', async (t) => {
     ],
     { now: new Date(T0 + 5 * MINUTE), workerRuns: none },
   );
-  assert.deepEqual(board.counts, { needsYou: 1, upNext: 1, running: 1, inPr: 0, merged: 0 });
+  assert.deepEqual(board.counts, { needsYou: 1, upNext: 1, running: 1, inPr: 0, merged: 0, parked: 0 });
   assert.deepEqual(board.columns.upNext.map((c) => [c.project, c.fid]), [['up-next', 'fup']]);
   assert.deepEqual(board.columns.needsYou.map((c) => [c.project, c.fid]), [['plan-gate', 'fgate']]);
   assert.deepEqual(board.projects.map((p) => p.id), ['up-next', 'plan-gate', 'running-terminal']);

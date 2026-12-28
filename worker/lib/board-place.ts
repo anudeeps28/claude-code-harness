@@ -26,7 +26,7 @@ async function shipped(facts: FeatureFacts, ctx: Context, proof: Proof): Promise
 export type RunSigns = Pick<Context, 'project' | 'planning' | 'controls' | 'live' | 'starting' | 'stopped'>;
 
 // The one answer for the board and the detail: the worker started it, or the Feature has its own branch and folder. A
-// planning run is no build, and a parked build is in Up next.
+// planning run is no build, and a parked build is in the Parked row.
 export function hasStarted(facts: FeatureFacts, signs: RunSigns, proof: Proof | null): boolean {
   const key = `${signs.project}/${facts.fid}`;
   const control = signs.controls?.get(key)?.control;

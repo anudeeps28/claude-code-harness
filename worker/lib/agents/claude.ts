@@ -4,7 +4,7 @@ import { childEnv } from '../child-env.js';
 import { exitOf, runScript, startProcess, trackTree } from '../spawn.js';
 import type { Child } from '../spawn.js';
 import type { AgentAdapter, AgentRun, AgentStatus, RunRequest, ToolEffect } from './adapter.js';
-import { programOf } from './claude-program.js';
+import { envFor, programOf } from './claude-program.js';
 import { endRun, watchExit } from './ending.js';
 import type { AgentEvent, EventKind } from './events.js';
 import { createTurn } from './turn.js';
@@ -53,7 +53,7 @@ async function check(claudePath: string): Promise<{ readonly ok: boolean; readon
     return { ok: false, reason: `claude was not found ${where}: install Claude Code, or set "claudePath" in settings.json` };
   }
   const env = claudeEnv(process.env, { apiKey: null, acceptUnlistedCommands: false });
-  const run = await runScript(target.program, [...target.prefix, '--version'], { env, timeoutMs: VERSION_TIMEOUT_MS });
+  const run = await runScript(target.program, [...target.prefix, '--version'], { env: envFor(target, env), timeoutMs: VERSION_TIMEOUT_MS });
   const version = run.stdout.match(/(\d+)\.(\d+)\.(\d+)/);
   const need = MIN_VERSION.join('.');
   if (run.code !== 0 || version === null) return { ok: false, reason: `claude did not answer --version; ${need} or later is needed` };
@@ -331,7 +331,7 @@ function start(claudePath: string, waits: Waits, request: RunRequest, onEvent: L
   if (target === null) throw new Error('claude was not found');
   const session = [request.resume ? '--resume' : '--session-id', request.sessionId];
   const before = Date.now();
-  const child = startProcess(target.program, [...target.prefix, ...FLAGS, ...session], { cwd: request.cwd, env: request.env });
+  const child = startProcess(target.program, [...target.prefix, ...FLAGS, ...session], { cwd: request.cwd, env: envFor(target, request.env) });
   const pid = child.pid;
   if (pid === undefined) {
     // No process: the reason arrives as an 'error' event, and no event of a run is reported.

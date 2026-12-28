@@ -81,6 +81,16 @@
   text-wrap: pretty;
 }
 
+/* A run's last message keeps its own lines. */
+.decision-waiting h2 {
+  white-space: pre-wrap;
+}
+
+.decision h2,
+.decision p {
+  overflow-wrap: anywhere;
+}
+
 .decision p {
   margin: 0;
   color: var(--muted);

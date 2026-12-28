@@ -1,7 +1,7 @@
 // The cards of a Feature, one for each thing it can show (DESIGN.md section 2); lib/board-place.ts picks among them.
 import type { FeatureFacts } from './board-files.js';
 import { STARTING, WRITING_PLAN, ago, gateLine, prLine, questionLine, runningLine, span, stuckLine } from './board-line.js';
-import { counted, needOf } from './board-need.js';
+import { counted, needOf, waitingNeed } from './board-need.js';
 import type { FileKind } from './board-need.js';
 import { NEEDS_READ } from './board-types.js';
 import type { Bar, BoardCard, BoardStory, Dot, Lane } from './board-types.js';
@@ -14,13 +14,17 @@ import { currentLog, lastRunEvent } from './readers/progress-log.js';
 import type { TrackerItem } from './readers/tracker-local.js';
 import type { LiveView } from './watchdog.js';
 
-export type Column = 'needsYou' | 'upNext' | 'running' | 'inPr' | 'merged' | 'completed';
+export type Column = 'needsYou' | 'upNext' | 'running' | 'inPr' | 'merged' | 'completed' | 'parked';
 export interface Placed {
   readonly column: Column;
   readonly card: BoardCard;
   // What the line under the title begins and ends with, whatever else it says (lib/board-tracker.ts).
   readonly before?: string;
   readonly after?: string;
+  // The step words of a build that is on, where its line begins with them (lib/finished.ts).
+  readonly step?: string;
+  // What is said of programs left running, for whoever words the card anew (lib/finished.ts).
+  readonly leftOn?: string;
   // Board warnings about this card (a base git refuses is one).
   readonly warnings?: readonly string[];
   // What asks for the person, and the Feature's newest sign of life (ms).
@@ -228,6 +232,9 @@ export function needsYou(facts: FeatureFacts, ctx: Context, lane: Lane): Placed 
   return ask({ status: 'Question', dot: 'ask', line: questionLine(facts, ctx.now), lane, need: 'question', asked: true });
 }
 
+export const noted = (words: string, note: string | undefined): string =>
+  (note === undefined ? words : words === '' ? note : `${words} · ${note}`);
+
 // `words` at the end of what the card says already.
 export const withWords = (shown: BoardCard, words: string): BoardCard =>
   ({ ...shown, status: `${shown.status} · ${words}`, line: `${shown.line} · ${words}` });
@@ -265,7 +272,9 @@ export function running(facts: FeatureFacts, ctx: Context, { ownRun, starting, e
   const building = starting ? STARTING : `Building · ${current?.title ?? 'between stories'}`;
   const status = stale ? quietFor : building;
   const line = stale ? quietFor : starting ? STARTING : runningLine(facts);
-  return { column: 'running', card: card(facts, ctx, { status, dot: 'live', stale, line, lane: 'running' }) };
+  const shown = card(facts, ctx, { status, dot: 'live', stale, line, lane: 'running' });
+  // How long it has been quiet is not a step.
+  return { column: 'running', card: shown, ...(stale ? {} : { step: line }) };
 }
 
 const LIVE_WORDS = {
@@ -280,9 +289,13 @@ export function fromRun(facts: FeatureFacts, ctx: Context, view: Exclude<LiveVie
     return { column: lane, card: card(facts, ctx, { status: LIVE_WORDS[view.kind], dot: 'live', lane }) };
   }
   const status = view.kind === 'waiting' ? 'Waiting on you' : `No new step for ${view.minutes} min`;
-  const shown = card(facts, ctx, { status, dot: view.kind === 'waiting' ? 'ask' : 'stuck', lane });
-  const lastMessage = view.kind === 'waiting' ? view.lastMessage : null;
-  return { column: 'needsYou', card: { ...shown, lastMessage }, open: { status, since: lastActivity(facts) ?? 0 } };
+  // A wait is amber, its current story too, as a question's is.
+  const asked = view.kind === 'waiting';
+  const shown = card(facts, ctx, { status, dot: asked ? 'ask' : 'stuck', lane, asked });
+  const asks = view.kind === 'waiting'
+    ? { lastMessage: view.lastMessage, need: waitingNeed(ctx.project, facts.fid, shown.title, view.lastMessage) }
+    : {};
+  return { column: 'needsYou', card: { ...shown, ...asks }, open: { status, since: lastActivity(facts) ?? 0 } };
 }
 
 // A Feature whose build has not started.

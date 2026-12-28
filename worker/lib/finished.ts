@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { cameAtAll, hasComeIn, heldBy, isFinished } from './blockers.js';
 import { firstLookupOn, noLookup, notAsked } from './branch-prs.js';
-import { lastActivity, STALE_AFTER } from './board-classify.js';
+import { lastActivity, noted, STALE_AFTER } from './board-classify.js';
 import type { About, Placed } from './board-classify.js';
 import { ASK_PENDING, ASKED, NEED_HELD, NEED_ITEMS } from './board-types.js';
 import type { BoardCard, Need, Started } from './board-types.js';
@@ -160,7 +160,7 @@ function needFor(placed: Placed, about: About, question: Question, waiters: read
   const no = saidNo(answerFor(around.project.path, facts.fid), covered);
   const words = needWords({ question, facts, name: placed.card.title, waiters, no });
   const id = idOf(around.project.id, facts.fid, question.idKind ?? question.kind, covered);
-  return { ...words, ids: [id], [NEED_ITEMS]: [{ id, kind: 'finished', text: words.text }], [ASKED]: covered };
+  return { ...words, body: noted(words.body, placed.leftOn), ids: [id], [NEED_ITEMS]: [{ id, kind: 'finished', text: words.text }], [ASKED]: covered };
 }
 
 // Whether the card may ask: it asks nothing else but about a stuck story, and it is not in line, parked or being planned.
@@ -170,12 +170,19 @@ function mayAsk({ card }: Placed, around: Around): boolean {
   return (card.need === null || card.need.kind === 'stuck') && card.lastMessage === null && card.control !== 'parked' && !waits;
 }
 
-// "<name> has started already", between how much is merged and what the files say of a PR.
+// "<name> has started already", after how much is merged. It takes the place of the step words of a build that is on,
+// and of nothing else: whatever else the line says is kept.
 function withStarted(placed: Placed, started: readonly Started[]): Placed {
   if (started.length === 0) return placed;
   const names = started.map((s) => s.title).join(', ');
   const words = `${names} ${started.length === 1 ? 'has' : 'have'} started already`;
-  const line = [placed.before, words, placed.after].filter((part) => part !== undefined).join(' · ');
+  const { before, step, card } = placed;
+  // The line begins with `before` already (lib/board-tracker.ts).
+  const said = before === undefined ? card.line : card.line.slice(before.length + ' · '.length);
+  // A line can be the step words alone, or go on after them.
+  const lead = `${step} · `;
+  const rest = said.startsWith(lead) ? said.slice(lead.length) : said;
+  const line = [before, words, said === step ? undefined : rest].filter((part) => part !== undefined).join(' · ');
   return { ...placed, card: { ...placed.card, started, line } };
 }
 

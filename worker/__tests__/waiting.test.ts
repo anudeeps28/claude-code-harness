@@ -277,7 +277,7 @@ test('AC4 a paused run is never "Waiting on you": Pause and Park end a waiting r
     await waitingCard(port, 'F3');
     await accepted(port, 'F3', 'park');
     const parked: WaitingCard = await until(port, 'F3', 'parked', PARKED_AT_CODE);
-    assert.deepEqual([parked.column, parked.lastMessage], ['upNext', null]);
+    assert.deepEqual([parked.column, parked.lastMessage], ['parked', null]);
     await gone(third.pid);
     assert.deepEqual((await board(port)).slots, { inUse: 2, total: 5 }, 'the parked one holds no slot');
   } finally {

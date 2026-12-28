@@ -62,7 +62,7 @@ Every place answers appear reads the same shape:
 - A control file the orchestrator checks: `tasks/features/<fid>/control.json`, `{ "request": "pause" | "stop" | "park" | null, "at": ts }`.
 - **pause:** finish the step in flight, save it, then stop. The UI shows "Pausing · finishing <step> first" from the moment the request is written.
 - **stop:** stop at once. Resume redoes the step in flight from executor-state.md.
-- **park:** like pause, then the scheduler frees the slot and puts the feature back in the queue, unnumbered, with `parked: true`. Resume = un-park, so it takes the next free slot.
+- **park:** like pause, then the scheduler frees the slot and puts the feature back in the queue, unnumbered, with `parked: true`; the board shows it in the Parked row, apart from Up next. Resume = un-park, so it takes the next free slot.
 
 ### 3.5 Planning (A1)
 - **A planning session** = one Claude session per idea (counts against "Plans written at once", not slots). Store it in `~/.harness/planning/<id>/` or the project's `tasks/planning/<id>/`:

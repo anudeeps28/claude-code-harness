@@ -2,7 +2,7 @@
 import type { FeatureFacts } from './board-files.js';
 import { NEED_ITEMS } from './board-types.js';
 import type { ASKED, Need } from './board-types.js';
-import { needItems } from './need-ids.js';
+import { needItems, waitingItem } from './need-ids.js';
 import type { ProgressLine } from './readers/progress-log.js';
 
 // The longest text taken from a file into one field of a card.
@@ -63,7 +63,7 @@ function toAnswer(raw: unknown): Need['answers'][number] | null {
 type Words = Omit<Need, 'ids' | typeof NEED_ITEMS | typeof ASKED>;
 
 // The kinds a Feature's files ask for; "Is it finished?" is worked out from git (lib/finished.ts).
-export type FileKind = Exclude<Need['kind'], 'finished'>;
+export type FileKind = Exclude<Need['kind'], 'finished' | 'waiting'>;
 
 function questionNeed(facts: FeatureFacts): Words {
   const open = facts.openQuestions;
@@ -137,4 +137,11 @@ function wordsOf(kind: FileKind, facts: FeatureFacts, title: string): Words {
 export function needOf(kind: FileKind, facts: FeatureFacts, title: string, project: string): Need {
   const items = needItems(project, facts, (sid) => stuckCause(facts, sid));
   return { ...wordsOf(kind, facts, title), ids: items.map((item) => item.id), [NEED_ITEMS]: items };
+}
+
+// A run that waits for the person: its last message is what it asks. Another message is another wait, with its own id.
+export function waitingNeed(project: string, fid: string, title: string, lastMessage: string): Need {
+  const item = waitingItem(project, fid, lastMessage);
+  const text = capped(lastMessage) || `${title} is waiting for you.`;
+  return { kind: 'waiting', text, body: '', answers: [], ids: [item.id], [NEED_ITEMS]: [item] };
 }

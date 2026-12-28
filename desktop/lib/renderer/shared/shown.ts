@@ -8,6 +8,8 @@ export interface Shown {
   readonly scope: string | null;
   readonly needs: readonly BoardCard[];
   readonly columns: Readonly<Record<ColumnId, readonly BoardCard[]>>;
+  // The Features the person parked, which are in no column.
+  readonly parked: readonly BoardCard[];
   // The worker's counts of what is shown.
   readonly counts: Counts;
 }
@@ -29,6 +31,7 @@ export function shownOn(board: Board, scope: string | null): Shown {
     scope: id,
     needs,
     counts,
+    parked: inScope(board.columns.parked ?? []),
     columns: { upNext: column('upNext'), running: column('running'), inPr: column('inPr'), merged: column('merged') },
   };
 }

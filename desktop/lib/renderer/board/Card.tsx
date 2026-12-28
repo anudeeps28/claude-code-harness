@@ -30,6 +30,16 @@ function classes({ card, link }: CardProps): string {
   ].filter(Boolean).join(' ');
 }
 
+// The number in Up next: drawn as a bare digit, and read out in words.
+function Position({ at }: { readonly at: number }) {
+  return (
+    <>
+      <span className="board-card-position num" aria-hidden="true">{at}</span>
+      <span className="sr-only">Number {at} in Up next</span>
+    </>
+  );
+}
+
 export function Card(props: CardProps) {
   const { card, link, onPoint } = props;
   const [asked, setAsked] = useState(false);
@@ -60,6 +70,7 @@ export function Card(props: CardProps) {
         <span className="board-card-head">
           <Dot status={status} word={word} />
           <span className="board-card-title">{card.title}</span>
+          {typeof card.position === 'number' && <Position at={card.position} />}
         </span>
         <span className="board-card-project">{card.project}</span>
         <StoryBar stories={card.stories} />

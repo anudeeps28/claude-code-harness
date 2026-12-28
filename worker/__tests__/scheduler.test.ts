@@ -249,7 +249,7 @@ test('AC2 a main that cannot be fast-forwarded is left alone, with the reason', 
   }
 });
 
-test('AC1 a parked entry stays in Up next with no number and is never started', async () => {
+test('AC1 a parked entry stays in the worker\'s list with no number and is never started', async () => {
   const projects = { proj: runProject('proj', features('F1', 'F2', 'F3')) };
   // With allowCommitPush off at first nothing starts, so the numbers can be read.
   const rig = await startRig({ stub: { hold: true }, settings: { allowCommitPush: false }, projects });
@@ -260,7 +260,7 @@ test('AC1 a parked entry stays in Up next with no number and is never started', 
     fs.writeFileSync(path.join(rig.home, 'queue.json'), JSON.stringify({ items }));
     next = await rig.again();
     const parked = await cardOf(next.port, 'proj', 'F1');
-    assert.deepEqual([parked.column, parked.position], ['upNext', null]);
+    assert.deepEqual([parked.column, parked.position], ['parked', null]);
     const behind = await cardOf(next.port, 'proj', 'F2');
     assert.deepEqual([behind.column, behind.position], ['upNext', 1]);
 
@@ -523,7 +523,7 @@ test('AC6 no click, no start', async () => {
 });
 
 // Story #6jG5GQg448pJxmJ2: a PR or a finish from before the last added story does not end the build.
-test('AC8 a parked build of an added story stays in Up next, whatever its old pull request says', async () => {
+test('AC8 a parked build of an added story stays in the worker\'s list, whatever its old pull request says', async () => {
   // F1 has a story to build beside a merged one; F2 has its only story committed.
   const project = runProject('proj', {
     F1: { story: 'story S0: status=committed title=Old blockers= attempts=1 merged=7\nstory S1: status=pending title=New blockers= attempts=0' },

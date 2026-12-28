@@ -51,7 +51,7 @@ test('the card of a run says which program was left on, in whatever column it is
   assert.equal(statuses({ ...RUN, leftOn: ['node (process 1234)', 'process 1235'] }, 'running').F1, `Paused · ${TWO}`);
 });
 
-test('a parked Feature in Up next says it as well', () => {
+test('a parked Feature says it as well', () => {
   const parked = [{ project: 'proj', fid: 'F1', parked: true, resume: true }];
   assert.match(statuses({ ...RUN, control: 'parked', leftOn: ['node (process 1234)'] }, 'running', parked).F1 ?? '', new RegExp(`^Parked by you.* · ${ONE.replace(/[().]/g, '\\$&')}$`));
 });
@@ -118,4 +118,35 @@ test('a worker that starts takes the note of a program that has gone off the car
     await worker.stop();
     cleanup(path.dirname(home), path.dirname(project));
   }
+});
+
+// The card of F1 as the board gets it, in the column given, with a need when it asks for the person.
+function noted(column: Placed['column'], queue: readonly object[] = []) {
+  const project = runProject('proj', { F1: {} });
+  const home = tempHome();
+  try {
+    writeProjectsFile(home, [{ id: 'proj', path: project }]);
+    saveFirstRun(home, { ...RUN, leftOn: ['node (process 1234)'], ...(queue.length === 0 ? {} : { control: 'parked' }) });
+    fs.writeFileSync(path.join(home, 'queue.json'), JSON.stringify({ items: queue }));
+    const view = upNextView(home, { reasons: new Map(), notes: new Map() });
+    const asks = column === 'needsYou' ? { kind: 'question' as const, text: 'Which?', body: '1 of 1 open question', answers: [], ids: ['proj/F1/question:q1'] } : null;
+    const made = placed('F1', column, 'Paused');
+    const [first] = withTracker({ id: 'proj', path: project }, [{ ...made, card: { ...made.card, need: asks } }], [], view);
+    assert.ok(first);
+    return first.card;
+  } finally {
+    cleanup(path.dirname(home), path.dirname(project));
+  }
+}
+
+test('the note is in the line too (AC11)', () => {
+  for (const column of ['needsYou', 'upNext', 'running', 'inPr', 'merged'] as const) {
+    assert.equal(noted(column).line, `Paused · ${ONE}`, column);
+  }
+  const parked = noted('running', [{ project: 'proj', fid: 'F1', parked: true, resume: true }]).line;
+  assert.ok(parked.startsWith('Parked by you') && parked.endsWith(` · ${ONE}`), `parked: ${parked}`);
+});
+
+test("the note is in the need's body too (AC11)", () => {
+  assert.equal(noted('needsYou').need?.body, `1 of 1 open question · ${ONE}`);
 });

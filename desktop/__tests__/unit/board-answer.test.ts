@@ -3,7 +3,7 @@
 import { expect, test } from 'vitest';
 import { asBoard } from '../../lib/worker-client/board.js';
 
-const counts = { needsYou: 0, upNext: 0, running: 1, inPr: 0, merged: 0 };
+const counts = { needsYou: 0, upNext: 0, running: 1, inPr: 0, merged: 0, parked: 0 };
 const summary = { dot: 'live', open: 1, counts };
 const card = (more: object) => ({
   project: 'proj', fid: 'F1', title: 'Sample', status: 'sample', dot: 'live', stories: [], readOnly: false,
@@ -12,7 +12,7 @@ const card = (more: object) => ({
 });
 const read = (more: object) => asBoard({
   projects: [{ id: 'proj', ...summary }], all: summary, slots: { inUse: 0, total: 5 },
-  columns: { needsYou: [], upNext: [], running: [card(more)], inPr: [], merged: [] },
+  columns: { needsYou: [], upNext: [], running: [card(more)], inPr: [], merged: [], parked: [] },
 });
 
 const started = { project: 'proj', fid: 'F2', title: 'Other', canPause: true };

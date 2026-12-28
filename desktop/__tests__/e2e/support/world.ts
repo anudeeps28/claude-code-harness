@@ -7,6 +7,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { commandOf } from './processes.js';
 
 export const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 export const repoRoot = path.resolve(desktopDir, '..');
@@ -409,6 +410,138 @@ export function writeFinishedWorld(home: string, ending: Ending): FinishedWorld 
         } catch {
           // Already ended, as the worker's stop leaves it.
         }
+      }
+    },
+  };
+}
+
+// Written whole, under another name first: a worker or a program may be reading it.
+export function writeWhole(file: string, text: string): void {
+  fs.writeFileSync(`${file}.tmp`, text);
+  fs.renameSync(`${file}.tmp`, file);
+}
+
+// One line of what `claude` prints, as a script step of the stand-in.
+const emit = (line: object) => ({ emit: line });
+const state = (name: 'idle' | 'running') => emit({ type: 'system', subtype: 'session_state_changed', state: name });
+
+// A whole turn that ends with `text` and leaves nothing running.
+const turnEndingWith = (text: string): readonly object[] => [
+  state('running'),
+  emit({ type: 'system', subtype: 'init', model: 'claude-test-1' }),
+  emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, parent_tool_use_id: null }),
+  emit({ type: 'result', subtype: 'success', is_error: false, result: text, modelUsage: {} }),
+  state('idle'),
+];
+
+// What a build does once it has claimed its Feature: waits for the person, gets stuck on its first story and ends, or
+// just works on.
+export type Build = { readonly waits: string } | { readonly stuckOn: string } | 'works';
+
+function stubConfig(build: Build): object {
+  if (build === 'works') return { script: [{ claim: true }, { gate: 'never' }] };
+  if ('waits' in build) return { script: [{ claim: true }, ...turnEndingWith(build.waits), { gate: 'never' }] };
+  const stuck = { state: ['set', '--feature', '$FID', '--story', build.stuckOn, 'status=stuck'] };
+  return { script: [{ claim: true }, stuck, ...turnEndingWith('I am stuck.')] };
+}
+
+export interface QueueFeature {
+  readonly fid: string;
+  readonly title: string;
+  // How many stories it has, and how many of them are saved in git. Its file says every one is pending.
+  readonly stories: number;
+  readonly saved?: number;
+  readonly parked?: boolean;
+  // false: no plan is approved and no gate shown, so it can be planned.
+  readonly approved?: boolean;
+}
+
+export interface QueueWorld {
+  readonly project: string;
+  // A worker on this home, with the stand-in `claude`, and with nothing of the person's own installed.
+  readonly start: () => Promise<Worker>;
+  // What the worker is asked, with its key; the answer must be a success.
+  readonly ask: <Reply>(worker: Worker, method: 'GET' | 'POST' | 'PUT', route: string, body?: object) => Promise<Reply>;
+  // What the programs started from now on do.
+  readonly builds: (build: Build) => void;
+  // The ids of the programs started to build the Feature.
+  readonly started: (fid: string) => number[];
+  readonly slots: (total: number) => void;
+  // Ends what is left of the stand-in's programs.
+  readonly end: () => void;
+}
+
+// One real repository, "shop", with these Features, and a stand-in for `claude` that does `first`.
+export function writeQueueWorld(home: string, features: readonly QueueFeature[], slots: number, first: Build): QueueWorld {
+  const project = path.join(home, 'fixtures', 'shop');
+  fs.mkdirSync(project, { recursive: true });
+  git(project, 'init', '-q', '-b', 'main');
+  writeFile(path.join(project, '.gitignore'), 'tasks/\n.claude/\n');
+  git(project, 'add', '.gitignore');
+  git(project, 'commit', '-q', '-m', 'base');
+  fs.cpSync(path.join(repoRoot, 'skills', 'implement', 'bin'), path.join(project, '.claude', 'skills', 'implement', 'bin'), { recursive: true });
+  writeFile(path.join(project, '.claude', 'code-platform', 'active', 'get-branch-prs.sh'), "#!/bin/bash\necho '[]'\n");
+
+  for (const f of features) {
+    // Each story id is one Feature's own: a save names its story by the id alone.
+    const sids = Array.from({ length: f.stories }, (_, i) => `${f.fid}-${i + 1}`);
+    if (f.saved) {
+      git(project, 'checkout', '-q', '-b', `feature/${f.fid}-work`, 'main');
+      for (const sid of sids.slice(0, f.saved)) {
+        writeFile(path.join(project, `${sid}.txt`), 'work\n');
+        git(project, 'add', `${sid}.txt`);
+        git(project, 'commit', '-q', '-m', `Work\n\nStory: #${sid}`);
+      }
+      git(project, 'checkout', '-q', 'main');
+    }
+    const planned = f.approved === false ? { approved: false, gateShown: false } : {};
+    writeFeature(project, f.fid, { title: f.title, sids, stories: sids.map(() => 'pending'), minutesAgo: 60, ...planned });
+    writeIssue(project, f.fid, f.title);
+  }
+
+  const claude = path.join(home, 'claude');
+  const fixtures = path.join(repoRoot, 'worker', '__tests__', 'fixtures');
+  const program = path.join(claude, 'claude-stub.mjs');
+  fs.mkdirSync(claude, { recursive: true });
+  fs.copyFileSync(path.join(fixtures, 'stub-claude.mjs'), program);
+  fs.copyFileSync(path.join(fixtures, 'still-there.cjs'), path.join(claude, 'still-there.cjs'));
+  const builds = (build: Build) => writeWhole(path.join(claude, 'stub.json'), JSON.stringify(stubConfig(build)));
+  builds(first);
+  const settings = (total: number) => writeWhole(path.join(home, 'settings.json'), JSON.stringify({ claudePath: program, slots: total }));
+  settings(slots);
+  writeWhole(path.join(home, 'projects.json'), JSON.stringify({ projects: [{ id: 'shop', path: project }] }));
+  const parked = features.filter((f) => f.parked).map((f) => ({ project: 'shop', fid: f.fid, parked: true }));
+  writeWhole(path.join(home, 'queue.json'), JSON.stringify({ items: parked }));
+  const userHome = path.join(home, 'user');
+  fs.mkdirSync(userHome, { recursive: true });
+
+  const runs = () => fs.readdirSync(claude).flatMap((name) => {
+    const run = /^run-(\d+\.\d+)\.json$/.exec(name);
+    return run ? [{ id: run[1]!, pid: Number(run[1]!.split('.')[0]) }] : [];
+  });
+  const told = (id: string): string => {
+    const file = path.join(claude, `stdin-${id}.txt`);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  return {
+    project,
+    start: () => startWorker(home, 0, { HOME: userHome, USERPROFILE: userHome }),
+    ask: async <Reply>(worker: Worker, method: 'GET' | 'POST' | 'PUT', route: string, body?: object) => {
+      const token = fs.readFileSync(path.join(home, 'token'), 'utf8').trim();
+      const reply = await fetch(`http://127.0.0.1:${worker.port}${route}`, {
+        method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      if (!reply.ok) throw new Error(`${method} ${route} answered ${reply.status}: ${await reply.text()}`);
+      return (await reply.json()) as Reply;
+    },
+    builds,
+    started: (fid) => runs().filter((run) => new RegExp(`/implement (--resume )?${fid}"`).test(told(run.id))).map((run) => run.pid),
+    slots: settings,
+    end: () => {
+      for (const { pid } of runs()) {
+        // Only what still runs the stand-in of this home: an id may be another program's by now.
+        if (commandOf(pid).includes(claude.replaceAll('\\', '/'))) process.kill(pid, 'SIGKILL');
       }
     },
   };

@@ -8,7 +8,9 @@ import path from 'node:path';
 import { type OpenApp, openApp, packaged, packagedExecutable, startedPids } from './support/launch.js';
 import { commandOf, isAlive, workerPids, workersOf, workersUnder } from './support/processes.js';
 import { control, copyApp, program } from './support/standins.js';
-import { desktopDir, freePort, isListening, removeDir, repoRoot, startWorker, tempDir } from './support/world.js';
+import {
+  desktopDir, freePort, isListening, type QueueWorld, removeDir, repoRoot, startWorker, tempDir, writeQueueWorld, writeWhole,
+} from './support/world.js';
 
 const linesWith = (opened: OpenApp, words: string) => opened.output().split('\n').filter((line) => line.includes(words));
 const address = (port: number) => `http://127.0.0.1:${port}`;
@@ -440,4 +442,54 @@ test('a second start shows the first window (AC7)', async () => {
       await opened.close();
     }
   });
+});
+
+// How long the app waits for its worker to end before it ends it by force.
+const FORCE_MS = 15_000;
+
+test('closing the app ends the worker and its runs (AC5)', async () => {
+  const home = tempDir('harness-home-');
+  let world: QueueWorld | undefined;
+  try {
+    world = writeQueueWorld(home, [{ fid: 'build', title: 'Checkout', stories: 2 }], 1, 'works');
+    // A program of its own, as the real `claude` is: the worker starts it itself, not through Node.
+    if (process.platform !== 'win32') {
+      const settings = JSON.parse(fs.readFileSync(path.join(home, 'settings.json'), 'utf8')) as { claudePath: string };
+      const wrapper = path.join(path.dirname(settings.claudePath), 'claude');
+      fs.writeFileSync(wrapper, `#!/bin/sh\nexec '${process.execPath}' '${settings.claudePath}' "$@"\n`, { mode: 0o755 });
+      writeWhole(path.join(home, 'settings.json'), JSON.stringify({ ...settings, claudePath: wrapper }));
+    }
+    const port = await freePort();
+    let run = 0;
+    let worker = 0;
+    const opened = await openApp({ home, port });
+    try {
+      await expectConnected(opened);
+      worker = await startedWorker(opened, port);
+      await world.ask({ port, pid: worker, stop: async () => undefined }, 'POST', '/api/features/shop/build/start');
+      await expect.poll(() => world!.started('build'), { message: 'the build is on' }).toHaveLength(1);
+      run = world.started('build')[0]!;
+      expect(isAlive(run), 'the stand-in is in the process list').toBe(true);
+      const before = Date.now();
+      await opened.app.close();
+      expect(Date.now() - before, 'the worker ended by itself, not by force').toBeLessThan(FORCE_MS);
+      expect(isAlive(worker), 'the worker is gone').toBe(false);
+      expect(isAlive(run), 'its run is gone').toBe(false);
+      expect(linesWith(opened, 'worker stopped')).toHaveLength(1);
+    } finally {
+      await opened.close();
+    }
+    const again = await openApp({ home, port });
+    try {
+      const page = await expectConnected(again);
+      const card = page.locator('main section[aria-label="Board"] [aria-label="Running"]');
+      await expect(card).toContainText('Checkout');
+      await expect(card).toContainText('Paused');
+    } finally {
+      await again.close();
+    }
+  } finally {
+    world?.end();
+    removeDir(home);
+  }
 });

@@ -1,10 +1,11 @@
 // What Up next adds to the cards: a waiting Feature's number and what holds it, a started one's note, and the local
 // tracker's open Feature items with no Feature folder (once each, by id).
-import { NOT_QUEUED } from './board-classify.js';
+import { NOT_QUEUED, noted } from './board-classify.js';
 import type { Placed } from './board-classify.js';
 import { READY, WRITING_PLAN } from './board-line.js';
 import { heldBy } from './blockers.js';
 import type { BoardCard } from './board-types.js';
+import type { CardControl } from './control-view.js';
 import type { Project } from './projects.js';
 import type { TrackerItem } from './readers/tracker-local.js';
 import { runKey } from './runs-file.js';
@@ -29,18 +30,29 @@ function withOpen({ open }: Placed, waiting: string, queuedAt: number | undefine
   return waiting === READY ? open.status : `${open.status} · ${waiting}`;
 }
 
+// A parked Feature is in no column and asks for nothing. The stories it counts are those of its bar, so those saved in git.
+function parkedCard(placed: Placed, control: CardControl | undefined): Placed {
+  const { stories } = placed.card;
+  const done = stories.filter((story) => story.bar === 'done').length;
+  const count = stories.length === 0 ? 'no plan yet' : `${done} of ${stories.length} stories done`;
+  // One whose processes will not stop says that.
+  const words = control !== undefined && control.control !== 'parked' ? control.status : `Parked by you · ${count}${control?.note ?? ''}`;
+  const card = {
+    ...saying(words), position: null, control: control?.control ?? null, need: null, lane: 'parked' as const, dot: 'hollow' as const,
+    stale: false, lastMessage: null,
+  };
+  return { ...withCard(placed, card), column: 'parked' };
+}
+
 // A Feature in Up next is in that column, whatever its own files say, so that no number is missing there.
 function queuedCard(project: Project, placed: Placed, items: readonly TrackerItem[], view: UpNextView, position: number | null): Placed {
   const { fid } = placed.card;
   const key = runKey(project.id, fid);
-  const parked = position === null ? view.controls.get(key) : undefined;
+  // Only a parked entry has no number.
+  if (position === null) return parkedCard(placed, view.controls.get(key));
   const said = { said: view.reasons.get(key), resumes: view.resumes.has(key), plan: view.planning.has(key) };
-  const waiting = parked?.status ?? queuedStatus(project, fid, items, said);
-  const words = saying(withOpen(placed, waiting, view.queuedAt.get(key)));
-  const control = parked?.control ?? null;
-  // Only a parked entry has no number: the person put it aside, so it asks for nothing until it is resumed.
-  const need = position === null ? null : placed.card.need;
-  return { ...withCard(placed, { ...words, position, control, need, lane: 'upNext', dot: 'hollow', stale: false, lastMessage: null }), column: 'upNext' };
+  const words = saying(withOpen(placed, queuedStatus(project, fid, items, said), view.queuedAt.get(key)));
+  return { ...withCard(placed, { ...words, position, control: null, lane: 'upNext', dot: 'hollow', stale: false, lastMessage: null }), column: 'upNext' };
 }
 
 // A run of a Feature with an open PR that is parked, or waits to be resumed, as one that CI owes a suite: its card says
@@ -89,16 +101,23 @@ function withWaitsOn(project: Project, placed: Placed, items: readonly TrackerIt
   return held === null ? placed : withCard(placed, { waitsOn: held.on });
 }
 
-// The last run may have left programs on: said in every column, until the Feature is started again or a
-// starting worker finds them gone.
+// What is said of the programs a run may have left on.
+function leftOnNote(leftOn: readonly string[]): string {
+  const more = leftOn.length > NAMED ? ` and ${leftOn.length - NAMED} more` : '';
+  return leftOn.length === 1
+    ? `This program may still be running: ${leftOn[0]}. It could not be proven to be part of this run, so it was left on.`
+    : `These programs may still be running: ${leftOn.slice(0, NAMED).join(', ')}${more}. They could not be proven to be part of this run, so they were left on.`;
+}
+
+// The last run may have left programs on: said in every column, under the title and on the card that needs you, until
+// the Feature is started again or a starting worker finds them gone.
 function withLeftOn(project: Project, placed: Placed, view: UpNextView): Placed {
   const leftOn = view.leftOn.get(runKey(project.id, placed.card.fid));
   if (leftOn === undefined) return placed;
-  const more = leftOn.length > NAMED ? ` and ${leftOn.length - NAMED} more` : '';
-  const note = leftOn.length === 1
-    ? `This program may still be running: ${leftOn[0]}. It could not be proven to be part of this run, so it was left on.`
-    : `These programs may still be running: ${leftOn.slice(0, NAMED).join(', ')}${more}. They could not be proven to be part of this run, so they were left on.`;
-  return withCard(placed, { status: `${placed.card.status} · ${note}` });
+  const note = leftOnNote(leftOn);
+  const { status, line, need } = placed.card;
+  const body = need === null ? {} : { need: { ...need, body: noted(need.body, note) } };
+  return { ...withCard(placed, { status: noted(status, note), line: noted(line, note), ...body }), leftOn: note };
 }
 
 function fromItem(project: Project, item: TrackerItem, items: readonly TrackerItem[]): Placed {

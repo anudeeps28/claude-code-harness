@@ -13,6 +13,8 @@ import { branchOf, feature, gitAt, mergeCommit, save } from './proof-helpers.js'
 import { addFeature, addIssue, allCards, atStep, emptyProject, question } from './board-world.js';
 import type { Story } from './board-world.js';
 import { cleanup, postJson, request, tempHome, useToken } from './helpers.js';
+import { startRig } from './run-helpers.js';
+import { STAY, turnEndingWith } from './turn-helpers.js';
 import { SseParser, now, openEvents, waitFor, writeProjectsFile } from './sse.js';
 import type { SseClient } from './sse.js';
 
@@ -479,4 +481,37 @@ test('AC3 a merged Feature that another waits for is announced once, and not aga
     await pause(QUIET_MS);
     assert.deepEqual([needsOf(client).length, needsOf(again).length], [1, 0]);
   });
+});
+
+test('a parked Feature sends no notification (AC10)', async () => {
+  await inWorld(async ({ home, project, serve, connect }) => {
+    calm(project, 'aside', 'Pretend umbrella rental');
+    calm(project, 'other', 'Pretend candle barn');
+    fs.writeFileSync(path.join(home, 'queue.json'), JSON.stringify({ items: [{ project: 'proj', fid: 'aside', parked: true }] }));
+    const client = await connect(await serve());
+    asks(project, 'aside', 'Pretend umbrella rental', question('q1', 'Which colour?'));
+    asks(project, 'other', 'Pretend candle barn', question('q1', 'Which wick?'));
+    await announced(client, 1, 'the one that is not parked');
+    await pause(QUIET_MS);
+    assert.deepEqual(fidsOf(needsOf(client)), ['other']);
+  });
+});
+
+test('a run that waits for you is announced, with an id a client can send back (AC2)', async () => {
+  const rig = await startRig({ stub: { script: [{ claim: true }, ...turnEndingWith('Which of the two names?'), STAY] } });
+  const clients: SseClient[] = [];
+  try {
+    const client = await openEvents(rig.worker.port, '/api/events');
+    clients.push(client);
+    await waitFor(() => client.parser.frames.find((f) => f.event === 'board'), ARRIVES_MS, 'the board greeting');
+    await rig.started('proj', 'F1');
+    const [event] = await announced(client, 1, 'the wait is announced');
+    assert.deepEqual([event?.fid, event?.kind, event?.ids.length], ['F1', 'waiting', 1]);
+    const again = await openEvents(rig.worker.port, `/api/events?known=${encodeURIComponent(event?.ids[0] ?? '')}`);
+    clients.push(again);
+    assert.equal(again.status, 200);
+  } finally {
+    for (const client of clients) client.close();
+    await rig.dispose();
+  }
 });
