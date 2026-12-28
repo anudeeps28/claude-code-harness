@@ -5,7 +5,7 @@
 - **Decided by:** Anudeep Sharma (Feature 6j2VQPRQQ8Xff9r2 plan gate)
 - **Modules:** desktop, worker, scripts
 - **Amends:** ADR-0007's "sends no CORS header"
-- **Amended 2026-12-28 (Feature #6j2VQPRQQ8Xff9r2):** the app is no longer only a window to look through. It sends five kinds of request that change something (`POST .../finished`, `.../more`, `.../pause`, `.../park` and `.../resume`), one for each press of a button, and a Yes can start the next build. Why: the owner's decisions 9 and 26 in `docs/ui-design/DECISIONS.md` (a Feature that another waits for is finished only on the person's Yes, given with a button). What stays: the app never edits a project's files itself.
+- **Amended 2026-12-28 (Feature #6j2VQPRQQ8Xff9r2):** the app is no longer only a window to look through. It sends five kinds of request that change something (`POST .../finished`, `.../more`, `.../pause`, `.../park` and `.../resume`), one for each press of a button, and a Yes can start the next build. Why: the owner's decisions 9, 14 and 26 in `docs/ui-design/DECISIONS.md` (a Feature that another waits for is finished only on the person's Yes, given with a button; Pause, Park and Resume are the person's). What stays: the app never edits a project's files itself.
 
 ## Context
 

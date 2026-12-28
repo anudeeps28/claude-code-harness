@@ -264,6 +264,47 @@ test('the screen says why and where the log is (AC5)', async () => {
   });
 });
 
+test('the start closes an open home to others only when it is the default one (P1)', async () => {
+  test.skip(process.platform === 'win32', 'Windows has no such modes, and HOME does not move the home there');
+  const userHome = tempDir('harness-user-');
+  // A home as a build from before this left it.
+  const openHome = (home: string) => {
+    fs.mkdirSync(path.join(home, 'logs'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'logs', 'app.log'), '');
+    for (const [name, mode] of [['.', 0o755], ['logs', 0o755], ['logs/app.log', 0o644]] as const) {
+      fs.chmodSync(path.join(home, name), mode);
+    }
+  };
+  const modes = (home: string) => ['.', 'logs', 'logs/app.log']
+    .map((name) => (fs.statSync(path.join(home, name)).mode & 0o777).toString(8));
+  try {
+    // The default home, in a user's home of the test's own.
+    const own = path.join(userHome, '.harness');
+    openHome(own);
+    const first = await openApp({ userHome });
+    try {
+      await expectConnected(first);
+      await expectLogged(own, 'app-started');
+      expect(modes(own)).toEqual(['700', '700', '600']);
+    } finally {
+      await first.close();
+    }
+
+    const chosen = path.join(userHome, 'chosen');
+    openHome(chosen);
+    const second = await openApp({ home: chosen });
+    try {
+      await expectConnected(second);
+      await expectLogged(chosen, 'app-started');
+      expect(modes(chosen), 'a chosen home keeps its folders').toEqual(['755', '755', '600']);
+    } finally {
+      await second.close();
+    }
+  } finally {
+    removeDir(userHome);
+  }
+});
+
 test('with a file where the logs folder should be, the app still connects (AC6)', async () => {
   await withHome(async (home, port) => {
     fs.writeFileSync(path.join(home, 'logs'), 'a file where the folder should be');

@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { quietFetch, streamGit } from '../git.js';
-import { atMost, branchesAt, git, limited, noted, once } from './git-cache.js';
+import { atMost, branchesAt, failedNow, git, HISTORY_FAILED_MS, HISTORY_TIMEOUT_MS, limited, noted, once } from './git-cache.js';
 import { arrivalsAt } from './git-history.js';
 
 const SHA = /^[0-9a-f]{4,40}$/;
@@ -177,31 +177,34 @@ async function readSaves(dir: string, args: readonly string[]): Promise<readonly
     if (story !== undefined) found[found.length - 1]?.stories.push(story);
   };
   const command = ['log', '--no-show-signature', '-z', '--format=%H%n%B', ...args, '--'];
-  const run = await limited(() => streamGit(dir, command, take));
+  const run = await limited(() => streamGit(dir, command, take, { timeoutMs: HISTORY_TIMEOUT_MS }));
   noted(dir, command, run, run.code !== 0);
   return run.code === 0 ? found : null;
 }
 
-// `git log <args>` for the commits `of`; the ids in them are full ones git or a check gave.
-function log(dir: string, args: readonly string[], of: readonly string[]): Promise<readonly Save[] | null> {
-  return once({ dir, key: ['log', ...args], of }, () => readSaves(dir, args));
+// `git log <args>` for the commits `of`, `tips` of them branch tips; the ids in them are full ones git or a check gave.
+function log(dir: string, args: readonly string[], of: readonly string[], tips: readonly string[]): Promise<readonly Save[] | null> {
+  return once({ dir, key: ['log', ...args], of, tips, failedForMs: HISTORY_FAILED_MS }, () => readSaves(dir, args));
 }
 
 // The commits on the base that name a story.
 export const storySaves = (dir: string, bases: readonly string[]): Promise<readonly Save[] | null> =>
-  log(dir, ['--grep=^Story: #', ...bases], bases);
+  log(dir, ['--grep=^Story: #', ...bases], bases, bases);
+
+export const historyWarnings = (dir: string, projectId: string): readonly string[] =>
+  failedNow(dir, 'log') ? [`${projectId}: git took too long or failed while reading the history, so some Features may not show where they are`] : [];
 
 // The commits of `tips` that are not on the base, merges left out.
 export const offBase = async (dir: string, tips: readonly string[], bases: readonly string[]): Promise<readonly Save[] | null> =>
   tips.length === 0 || (await allIn(dir, tips, bases))
     ? []
-    : log(dir, ['--no-merges', ...[...new Set(tips)].sort(), '--not', ...bases], [...tips, ...bases]);
+    : log(dir, ['--no-merges', ...[...new Set(tips)].sort(), '--not', ...bases], [...tips, ...bases], bases);
 
 // When the commits on the base were made that say the PR went in there, as GitHub and Azure Repos write it for a merge
 // or a squash: their times in seconds, or null when git cannot say.
 function namingTimes(dir: string, number: number, bases: readonly string[]): Promise<string | null> {
   const said = new RegExp(`^Merge pull request #${number} from |\\(#${number}\\)$|^Merged PR ${number}:`);
-  return once({ dir, key: ['pr', String(number), ...bases], of: bases }, async () => {
+  return once({ dir, key: ['pr', String(number), ...bases], of: bases, tips: bases }, async () => {
     const command = ['log', '--no-show-signature', '--fixed-strings', `--grep=#${number}`, `--grep=Merged PR ${number}:`, '--format=%ct%x09%s', ...bases, '--'];
     const run = await git(dir, command);
     noted(dir, command, run, run.code !== 0);
@@ -262,14 +265,12 @@ export const isIn = async (dir: string, sha: string, tip: string): Promise<boole
 
 // When `sha` reached the base (ms), or null when git gives no date.
 // The first of `bases`, full ids, that holds it decides.
-export function entered(dir: string, sha: string, bases: readonly string[]): Promise<number | null> {
-  return once({ dir, key: ['entered', sha, ...bases], of: [sha] }, async () => {
-    for (const tip of bases) {
-      const found = await arrivalsAt(dir, tip);
-      if (found?.has(sha) === true) return found.get(sha) ?? null;
-    }
-    return null;
-  });
+export async function entered(dir: string, sha: string, bases: readonly string[]): Promise<number | null> {
+  for (const tip of bases) {
+    const found = await arrivalsAt(dir, tip);
+    if (found?.has(sha) === true) return found.get(sha) ?? null;
+  }
+  return null;
 }
 
 // Whether each of `tips` is in the history of one of `bases`, so that none of their commits is off the base.

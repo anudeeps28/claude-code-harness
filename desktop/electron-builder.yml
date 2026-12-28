@@ -21,7 +21,8 @@ extraResources:
   - from: node_modules/@fontsource/jetbrains-mono/LICENSE
     to: licenses/JetBrainsMono-OFL.txt
 mac:
-  # Ad hoc: a Mac shows notifications only from a signed app, and this needs no Apple account or certificate.
+  # Ad hoc: a Mac shows notifications only from a signed app, and this needs no Apple account or certificate
+  # (signing with a certificate is card #6jGjPQvMC7R24jm2).
   # With the hardened runtime an ad hoc app may not load Electron's own frameworks, and it is not notarised.
   identity: "-"
   hardenedRuntime: false

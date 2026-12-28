@@ -52,6 +52,7 @@ test.skipIf(process.platform === 'win32')('PATH comes from the login shell on a 
   expect((await ask('started from a terminal', good, 'darwin', true)).path).toBe(FINDER_PATH);
   expect((await ask('Linux', good, 'linux', false)).path).toBe(FINDER_PATH);
   expect((await ask('Windows', good, 'win32', false)).path).toBe(FINDER_PATH);
+  // Shells are started one after another, each allowed 20 s on a loaded machine.
 }, 30_000);
 
 test('an app opened from Finder is told apart from one started in a terminal (AC8)', () => {

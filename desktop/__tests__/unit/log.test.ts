@@ -181,20 +181,33 @@ test('a home, a logs folder and a log the app makes are for their owner alone (P
   expect([modeOf(home), modeOf(folder), modeOf(file)]).toEqual(['700', '700', '600']);
 });
 
-test('what an earlier start left open is closed to others, and only that (P1)', NO_MODES, () => {
+test('what was left open in the home of the harness is closed to others, and only that (P1)', NO_MODES, () => {
   const home = openHome();
-  subject(home).log.closeToOthers();
+  subject(home).log.closeToOthers(true);
   const at = (name: string) => modeOf(path.join(home, name));
   expect([at('.'), at('logs'), at('logs/app.log'), at('logs/app.1.log'), at('logs/app.3.log')])
     .toEqual(['700', '700', '600', '600', '600']);
   expect([at('settings.json'), at('logs/worker.log')], 'not the files the app writes').toEqual(['644', '644']);
 });
 
+test('a home the person chose keeps its folders as they are, and only the app\'s own logs are closed (P1)', NO_MODES, () => {
+  const home = openHome();
+  // Shared on purpose: the group may write, and what is made there stays the group's.
+  for (const folder of [home, path.join(home, 'logs')]) fs.chmodSync(folder, 0o2775);
+  subject(home).log.closeToOthers(false);
+  const whole = (name: string) => (fs.statSync(path.join(home, name)).mode & 0o7777).toString(8);
+  expect([whole('.'), whole('logs')], 'the folders').toEqual(['2775', '2775']);
+  expect([whole('logs/app.log'), whole('logs/app.1.log'), whole('logs/app.3.log')]).toEqual(['600', '600', '600']);
+  expect(whole('logs/worker.log'), 'not the files the app writes').toBe('644');
+});
+
 test('no link is followed when the home is closed to others (P1)', NO_MODES, () => {
   const real = openHome();
   const linked = path.join(tempHome(), 'linked');
   fs.symlinkSync(real, linked);
-  subject(linked).log.closeToOthers();
+  subject(linked).log.closeToOthers(true);
+  subject(linked).log.closeToOthers(false);
+  expect(modeOf(path.join(real, 'logs', 'app.log')), 'behind a linked home').toBe('644');
   expect([modeOf(real), modeOf(path.join(real, 'logs'))], 'a linked home').toEqual(['755', '755']);
 
   const home = openHome();
@@ -203,7 +216,7 @@ test('no link is followed when the home is closed to others (P1)', NO_MODES, () 
   fs.chmodSync(elsewhere, 0o644);
   fs.rmSync(path.join(home, 'logs', 'app.log'));
   fs.symlinkSync(elsewhere, path.join(home, 'logs', 'app.log'));
-  subject(home).log.closeToOthers();
+  subject(home).log.closeToOthers(true);
   expect(modeOf(elsewhere), 'a linked log').toBe('644');
   expect(modeOf(path.join(home, 'logs', 'app.1.log')), 'companion: the others are closed').toBe('600');
 });
@@ -212,7 +225,7 @@ test("another user's files are left as they are (P1)", NO_MODES, () => {
   const home = openHome();
   const other = process.getuid!() + 1;
   vi.spyOn(process, 'getuid').mockReturnValue(other);
-  subject(home).log.closeToOthers();
+  subject(home).log.closeToOthers(true);
   expect([modeOf(home), modeOf(path.join(home, 'logs', 'app.log'))]).toEqual(['755', '644']);
 });
 
@@ -220,7 +233,7 @@ test('a mode that cannot be changed is logged and stops nothing (P1)', NO_MODES,
   const home = openHome();
   vi.spyOn(fs, 'fchmodSync').mockImplementation(() => { throw new Error('EPERM: not permitted here'); });
   const { log, text } = subject(home);
-  expect(() => log.closeToOthers()).not.toThrow();
+  expect(() => log.closeToOthers(true)).not.toThrow();
   expect(text()).toMatch(/ home-left-open\n {2}Error: EPERM: not permitted here/);
 });
 

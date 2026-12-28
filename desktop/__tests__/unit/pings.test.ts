@@ -221,6 +221,7 @@ test('AC9 each connection of the stream is proven first', async () => {
     expect(request.url, 'none of the known ids are sent').not.toContain('known');
     expect(request.authorization).toBeUndefined();
   }
+  // Two waits of up to 10 s, each for a new connection after the stream's retry time.
 }, 30_000);
 
 // A program that answers as a worker once, keeps the connection open whatever it is asked to do, and can stop
@@ -279,4 +280,5 @@ test('AC6 a program that kept its connection open gets no pass of the next worke
   expect(worker.requests.filter((request) => request.path === '/api/events').map((request) => request.authorization),
     'the stream reaches the worker').toEqual([pass]);
   expect(kept.requests.some((request) => request.path === '/api/events'), 'companion: it did serve a stream').toBe(true);
+  // Two waits of up to 10 s, over two servers on one port.
 }, 30_000);

@@ -82,4 +82,5 @@ test('20000 saved steps stay quick to follow: nothing is loaded again and few ro
   expect(since.length, `pages asked for after the load: after=${since.join(',')}`).toBeLessThanOrEqual(3);
   expect(since.filter((after) => after < 19_000), 'no page from the start again').toEqual([]);
   expect(toolRows().length, 'rows drawn').toBeLessThan(2_000);
+  // 20,000 steps are loaded and drawn: the first wait alone may take 60 s on a CI runner.
 }, 120_000);

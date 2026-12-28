@@ -43,6 +43,9 @@ export interface OpenOptions {
   readonly userData?: string;
   // Added to the app's environment. HARNESS_HOME cannot be changed here.
   readonly env?: Readonly<Record<string, string>>;
+  // A user's home the test made, and removes itself. The app then gets no HARNESS_HOME and runs on its default,
+  // `.harness` in that folder. Not for Windows, where HOME does not say where the home is.
+  readonly userHome?: string;
 }
 
 // The app writes its log in its HARNESS_HOME, so a test opens it only on a folder in the system's temporary
@@ -102,13 +105,20 @@ function readOutput(app: ElectronApplication): () => string {
 
 export async function openApp(options: OpenOptions = {}): Promise<OpenApp> {
   const userData = options.userData ?? tempDir('harness-userdata-');
-  const home = options.home ?? tempDir('harness-home-');
-  const env = { ...appEnv(home, options.port ?? 0), ...options.env, HARNESS_HOME: home };
+  const { userHome } = options;
+  const home = userHome === undefined ? options.home ?? tempDir('harness-home-') : path.join(userHome, '.harness');
+  const env: Record<string, string> = { ...appEnv(home, options.port ?? 0), ...options.env, HARNESS_HOME: home };
+  if (userHome !== undefined) {
+    if (process.platform === 'win32') throw new Error('the app is not opened: HOME does not move the home on Windows');
+    delete env['HARNESS_HOME'];
+    env['HOME'] = userHome;
+  }
   const appDir = options.appDir ?? desktopDir;
-  const flag = `--user-data-dir=${userData}`;
+  // In another HOME, macOS has no keychain and would ask for one in a window.
+  const flags = [`--user-data-dir=${userData}`, ...(userHome === undefined ? [] : ['--use-mock-keychain'])];
   const cleanUp = () => {
     if (options.userData === undefined) removeDir(userData);
-    if (options.home === undefined) removeDir(home);
+    if (options.home === undefined && userHome === undefined) removeDir(home);
   };
   try {
     requireTempHome(home);
@@ -121,8 +131,8 @@ export async function openApp(options: OpenOptions = {}): Promise<OpenApp> {
     throw new Error('the app is not built: run "npm run build" first');
   }
   const app = await _electron.launch(packaged
-    ? { executablePath: options.executable ?? packagedExecutable(), args: [flag], env }
-    : { args: [appDir, flag], cwd: appDir, env });
+    ? { executablePath: options.executable ?? packagedExecutable(), args: flags, env }
+    : { args: [appDir, ...flags], cwd: appDir, env });
   // Taken now: Playwright cannot give it once the app has ended.
   const child = app.process();
   let printed: () => string;

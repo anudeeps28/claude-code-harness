@@ -1,10 +1,10 @@
 // A commit's whole history, read once by one git program for each tip: for every commit in it, when it came onto the
 // tip's own line. It answers for all of a project's Features what would take several programs for each story commit.
 import { streamGit } from '../git.js';
-import { limited, noted, once } from './git-cache.js';
+import { HISTORY_FAILED_MS, HISTORY_TIMEOUT_MS, limited, noted, once } from './git-cache.js';
 
-// A long history takes longer than any other reading.
-const HISTORY_TIMEOUT_MS = 30000;
+// A merge commit's line names each parent: room for thousands of them.
+const LINE_MAX = 1024 * 1024;
 const LINE = /^([0-9a-f]{40,64}) (\d*) ?([0-9a-f ]*)$/;
 
 interface Commit {
@@ -13,8 +13,8 @@ interface Commit {
 }
 
 // Commit id -> the date (ms) of the first merge commit on the tip's first-parent line that holds it, else its own date
-// (a fast-forward), as `mergedAt` (git.ts) gives for one commit. Null when git gives no date.
-export type Arrivals = ReadonlyMap<string, number | null>;
+// (a fast-forward). Null when git gives no date.
+type Arrivals = ReadonlyMap<string, number | null>;
 
 // The tip and its first parents, oldest first.
 function lineOf(commits: ReadonlyMap<string, Commit>, tip: string): readonly string[] {
@@ -53,11 +53,11 @@ async function readArrivals(dir: string, tip: string): Promise<Arrivals | null> 
     if (sha !== undefined) commits.set(sha, { at: at === '' ? null : Number(at) * 1000, parents: parents.split(' ').filter(Boolean) });
   };
   const command = ['log', '--no-show-signature', '--format=%H %ct %P', tip, '--'];
-  const run = await limited(() => streamGit(dir, command, take, { timeoutMs: HISTORY_TIMEOUT_MS }));
+  const run = await limited(() => streamGit(dir, command, take, { timeoutMs: HISTORY_TIMEOUT_MS, pieceMax: LINE_MAX }));
   noted(dir, command, run, run.code !== 0);
   return run.code === 0 ? arrivals(commits, tip) : null;
 }
 
 // Null when git cannot say.
 export const arrivalsAt = (dir: string, tip: string): Promise<Arrivals | null> =>
-  once({ dir, key: ['arrivals', tip], of: [tip] }, () => readArrivals(dir, tip));
+  once({ dir, key: ['arrivals', tip], of: [tip], tips: [tip], failedForMs: HISTORY_FAILED_MS }, () => readArrivals(dir, tip));

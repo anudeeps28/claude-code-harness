@@ -33,6 +33,7 @@ test('an answer that is no board is said, and asked again (AC9)', async () => {
   await waitFor(() => expect(theBoard()).not.toBeNull(), { timeout: 10_000 });
   cardIn('Running', 'Feature r1');
   expect(shown()).not.toContain('cannot be read');
+  // Two waits of up to 10 s, and the app's start before them.
 }, 30_000);
 
 // The card without one of its fields, as a worker of another version could send it.

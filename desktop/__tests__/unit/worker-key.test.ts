@@ -116,4 +116,5 @@ test("AC9 the pings' stream opens only once there is a key to prove the worker w
   await expect.poll(() => lines, { timeout: 15_000 }).toEqual([`notifications: listening to ${address}`]);
   expect(asked.filter((request) => request.path === '/api/events').map((request) => request.authorization))
     .toEqual([`Bearer ${passFor(KEY, port, session)}`]);
+  // Its two waits may take 25 s together.
 }, 30_000);

@@ -10,6 +10,7 @@ import { askFinished } from './finished.js';
 import type { Board, BoardCard, BoardOptions } from './board-types.js';
 import { readingsOnce } from './proof.js';
 import type { Project } from './projects.js';
+import { historyWarnings } from './readers/git-proof.js';
 import { readTrackerItemsChecked } from './readers/tracker-local.js';
 import type { TrackerItem } from './readers/tracker-local.js';
 import { DEFAULT_SLOTS } from './settings.js';
@@ -62,7 +63,7 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
   // A plan.md that cannot be read may be named by both.
   const placedWarnings = placed.flatMap((p) => p.warnings ?? []).filter((w) => !loadWarnings.includes(w));
   const trackerWarnings = tracker.warnings.map((w) => `${project.id}: ${w}`);
-  return { value: tracked, warnings: [...loadWarnings, ...placedWarnings, ...trackerWarnings, ...stepWarnings(project.path, project.id)] };
+  return { value: tracked, warnings: [...loadWarnings, ...placedWarnings, ...trackerWarnings, ...historyWarnings(project.path, project.id), ...stepWarnings(project.path, project.id)] };
 }
 
 function columnsOf(placed: readonly Placed[]): Record<Column, BoardCard[]> {

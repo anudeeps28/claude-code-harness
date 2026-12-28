@@ -36,7 +36,7 @@ function write(file: string, text: string): void {
   fs.writeFileSync(file, text);
 }
 
-test('mergedAt is the merge into the base, not an earlier merge of the base into the Feature branch (AC3, defect A)', async () => {
+test('the date of merge is that of the merge into the base, not an earlier merge of the base into the Feature branch (AC3, defect A)', async () => {
   const parent = tempDir('worker-merge-');
   const folder = makeFolder(parent, 'proj');
   try {

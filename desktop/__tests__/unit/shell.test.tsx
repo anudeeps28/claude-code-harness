@@ -201,4 +201,5 @@ test('while the worker does not answer its message stands in place of the screen
   } finally {
     await worker.close();
   }
+  // Many waits of up to 10 s follow each other, over the app's own retry times.
 }, 60_000);

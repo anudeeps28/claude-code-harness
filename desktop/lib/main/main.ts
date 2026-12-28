@@ -178,7 +178,8 @@ function openLog(): AppLog {
     now: () => Date.now(),
   });
   watchMainErrors({ log: made, process, windowOpen: () => loaded, exit: (code) => app.exit(code) });
-  made.closeToOthers();
+  // With HARNESS_HOME set, the folders are the person's to share.
+  made.closeToOthers(!process.env['HARNESS_HOME']);
   made.noteLastRun();
   made.write('app-started', { system: `${process.platform} ${os.release()}`, pid: process.pid });
   // By now the worker the app started has ended: quitting waits for it.

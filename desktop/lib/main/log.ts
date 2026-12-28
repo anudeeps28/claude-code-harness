@@ -20,8 +20,9 @@ export interface AppLog {
   readonly place: () => string | null;
   // Notes a run before this one that has no app-closed. Called before this run writes app-started.
   readonly noteLastRun: () => void;
-  // Takes away what others may do with the home, its logs folder and this log's files.
-  readonly closeToOthers: () => void;
+  // Takes away what others may do with this log's files and, with `foldersToo`, with the home and its logs folder:
+  // only for the home of the harness, as one the person chose may be shared on purpose.
+  readonly closeToOthers: (foldersToo: boolean) => void;
 }
 
 const WRITER = 'app';
@@ -89,11 +90,15 @@ function ownerOnly(at: string, kind: 'folder' | 'file', own: number): boolean {
   }
 }
 
-// An earlier version made these open to everybody. Windows has no such modes.
-function closeToOthers(folder: string): void {
+const isFolder = (at: string): boolean => fs.lstatSync(at, { throwIfNoEntry: false })?.isDirectory() === true;
+
+// A build from before this, or a person, may have made these open to others. Windows has no such modes.
+function closeToOthers(folder: string, foldersToo: boolean): void {
   const own = process.getuid?.();
   if (own === undefined) return;
-  if (!ownerOnly(path.dirname(folder), 'folder', own) || !ownerOnly(folder, 'folder', own)) return;
+  // The home first; no file is reached through a link.
+  const usable = (at: string) => (foldersToo ? ownerOnly(at, 'folder', own) : isFolder(at));
+  if (![path.dirname(folder), folder].every(usable)) return;
   for (let older = 0; older <= OLDER_FILES; older += 1) ownerOnly(path.join(folder, nameOf(older)), 'file', own);
 }
 
@@ -220,9 +225,9 @@ export function createLog({ folder, version, now }: LogOptions): AppLog {
       const last = unclosedRun(folder);
       if (last !== undefined) write('app-ended-badly', { 'last-line': last });
     },
-    closeToOthers: () => {
+    closeToOthers: (foldersToo) => {
       try {
-        closeToOthers(folder);
+        closeToOthers(folder, foldersToo);
       } catch (error) {
         write('home-left-open', {}, error);
       }

@@ -98,6 +98,7 @@ test('Starting before the first answer, Reconnecting after it, never Connected w
   } finally {
     await worker.close();
   }
+  // Three waits of up to 10 s follow each other.
 }, 40_000);
 
 test('the port variable and a window that starts no worker have their own words (AC4)', () => {

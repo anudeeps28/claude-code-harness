@@ -3,10 +3,9 @@
 // feature-state.md records (each story's and the panel's head), so that an older PR of the branch does not count.
 import { currentLog } from './readers/progress-log.js';
 import type { FeatureFacts } from './board-files.js';
-import { isBranchName } from './git.js';
 import { askMerged, doubtMerged, isLookupBranch, peekMerged } from './merged-prs.js';
 import type { Project } from './projects.js';
-import { holdsCommit, mergedAt } from './readers/git.js';
+import { holdsCommit, isAncestor } from './readers/git.js';
 
 const storyCommits = ({ state }: FeatureFacts): readonly string[] =>
   state.stories.flatMap((s) => (s.status === 'committed' && s.commit ? [s.commit] : []));
@@ -51,7 +50,7 @@ export async function historyMerged(facts: FeatureFacts, project: Project): Prom
   const commits = storyCommits(facts);
   const head = facts.state.header['panel-head'] || commits[commits.length - 1] || '';
   const base = facts.state.header['base'] || 'main';
-  if (head !== '' && (await isBranchName(project.path, base)) && (await mergedAt(project.path, head, base)) !== null) return true;
+  if (head !== '' && (await isAncestor(project.path, head, base))) return true;
   if ((await platformMerge(facts, project)) !== null) return true;
   // A Feature that asks something is left alone until the answer has come by itself.
   const branch = facts.state.header['feature-branch'] ?? '';

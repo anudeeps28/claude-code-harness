@@ -5,6 +5,10 @@ import type { GitRun } from '../git.js';
 
 const AT_ONCE = 8;
 const COMMAND_SHOWN = 200;
+// A long history takes longer than any other reading; one that failed is left alone for a while, as each try may cost
+// all that time.
+export const HISTORY_TIMEOUT_MS = 30000;
+export const HISTORY_FAILED_MS = 5 * 60 * 1000;
 
 // A line of its own: only `most` of the works given to it run at once, the others wait their turn.
 export function atMost(most: number): <T>(work: () => Promise<T>) => Promise<T> {
@@ -51,38 +55,60 @@ export interface Question {
   readonly key: readonly string[];
   // The commits the answer belongs to: it is dropped once a branch has left one of them.
   readonly of: readonly string[];
+  // Those of them that are a branch's tip, for an answer too big to keep for one that has gone: who asks after that
+  // gets it, and it is not kept.
+  readonly tips?: readonly string[];
+  // How long a null answer is kept; without this it is not kept.
+  readonly failedForMs?: number;
 }
 
 interface Kept {
   readonly dir: string;
   readonly of: readonly string[];
   readonly answer: Promise<unknown>;
+  // Set on a kept null answer: when it is asked again.
+  readonly failedUntil?: number;
 }
 
 // Written to in place: many questions are asked at once, and a copy for each would cost more than the git it saves.
 const kept = new Map<string, Kept>();
 
-// Runs `work` once for a question; a null answer is not kept.
-export function once<T>({ dir, key, of }: Question, work: () => Promise<T | null>): Promise<T | null> {
+// The commit each branch was at when `dir`'s branches were last listed, and those that a branch has left since.
+let listed: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+let left: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+
+// Runs `work` once for a question; a null answer is kept only for `failedForMs`.
+export function once<T>(question: Question, work: () => Promise<T | null>): Promise<T | null> {
+  const { dir, key, of, tips = [], failedForMs } = question;
   const name = [dir, ...key].join('\n');
   const found = kept.get(name);
-  if (found !== undefined) return found.answer as Promise<T | null>;
-  const answer = work().then((value) => {
-    if (value === null) kept.delete(name);
+  if (found !== undefined && !(found.failedUntil !== undefined && Date.now() >= found.failedUntil)) {
+    return found.answer as Promise<T | null>;
+  }
+  const answer: Promise<T | null> = work().then((value) => {
+    // Dropped while it was worked out.
+    if (kept.get(name)?.answer !== answer) return value;
+    const gone = tips.some((tip) => left.get(dir)?.has(tip));
+    if (gone || (value === null && failedForMs === undefined)) kept.delete(name);
+    else if (value === null) kept.set(name, { dir, of, answer, failedUntil: Date.now() + (failedForMs as number) });
     return value;
   });
   kept.set(name, { dir, of, answer });
   return answer;
 }
 
-// The commit each branch was at when `dir`'s branches were last listed.
-let listed: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+// Whether a kept null answer of `dir` to a question that starts with `kind` is still in force.
+export function failedNow(dir: string, kind: string): boolean {
+  const start = `${dir}\n${kind}\n`;
+  return [...kept].some(([name, { failedUntil }]) => failedUntil !== undefined && Date.now() < failedUntil && name.startsWith(start));
+}
 
 // Drops the answers that belong to a commit which no branch of `dir` is at any more.
 export function branchesAt(dir: string, ids: Iterable<string>): void {
   const now = new Set(ids);
   const gone = new Set([...(listed.get(dir) ?? [])].filter((id) => !now.has(id)));
   listed = new Map([...listed, [dir, now]]);
+  left = new Map([...left, [dir, new Set([...(left.get(dir) ?? []), ...gone].filter((id) => !now.has(id)))]]);
   if (gone.size === 0) return;
   for (const [name, entry] of kept) {
     if (entry.dir === dir && entry.of.some((id) => gone.has(id))) kept.delete(name);

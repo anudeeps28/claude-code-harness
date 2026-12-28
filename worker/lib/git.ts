@@ -155,12 +155,12 @@ export async function runGit(cwd: string, args: readonly string[], options: GitO
   return { code: run.code, stdout: run.stdout.toString('utf8'), overflow: run.overflow, ...said };
 }
 
-// Far longer than any line that is looked for; a longer piece is given as ''.
+// Far longer than any line that is looked for, unless the caller says otherwise; a longer piece is given as ''.
 const PIECE_MAX = 4096;
 
 // Hands over each piece of a text that comes in parts, cut at NUL and newline; `starts` is true for the first piece and
 // for each one after a NUL.
-function cutter(take: (piece: string, starts: boolean) => void): { push(part: string): void; end(): void } {
+function cutter(take: (piece: string, starts: boolean) => void, pieceMax: number): { push(part: string): void; end(): void } {
   let held = '';
   let tooLong = false;
   let starts = true;
@@ -173,7 +173,7 @@ function cutter(take: (piece: string, starts: boolean) => void): { push(part: st
       // The odd entries are the characters the text was cut at.
       part.split(/([\0\n])/).forEach((text, i) => {
         if (i % 2 === 1) return give(text === '\0');
-        tooLong = tooLong || held.length + text.length > PIECE_MAX;
+        tooLong = tooLong || held.length + text.length > pieceMax;
         held = tooLong ? '' : held + text;
       });
     },
@@ -185,11 +185,12 @@ function cutter(take: (piece: string, starts: boolean) => void): { push(part: st
 
 // As runGit, for output of any size: it is not kept but handed to `take` piece by piece; `stdout` is ''.
 export async function streamGit(
-  cwd: string, args: readonly string[], take: (piece: string, starts: boolean) => void, options: GitOptions = {},
+  cwd: string, args: readonly string[], take: (piece: string, starts: boolean) => void,
+  options: GitOptions & { readonly pieceMax?: number } = {},
 ): Promise<GitRun> {
   const executable = gitExecutable();
   if (executable === null) return { code: FAILED_CODE, stdout: '' };
-  const pieces = cutter(take);
+  const pieces = cutter(take, options.pieceMax ?? PIECE_MAX);
   const run = await runScript(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], {
     cwd: path.dirname(executable), env: { ...childEnv(), ...options.env }, timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
     onOutput: pieces.push,
