@@ -88,6 +88,11 @@ case "$1 $2" in
       cat "$fixture_dir/td-task-2468.json"
       exit 0
     fi
+    # 8001-8003 are uncompletable (starred) Feature cards.
+    if [ "$ref" = "8001" ] || [ "$ref" = "8002" ] || [ "$ref" = "8003" ]; then
+      cat "$fixture_dir/td-task-$ref.json"
+      exit 0
+    fi
     cat "$fixture_dir/td-task-1234.json"
     exit 0
     ;;
@@ -119,6 +124,22 @@ case "$1 $2" in
     exit 0
     ;;
   "task list")
+    if [ -n "$FIXTURE_TASK_LIST_FAILS" ]; then
+      echo "Error: API_ERROR HTTP 503" >&2
+      exit 1
+    fi
+    # A long project with task 1234 first: more ids than a pipe holds.
+    if [ -n "$FIXTURE_LONG_TASK_LIST" ]; then
+      jq -n '{results: [{id: "1234"}, (range(20000) | {id: "6jFillerTask\(.)"})]}'
+      exit 0
+    fi
+    # Children of the starred cards: only 8002 has an open one.
+    case "$*" in
+      *"--parent id:8001"*|*"--parent id:8003"*)
+        echo '{"results": [], "nextCursor": null}'
+        exit 0
+        ;;
+    esac
     cat "$fixture_dir/td-task-list.json"
     exit 0
     ;;
@@ -127,12 +148,32 @@ case "$1 $2" in
     exit 0
     ;;
   "task update")
+    # The real API answers 400 when the flag is changed without the title's "* " (live, 2026-12-26).
+    case "$ref $*" in
+      800[1-3]*--completable*|800[1-3]*--uncompletable*)
+        case "$*" in
+          *"--content "*) ;;
+          *) echo "Error: API_ERROR HTTP 400: Bad Request" >&2; exit 1 ;;
+        esac
+        ;;
+    esac
     echo '{"id": "1234", "content": "Updated task"}'
     exit 0
     ;;
   "task complete")
     if [ "$ref" = "9999" ]; then
       echo '{"error": "task 9999 not found"}' >&2
+      exit 1
+    fi
+    # The real td prints this and exits 0 for an uncompletable task, completing nothing.
+    if [ "$ref" = "8001" ] || [ "$ref" = "8002" ] || [ "$ref" = "8003" ]; then
+      if ! grep -q "^task update id:$ref .*--completable" "${FIXTURE_ARGS_LOG:-/dev/null}"; then
+        echo "Task is uncompletable (reference item)."
+        exit 0
+      fi
+    fi
+    if [ "$ref" = "8003" ]; then
+      echo "Error: API_ERROR HTTP 503" >&2
       exit 1
     fi
     echo "Completed: stub task (id:$ref)"

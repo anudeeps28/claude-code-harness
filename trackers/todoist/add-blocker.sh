@@ -43,12 +43,13 @@ DESCRIPTION=$(echo "$TASK_JSON" | jq -r '.description // ""')
 # Already recorded?
 # Todoist task IDs are alphanumeric
 existing=$(echo "$DESCRIPTION" | grep -m1 '^Blocked by:' | grep -o '#[A-Za-z0-9]*' | tr -d '#')
-if echo "$existing" | grep -qw "$BLOCKER_ID"; then
+# A here-string, not a pipe: with pipefail, grep -q stopping early fails the echo before it.
+if grep -qw "$BLOCKER_ID" <<< "$existing"; then
   echo "Task #${TASK_ID} is already blocked by #${BLOCKER_ID}"
   exit 0
 fi
 
-if echo "$DESCRIPTION" | grep -q '^Blocked by:'; then
+if grep -q '^Blocked by:' <<< "$DESCRIPTION"; then
   NEW_DESCRIPTION=$(echo "$DESCRIPTION" | sed "s/^Blocked by:.*/&, #${BLOCKER_ID}/")
 else
   if [ -z "$DESCRIPTION" ]; then

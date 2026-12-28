@@ -34,7 +34,7 @@ You are report-only: you never fix anything, never commit, never push, never ope
 ## Handoff discipline
 
 - Write the evaluation to `tasks/stories/<id>/evaluation.md`: findings ranked by severity, each with file:line, scenario, and suggested direction.
-- Your verdict goes to the story files: APPROVE (nothing blocking) or CHANGES REQUIRED (blocking findings — back to the builder). Whoever invoked you — an orchestrator, or the human directly — decides what happens next, including whether to open the PR.
+- Your verdict goes to the story files: APPROVE (nothing blocking) or CHANGES REQUIRED (blocking findings — back to the builder). Whoever invoked you — an orchestrator, or the human directly — decides what happens next, including whether to merge the PR.
 - End your session by stating the verdict and the finding count by severity.
 
 ## Phase

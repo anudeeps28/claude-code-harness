@@ -57,12 +57,19 @@ elif [ "$CHECKED" = "true" ]; then
   STATE="CLOSED"
 else
   # tr -d '\r': jq on Windows ends lines with CRLF, which made grep -x miss every id.
+  LIST_FAILED=""
   if [ -n "$TODOIST_PROJECT" ]; then
-    ACTIVE_IDS=$(with_retry "$TD" task list --project "$TODOIST_PROJECT" --all --json | jq -r '(.results? // .)[].id | tostring' | tr -d '\r')
+    ACTIVE_IDS=$(with_retry "$TD" task list --project "$TODOIST_PROJECT" --all --json | jq -r '(.results? // .)[].id | tostring' | tr -d '\r') || LIST_FAILED=1
   else
-    ACTIVE_IDS=$(with_retry "$TD" task list --all --json | jq -r '(.results? // .)[].id | tostring' | tr -d '\r')
+    ACTIVE_IDS=$(with_retry "$TD" task list --all --json | jq -r '(.results? // .)[].id | tostring' | tr -d '\r') || LIST_FAILED=1
   fi
-  if echo "$ACTIVE_IDS" | grep -qx "$TASK_ID"; then
+  # Without the list, "absent" means nothing: never report an open task as CLOSED.
+  if [ -n "$LIST_FAILED" ]; then
+    echo '{"error": "Could not list the open tasks, so the state of the task is unknown"}' >&2
+    exit 1
+  fi
+  # A here-string, not a pipe: with pipefail, grep -q stopping early fails the echo before it.
+  if grep -qx "$TASK_ID" <<< "$ACTIVE_IDS"; then
     STATE="OPEN"
   else
     STATE="CLOSED"

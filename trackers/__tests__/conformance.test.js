@@ -335,6 +335,21 @@ describe('happy-path-stdout', () => {
   });
 
   // 5678 is viewable but absent from the active list -> must read CLOSED.
+  // `echo "$IDS" | grep -q` under pipefail fails when grep stops at the first match while echo is
+  // still writing, so with a long list an open task read as CLOSED.
+  test('todoist_GetIssue_LongTaskList_OpenTaskReportsOpen', () => {
+    const r = runScript('todoist', 'get-issue.sh', ['1234'], { extraEnv: { FIXTURE_LONG_TASK_LIST: '1' } });
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.stdout, /\*\*State:\*\* OPEN/);
+  });
+
+  test('todoist_GetIssue_TaskListFails_FailsInsteadOfReportingClosed', () => {
+    const r = runScript('todoist', 'get-issue.sh', ['1234'], { extraEnv: { FIXTURE_TASK_LIST_FAILS: '1' } });
+    assert.notEqual(r.exitCode, 0);
+    assert.doesNotMatch(r.stdout, /CLOSED/);
+    assert.match(r.stderr, /"error"/);
+  });
+
   test('todoist_GetIssue_CompletedTask_ReportsClosed', () => {
     const r = runScript('todoist', 'get-issue.sh', ['5678']);
     assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
@@ -696,6 +711,35 @@ describe('happy-path-stdout', () => {
     );
     assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
     assert.match(r.createLine, /--uncompletable/);
+  });
+
+  // td prints "Task is uncompletable" and exits 0 without completing, so close-issue.sh used to
+  // report a Feature card as closed while it stayed open.
+  const indexOfLine = (r, re) => r.argLines.findIndex((l) => re.test(l));
+
+  test('todoist_CloseIssue_StarredCard_RemovesTheStarThenCompletes', () => {
+    const r = runTodoistAndCaptureArgs('close-issue.sh', ['8001', 'delivered']);
+    assert.equal(r.exitCode, 0, `non-zero exit: ${r.stderr}`);
+    assert.match(r.stdout, /Completed task 8001/);
+    const unstar = indexOfLine(r, /^task update id:8001 --content Ship the reports --completable$/);
+    const complete = indexOfLine(r, /^task complete id:8001$/);
+    assert.ok(unstar >= 0 && complete > unstar, `star not removed before completing: ${r.argLines.join(' | ')}`);
+  });
+
+  test('todoist_CloseIssue_StarredCardWithOpenChildren_FailsAndChangesNothing', () => {
+    const r = runTodoistAndCaptureArgs('close-issue.sh', ['8002', 'delivered']);
+    assert.notEqual(r.exitCode, 0);
+    assert.doesNotMatch(r.stdout, /Completed/);
+    assert.match(r.stderr, /"error".*open sub-task/);
+    assert.equal(indexOfLine(r, /^(task (update|complete)|comment add) /), -1, r.argLines.join(' | '));
+  });
+
+  test('todoist_CloseIssue_StarredCardCannotBeCompleted_FailsAndPutsTheStarBack', () => {
+    const r = runTodoistAndCaptureArgs('close-issue.sh', ['8003']);
+    assert.notEqual(r.exitCode, 0);
+    assert.doesNotMatch(r.stdout, /Completed/);
+    assert.doesNotMatch(r.stderr, /lost its star/);
+    assert.match(r.argLines.at(-1), /^task update id:8003 --content \* Close breaks midway --uncompletable$/);
   });
 
   test('todoist_CreateIssue_InvalidPriority_FailsLoudly', () => {
