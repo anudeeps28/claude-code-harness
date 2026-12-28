@@ -106,6 +106,40 @@
   overflow-wrap: anywhere;
 }
 
+/* A message is Markdown: its line breaks are in it, and a heading is no larger than a strong word. */
+.said-message {
+  white-space: normal;
+}
+
+.said-message h1,
+.said-message h2,
+.said-message h3,
+.said-message h4,
+.said-message h5,
+.said-message h6,
+.said-message strong {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.said-message :is(h1, h2, h3, h4, h5, h6, p, ul, ol, pre, blockquote, .md-table) {
+  margin: 0 0 6px;
+}
+
+.said-message > :last-child {
+  margin-bottom: 0;
+}
+
+.said-message pre {
+  padding: 8px 10px;
+  line-height: 1.5;
+}
+
+.said-message :is(th, td) {
+  padding: 3px 8px;
+}
+
 .said-event span {
   margin-right: 8px;
   font-size: var(--fs-sm);

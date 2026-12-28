@@ -1,0 +1,68 @@
+/* What every drawn Markdown has: code, quotes, tables and the words that stand for a link or a picture. */
+.md {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.md ul,
+.md ol {
+  padding-left: 20px;
+}
+
+.md code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--sunk);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+
+.md pre {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sunk);
+  overflow-x: auto;
+}
+
+.md pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.md blockquote {
+  padding-left: 12px;
+  border-left: 2px solid var(--line2);
+  color: var(--muted);
+}
+
+.md-table {
+  overflow-x: auto;
+}
+
+.md-table table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.md th,
+.md td {
+  padding: 6px 10px;
+  border: 1px solid var(--line2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md th {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.md-link {
+  text-decoration: underline;
+  text-decoration-color: var(--hollow);
+}
+
+.md-picture {
+  color: var(--muted);
+}
