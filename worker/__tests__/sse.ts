@@ -70,11 +70,12 @@ export interface SseClient {
   close(): void;
 }
 
-export function openEvents(port: number, urlPath = '/api/events'): Promise<SseClient> {
+// `given`: null sends no token, a string sends that one; by default the token of this port's worker is sent.
+export function openEvents(port: number, urlPath = '/api/events', given?: string | null): Promise<SseClient> {
   return new Promise((resolve, reject) => {
     const parser = new SseParser();
-    const token = tokenFor(port);
-    const headers = { accept: 'text/event-stream', ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) };
+    const token = given === undefined ? tokenFor(port) : given;
+    const headers = { accept: 'text/event-stream', ...(token === undefined || token === null ? {} : { authorization: `Bearer ${token}` }) };
     const req = http.get({ host: '127.0.0.1', port, path: urlPath, headers }, (res) => {
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => parser.push(chunk, now()));

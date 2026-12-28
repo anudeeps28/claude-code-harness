@@ -160,7 +160,8 @@ test("the port is taken by another program: the app's worker runs on a free port
       expect(used, 'another port').not.toBe(other.port);
       expect((await fetch(`${address(used)}/api/health`)).status).toBe(200);
       await expect(page.locator('body'), 'nothing about the port').not.toContainText(/\bport\b/i);
-      expect(other.asked, 'the app did ask it').toContain('GET /api/health');
+      expect(other.asked.some((line) => line.startsWith('GET /api/health')), 'the app did ask it').toBe(true);
+      await expect(page.locator('body'), 'not taken for a worker').not.toContainText('cannot prove');
       await opened.app.close();
       expect(await answers(), 'the other program is left alone').toBe('<h1>another program</h1>');
     } finally {

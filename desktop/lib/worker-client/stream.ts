@@ -32,6 +32,8 @@ export interface Connection {
 }
 
 type StreamHeaders = Readonly<Record<string, string>>;
+// The headers of one connection, which may be waited for; null: it is not to be opened now.
+type AskHeaders = () => StreamHeaders | null | Promise<StreamHeaders | null>;
 
 const FIRST_WAIT_MS = 1_000;
 const LONGEST_WAIT_MS = 30_000;
@@ -65,10 +67,19 @@ async function read(
   }
 }
 
+// Reads nothing when there are no headers to send, or once the connection is given up while they were waited for.
+async function open(
+  connection: Connection, headers: AskHeaders, signal: AbortSignal, heard: () => void,
+): Promise<void> {
+  const given = await headers();
+  if (given === null || signal.aborted) return;
+  await read(connection, given, signal, heard);
+}
+
 // `connection` and `headers` are asked for each connection. Nothing is told after `close`.
 export function keepOpen(
   connection: () => Connection, onLost: () => void, clock: StreamClock = TIMERS,
-  headers: () => StreamHeaders = () => ({}),
+  headers: AskHeaders = () => ({}),
 ): EventStream {
   let closed = false;
   let wait = FIRST_WAIT_MS;
@@ -112,7 +123,7 @@ export function keepOpen(
         if (!closed) onEvent(event);
       },
     };
-    read(told, headers(), controller.signal, heard).then(lose, (error: unknown) => {
+    open(told, headers, controller.signal, heard).then(lose, (error: unknown) => {
       if (!over) console.warn("The worker's event stream was lost:", error);
       lose();
     });
@@ -149,7 +160,7 @@ function noting(known: Known, askedWithout: boolean): (event: StreamEvent) => vo
 // asked for each connection; the page gives none, as Electron adds what its requests need.
 export function openStream(
   address: string, listener: StreamListener, clock: StreamClock = TIMERS, known: Known = createKnown(),
-  headers: () => StreamHeaders = () => ({}),
+  headers: AskHeaders = () => ({}),
 ): EventStream {
   const worker = checkAddress(address);
   // A closed stream notes nothing: what it had not read is announced to the next one.

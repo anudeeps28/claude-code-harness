@@ -7,8 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { NEVER_START_SWITCH } from '../main/launch-flags.js';
+import { keyFile, readKey } from '../main/worker-key.js';
 import { workerPort } from '../main/worker-port.js';
-import { probeWorker } from '../main/worker-probe.js';
+import { createWorkerProof } from '../main/worker-proof.js';
 import { launchOptions } from './launch-options.js';
 
 // How long the window may take to say Connected.
@@ -20,8 +21,12 @@ const FIRST_ANSWER_LIMIT_MS = 5_000;
 // Says at once why there is no picture to take, before a window is opened.
 async function requireWorker(port: number): Promise<void> {
   const address = `http://127.0.0.1:${port}`;
-  const found = await probeWorker(port, FIRST_ANSWER_LIMIT_MS);
+  const proof = createWorkerProof(() => readKey(keyFile(process.env, os.homedir())));
+  const found = await proof.probe(port, FIRST_ANSWER_LIMIT_MS);
   if (found === 'usable') return;
+  if (found === 'not-proven') {
+    throw new Error(`the program at ${address} cannot prove that it is your worker: stop it, or set another port in settings.json`);
+  }
   if (found === 'too-old') {
     throw new Error(`the worker at ${address} is older than the app: stop it and start this one`);
   }

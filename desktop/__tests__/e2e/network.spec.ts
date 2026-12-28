@@ -5,13 +5,15 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { openApp, startedPids } from './support/launch.js';
+import { healthBody, newSession } from '../unit/support/prover.js';
+import { askingBoard, writeKey } from './support/proof.js';
 import { program } from './support/standins.js';
 import { freePort, removeDir, startWorker, tempDir } from './support/world.js';
 
 const readAll = (folder: string): string => fs.readdirSync(folder)
   .map((name) => fs.readFileSync(path.join(folder, name), 'utf8')).join('\n');
 
-test("the board is read with the worker's key, which the page and the logs never hold (AC4)", async () => {
+test("the board is read with a pass made from the worker's key, and the page and the logs never hold the key (AC4)", async () => {
   const home = tempDir('harness-home-');
   const file = path.join(home, 'token');
   try {
@@ -27,7 +29,7 @@ test("the board is read with the worker's key, which the page and the logs never
       const address = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('worker');
       expect((await fetch(`${address}/api/board`)).status, 'without the key').toBe(401);
 
-      // Its worker dies, and the next one is asked with the key as well.
+      // Its worker dies, and the next one is proven too and asked with a pass of its own.
       process.kill(startedPids(opened.output())[0]!, 'SIGKILL');
       await expect.poll(() => startedPids(opened.output()).length, { timeout: 20_000 }).toBe(2);
       await expect(page.getByText('Connected', { exact: true })).toBeVisible({ timeout: 20_000 });
@@ -93,31 +95,11 @@ test('every request goes to the app itself or the worker (AC2)', async () => {
 const NEED = 'proj/B1/finished:sample';
 const ROUTE = '/api/features/proj/B1/finished';
 
-// A board with one card that asks "Is it finished?", in the shape of worker/README.md's Interface.
-function askingBoard(text: string, need: string) {
-  const counts = { needsYou: 1, upNext: 0, running: 0, inPr: 0, merged: 1 };
-  const card = {
-    project: 'proj', fid: 'B1', title: 'Feature 1', status: text, dot: 'ask', stories: [], readOnly: false,
-    readOnlyReason: null, stale: false, line: text, lane: 'merged', waitsOn: null, position: null, control: null,
-    lastMessage: null, started: [],
-    need: {
-      kind: 'finished', text, body: '', ids: [need],
-      answers: [
-        { id: 'yes', label: 'Yes, start Feature 2', recommended: false },
-        { id: 'more', label: 'No, I want to add more', recommended: false },
-      ],
-    },
-  };
-  return {
-    projects: [{ id: 'proj', path: '/sample', dot: 'ask', open: 0, counts }], all: { dot: 'ask', open: 0, counts },
-    slots: { inUse: 0, total: 5 }, columns: { needsYou: [card], upNext: [], running: [], inPr: [], merged: [] },
-    completed: [], counts, warnings: [],
-  };
-}
-
 // A worker that counts every request, sends its board on the stream, and treats a POST as the test says: a dropped
 // connection, or a refusal with a new card.
-async function countingWorker() {
+async function countingWorker(home: string) {
+  const key = writeKey(home);
+  const session = newSession();
   const asked: string[] = [];
   const streams = new Set<http.ServerResponse>();
   const state = { board: askingBoard('Feature 1 is merged. Is it finished?', NEED), post: 'drop' as 'drop' | 'refuse' };
@@ -143,8 +125,11 @@ async function countingWorker() {
       send(res);
       return;
     }
-    const body = pathname === '/api/health' ? { ok: true, version: '0.1.0' }
-      : pathname === '/api/board' ? state.board : pathname === '/api/activity' ? { events: [] } : undefined;
+    if (pathname === '/api/health') {
+      res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(healthBody(req, key, session));
+      return;
+    }
+    const body = pathname === '/api/board' ? state.board : pathname === '/api/activity' ? { events: [] } : undefined;
     res.writeHead(body ? 200 : 404, { ...headers, 'content-type': 'application/json' })
       .end(JSON.stringify(body ?? { error: 'stand-in' }));
   });
@@ -159,7 +144,7 @@ async function countingWorker() {
 
 test('nothing but GET until a button is pressed (AC14)', async () => {
   const home = tempDir('harness-home-');
-  const worker = await countingWorker();
+  const worker = await countingWorker(home);
   try {
     const opened = await openApp({ home, port: worker.port });
     try {
@@ -168,7 +153,7 @@ test('nothing but GET until a button is pressed (AC14)', async () => {
       const yes = card.getByRole('button', { name: 'Yes, start Feature 2' });
       await expect(yes).toBeEnabled();
       // "For a while": until the app has asked for the worker's health several times more.
-      const health = () => worker.asked.filter((line) => line === 'GET /api/health').length;
+      const health = () => worker.asked.filter((line) => line.startsWith('GET /api/health')).length;
       const before = health();
       await expect.poll(health, { timeout: 60_000 }).toBeGreaterThanOrEqual(before + 3);
       expect(worker.asked.filter((line) => !line.startsWith('GET ')), 'nothing but GET').toEqual([]);

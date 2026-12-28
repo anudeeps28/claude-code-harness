@@ -126,7 +126,7 @@ export function ready(context: Context, port: number): void {
 }
 
 // Once for each time one of yours cannot be used, not at every look.
-export function blocked(context: Context, port: number, reason: 'too-old' | 'not-answering'): void {
+export function blocked(context: Context, port: number, reason: 'too-old' | 'not-answering' | 'not-proven'): void {
   if (context.noted !== reason) context.record('worker-blocked', { address: addressOf(port), reason });
   say(context, reason);
 }

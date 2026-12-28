@@ -9,15 +9,16 @@ import { bringToFront } from './bring-to-front.js';
 import { NEVER_START_SWITCH } from './launch-flags.js';
 import { type AppLog, createLog } from './log.js';
 import type { Pings } from './pings.js';
-import { closingHeader, mayRequest } from './requests.js';
+import { sendWorkerPass } from './page-pass.js';
+import { mayRequest } from './requests.js';
 import { APP_ORIGIN, registerScheme, serveScheme } from './scheme.js';
 import { createSystemPings } from './system-pings.js';
 import { startedFromTerminal } from './worker-env.js';
 import { createWorkerKeeper, type KeeperState, type WorkerKeeper } from './worker-keeper.js';
-import { keyFile, readKey, withKey } from './worker-key.js';
+import { keyFile, readKey } from './worker-key.js';
 import { appWorkerPort } from './worker-port.js';
-import { probeWorker } from './worker-probe.js';
 import { createWorkerProcess, spawnProgram } from './worker-process.js';
+import { createWorkerProof } from './worker-proof.js';
 
 const isOwnAddress = (address: string) => address.startsWith(`${APP_ORIGIN}/`);
 
@@ -65,19 +66,12 @@ function refuseEveryPermission(): void {
 
 const workerAddress = () => (state.state === 'ready' ? state.address : null);
 const workerKey = () => readKey(keyFile(process.env, os.homedir()));
+// One for the keeper's looks at the port and the page's requests, so that both use one pass.
+const workerProof = createWorkerProof(workerKey);
 
 function refuseOtherRequests(): void {
   session.defaultSession.webRequest.onBeforeRequest((details, decide) => {
     decide({ cancel: !mayRequest(details.url, workerAddress()) });
-  });
-}
-
-// Added below the page, which never sees the key and whose request stays one the worker answers without asking first.
-function sendWorkerKey(): void {
-  session.defaultSession.webRequest.onBeforeSendHeaders((details, send) => {
-    const worker = workerAddress();
-    const headers = withKey(details.url, worker, details.requestHeaders, workerKey);
-    send({ requestHeaders: { ...headers, ...closingHeader(details.url, worker) } });
   });
 }
 
@@ -94,7 +88,7 @@ function keepWorker(): WorkerKeeper {
     port: () => appWorkerPort(process.env, os.homedir()),
     built: () => existsSync(mainFile),
     mayStart: !app.commandLine.hasSwitch(NEVER_START_SWITCH),
-    probe: probeWorker,
+    probe: workerProof.probe,
     createProcess: () => createWorkerProcess({
       spawn: spawnProgram,
       execPath: process.execPath,
@@ -211,7 +205,8 @@ function run(): void {
     .then(() => {
       refuseEveryPermission();
       refuseOtherRequests();
-      sendWorkerKey();
+      sendWorkerPass(session.defaultSession.webRequest, workerProof, workerAddress,
+        () => session.defaultSession.closeAllConnections());
       serveScheme();
       const opening = openWindow();
       // The screenshot command's window may run beside the app, and announces nothing.

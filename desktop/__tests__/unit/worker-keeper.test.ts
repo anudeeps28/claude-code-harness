@@ -1,13 +1,22 @@
 // @vitest-environment node
 // What the app does with its worker. The port, the processes, the clock and the sleep signals are the test's
-// own: nothing is connected to, started or ended, and no settings file is read.
+// own: nothing is connected to, started or ended, and no settings file is read. The one exception is the last test,
+// which asks a real server on a free port.
+import fs from 'node:fs';
+import http from 'node:http';
+import net, { type AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, test } from 'vitest';
+import { readKey } from '../../lib/main/worker-key.js';
+import { createWorkerProof } from '../../lib/main/worker-proof.js';
 import { createWorkerKeeper, type KeeperState } from '../../lib/main/worker-keeper.js';
 import type { Probe } from '../../lib/main/worker-probe.js';
 import type { LogFacts } from '../../lib/main/log.js';
 import { PortVariableError } from '../../lib/main/worker-port.js';
 import type { WorkerEnd, WorkerProcess } from '../../lib/main/worker-process.js';
 import { FalseClock, sleepSignals } from './support/false-clock.js';
+import { healthBody, KEY, newSession, pathOf } from './support/prover.js';
 
 const PORT = 4000;
 const at = (port: number) => `http://127.0.0.1:${port}`;
@@ -545,3 +554,152 @@ test('a start that fails and a worker that keeps stopping are logged with the re
   expect(factsOf(w, 'worker-crashed')).toContain('keeps-stopping');
   expect(lastOf(w, 'worker-crashed')!.error).toBe('sample: cannot go on');
 });
+
+test('AC4 a program that cannot prove itself: no worker beside it, one line, and it goes on when it is gone', async () => {
+  const w = world();
+  w.set.yours = 'not-proven';
+  w.keeper.start();
+  await w.clock.advance(20_000);
+  expect(w.made, 'no worker is started beside it').toEqual([]);
+  expect(w.last()).toEqual({ state: 'starting', reason: 'not-proven' });
+  expect(w.asked.length, 'it is asked again every 2 s').toBeGreaterThanOrEqual(10);
+  expect(w.asked.every((asked) => asked.port === PORT)).toBe(true);
+  expect(w.records.filter((r) => r.event === 'worker-blocked').map((r) => r.facts))
+    .toEqual([{ address: at(PORT), reason: 'not-proven' }]);
+
+  w.set.yours = 'none';
+  expect(await w.clock.runUntil(w.ready, 10_000), 'its own worker once the program is gone').toBe(true);
+  expect(w.made.map((own) => own.port)).toEqual([PORT]);
+  void w.keeper.stop();
+});
+
+for (const answer of ['not-proven', 'too-old'] as const) {
+  test(`AC4 a worker it found whose place is taken (${answer}): said at once, never as gone, and none is started`, async () => {
+    const w = await found();
+    w.set.yours = answer;
+    await w.clock.advance(30_000);
+    expect(w.states, 'every state published').toEqual([
+      { state: 'ready', address: at(PORT) },
+      { state: 'reconnecting', reason: answer },
+    ]);
+    expect(w.records.map((r) => [r.event, r.facts]), 'every event logged').toEqual([
+      ['worker-found', { address: at(PORT) }],
+      ['worker-blocked', { address: at(PORT), reason: answer }],
+    ]);
+    expect(w.made).toEqual([]);
+    void w.keeper.stop();
+  });
+}
+
+test('AC6 its own worker ended and a stranger holds the port: it says stopped, then what it really does next', async () => {
+  const w = await connected();
+  w.set.yours = 'not-proven';
+  w.made[0]!.exit(1, 'sample: cannot go on', { error: 'sample: cannot go on' });
+  await w.clock.advance(30_000);
+  expect(w.states, 'every state published').toEqual([
+    { state: 'ready', address: at(PORT) },
+    stopped('crashed'),
+    { state: 'reconnecting', reason: 'not-proven' },
+  ]);
+  expect(events(w), 'every event logged').toEqual(['worker-started', 'worker-crashed', 'worker-restarting', 'worker-blocked']);
+  expect(w.made, 'no second worker').toHaveLength(1);
+  void w.keeper.stop();
+});
+
+// A clock for a test that asks a real server: a timer runs only when the test runs it.
+function handClock() {
+  let time = 0;
+  let timers: readonly { readonly at: number; readonly ms: number; readonly run: () => void }[] = [];
+  return {
+    now: () => time,
+    after: (ms: number, run: () => void) => {
+      const timer = { at: time + ms, ms, run };
+      timers = [...timers, timer];
+      return () => { timers = timers.filter((other) => other !== timer); };
+    },
+    waiting: (ms: number) => timers.some((timer) => timer.ms === ms),
+    run: (ms: number) => {
+      const timer = timers.find((other) => other.ms === ms)!;
+      timers = timers.filter((other) => other !== timer);
+      time = timer.at;
+      timer.run();
+    },
+  };
+}
+
+const unusedPort = () => new Promise<number>((resolve) => {
+  const server = net.createServer();
+  server.listen(0, '127.0.0.1', () => {
+    const { port } = server.address() as AddressInfo;
+    server.close(() => resolve(port));
+  });
+});
+
+for (const [what, change] of [
+  ['written again', (file: string) => fs.writeFileSync(file, 'd4'.repeat(32))],
+  ['deleted', (file: string) => fs.rmSync(file)],
+] as const) {
+  test(`AC10 a changed key file does not end the app's own worker (${what})`, async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'keeper-key-'));
+    const file = path.join(home, 'token');
+    fs.writeFileSync(file, KEY);
+    const port = await unusedPort();
+    const session = newSession();
+    let answered = 0;
+    // The app's own worker: it read its key at its start, and holds that one however the file changes.
+    const server = http.createServer((req, res) => {
+      answered += 1;
+      res.writeHead(pathOf(req.url) === '/api/health' ? 200 : 404,
+        { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness' })
+        .end(healthBody(req, KEY, session));
+    });
+    const clock = handClock();
+    const proof = createWorkerProof(() => readKey(file));
+    const states: KeeperState[] = [];
+    let starts = 0;
+    let stops = 0;
+    const createProcess = (): WorkerProcess => {
+      let listen!: (value: { port: number; pid: number }) => void;
+      const listening = new Promise<{ port: number; pid: number }>((done) => { listen = done; });
+      let end!: (value: WorkerEnd) => void;
+      const ended = new Promise<WorkerEnd>((done) => { end = done; });
+      return {
+        listening,
+        ended,
+        spawned: Promise.resolve(),
+        start: () => {
+          starts += 1;
+          server.listen(port, '127.0.0.1', () => listen({ port, pid: 9_001 }));
+        },
+        stop: async () => {
+          stops += 1;
+          server.closeAllConnections();
+          server.close();
+          end({ code: 0 });
+          await ended;
+        },
+      };
+    };
+    const keeper = createWorkerKeeper({
+      port: async () => port, built: () => true, probe: proof.probe, createProcess, clock,
+      sleep: sleepSignals().signals, changed: (state) => states.push(state),
+    });
+    try {
+      keeper.start();
+      await expect.poll(() => states.at(-1), { timeout: 10_000 }).toEqual({ state: 'ready', address: at(port) });
+      change(file);
+      const before = answered;
+      for (let check = 1; check <= 4; check += 1) {
+        await expect.poll(() => clock.waiting(5_000), { message: `health check ${check} is due` }).toBe(true);
+        clock.run(5_000);
+        await expect.poll(() => answered, { message: `health check ${check} was made` }).toBe(before + check);
+      }
+      await expect.poll(() => clock.waiting(5_000), { message: 'the last check was judged' }).toBe(true);
+      expect(states, 'it stayed connected').toEqual([{ state: 'ready', address: at(port) }]);
+      expect([starts, stops], 'the same process: one start and no stop').toEqual([1, 0]);
+    } finally {
+      await keeper.stop();
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+}

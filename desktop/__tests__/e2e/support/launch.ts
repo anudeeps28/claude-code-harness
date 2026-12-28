@@ -65,7 +65,7 @@ export function appEnv(home: string, port: number): Record<string, string> {
   return env;
 }
 
-// What the worker the app is connected to answers. Asked from the page, whose requests carry the worker's key.
+// What the worker the app is connected to answers. Asked from the page, whose requests carry the app's pass.
 export const askWorker = <Reply>(page: Page, route: string): Promise<Reply> => page.evaluate(async (asked) => {
   const address = new URLSearchParams(window.location.hash.slice(1)).get('worker');
   const answer = await fetch(`${address}${asked}`);

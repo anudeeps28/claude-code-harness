@@ -3,7 +3,9 @@ import { expect, type Page, test } from '@playwright/test';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { healthBody, newSession } from '../unit/support/prover.js';
 import { openApp, packaged } from './support/launch.js';
+import { writeKey } from './support/proof.js';
 import { desktopDir, removeDir, tempDir } from './support/world.js';
 
 const kind = packaged ? 'packaged' : 'built';
@@ -48,7 +50,9 @@ function board() {
 const headers = { 'access-control-allow-origin': 'app://harness', vary: 'Origin' };
 
 // A press is held until the test answers it: with a refusal, or by dropping the connection.
-async function standIn() {
+async function standIn(home: string) {
+  const key = writeKey(home);
+  const session = newSession();
   const held: http.ServerResponse[] = [];
   const server = http.createServer((req, res) => {
     if (req.method === 'POST') {
@@ -61,7 +65,11 @@ async function standIn() {
       res.write(`event: board\ndata: ${JSON.stringify(board())}\n\n`);
       return;
     }
-    const body = pathname === '/api/health' ? { ok: true, version: '0.1.0' } : pathname === '/api/board' ? board() : { events: [] };
+    if (pathname === '/api/health') {
+      res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(healthBody(req, key, session));
+      return;
+    }
+    const body = pathname === '/api/board' ? board() : { events: [] };
     res.writeHead(200, { ...headers, 'content-type': 'application/json' }).end(JSON.stringify(body));
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -79,7 +87,7 @@ async function standIn() {
 
 async function withCards(run: (page: Page, worker: Awaited<ReturnType<typeof standIn>>) => Promise<void>): Promise<void> {
   const home = tempDir('harness-home-');
-  const worker = await standIn();
+  const worker = await standIn(home);
   try {
     const opened = await openApp({ home, port: worker.port });
     try {

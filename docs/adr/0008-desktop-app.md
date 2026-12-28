@@ -32,6 +32,10 @@ The Feature's later stories build the parts about the worker and notifications.
   the old one has ended.
 - **No second worker beside a known one.** While a worker the app did not start is too old or no longer answers,
   the app starts none and asks the person to stop it.
+- **The worker proves itself first** (2026-12-25, story 6jG87R44CgwPcjR2). The app uses a worker only once it has
+  proven that it holds the key in `<HARNESS_HOME>/token` ([ADR-0009](0009-worker-starts-and-owns-runs.md)), and never
+  sends that key. While a program answers like the worker and cannot prove it, the app starts no worker beside it,
+  says so, and asks the person to stop it or to choose another port.
 - **The page is told why the worker is down.** Besides the worker's address and whether it is up, Electron puts a
   reason and the worker's last error line after the `#` of the page's address. Still no channel: the page only
   reads it, and shows it as text.

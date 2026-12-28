@@ -20,7 +20,8 @@ export interface HealthOptions {
   readonly probe: (limitMs: number) => Promise<Probe>;
   readonly clock: Clock;
   readonly sleep: SleepSignals;
-  readonly report: (health: Health) => void;
+  // With 'gone', what the check found instead.
+  readonly report: (health: Health, answer?: Probe) => void;
 }
 
 // From the end of one check to the start of the next.
@@ -34,7 +35,7 @@ const AFTER_SLEEP_MS = 10_000;
 const RESUME_MISSED_MS = 60_000;
 
 // The misses in a row, and what each answer means.
-function missCounter(report: (health: Health) => void, stopped: () => boolean) {
+function missCounter(report: HealthOptions['report'], stopped: () => boolean) {
   let misses = 0;
   return {
     reset: () => { misses = 0; },
@@ -45,7 +46,7 @@ function missCounter(report: (health: Health) => void, stopped: () => boolean) {
         return;
       }
       misses += 1;
-      if (answer !== 'silent') report('gone');
+      if (answer !== 'silent') report('gone', answer);
       if (!stopped() && misses === MISSES_FOR_FROZEN) report('frozen');
     },
   };

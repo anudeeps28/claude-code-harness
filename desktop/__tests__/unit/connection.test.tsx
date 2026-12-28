@@ -132,3 +132,14 @@ test('a reason the app cannot clear names the log (AC5)', () => {
     }
   }
 });
+
+const NOT_PROVEN = "A program answers in the worker's place, but cannot prove that it is yours. "
+  + 'Harness did not give it your key. If you started it, for example an older worker, stop it, and Harness starts '
+  + 'its own. If you did not, set another port in settings.json, and Harness uses that one.';
+
+test('AC4 a program that cannot prove itself is said in these words, with where the log is', () => {
+  for (const [state, word] of [['starting', 'Starting'], ['reconnecting', 'Reconnecting']] as const) {
+    expect(said({ state, reason: 'not-proven', log: '/sample/logs/app.log' }))
+      .toBe(`${word}${NOT_PROVEN}What happened is in /sample/logs/app.log.`);
+  }
+});

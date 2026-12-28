@@ -33,6 +33,9 @@ const REASONS: ReadonlyMap<string, ReactNode> = new Map<string, ReactNode>([
   ['too-old', 'The worker that is running is older than this app. Stop it, and Harness starts its own.'],
   ['gone', 'Your worker stopped. Starting one.'],
   ['not-answering', 'The worker that is running does not answer. Stop it, and Harness starts its own.'],
+  ['not-proven', "A program answers in the worker's place, but cannot prove that it is yours. "
+    + 'Harness did not give it your key. If you started it, for example an older worker, stop it, and Harness starts '
+    + 'its own. If you did not, set another port in settings.json, and Harness uses that one.'],
 ]);
 
 // The reasons that say a worker is already being started; below every other one the log is named.

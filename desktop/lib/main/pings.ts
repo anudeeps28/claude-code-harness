@@ -1,6 +1,7 @@
 // The system's notification for each need the worker announces, on the main process's own stream.
 import { asNeed, createKnown, type EventStream, type NeedNews, openStream, type StreamEvent } from '../worker-client/index.js';
-import { keyHeader } from './worker-key.js';
+import { passHeader } from './worker-key.js';
+import { createWorkerProof } from './worker-proof.js';
 
 // The part of Electron's Notification that the pings use.
 export interface Ping {
@@ -16,7 +17,7 @@ export interface PingsOptions {
   readonly open: (card: string) => void;
   // One line on the app's standard output.
   readonly log: (line: string) => void;
-  // The worker's access key, asked for each connection: this stream does not go through the page's session.
+  // The worker's access key. This stream does not go through the page's session, so it proves the worker itself.
   readonly key?: () => string | null;
 }
 
@@ -64,6 +65,15 @@ function createShower({ create, open, log }: PingsOptions) {
 export function createPings(options: PingsOptions): Pings {
   const show = createShower(options);
   const known = createKnown();
+  const proof = createWorkerProof(options.key ?? (() => null));
+  // Asked for each connection; null, and so no connection, without a proof made now.
+  const headers = async (address: string) => {
+    proof.drop();
+    const pass = await proof.passFor(address);
+    // Never on a connection kept from before, nor kept for later: it may lead to another program than the one that
+    // has just proved itself.
+    return pass === null ? null : { ...passHeader(pass), Connection: 'close' };
+  };
   let stream: EventStream | undefined;
   // Said once for each follow, when the worker has greeted the stream: from then on a new need pings.
   let greeted = false;
@@ -89,7 +99,7 @@ export function createPings(options: PingsOptions): Pings {
       // The stream opens itself again when it is lost.
       stream = openStream(
         address, { onEvent: (event) => onEvent(address, event), onLost: () => undefined }, undefined, known,
-        () => keyHeader(options.key?.() ?? null),
+        () => headers(address),
       );
     },
     stop,

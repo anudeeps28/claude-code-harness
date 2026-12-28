@@ -12,7 +12,7 @@ import type { WorkerEnd, WorkerProcess } from './worker-process.js';
 
 export type Reason =
   | 'crashed' | 'keeps-stopping' | 'frozen' | 'start-failed' | 'not-built' | 'settings' | 'too-old' | 'gone'
-  | 'not-answering' | 'port-variable' | 'no-worker';
+  | 'not-answering' | 'port-variable' | 'no-worker' | 'not-proven';
 
 export type KeeperState =
   | { readonly state: 'ready'; readonly address: string }
@@ -51,7 +51,7 @@ const ASK_AGAIN_MS = 2_000;
 const ASK_SILENT_AGAIN_MS = 5_000;
 const SILENT_ASKS = 3;
 
-function watch(context: Context, port: number, report: (health: Health) => void): () => void {
+function watch(context: Context, port: number, report: (health: Health, answer?: Probe) => void): () => void {
   const { probe, clock } = context.options;
   return watchHealth({ probe: (limitMs) => probe(port, limitMs), clock, sleep: context.sleep, report });
 }
@@ -65,15 +65,18 @@ async function useFound(context: Context, port: number): Promise<void> {
   ready(context, port);
   const readyAt = clock.now();
   let answeredAt = readyAt;
-  const gone = await waitFor<'gone'>(context, (done) => watch(context, port, (health) => {
-    if (health === 'gone') return done('gone');
+  // replaced: something answers in its place that cannot be used.
+  const loss = await waitFor<'gone' | 'replaced'>(context, (done) => watch(context, port, (health, answer) => {
+    if (health === 'gone') return done(answer === 'not-proven' || answer === 'too-old' ? 'replaced' : 'gone');
     if (health === 'frozen') return blocked(context, port, 'not-answering');
     answeredAt = clock.now();
     ready(context, port);
   }));
-  if (gone === CLOSED) return;
+  if (loss === CLOSED) return;
   countAgain(context, readyAt, answeredAt);
-  context.log(`worker lost (gone): ${addressOf(port)}`);
+  context.log(`worker lost (${loss}): ${addressOf(port)}`);
+  // The next round asks at once and says which it is: it is not gone, and none is started.
+  if (loss === 'replaced') return;
   context.record('worker-gone', { address: addressOf(port), reason: 'it no longer answers' });
   say(context, context.options.mayStart === false ? 'no-worker' : 'gone');
   await pause(context, ASK_AGAIN_MS);
@@ -203,10 +206,11 @@ async function round(context: Context): Promise<void> {
   const answer = port === 0 ? 'none' : await ask(context, port);
   if (context.closed) return;
   if (answer === 'usable') return useFound(context, port);
-  if (answer === 'too-old' || (answer === 'silent' && context.yours)) {
+  // One that cannot prove itself may be the person's own older worker, so none is started beside it either.
+  if (answer === 'too-old' || answer === 'not-proven' || (answer === 'silent' && context.yours)) {
     context.yours = true;
-    blocked(context, port, answer === 'too-old' ? 'too-old' : 'not-answering');
-    await pause(context, answer === 'too-old' ? ASK_AGAIN_MS : ASK_SILENT_AGAIN_MS);
+    blocked(context, port, answer === 'silent' ? 'not-answering' : answer);
+    await pause(context, answer === 'silent' ? ASK_SILENT_AGAIN_MS : ASK_AGAIN_MS);
     return;
   }
   context.yours = false;

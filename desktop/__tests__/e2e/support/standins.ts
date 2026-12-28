@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { healthBody, newSession, pathOf, writeKey } from '../../unit/support/prover.js';
 import { desktopDir, removeDir, repoRoot, tempDir } from './world.js';
 
 export interface Program { readonly port: number; readonly asked: string[]; readonly close: () => Promise<void> }
@@ -34,12 +35,16 @@ const EMPTY_BOARD = JSON.stringify({
 const AS_THE_APP_IS_ANSWERED =
   { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness', vary: 'Origin' };
 
+// Each of the stand-in workers below proves itself with the key of the home it is given, written there if absent.
+
 // A worker that answers for its health and has no board.
-export async function workerWithoutBoard() {
+export async function workerWithoutBoard(home: string) {
+  const key = writeKey(home);
+  const session = newSession();
   const server = http.createServer((req, res) => {
-    const healthy = req.url === '/api/health';
+    const healthy = pathOf(req.url) === '/api/health';
     res.writeHead(healthy ? 200 : 404, AS_THE_APP_IS_ANSWERED)
-      .end(healthy ? '{"ok":true,"version":"0.1.0"}' : '{"error":"sample: no board here"}');
+      .end(healthy ? healthBody(req, key, session) : '{"error":"sample: no board here"}');
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const close = async () => {
@@ -51,11 +56,13 @@ export async function workerWithoutBoard() {
 
 // A worker as the screenshot command and Electron see it, which answers the window's own requests only after
 // `delayMs`, or never. The window's requests are the ones a browser sends.
-export async function workerSlowForWindow(delayMs: number | 'never') {
+export async function workerSlowForWindow(home: string, delayMs: number | 'never') {
+  const key = writeKey(home);
+  const session = newSession();
   let answeredAt: number | undefined;
   const server = http.createServer((req, res) => {
     const answer = () => res.writeHead(200, AS_THE_APP_IS_ANSWERED)
-      .end(req.url === '/api/board' ? EMPTY_BOARD : '{"ok":true,"version":"0.1.0"}');
+      .end(req.url === '/api/board' ? EMPTY_BOARD : healthBody(req, key, session));
     if (!req.headers['user-agent']?.includes('Mozilla')) answer();
     else if (delayMs !== 'never') setTimeout(() => { answeredAt ??= Date.now(); answer(); }, delayMs);
   });
@@ -68,11 +75,13 @@ export async function workerSlowForWindow(delayMs: number | 'never') {
 }
 
 // A worker that answers everyone, each request only after `delayMs`.
-export async function slowWorker(delayMs: number) {
-  const server = http.createServer((_req, res) => {
+export async function slowWorker(home: string, delayMs: number) {
+  const key = writeKey(home);
+  const session = newSession();
+  const server = http.createServer((req, res) => {
     setTimeout(() => res.writeHead(200,
       { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness', vary: 'Origin' })
-      .end('{"ok":true,"version":"0.1.0"}'), delayMs);
+      .end(healthBody(req, key, session)), delayMs);
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
   const close = async () => {
@@ -82,18 +91,24 @@ export async function slowWorker(delayMs: number) {
   return { port: (server.address() as AddressInfo).port, close };
 }
 
+// Like the real worker it makes <HARNESS_HOME>/token when there is none, and proves that it holds it.
 // Its files in <HARNESS_HOME>/standin: "starts" gets one process id per start; "hold" delays the start line;
 // "fail-at-start" makes a start fail; "stop-now" makes the running one stop by itself; "freeze" makes the
 // running one stop answering while it lives on. It ends 1.5 s after its input closes, so an app that does
 // not wait for it is seen, and after 2 minutes whatever happens. A frozen one whose input closes puts its
 // id in "closed-while-frozen": it was still alive when it was given up.
 const STAND_IN = `
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 const dir = path.join(process.env.HARNESS_HOME, 'standin');
 const has = (name) => fs.existsSync(path.join(dir, name));
 fs.mkdirSync(dir, { recursive: true });
+const tokenFile = path.join(process.env.HARNESS_HOME, 'token');
+if (!fs.existsSync(tokenFile)) fs.writeFileSync(tokenFile, randomBytes(32).toString('hex'));
+const token = fs.readFileSync(tokenFile, 'utf8').trim();
+const session = randomBytes(32).toString('hex');
 fs.appendFileSync(path.join(dir, 'starts'), process.pid + '\\n');
 const number = fs.readFileSync(path.join(dir, 'starts'), 'utf8').trim().split('\\n').length;
 let frozen = false;
@@ -109,7 +124,13 @@ const fail = (line) => process.stderr.write(
 const listen = () => {
   const server = http.createServer((req, res) => {
     if (frozen) return;
-    const body = { '/api/health': '{"ok":true,"version":"0.1.0"}', '/api/board': '${EMPTY_BOARD}' }[req.url];
+    const asked = new URL(req.url, 'http://127.0.0.1');
+    const challenge = asked.searchParams.get('challenge');
+    const lines = ['harness-worker-proof', req.socket.localPort, session, challenge];
+    const proof = challenge === null ? {}
+      : { session, proof: createHmac('sha256', token).update(lines.join('\\n')).digest('hex') };
+    const health = JSON.stringify({ ok: true, version: '0.1.0', ...proof });
+    const body = { '/api/health': health, '/api/board': '${EMPTY_BOARD}' }[asked.pathname];
     res.writeHead(body ? 200 : 404,
       { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness', vary: 'Origin' });
     res.end(body ?? '{"error":"stand-in"}');

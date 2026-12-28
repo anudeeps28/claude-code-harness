@@ -3,10 +3,11 @@
 // notification is stood in for.
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import { afterEach, expect, test } from 'vitest';
 import { createPings, type Ping, type Pings } from '../../lib/main/pings.js';
 import { board, card } from './support/board-worker.js';
+import { challengeOf, healthBody, KEY, newSession, passFor, pathOf } from './support/prover.js';
 
 let pings: Pings | undefined;
 let closers: (() => Promise<void>)[] = [];
@@ -19,23 +20,42 @@ afterEach(async () => {
 
 const until = (check: () => void) => expect.poll(() => { check(); return true; }, { timeout: 10_000 }).toBe(true);
 
-async function streamWorker(first = board(), greets = true) {
+interface Request { readonly path: string; readonly url: string; readonly authorization: string | undefined }
+
+// A worker that proves it holds KEY. `asked` holds its streams' addresses, `requests` everything it received.
+async function streamWorker(first = board(), greets = true, onPort = 0) {
   const asked: URL[] = [];
+  const requests: Request[] = [];
+  const session = newSession();
   const streams = new Set<http.ServerResponse>();
   const server = http.createServer((req, res) => {
+    requests.push({ path: pathOf(req.url), url: req.url ?? '', authorization: req.headers.authorization });
+    if (pathOf(req.url) === '/api/health') {
+      res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness' })
+        .end(healthBody(req, KEY, session));
+      return;
+    }
     asked.push(new URL(req.url ?? '/', 'http://127.0.0.1'));
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     if (greets) res.write(`event: board\ndata: ${JSON.stringify(first)}\n\n`);
     streams.add(res);
     res.on('close', () => streams.delete(res));
   });
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
-  closers.push(async () => {
+  await new Promise<void>((done) => server.listen(onPort, '127.0.0.1', done));
+  const close = async () => {
+    if (!server.listening) return;
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
-  });
+  };
+  closers.push(close);
+  const { port } = server.address() as AddressInfo;
   return {
-    address: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    address: `http://127.0.0.1:${port}`,
+    port,
+    session,
+    requests,
+    close,
+    cut: () => streams.forEach((res) => res.destroy()),
     asked,
     streams: () => streams.size,
     send: (name: string, data: unknown) => streams.forEach((res) => res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)),
@@ -61,6 +81,7 @@ function start() {
     },
     open: (cardName) => opened.push(cardName),
     log: (line) => lines.push(line),
+    key: () => KEY,
   });
   return { made, lines, opened };
 }
@@ -155,3 +176,107 @@ test('one line says the app is listening, once the worker has greeted it (AC1)',
   await new Promise((done) => setTimeout(done, 300));
   expect(lines).toHaveLength(1);
 });
+
+// A program in the worker's place: it answers for its health as a worker does, and cannot prove anything.
+async function stranger(port: number) {
+  const requests: Request[] = [];
+  const server = http.createServer((req, res) => {
+    requests.push({ path: pathOf(req.url), url: req.url ?? '', authorization: req.headers.authorization });
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': 'app://harness' })
+      .end('{"ok":true,"version":"0.1.0"}');
+  });
+  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  closers.push(async () => {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  });
+  return { requests };
+}
+
+test('AC9 each connection of the stream is proven first', async () => {
+  const seen = card('shop', 'seen', 'Seen', { need: { kind: 'planGate', text: 't', body: 'b', answers: [], ids: ['shop/seen/planGate'] } });
+  const worker = await streamWorker(board({ needsYou: [seen] }));
+  const { lines } = start();
+  pings!.follow(worker.address);
+  await until(() => expect(lines.join('\n')).toContain('notifications: listening'));
+  const order = () => worker.requests.map((request) => request.path);
+  expect(order(), 'a proof comes before the first connection').toEqual(['/api/health', '/api/events']);
+
+  worker.cut();
+  await until(() => expect(order().filter((asked) => asked === '/api/events')).toHaveLength(2));
+  expect(order(), 'and before each one after it').toEqual(['/api/health', '/api/events', '/api/health', '/api/events']);
+  const [first, , second] = worker.requests;
+  expect([challengeOf(first!.url), challengeOf(second!.url)]).toEqual([
+    expect.stringMatching(/^[0-9a-f]{64}$/), expect.stringMatching(/^[0-9a-f]{64}$/),
+  ]);
+  expect(challengeOf(second!.url), 'a new challenge each time').not.toBe(challengeOf(first!.url));
+  const pass = `Bearer ${passFor(KEY, worker.port, worker.session)}`;
+  expect(worker.requests.map((request) => request.authorization)).toEqual([undefined, pass, undefined, pass]);
+
+  await worker.close();
+  const other = await stranger(worker.port);
+  await until(() => expect(other.requests.length).toBeGreaterThanOrEqual(2));
+  for (const request of other.requests) {
+    expect(request.path, 'no connection is opened').toBe('/api/health');
+    expect(request.url, 'none of the known ids are sent').not.toContain('known');
+    expect(request.authorization).toBeUndefined();
+  }
+}, 30_000);
+
+// A program that answers as a worker once, keeps the connection open whatever it is asked to do, and can stop
+// listening with that connection still there.
+async function keptConnection() {
+  const requests: Request[] = [];
+  const sockets = new Set<net.Socket>();
+  const session = newSession();
+  let port = 0;
+  const answer = (socket: net.Socket, head: string) => {
+    const [line, ...fields] = head.split('\r\n');
+    const url = line!.split(' ')[1]!;
+    const authorization = fields.find((field) => /^authorization:/i.test(field))?.replace(/^[^:]+:\s*/, '');
+    requests.push({ path: pathOf(url), url, authorization });
+    if (pathOf(url) === '/api/health') {
+      const body = healthBody({ url, socket: { localPort: port } } as http.IncomingMessage, KEY, session);
+      socket.write('HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: app://harness\r\n'
+        + `Connection: close\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+      socket.end();
+      return;
+    }
+    // A stream that ends at once, on a connection that stays.
+    const frame = `event: board\ndata: ${JSON.stringify(board())}\n\n`;
+    socket.write('HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n'
+      + `${Buffer.byteLength(frame).toString(16)}\r\n${frame}\r\n0\r\n\r\n`);
+  };
+  const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => undefined);
+    socket.on('data', (data) => data.toString().split('\r\n\r\n').filter(Boolean).forEach((head) => answer(socket, head)));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  port = (server.address() as AddressInfo).port;
+  closers.push(async () => {
+    sockets.forEach((socket) => socket.destroy());
+    if (server.listening) await new Promise((done) => server.close(done));
+  });
+  return {
+    address: `http://127.0.0.1:${port}`, port, session, requests,
+    stopListening: () => { server.close(); },
+  };
+}
+
+test('AC6 a program that kept its connection open gets no pass of the next worker', async () => {
+  const kept = await keptConnection();
+  const { lines } = start();
+  pings!.follow(kept.address);
+  await until(() => expect(lines.join('\n')).toContain('notifications: listening'));
+  kept.stopListening();
+  const worker = await streamWorker(board(), true, kept.port);
+
+  const pass = `Bearer ${passFor(KEY, worker.port, worker.session)}`;
+  const sent = () => [...kept.requests, ...worker.requests].map((request) => request.authorization);
+  await until(() => expect(sent()).toContain(pass));
+  expect(kept.requests.map((request) => request.authorization), 'the program never gets the new pass').not.toContain(pass);
+  expect(worker.requests.filter((request) => request.path === '/api/events').map((request) => request.authorization),
+    'the stream reaches the worker').toEqual([pass]);
+  expect(kept.requests.some((request) => request.path === '/api/events'), 'companion: it did serve a stream').toBe(true);
+}, 30_000);

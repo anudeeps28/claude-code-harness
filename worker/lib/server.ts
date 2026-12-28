@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -18,6 +19,7 @@ import { entryOf, readRuns } from './runs-file.js';
 import { readingsOnce } from './proof.js';
 import { proveEnded } from './slots.js';
 import { ID_PATTERN } from './common.js';
+import { passOf, proofOf } from './key-proof.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.js';
 import { dropWaitingLookups, keepMergedAnswersFor } from './merged-prs.js';
@@ -66,6 +68,7 @@ const APP_ORIGIN = 'app://harness';
 const BODY_LIMIT = 64 * 1024;
 // Room for the 200 ids of ?known= on the request line.
 const HEADER_LIMIT = 128 * 1024;
+const CHALLENGE = /^[0-9a-f]{64}$/i;
 const PROJECT_PREFIX = '/api/projects/';
 const FEATURE_PREFIX = '/api/features/';
 // The last events get this long to leave. A fixed wait, not one for each client to have read them: a client that
@@ -252,14 +255,31 @@ interface Server {
   readonly version: string;
   readonly token: string;
   readonly live: Live;
+  // The port listened on, this run's session, and the pass made from the two.
+  readonly port: number;
+  readonly session: string;
+  readonly pass: string;
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, { home, version, token, live }: Server): Promise<void> {
+// GET /api/health. With a challenge it also proves that this worker holds the token, which it does not send.
+function sendHealth(res: ServerResponse, query: URLSearchParams, { version, token, port, session }: Server): void {
+  const asked = query.getAll('challenge');
+  const plain = { ok: true, version };
+  if (asked.length === 0) return sendJson(res, 200, plain);
+  const [challenge] = asked;
+  if (asked.length !== 1 || !CHALLENGE.test(challenge as string)) {
+    throw new HttpError(400, 'challenge must be 64 hex characters, given once');
+  }
+  sendJson(res, 200, { ...plain, session, proof: proofOf(token, port, session, challenge as string) });
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, server: Server): Promise<void> {
+  const { home, token, pass, live } = server;
   const request = parseRequest(req, res, home);
   const { pathname, rawPath } = request;
   if (pathname === '/api/health') {
-    if (allows(res, request.method, 'GET')) sendJson(res, 200, { ok: true, version });
-  } else if (!tokenMatches(req.headers.authorization, token)) {
+    if (allows(res, request.method, 'GET')) sendHealth(res, queryOf(request), server);
+  } else if (!tokenMatches(req.headers.authorization, token, pass)) {
     sendError(res, 401, 'the header Authorization: Bearer <token> is needed, with the token in the worker home');
   } else if (pathname === '/api/projects') {
     await projectsRoute(request, live);
@@ -423,7 +443,9 @@ export function startServer(options: { home: string; port: number; timings?: Tim
   const version = packageVersion();
   const token = ensureToken(options.home);
   const { live, teardown } = startLive(options.home, options.timings ?? {});
-  const context: Server = { home: options.home, version, token, live };
+  const session = randomBytes(32).toString('hex');
+  // Made once the port is known, which is before any request comes in.
+  let context: Server;
   return new Promise((resolve, reject) => {
     const server = http.createServer({ maxHeaderSize: HEADER_LIMIT }, (req, res) => {
       letAppRead(req, res);
@@ -440,6 +462,7 @@ export function startServer(options: { home: string; port: number; timings?: Tim
     });
     server.listen(options.port, LOOPBACK_HOST, () => {
       const port = (server.address() as AddressInfo).port;
+      context = { home: options.home, version, token, live, port, session, pass: passOf(token, port, session) };
       // Only now: a second worker that cannot listen must not end the first one's runs.
       const running = { url: `http://${LOOPBACK_HOST}:${port}`, port, close: () => closeServer(server, live, teardown) };
       live.runs.cleanUp().then(() => {
