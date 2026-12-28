@@ -14,6 +14,7 @@ import type { Question, Waiter } from './finished-words.js';
 import { leadOf } from './need-ids.js';
 import type { Project } from './projects.js';
 import { isAllIn, isMerged, prLinesOf, putRight } from './proof.js';
+import { prNumberOf } from './readers/progress-log.js';
 import type { TrackerItem } from './readers/tracker-local.js';
 import { runKey } from './runs-file.js';
 import type { UpNextView } from './up-next-view.js';
@@ -90,7 +91,7 @@ const NOT_ASKED_CAUSE =
 // The log names a PR, nothing of it is on the base and no lookup can ever say more: only the person can end the wait.
 function unlookable({ facts, proof }: About, waiters: readonly Waiter[], around: Around): Question | null {
   if (waiters.length === 0 || !noLookup(around.project, proof.branch)) return null;
-  const number = prLinesOf(facts).map((line) => /#(\d+)/.exec(line.detail)?.[1]).filter(Boolean).at(-1);
+  const number = prLinesOf(facts).map((line) => prNumberOf(line.detail)).filter(Boolean).at(-1);
   const named = number === undefined ? 'its PR' : `PR #${number}`;
   const cause = `The app cannot look up pull requests in this project, so it cannot tell whether ${named} is merged.`;
   const leftOut = proof.stories.filter((sid) => !proof.there.includes(sid));

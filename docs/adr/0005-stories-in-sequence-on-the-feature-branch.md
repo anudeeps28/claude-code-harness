@@ -8,6 +8,7 @@
 - **Amended by Feature #6j2VQGR4Wq42V4g2, story #6jFMG2jhrRmmHXr2 (2026-12-22):** the one push before the PR is not the last: once the PR is open, a fix after a red CI run, a small repair, or a story added then, is pushed to the same branch, never forced.
 - **Amended by Feature #6j2VQGR4Wq42V4g2, story #6jFMG2cWmqMpqv92 (2026-12-22):** one story may be added to an approved Feature plan without asking, to repair a test the run did not break, and more only on the person's answer. An added story is built next, ahead of the stories not yet started, so the order is the approved plan's with that story put in.
 - **Amended by Feature #6j2VQPRQQ8Xff9r2, story #6jG5GQXGgM2jvqH2 (2026-12-27):** the person may add a story to an approved Feature, also after its PR was merged. It has a plan gate of its own, changes no approved section and keeps one commit per story; a merged story is never built again.
+- **Amended by Feature #6j2VQPRQQ8Xff9r2, story #6jG5GQg448pJxmJ2 (2026-12-27):** when a Feature's PR is merged and stories are still to be built, added or left over, they go out in a new PR from the same branch, with `origin`'s base branch merged in first and one push before it. Never forced, never main, one commit per story.
 - **Date:** 2026-11-03
 - **Decided by:** Anudeep Sharma (F72 plan gate)
 - **Modules:** implement, story-builder, suite-runner, story-reviewer, story-pr-agent, story-understand-agent, implement-planner-agent

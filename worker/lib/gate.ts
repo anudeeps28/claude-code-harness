@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto';
 import type { Project } from './projects.js';
 import { questionsOf } from './run-questions.js';
+import { planLines } from './readers/plan-stories.js';
 import type { Question } from './readers/questions.js';
 import { loadFeature } from './board-files.js';
 import type { RunEntry } from './runs-file.js';
@@ -38,14 +39,32 @@ export function typedAnswers(project: Project, fid: string): Readonly<Record<str
   }));
 }
 
-// The ids of the typed answers that are not in the plan: those in it are the ones the last planning run started with,
-// unchanged, once that run itself has shown its gate.
-export function notInPlan(questions: readonly Question[], shown: boolean, saved: RunEntry | undefined): readonly string[] {
+// The lines of plan.md under "## Answers worked into the plan", one `- <question id>: <answer>` each.
+function workedLines(project: Project, fid: string): ReadonlySet<string> {
+  const lines = planLines(project.path, fid);
+  const from = lines.findIndex((l) => l.trim() === '## Answers worked into the plan');
+  if (from === -1) return new Set();
+  const rest = lines.slice(from + 1);
+  const to = rest.findIndex((l) => /^##?\s/.test(l));
+  return new Set((to === -1 ? rest : rest.slice(0, to)).map((l) => l.trim()));
+}
+
+// The line of a typed answer, its text as `questions.js list` prints it.
+const lineOf = (id: string, typed: string): string =>
+  `- ${id}: ${JSON.stringify(typed.replace(/[\r\n]+/g, ' ').replace(/[\x00-\x1f\x7f]/g, ''))}`;
+
+// The ids of the typed answers that are not in the plan. In it are those the plan lists with their present text, and
+// those the last planning run started with, unchanged, once that run itself has shown its gate.
+export function notInPlan(
+  project: Project, fid: string, questions: readonly Question[], shown: boolean, saved: RunEntry | undefined,
+): readonly string[] {
+  const listed = workedLines(project, fid);
   const itsGate = shown && saved?.kind === 'plan' && (saved.reached === true || saved.state === 'running');
   const worked = itsGate ? (saved.asked ?? {}) : {};
   return questions.flatMap((q) => {
     const typed = typedOf(q);
-    return typed === null || (Object.hasOwn(worked, q.id) && worked[q.id] === hashOf(typed)) ? [] : [q.id];
+    if (typed === null || listed.has(lineOf(q.id, typed))) return [];
+    return Object.hasOwn(worked, q.id) && worked[q.id] === hashOf(typed) ? [] : [q.id];
   });
 }
 
@@ -59,7 +78,7 @@ export function gateOf(project: Project, fid: string, saved: RunEntry | undefine
   const approved = header['plan-approved'] === 'yes';
   const { questions } = questionsOf(project.path, fid);
   const unanswered = openIds(questions);
-  const needsRevision = !approved && notInPlan(questions, shown, saved).length > 0;
+  const needsRevision = !approved && notInPlan(project, fid, questions, shown, saved).length > 0;
   const canApprove = shown && !approved && unanswered.length === 0 && !needsRevision && saved?.state !== 'running';
   return { shown, approved, unanswered, needsRevision, canApprove };
 }

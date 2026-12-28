@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { postJson, request } from './helpers.js';
+import { postJson, request, writeWhole } from './helpers.js';
 import type { Reply } from './helpers.js';
 import { featureState, messageOf, textOf } from './control-helpers.js';
 import { board, eventually, queueItems } from './queue-helpers.js';
@@ -58,9 +58,7 @@ export const replanScript = (after: After = 'turn'): readonly unknown[] => [...B
 
 // What the next program does: it reads stub.json as it starts.
 export function nextRuns(stub: Stub, config: StubConfig): void {
-  const file = path.join(stub.dir, 'stub.json');
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(config));
-  fs.renameSync(`${file}.tmp`, file);
+  writeWhole(path.join(stub.dir, 'stub.json'), JSON.stringify(config));
 }
 
 // A Feature as /implement leaves it at its plan gate: state from init, gate shown, a plan, questions and a task file.

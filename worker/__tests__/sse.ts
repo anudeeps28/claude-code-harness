@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { makeFolder, tempDir, tokenFor } from './helpers.js';
+import { makeFolder, tempDir, tokenFor, writeWhole } from './helpers.js';
 
 export interface SseFrame {
   readonly event: string;
@@ -129,7 +129,7 @@ export function featureStatePath(folder: string): string {
 export function tempProject(name: string, stories: readonly string[]): string {
   const folder = makeFolder(tempDir('worker-live-'), name);
   fs.mkdirSync(path.join(folder, 'tasks', 'features', 'F1'), { recursive: true });
-  fs.writeFileSync(featureStatePath(folder), featureState(stories));
+  writeWhole(featureStatePath(folder), featureState(stories));
   return folder;
 }
 
@@ -142,7 +142,7 @@ export function writeProjectsFile(home: string, projects: readonly { id: string;
 export function addFeature(folder: string, fid: string, stories: readonly string[]): string {
   const file = path.join(folder, 'tasks', 'features', fid, 'feature-state.md');
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, featureState(stories).replace(/F1/g, fid));
+  writeWhole(file, featureState(stories).replace(/F1/g, fid));
   return file;
 }
 

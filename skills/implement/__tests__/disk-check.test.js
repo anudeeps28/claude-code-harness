@@ -8,6 +8,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const { feature, ok } = require('./wanted-repo.js');
+
 const SCRIPT = path.join(__dirname, '..', 'bin', 'disk-check.js');
 const GB = 1024 ** 3;
 
@@ -157,4 +159,61 @@ test('Disk_PrOpenButBackBeforeProveIt_IsCounted', () => {
     assert.match(r.out, /plus 1 for #124/);
   }
   assert.equal(run(forFeature, { free: 8 * GB, setup: opened('shipping') }).code, 0);
+});
+
+// Story #6jG5GQg448pJxmJ2: a PR or a finish from before the last added story is not the end of the Feature.
+// `pr-opened#10` is the line of PR #10; a plain `pr-opened` is that of PR #9, the one the merged rows name.
+const logOf = (...events) => events.map((entry, i) => {
+  const [event, number = '9'] = entry.split('#');
+  return `[harness] ts=2026-11-04T10:0${i}:00Z feature=124 story=- event=${event} phase=shipping detail="${event === 'pr-opened' ? `PR #${number}` : 'x'}"\n`;
+}).join('');
+
+function mergedThenAdded(events, status, phase = 'shipping') {
+  return (d) => {
+    otherFeature(d, '124', { phase });
+    fs.appendFileSync(path.join(d, 'tasks', 'features', '124', 'feature-state.md'),
+      `story 901: status=committed merged=9\nstory 902: status=${status}\n`);
+    fs.writeFileSync(path.join(d, 'tasks', 'features', '124', 'progress.log'), logOf(...events));
+  };
+}
+
+test('a story added after the merge keeps the folder: it counts as unfinished (AC9)', () => {
+  const counted = (events, status) => {
+    const r = run(forFeature, { free: 8 * GB, setup: mergedThenAdded(events, status) });
+    assert.equal(r.code, 1, `${events.join(', ')}; the added story ${status}: ${r.out}`);
+    assert.match(r.out, /plus 1 for #124/);
+  };
+  counted(['pr-opened', 'run-finished', 'story-added'], 'pending');
+  counted(['pr-opened', 'story-added'], 'running');
+  // Committed and its pull request not open yet: the old one does not count.
+  counted(['pr-opened', 'story-added'], 'committed');
+  // Companions: a pull request or a finish after the last added story still ends it.
+  const ended = (events) => run(forFeature, { free: 8 * GB, setup: mergedThenAdded(events, 'committed') });
+  assert.equal(ended(['pr-opened', 'run-finished', 'story-added', 'pr-opened#10']).code, 0);
+  assert.equal(ended(['story-added', 'pr-opened#10', 'run-finished']).code, 0);
+});
+
+test('stories left over after the merge keep the folder: it counts as unfinished (AC9)', () => {
+  const left = (events, status) => run(forFeature, { free: 8 * GB, setup: mergedThenAdded(events, status) });
+  for (const status of ['pending', 'running']) {
+    const r = left(['pr-opened', 'run-finished'], status);
+    assert.equal(r.code, 1, `no story added, one left ${status}: ${r.out}`);
+    assert.match(r.out, /plus 1 for #124/);
+  }
+  // Companions: the second pull request ends it, and a skipped story is not one left over.
+  assert.equal(left(['pr-opened', 'run-finished', 'pr-opened#10', 'run-finished'], 'committed').code, 0);
+  assert.equal(left(['pr-opened', 'run-finished'], 'skipped').code, 0);
+});
+
+test('a dropped added story leaves a merged Feature not counted (AC9)', (t) => {
+  const h = feature(t);
+  h.write('progress.log', `${h.read('progress.log')}${logOf('pr-opened#7', 'run-finished')}`);
+  const counted = () => run(['--feature', '123', '--root', h.home], { free: 8 * GB });
+  assert.equal(counted().code, 0, `companion: before the add: ${counted().out}`);
+  ok(h.add('106'));
+  h.showGate();
+  ok(h.drop('106'));
+  assert.doesNotMatch(h.read('feature-state.md'), /^story 106:/m);
+  assert.match(h.read('progress.log'), / event=story-added /, 'the log still says a story was added');
+  assert.equal(counted().code, 0, counted().out);
 });

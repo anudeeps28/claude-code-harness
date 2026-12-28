@@ -1,4 +1,5 @@
 // What git and the code platform prove about one Feature: the only place that says what is merged.
+import { currentLog, prNumberOf } from './readers/progress-log.js';
 import { fetchBaseFor } from './base-fetch.js';
 import type { AnswerAsked } from './base-fetch.js';
 import { askPrs, knownPrs, notAsked, peekPrs } from './branch-prs.js';
@@ -87,8 +88,13 @@ export function readingsOnce(): Readings {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-// The log's lines that say a PR was opened.
-export const prLinesOf = ({ log }: FeatureFacts) => log.filter((l) => l.event === 'pr-opened');
+// The log's lines that say a PR was opened: one for each PR, the newest of each, as a PR is logged again after a later
+// push to it.
+export function prLinesOf({ log }: FeatureFacts) {
+  const lines = log.filter((l) => l.event === 'pr-opened');
+  const numbers = lines.map((l) => prNumberOf(l.detail));
+  return lines.filter((_, at) => numbers[at] === undefined || numbers.lastIndexOf(numbers[at]) === at);
+}
 
 // The last `pr-opened` line's time (ms); NaN for one with no readable time, null with no such line.
 function loggedAt(facts: FeatureFacts): number | null {
@@ -166,7 +172,7 @@ function proofOf(look: Look, work: Weighed, answer: PrAnswer | undefined): Proof
     ...(work.lacking.length > 0 ? { lacking: true } : {}),
     mergedAt: work.at,
     whole: work.whole,
-    byLog: logged !== null && !answered && !allIn,
+    byLog: currentLog(look.facts).some((l) => l.event === 'pr-opened') && !answered && !allIn,
     prLines: prLinesOf(look.facts).length,
     prListed: answer !== undefined && look.branch !== null && !notAsked(look.project, look.branch),
     ...(work.why === undefined ? {} : { why: work.why }),

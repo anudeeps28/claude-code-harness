@@ -10,7 +10,7 @@ import type { Lane } from './board-types.js';
 import type { CardControl } from './control-view.js';
 import { isAllIn, isClosed, isMerged, peekProof, prLinesOf, putRight } from './proof.js';
 import type { Proof } from './proof.js';
-import { lastRunEvent } from './readers/progress-log.js';
+import { currentLog, lastRunEvent } from './readers/progress-log.js';
 
 // Merged, or with a PR open, by what git and the code platform prove (lib/proof.ts). A build of the worker's that has
 // ended stays in its PR when that was merged and git does not show it yet.
@@ -46,7 +46,7 @@ function wasStopped(facts: FeatureFacts, ctx: Context, proof: Proof): boolean {
   const key = `${ctx.project}/${facts.fid}`;
   if (!isClosed(proof)) return false;
   const known = [ctx.live, ctx.starting, ctx.controls, ctx.planning].some((runs) => runs?.has(key) === true);
-  return givenBack(ctx, key) || (!known && lastRunEvent(facts.log) === 'run-finished');
+  return givenBack(ctx, key) || (!known && lastRunEvent(currentLog(facts)) === 'run-finished');
 }
 
 // How much of a Feature that is not merged is merged, before its line; a PR closed without a merge, after it.

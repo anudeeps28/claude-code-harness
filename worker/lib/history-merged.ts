@@ -1,6 +1,7 @@
 // Whether a Feature is merged by the stricter rule the history cleanup keeps, which the board's rule (lib/proof.ts) does
 // not widen: its log names a PR, and its last commit is on the base, or a merged PR of its branch holds every commit
 // feature-state.md records (each story's and the panel's head), so that an older PR of the branch does not count.
+import { currentLog } from './readers/progress-log.js';
 import type { FeatureFacts } from './board-files.js';
 import { isBranchName } from './git.js';
 import { askMerged, doubtMerged, isLookupBranch, peekMerged } from './merged-prs.js';
@@ -46,7 +47,7 @@ export async function platformMerge(facts: FeatureFacts, project: Project): Prom
 
 // The whole rule, after every lookup it needs has answered.
 export async function historyMerged(facts: FeatureFacts, project: Project): Promise<boolean> {
-  if (!facts.hasState || !facts.log.some((line) => line.event === 'pr-opened')) return false;
+  if (!facts.hasState || !currentLog(facts).some((line) => line.event === 'pr-opened')) return false;
   const commits = storyCommits(facts);
   const head = facts.state.header['panel-head'] || commits[commits.length - 1] || '';
   const base = facts.state.header['base'] || 'main';

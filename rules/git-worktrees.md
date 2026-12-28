@@ -97,7 +97,8 @@ After the standard `git fetch --prune` at session start (the script reads what t
    Name the `left:` ones together in one information line, with their reasons, and ask nothing about them.
    A lookup that failed, commits made after the merged PR, and a branch with no merged PR are all left. So is
    a Feature whose PR was never opened (the line says `unfinished Feature, idle <n>m` and how many commits are
-   only on this computer): removing it would lose the only copy of them, so it is never offered.
+   only on this computer): removing it would lose the only copy of them, so it is never offered. Nor is a Feature with
+   stories added or left after its merged PR that have no PR of their own yet.
 5. On `y`: run `git worktree remove <path>` then `git branch -d <name>` (not for a scratch copy, which has no
    branch of its own). After a squash merge `-d` can refuse: say so and leave the branch.
 6. On `n`: leave it — ask again next session.

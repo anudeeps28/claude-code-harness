@@ -115,7 +115,7 @@ e2e gate → PR, with one stop for you at the plan gate (a stop at every step wi
 - `--autonomous` — fully unattended: the plan gate approves itself when it has nothing to ask; an interface change is always something to ask, so with any question (a scope reading or an interface change above all) it stops like any run. NOT `--quick`.
 - `--rework <PR#>` — mode selector (not additive): re-enter an already-open, rejected PR, merge its review comments with optional typed feedback, fix on the same branch, and push so the PR updates. Its own explicit autonomous entry point.
 - `--resume <id>` — carry on a stopped run from its saved step (and review round); a committed story is never redone.
-- `--add '<what you want>'` — with a Feature id: put a story into a Feature whose plan is approved, also after its PR was merged. You approve it at a plan gate like any other, and merged stories are never built again.
+- `--add '<what you want>'` — with a Feature id: put a story into a Feature whose plan is approved, also after its PR was merged. You approve it at a plan gate like any other, and merged stories are never built again. Stories added or left after the PR was merged go out in a new PR from the same branch.
 - `--standalone` — build a story or bug that has no parent Feature.
 - `--tdd` — kept for old commands; every story is test first (tests, red, then code), so it changes nothing.
 - `--no-ship` — run everything up to the PR, then stop before any git step.
@@ -519,7 +519,7 @@ run pauses if it only shows up mid-build. In every mode.
 **Pause-anyway triggers** — the run stops and asks: a contradiction it can't reconcile, an
 irreversible action, a scope change, scope narrowing, a missing dependency, a suite that cannot run, a clash
 with the base branch, a password find, a push that fails or a password scan that fails twice, CI that has
-not answered at the time limit, a PR closed without merging or merged with work still ahead, a big repair of a
+not answered at the time limit, a PR closed without merging or merged with only a push still left, a big repair of a
 test the run did not break, or the 3-failed-attempts rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
 **The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own answers (those given at the plan gate appear under "Your answers at the plan gate", those given during the run under "Your answers during the run") — so you see every reversible call made without
@@ -680,7 +680,7 @@ Pull request operations live in a **separate** `code-platform/` layer, independe
 - `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` — Posts a reply
 - `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` — Resolves a thread
 - `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the session-start worktree cleanup offers a worktree for removal only when its PR is merged; the worker reads it for its history cleanup, and in place of `get-branch-prs.sh` where a harness has none yet)
-- `get-branch-prs.sh <BRANCH>` — Lists every PR of a branch, open, merged or closed (the worker reads it to show a Feature as In PR or Merged, and starts a waiting Feature only once each Feature it waits for is merged, or has its task closed with no PR and none of its stories on the base branch)
+- `get-branch-prs.sh <BRANCH>` — Lists every PR of a branch, open, merged or closed (`/implement` reads it too, before each push of a Feature; the worker reads it to show a Feature as In PR or Merged, and starts a waiting Feature only once each Feature it waits for is merged, or has its task closed with no PR and none of its stories on the base branch)
 - `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]` — Lists a PR's CI checks, or prints one check's log (`/implement` waits on it for a suite only CI can run)
 
 Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no platform is configured).

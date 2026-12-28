@@ -6,7 +6,7 @@ import { unstartable, waitingFor, waitingNow } from './blockers.js';
 import { checkClean, CostlyRefusal, updateBase } from './git-update.js';
 import { HttpError } from './http-json.js';
 import { KEPT_MS, onLookupAnswer } from './platform-lookup.js';
-import { isMerged, peekProof, proveFeature } from './proof.js';
+import { isAllIn, isMerged, peekProof, proveFeature } from './proof.js';
 import type { Proof } from './proof.js';
 import { readProjects } from './projects.js';
 import type { Project } from './projects.js';
@@ -51,7 +51,7 @@ type Before = () => Promise<() => Promise<void>>;
 export interface Scheduler {
   // Puts an approved Feature, or a planning request, last in Up next and returns its number. `before` runs once
   // nothing refuses the start, just before the entry is written.
-  add(project: Project, fid: string, kind?: 'plan', before?: Before): Promise<number>;
+  add(project: Project, fid: string, kind?: 'plan', before?: Before, approval?: boolean): Promise<number>;
   reorder(items: readonly QueueKey[]): void;
   drop(project: string): void;
   list(): readonly QueueItem[];
@@ -218,11 +218,14 @@ async function proofOf(project: Project, fid: string): Promise<Proof | null> {
   return facts?.hasState === true ? proveFeature(project, facts) : null;
 }
 
-// Whether a build that waits was merged, or got an open PR, since it was added.
+// Whether a build that waits was merged, or got an open PR, since it was added. One added when it had shipped already
+// was asked for all the same, unless an approval added it: that one leaves when there is nothing to build, all its work
+// being on the base branch.
 async function shippedSince(project: Project, entry: QueueEntry): Promise<boolean> {
-  if (entry.over === true || entry.kind === 'plan' || entry.resume === true) return false;
+  if (entry.kind === 'plan' || entry.resume === true || (entry.over === true && entry.approval !== true)) return false;
   const proof = await proofOf(project, entry.fid);
-  return proof !== null && (isMerged(proof) || proof.openPr !== null);
+  if (proof === null) return false;
+  return entry.over === true ? isAllIn(proof) : isMerged(proof) || proof.openPr !== null;
 }
 
 // What a pass learns from one entry: 'full' when it waits for a slot only, 'held' when it waits for a blocker or its
@@ -356,6 +359,7 @@ interface Added {
   readonly fid: string;
   readonly kind?: 'plan' | undefined;
   readonly before?: Before | undefined;
+  readonly approval?: boolean | undefined;
 }
 
 // The same as far as it is known now: what the person could see when they added it.
@@ -366,9 +370,10 @@ async function shownShipped(project: Project, fid: string): Promise<boolean> {
   return isMerged(proof) || proof.openPr !== null;
 }
 
-async function add(options: SchedulerOptions, state: State, { project, fid, kind, before }: Added): Promise<number> {
+async function add(options: SchedulerOptions, state: State, { project, fid, kind, before, approval }: Added): Promise<number> {
   await options.runs.check(project, fid, kind);
-  const added = { project: project.id, fid, kind, over: (await shownShipped(project, fid)) || featureOver(project, fid) };
+  const over = (await shownShipped(project, fid)) || featureOver(project, fid);
+  const added = { project: project.id, fid, kind, over, ...(approval === true ? { approval } : {}) };
   checkAddable(options.home, added);
   const undo = await before?.();
   let position: number;
@@ -403,7 +408,7 @@ export function createScheduler(options: SchedulerOptions): Scheduler {
   tick.unref();
   const stopAnswers = onLookupAnswer(() => wake(options, state));
   return {
-    add: (project, fid, kind, before) => add(options, state, { project, fid, kind, before }),
+    add: (project, fid, kind, before, approval) => add(options, state, { project, fid, kind, before, approval }),
     reorder: (items) => {
       const before = orderOf(home);
       reorderQueue(home, items);

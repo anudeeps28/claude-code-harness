@@ -29,6 +29,15 @@ function outsideFences(lines: readonly string[]): readonly string[] {
   return outside;
 }
 
+// The lines of the Feature's plan.md; none when it cannot be read.
+export function planLines(projectDir: string, fid: string): readonly string[] {
+  const folder = checkedFolder(projectDir, 'features', fid);
+  if (folder.dir === null) return [];
+  const { text, warning } = readFeatureText(path.join(folder.dir, 'plan.md'), ['tasks', 'features', fid, 'plan.md'].join('/'));
+  if (warning !== undefined) console.warn(warning);
+  return (text ?? '').split(/\r?\n/);
+}
+
 // A project with no plan.md has no stories here and nothing unread.
 export function planStories(projectDir: string, fid: string): PlanStories {
   const folder = checkedFolder(projectDir, 'features', fid);

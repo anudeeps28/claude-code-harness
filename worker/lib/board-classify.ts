@@ -10,7 +10,7 @@ import { atGate } from './readers/feature-state.js';
 import { isAllIn, isClosed, prLinesOf } from './proof.js';
 import type { peekProof, Proof, RefsOf } from './proof.js';
 import { usableBase } from './readers/git-proof.js';
-import { lastRunEvent } from './readers/progress-log.js';
+import { currentLog, lastRunEvent } from './readers/progress-log.js';
 import type { TrackerItem } from './readers/tracker-local.js';
 import type { LiveView } from './watchdog.js';
 
@@ -166,7 +166,7 @@ export function card(facts: FeatureFacts, ctx: Context, options: CardOptions): B
 // The work is finished and no PR was opened: it is never Merged, and closing its task is what completes it.
 export function finishedWithoutPr(facts: FeatureFacts, ctx: Context, proof: Proof): Placed | null {
   const logged = prLinesOf(facts).length > 0;
-  if (proof.broughtByPr || (logged && !proof.answered) || lastRunEvent(facts.log) !== 'run-finished') return null;
+  if (proof.broughtByPr || (logged && !proof.answered) || lastRunEvent(currentLog(facts)) !== 'run-finished') return null;
   if (ctx.task?.state === 'closed') return { column: 'completed', card: card(facts, ctx, { status: NO_PR, dot: 'done', lane: 'completed' }) };
   // It had a PR, which was closed: a stopped build (lib/board-place.ts).
   if (isClosed(proof)) return null;
@@ -197,7 +197,7 @@ export async function inPrCard(facts: FeatureFacts, ctx: Context, number: number
   const warnings = (await usableBase(ctx.dir, base)) === false
     ? [`${ctx.project}: tasks/features/${facts.fid}: base "${base}" is not a valid branch name, so the merge was not checked`] : [];
   // The code platform's number counts; the log's words only where it cannot say.
-  const detail = number === null ? (facts.log.find((l) => l.event === 'pr-opened')?.detail ?? '') : `PR #${number}`;
+  const detail = number === null ? (currentLog(facts).find((l) => l.event === 'pr-opened')?.detail ?? '') : `PR #${number}`;
   const status = detail.startsWith('PR') ? detail : 'PR open';
   return { column: 'inPr', card: card(facts, ctx, { status, dot: 'pr', line: prLine(detail), lane: 'inPr' }), warnings };
 }

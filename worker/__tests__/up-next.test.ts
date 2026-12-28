@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cleanup, git, request } from './helpers.js';
+import { cleanup, git, request, writeWhole } from './helpers.js';
 import { closeTask } from './finished-helpers.js';
 import { claimFeature, features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
@@ -27,7 +27,7 @@ test('AC4 a Feature in Up next is in that column with its number, whatever its o
     await queue(rig, 'proj', 'F1');
     await built(rig, 'F1');
     for (const fid of ['F2', 'F3', 'F4']) await queue(rig, 'proj', fid);
-    const state = (fid: string, story: string) => fs.writeFileSync(path.join(featureDir(project, fid), 'feature-state.md'), featureState([story]).replace(/F1/g, fid));
+    const state = (fid: string, story: string) => writeWhole(path.join(featureDir(project, fid), 'feature-state.md'), featureState([story]).replace(/F1/g, fid));
     state('F2', RUNNING_S1);
     state('F3', 'story S1: status=stuck title=First story blockers= attempts=3');
     for (const [fid, position] of [['F2', 1], ['F3', 2], ['F4', 3]] as const) {
@@ -52,8 +52,8 @@ test('AC4 a waiting Feature that a terminal build left stuck or with a question 
       fs.appendFileSync(path.join(featureDir(project, fid), 'progress.log'), line);
     }
     const stuck = featureState(['story S1: status=stuck title=First story blockers= attempts=3']).replace(/F1/g, 'F2');
-    fs.writeFileSync(path.join(featureDir(project, 'F2'), 'feature-state.md'), stuck);
-    fs.writeFileSync(path.join(featureDir(project, 'F3'), 'questions.json'), '[{"id":"q1","text":"Which?","answer":null}]');
+    writeWhole(path.join(featureDir(project, 'F2'), 'feature-state.md'), stuck);
+    writeWhole(path.join(featureDir(project, 'F3'), 'questions.json'), '[{"id":"q1","text":"Which?","answer":null}]');
     for (const [fid, position, status] of [['F2', 1, 'Stuck'], ['F3', 2, 'Question']] as const) {
       const card = await cardOf(rig.worker.port, 'proj', fid);
       assert.deepEqual([card.column, card.position, card.status], ['upNext', position, status], fid);
@@ -119,7 +119,7 @@ test('AC10 your place in the list beats a branch and folder, a PR beats your pla
     const file = path.join(rig.home, 'queue.json');
     const saved = JSON.parse(queueFile(rig.home)) as { items: ReadonlyArray<{ fid: string }> };
     const items = saved.items.map((item) => (item.fid === 'F4' ? { ...item, parked: true } : item));
-    fs.writeFileSync(file, JSON.stringify({ ...saved, items }));
+    writeWhole(file, JSON.stringify({ ...saved, items }));
     assert.deepEqual(await shown('F4'), ['upNext', null], 'F4: parked, although its branch and folder are there');
     mergeCommit(project, work['F4']!.head);
     await columnIs('F4', 'merged', 'F4: merged beats its place');

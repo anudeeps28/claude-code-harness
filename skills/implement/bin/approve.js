@@ -72,7 +72,7 @@ function withRecommended(list) {
 function appendText(file, text) {
   const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   const gap = old === '' || old.endsWith('\n') ? '' : '\n';
-  fs.writeFileSync(file, old + gap + text);
+  questions.writeFileAtomic(file, old + gap + text);
 }
 
 // "<question> → <answer>": the only " → " in the line, so run-report.js knows where the answer starts.
@@ -159,7 +159,7 @@ function markApproved(deps, root, scope, facts) {
   const next = /^plan-approved: .*$/m.test(head)
     ? head.replace(/^plan-approved: .*$/m, 'plan-approved: yes')
     : head.replace(/^(gate-shown: .*)$/m, '$1\nplan-approved: yes');
-  fs.writeFileSync(file, next + text.slice(head.length));
+  questions.writeFileAtomic(file, next + text.slice(head.length));
 }
 
 // The questions of this gate: an added story's gate leaves out the ones answered before the first add

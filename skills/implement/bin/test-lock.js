@@ -31,17 +31,22 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
 const { setInterval, clearInterval } = require('node:timers');
 
 const POLL_MS = 200;
+// What Windows says of a rename onto a folder, or of a new one a virus scanner holds; and how long `run` takes
+// that for "busy" before naming it as a fault.
+const REFUSED_CODES = ['EPERM', 'EACCES', 'EBUSY'];
+const REFUSED_MS = 2000;
 const envMs = (name, dflt) => {
   const v = Number(process.env[name]);
   return Number.isFinite(v) && v > 0 ? v : dflt;
 };
 // A lock dir with no owner file is one left by a crash, or by a lock made by hand (a plain `mkdir`).
-// It is broken only when it is empty (or holds nothing but an unreadable `owner`) AND is older than the
-// grace below (20 minutes); one holding anything else is never touched (see judgeStale).
+// It is broken only when it is empty AND is older than the grace below (20 minutes); one holding anything
+// is never touched (see judgeStale).
 const maxWaitMs = () => envMs('TEST_LOCK_TIMEOUT_MS', 60 * 60 * 1000);
 const noOwnerGraceMs = () => envMs('TEST_LOCK_GRACE_MS', 20 * 60 * 1000);
 const beatMs = () => envMs('TEST_LOCK_BEAT_MS', 60 * 1000);
@@ -64,41 +69,101 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
-// What a waiter judged: null when the lock is not stale, else the owner it saw (null text for a lock
-// that never got an owner file). breakJudged removes only a lock that still matches this.
+// What a waiter judged: null when the lock is not stale, else the owner it saw (null text for an empty lock).
 function judgeStale(lock) {
   const owner = readOwner(lock);
   if (!owner) {
     try {
-      // Ownerless: broken only when it is empty or holds nothing but an unreadable `owner` (a crash
-      // leftover). A folder with anything else in it is not ours: it is left alone and waited on.
-      if (fs.readdirSync(lock).some((name) => name !== 'owner')) return null;
+      // Ownerless: broken only when empty (a crash leftover). A folder with anything in it is not ours: it is
+      // left alone and waited on.
+      if (fs.readdirSync(lock).length > 0) return null;
       return Date.now() - fs.statSync(lock).mtimeMs > noOwnerGraceMs() ? { owner: null } : null;
     } catch { return null; }
   }
   // A pid means something only on the host AND the platform that wrote it (WSL and Windows share a
   // hostname but not a pid namespace).
-  return owner.host === os.hostname() && owner.platform === process.platform && !pidAlive(owner.pid) ? { owner: owner.text } : null;
+  if (owner.host !== os.hostname() || owner.platform !== process.platform || pidAlive(owner.pid)) return null;
+  // Read again now that its process is known to be gone: it may have released the lock just before, and the
+  // lock at this path be another's.
+  return readOwner(lock)?.text === owner.text ? { owner: owner.text } : null;
 }
 
-// Move the lock aside (of several waiters only one rename succeeds), look at whose it is, and remove it
-// only when it is the one that was judged. Another owner's lock is put back if its path is still free;
-// if it is not, it is left aside and the caller retries.
-// Known residual race, accepted: a live lock moved aside here while a third session takes the freed path.
-// It needs a crashed owner and three concurrent waiters; if it happens, two commands run at once.
-function breakJudged(lock, judged) {
-  const aside = `${lock}.dead-${process.pid}-${Date.now()}`;
-  try { fs.renameSync(lock, aside); } catch { return 'gone'; }
-  const now = readOwner(aside);
-  const same = judged.owner === null ? now === null : now !== null && now.text === judged.owner;
-  if (same) {
-    fs.rmSync(aside, { recursive: true, force: true });
-    return 'broken';
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+// Removes a lock that is the caller's to remove, and says whether it did. It only ever moves it aside and then
+// deletes the moved folder, so nothing is deleted at the lock's path, where another's lock may be by then. A
+// move that is refused (Windows, while another reads the owner) is tried again for a moment; after that the
+// lock stays whole, owner file included, and is broken as a dead owner's once this process has ended.
+function release(lock) {
+  const aside = `${lock}.done-${process.pid}-${Date.now()}`;
+  for (let tries = 1; ; tries += 1) {
+    try {
+      fs.renameSync(lock, aside);
+      break;
+    } catch (e) {
+      if (e.code === 'ENOENT') return true;
+      if (tries >= 20) return false;
+      pause(5 * tries);
+    }
   }
   try {
-    if (!fs.existsSync(lock)) { fs.renameSync(aside, lock); return 'restored'; }
-  } catch { /* fall through */ }
-  return 'kept';
+    fs.rmSync(aside, { recursive: true, force: true, maxRetries: 10 });
+  } catch { /* a leftover beside the lock: swept by a later holder */ }
+  return true;
+}
+
+// The names the lock makes beside itself: a lock being built, one being removed, a breaking guard (with its own).
+const LEFTOVER = /^(\d+\.tmp|done-[\d-]+|break-[0-9a-f]{12}-\d+(\..+)?)$/;
+
+// Removes what dead processes left beside the lock; only its new holder calls it. Each leftover is judged like a
+// lock (its owner's process gone, on this host). A guard may go then too: while the holder lives, no dead
+// owner's lock is at the path, and none that was there comes back.
+function sweep(lock) {
+  try {
+    const prefix = `${path.basename(lock)}.`;
+    for (const name of fs.readdirSync(path.dirname(lock))) {
+      if (!name.startsWith(prefix) || !LEFTOVER.test(name.slice(prefix.length))) continue;
+      const left = path.join(path.dirname(lock), name);
+      if (judgeStale(left)) fs.rmSync(left, { recursive: true, force: true });
+    }
+  } catch { /* tidying only: the next holder tries again */ }
+}
+
+// The guard of breaking one dead owner's lock: "<lock>.break-<owner>-<n>", itself a lock, taken only when every
+// lower number is held by a dead process. Returns { guard, below }, or null while another is breaking.
+function takeGuard(lock, ownerText) {
+  const base = `${lock}.break-${createHash('sha1').update(ownerText).digest('hex').slice(0, 12)}`;
+  const below = [];
+  for (let n = 1; ; n += 1) {
+    const guard = `${base}-${n}`;
+    try {
+      if (tryTake(guard)) return { guard, below };
+    } catch { return null; }
+    if (!judgeStale(guard)) return null;
+    below.push(guard);
+  }
+}
+
+// Why a live owner's lock is never moved. An empty lock goes by rmdir, which takes only an empty folder, and a
+// taken lock is never empty. A dead owner's lock is removed only by the holder of its guard, after judging it
+// again: its owner cannot release it, nobody else may remove it, and tryTake cannot replace it, so it is still
+// that lock when it is moved. A guard is never broken, only outnumbered, so a breaker that died blocks nobody;
+// lower numbers are cleared only once the lock is gone for good.
+function breakJudged(lock, judged) {
+  if (judged.owner === null) {
+    try { fs.rmdirSync(lock); return 'broken'; } catch { return 'kept'; }
+  }
+  const held = takeGuard(lock, judged.owner);
+  if (!held) return 'kept';
+  let broken = false;
+  try {
+    if (judgeStale(lock)?.owner === judged.owner) broken = release(lock);
+  } finally {
+    const now = readOwner(lock);
+    const gone = broken || !fs.existsSync(lock) || (now !== null && now.text !== judged.owner);
+    for (const guard of gone ? [...held.below, held.guard] : [held.guard]) release(guard);
+  }
+  return broken ? 'broken' : 'kept';
 }
 
 // The lock is built next to its path with its owner inside, then renamed into place: the rename fails
@@ -116,9 +181,11 @@ function tryTake(lock) {
     fs.renameSync(tmp, lock);
   } catch (e) {
     fs.rmSync(tmp, { recursive: true, force: true });
-    if (fs.existsSync(lock)) return false; // another session got there first
+    // Another session got there first; it may have released the lock again already.
+    if (e.code === 'ENOTEMPTY' || e.code === 'EEXIST' || fs.existsSync(lock)) return false;
     throw e;
   }
+  sweep(lock);
   return true;
 }
 
@@ -126,13 +193,17 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function acquire(lock) {
   const deadline = Date.now() + maxWaitMs();
+  let refusedSince = null;
   for (;;) {
-    if (tryTake(lock)) return;
-    const judged = judgeStale(lock);
-    if (judged) {
-      breakJudged(lock, judged);
-      continue;
+    try {
+      if (tryTake(lock)) return;
+      refusedSince = null;
+    } catch (e) {
+      refusedSince ??= Date.now();
+      if (!REFUSED_CODES.includes(e.code) || Date.now() - refusedSince >= REFUSED_MS) throw e;
     }
+    const judged = judgeStale(lock);
+    if (judged && breakJudged(lock, judged) === 'broken') continue;
     if (Date.now() >= deadline) {
       const owner = readOwner(lock);
       die(3, `lock held: ${lock} by ${owner ? owner.text : 'an unknown owner'}`);
@@ -244,22 +315,22 @@ async function main() {
   fs.mkdirSync(path.dirname(path.resolve(lock)), { recursive: true });
   await acquire(lock);
   let released = false;
-  const release = () => {
+  const free = () => {
     if (released) return;
     released = true;
-    fs.rmSync(lock, { recursive: true, force: true });
+    release(lock);
   };
   let running = null;
   // The command runs as an async child, so these handlers do run while it does: stop it, release, exit.
   // A hard kill of this process (SIGKILL, power loss) cannot run them; the lock is then broken by the
   // next waiter, because its owner pid is gone.
-  process.on('SIGINT', () => { if (running) killChild(running); release(); process.exit(130); });
-  process.on('SIGTERM', () => { if (running) killChild(running); release(); process.exit(143); });
+  process.on('SIGINT', () => { if (running) killChild(running); free(); process.exit(130); });
+  process.on('SIGTERM', () => { if (running) killChild(running); free(); process.exit(143); });
   let code = 1;
   try {
     code = await runCommand(cmd, (c) => { running = c; });
   } finally {
-    release();
+    free();
     clearInterval(timer);
   }
   process.exit(code);
@@ -267,4 +338,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { tryTake, judgeStale, breakJudged, describeExit, killTreeCommand };
+module.exports = { tryTake, judgeStale, breakJudged, release, describeExit, killTreeCommand };

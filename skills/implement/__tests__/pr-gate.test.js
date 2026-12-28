@@ -832,3 +832,49 @@ test('Gate_ShortenedReport_KeepsTheProtectedParts_AndIsAccepted', () => {
   const r = run(s);
   assert.strictEqual(r.code, 0, r.out);
 });
+
+// Story #6jG5GQg448pJxmJ2: a later pull request of a Feature.
+
+test('the proofs of this pull request only (AC6)', () => {
+  const s = setup({ gate: ['- 202.1: met; broke: red'] });
+  const fdir = path.join(s.root, 'tasks', 'features', '1');
+  const proveIt = (lines) => fs.writeFileSync(path.join(fdir, 'prove-it.md'), `# Prove it\n\nafter-pr: #7\n\n## Gate\n\n${lines.join('\n')}\n`);
+  proveIt(['- 202.1: met; broke: red']);
+  const state = path.join(fdir, 'feature-state.md');
+  // 201 went out in the first pull request. So did 203, a repair story, which this body does not list.
+  fs.writeFileSync(state, `${fs.readFileSync(state, 'utf8').replace('title=Orders', 'title=Orders merged=7')
+  }story 203: status=committed title=Repair merged=7 added=Old_Rounding\n`);
+  fs.appendFileSync(path.join(fdir, 'plan.md'), `\n## Story #203 — Repair\n\n${STRATEGY(1)}`);
+  // The first pull request's review status is still there.
+  fs.mkdirSync(path.join(fdir, 'review'));
+  fs.writeFileSync(path.join(fdir, 'review', 'status.log'), 'evaluator DONE\nsecurity DONE\n');
+  const open = run(s);
+  assert.equal(open.code, 0, open.out);
+  assert.match(open.out, /^gate: open$/m);
+
+  // With the new story's proof taken away, the old status proves nothing.
+  proveIt(ALL_MET.slice(0, 2));
+  const closed = run(s);
+  assert.equal(closed.code, 1, closed.out);
+  assert.match(closed.out, /^refused: 202\.1 \("Criterion 1 holds"\) has no line in prove-it\.md's Gate list$/m);
+  assert.match(closed.out, /^gate: closed, 1 to fix$/m);
+});
+
+test('a proof from before the last merged pull request is refused (AC6)', () => {
+  const s = setup({ gate: ['- F.1: met; broke: red'], feature: 1 });
+  const fdir = path.join(s.root, 'tasks', 'features', '1');
+  const state = path.join(fdir, 'feature-state.md');
+  // 201 went out in PR #7 and 202 in PR #8. What is left to prove is the Feature's own criterion.
+  fs.writeFileSync(state, fs.readFileSync(state, 'utf8')
+    .replace('title=Orders', 'title=Orders merged=7').replace('title=Status', 'title=Status merged=8'));
+  const proveIt = (mark) => fs.writeFileSync(path.join(fdir, 'prove-it.md'), `# Prove it\n\n${mark}## Gate\n\n- F.1: met; broke: red\n`);
+
+  for (const old of ['', 'after-pr: #7\n\n']) {
+    proveIt(old);
+    const r = run(s);
+    assert.equal(r.code, 1, `${JSON.stringify(old)}: ${r.out}`);
+    assert.match(r.out, /^refused: prove-it\.md was not written after PR #8 was merged/m);
+  }
+  proveIt('after-pr: #8\n\n');
+  assert.equal(run(s).code, 0, run(s).out);
+});

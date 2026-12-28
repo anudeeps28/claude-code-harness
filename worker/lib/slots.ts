@@ -7,7 +7,7 @@ import type { Project } from './projects.js';
 import { isClosed, isMerged, lastProof, peekProof, readingsOnce } from './proof.js';
 import type { Proof, Readings } from './proof.js';
 import { readTrackerItems } from './readers/tracker-local.js';
-import { lastRunEvent } from './readers/progress-log.js';
+import { carriedOn, currentLog, lastRunEvent, prNumberOf } from './readers/progress-log.js';
 import type { ProgressLine } from './readers/progress-log.js';
 import { runKey, unknownKeys, updateRun } from './runs-file.js';
 import type { RunEntry, SavedRuns } from './runs-file.js';
@@ -20,14 +20,16 @@ const ciPaid = (facts: FeatureFacts): boolean => !leftToCi(facts) || logged(fact
 
 // Whether the PR this line names is known to be closed without a merge.
 function namesClosed(proof: Proof, { detail }: ProgressLine): boolean {
-  const number = /#(\d+)/.exec(detail)?.[1];
+  const number = prNumberOf(detail);
   return number === undefined ? isClosed(proof) : proof.closed?.includes(Number(number)) === true;
 }
 
-// The Feature's files as they count for the run that began at `began` (ms): without the PR of an earlier run, and the
-// finish after it, once that PR is known to be closed without a merge. The log's times are in whole seconds.
+// The Feature's files as they count for the run that began at `began` (ms): without a PR or finish from before work
+// still to do or done since, and without the PR of an earlier run, and the finish after it, once that PR is known to be
+// closed without a merge. The log's times are in whole seconds.
 function factsOf(project: Project, fid: string, began: number | undefined): FeatureFacts | null {
-  const facts = loadFeature(project.path, project.id, fid).value;
+  const read = loadFeature(project.path, project.id, fid).value;
+  const facts = read === null ? null : { ...read, log: currentLog(read) };
   const proof = lastProof(project, fid);
   if (facts === null || proof === undefined || began === undefined) return facts;
   const from = Math.floor(began / 1000) * 1000;
@@ -72,6 +74,9 @@ function provenShipped(project: Project, entry: RunEntry): boolean {
   if (proof === undefined) return false;
   if (isMerged(proof)) return true;
   if (proof.openPr === null || entry.control !== undefined || entry.asks === true) return false;
+  // An open PR from before a story still to be built is no end of it.
+  const read = loadFeature(project.path, project.id, entry.fid).value;
+  if (read !== null && carriedOn(read)) return false;
   const facts = factsOf(project, entry.fid, entry.startedBy);
   return facts !== null && ciPaid(facts);
 }

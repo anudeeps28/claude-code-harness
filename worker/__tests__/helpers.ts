@@ -246,6 +246,22 @@ export function postJson(port: number, urlPath: string, body: unknown): Promise<
   });
 }
 
+// Puts a file in place whole, as the scripts do: a running worker never reads it empty or half-written. Windows
+// refuses the rename while the file is being read, so it is tried again for a moment.
+export function writeWhole(file: string, text: string): void {
+  const temp = `${file}.tmp`;
+  fs.writeFileSync(temp, text);
+  for (let tries = 1; ; tries += 1) {
+    try {
+      fs.renameSync(temp, file);
+      return;
+    } catch (error) {
+      if (tries >= 20) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 * tries);
+    }
+  }
+}
+
 export function tempDir(prefix = 'worker-test-'): string {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }

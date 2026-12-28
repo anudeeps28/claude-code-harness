@@ -13,7 +13,7 @@ import { notAsked } from './branch-prs.js';
 import type { Project } from './projects.js';
 import { isAllIn, lastProof, prLinesOf, proveFeature } from './proof.js';
 import type { Proof } from './proof.js';
-import { lastRunEvent } from './readers/progress-log.js';
+import { currentLog, lastRunEvent } from './readers/progress-log.js';
 import type { TrackerItem } from './readers/tracker-local.js';
 
 interface Blocker {
@@ -57,7 +57,7 @@ const waits = (blocker: Blocker, note?: string, merged = false): string =>
   `${startsAfter(blocker.name, merged)}${note === undefined ? '' : ` · ${note}`}`;
 
 function hopeless({ id, facts, item }: Blocker): string | undefined {
-  const none = item === undefined && (facts === null || facts.hasState === false || lastRunEvent(facts.log) === 'run-finished');
+  const none = item === undefined && (facts === null || facts.hasState === false || lastRunEvent(currentLog(facts)) === 'run-finished');
   return none ? `it has no task file tasks/issues/${id}.md to close` : undefined;
 }
 

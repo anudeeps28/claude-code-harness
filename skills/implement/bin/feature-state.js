@@ -176,8 +176,6 @@ const STORY_KEYS = ['status', 'step', 'title', 'blockers', 'base', 'commit', 'at
   'started', 'finished', 'findings', 'tests', 'agents', 'tokens', 'models', 'reason'];
 
 function writeState(root, fid, state) {
-  const file = stateFile(root, fid);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   const header = { ...state.header, updated: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z') };
   const lines = [`# Feature state — ${fid}`, ''];
   for (const [k, v] of Object.entries(header)) for (const one of [v].flat()) lines.push(`${k}: ${clean(one)}`);
@@ -186,7 +184,7 @@ function writeState(root, fid, state) {
     const keys = [...STORY_KEYS.filter((k) => k in s), ...Object.keys(s).filter((k) => k !== 'id' && !STORY_KEYS.includes(k))];
     lines.push(`story ${s.id}: ${keys.map((k) => `${k}=${clean(s[k], true)}`).join(' ')}`);
   }
-  fs.writeFileSync(file, lines.join('\n') + '\n');
+  questions.writeFileAtomic(stateFile(root, fid), lines.join('\n') + '\n');
 }
 
 const blockersOf = (s) => (s.blockers ? s.blockers.split(',').filter(Boolean) : []);

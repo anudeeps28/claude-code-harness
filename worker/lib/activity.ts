@@ -3,6 +3,7 @@ import { featureFolders, loadFeature } from './board-files.js';
 import type { FeatureFacts } from './board-files.js';
 import { prLine } from './board-line.js';
 import type { Project } from './projects.js';
+import { prNumberOf } from './readers/progress-log.js';
 import type { ProgressLine } from './readers/progress-log.js';
 
 const NEWEST = 8;
@@ -65,9 +66,15 @@ interface Timed {
   readonly event: ActivityEvent;
 }
 
+// A PR is logged again after a later push to it: only the first line of each tells that it was opened.
+function withoutRepeats(log: readonly ProgressLine[]): readonly ProgressLine[] {
+  const numbers = log.map((l) => (l.event === 'pr-opened' ? prNumberOf(l.detail) : undefined));
+  return log.filter((_, at) => numbers[at] === undefined || numbers.indexOf(numbers[at]) === at);
+}
+
 // The last line comes first, so that of two lines with one time the later one counts as newer.
 function eventsOf(project: string, facts: FeatureFacts): readonly Timed[] {
-  return [...facts.log].reverse().flatMap((line): Timed[] => {
+  return [...withoutRepeats(facts.log)].reverse().flatMap((line): Timed[] => {
     const at = TIME.test(line.ts) ? Date.parse(line.ts) : Number.NaN;
     const told = Number.isNaN(at) ? null : tell(line, facts);
     return told === null ? [] : [{ at, event: { ts: line.ts, project, fid: facts.fid, ...told } }];

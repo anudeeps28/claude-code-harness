@@ -521,3 +521,31 @@ test('AC6 no click, no start', async () => {
     await rig.dispose();
   }
 });
+
+// Story #6jG5GQg448pJxmJ2: a PR or a finish from before the last added story does not end the build.
+test('AC8 a parked build of an added story stays in Up next, whatever its old pull request says', async () => {
+  // F1 has a story to build beside a merged one; F2 has its only story committed.
+  const project = runProject('proj', {
+    F1: { story: 'story S0: status=committed title=Old blockers= attempts=1 merged=7\nstory S1: status=pending title=New blockers= attempts=0' },
+    F2: { story: 'story S1: status=committed title=First blockers= commit=abc1234 attempts=1' },
+  });
+  const line = (fid: string, event: string): string =>
+    `[harness] ts=2026-12-10T10:00:00Z feature=${fid} event=${event} phase=shipping detail="PR #7"\n`;
+  const log = (fid: string): string => path.join(project, 'tasks', 'features', fid, 'progress.log');
+  fs.writeFileSync(log('F1'), line('F1', 'pr-opened') + line('F1', 'run-finished') + line('F1', 'story-added'));
+  // F2 has no story added since: it is over, so it shows that the parked entries have been looked at.
+  fs.writeFileSync(log('F2'), line('F2', 'story-added') + line('F2', 'pr-opened') + line('F2', 'run-finished'));
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  let next: Awaited<ReturnType<Rig['again']>> | undefined;
+  try {
+    await rig.worker.stop();
+    const items = [{ project: 'proj', fid: 'F1', parked: true }, { project: 'proj', fid: 'F2', parked: true }];
+    fs.writeFileSync(path.join(rig.home, 'queue.json'), JSON.stringify({ items }));
+    next = await rig.again();
+    await eventually(() => (queueFile(rig.home).includes('"F2"') ? undefined : true), 'the one that is over leaves the list');
+    assert.match(queueFile(rig.home), /"F1"/, 'the one with a story added since stays parked');
+  } finally {
+    await next?.stop();
+    await rig.dispose();
+  }
+});

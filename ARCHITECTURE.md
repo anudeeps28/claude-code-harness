@@ -286,7 +286,7 @@ A fixed single line, printed in the terminal and appended to `tasks/features/<fi
 | `review-done` | each panel reviewer, with its finding count |
 | `suite-run` | each whole-suite run, with its duration and result (written only by `bin/suite-runs.js`) |
 | `proof` | each criterion: met / not met / needs-person |
-| `branch-pushed` | the run's one push before the PR, with what the password scan said (a fix after a red CI run, or a story added then, pushes to the open PR again) |
+| `branch-pushed` | the run's one push before each of its PRs, with what the password scan said (a fix after a red CI run, or a story added then, pushes to the open PR again) |
 | `pr-opened` | with the PR number |
 | `ci-waiting` / `ci-result` | a suite left to CI: waiting for its check, and each answer (`passed`, `failed`, `ran nothing`, `tests skipped`, `missing`); `run-finished` comes only after CI passed, or the person's `open-pr` |
 

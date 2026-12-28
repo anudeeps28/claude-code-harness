@@ -1404,10 +1404,15 @@ test('Approve_TakeRecommendedCrashBeforeQuestionsJson_RerunKeepsRecommendedMark'
   const dir = gateFeature({ q1: 'orders', q2: null });
   const folder = featureFolder(dir);
   fs.writeFileSync(path.join(folder, 'decisions-log.md'), '');
-  fs.chmodSync(folder, 0o555);          // questions.json (a temp file and a rename) cannot be written; plan.md and the log can
-  let crashed;
-  try { crashed = approve(dir, '--take-recommended', '--tracker-dir', stubAdapter().folder); } finally { fs.chmodSync(folder, 0o755); }
-  assert.notEqual(crashed.code, 0, crashed.out);
+  // Only the rename that puts questions.json in place fails; plan.md and the log are written.
+  const preload = path.join(dir, 'crash.js');
+  fs.writeFileSync(preload, `const fs = require('node:fs');
+const rename = fs.renameSync;
+fs.renameSync = (from, to) => { if (String(to).endsWith('questions.json')) throw new Error('crash before questions.json'); rename(from, to); };
+`);
+  const crashed = spawnSync(process.execPath, ['-r', preload, SCRIPT, 'approve', '--feature', '123', '--take-recommended', '--tracker-dir', stubAdapter().folder, '--root', dir], { encoding: 'utf8' });
+  assert.equal(crashed.status, 1, crashed.stdout + crashed.stderr);
+  assert.match(crashed.stdout + crashed.stderr, /crash before questions\.json/, 'companion: it stopped at questions.json');
   assert.match(readText(folder, 'plan.md'), /^## Answers$/m, 'the plan and the log are written before questions.json');
   assert.ok(lines(readText(folder, 'decisions-log.md')).includes(`- [plan-gate] ${Q2_TEXT} → Label nearest (recommended answer taken at the plan gate)`));
   assert.equal(JSON.parse(readText(folder, 'questions.json')).find((q) => q.id === 'q2').answer, null, 'the null is still there');
