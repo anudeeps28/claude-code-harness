@@ -28,6 +28,34 @@ function featureFrames(parser: SseParser) {
   return parser.frames.filter((f) => f.event === 'feature');
 }
 
+// A busy run saves several steps a second, and no card shows anything of them: the board of every project is not
+// built for one.
+test('a write to steps.jsonl tells of the step and builds no board', async () => {
+  const folder = tempProject('proj', [PENDING_S1]);
+  const build = boardOf([{ id: 'proj', path: folder }]);
+  let built = 0;
+  const hub: EventHub = createEventHub({ board: () => (built += 1, build()) });
+  const c = client();
+  try {
+    await hub.addClient(c.stream);
+    const before = built;
+    fs.appendFileSync(path.join(folder, 'tasks', 'features', 'F1', 'steps.jsonl'), '{"v":1,"n":1}\n');
+    hub.notify({ project: 'proj', relPath: 'tasks/features/F1/steps.jsonl' });
+    const detail = await waitFor(() => c.parser.frames.find((f) => f.event === 'detail'), 2000, 'the step news');
+    assert.deepEqual(detail.data, { project: 'proj', fid: 'F1' });
+    // Timing is the criterion: a board for this write would have been built by the debounce, long before now.
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(built, before, 'no board was built');
+    // Companion: a write to any other file of the Feature still builds one.
+    hub.notify({ project: 'proj', relPath: 'tasks/features/F1/feature-state.md' });
+    await waitFor(() => (built > before ? true : undefined), 2000, 'the board for the state file');
+  } finally {
+    hub.close();
+    c.stream.destroy();
+    cleanup(path.dirname(folder));
+  }
+});
+
 test('a burst of writes gives one event with the last state (AC5)', async () => {
   const folder = tempProject('proj', [PENDING_S1]);
   const hub: EventHub = createEventHub({ board: boardOf([{ id: 'proj', path: folder }]) });

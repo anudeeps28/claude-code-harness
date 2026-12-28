@@ -4,9 +4,10 @@ import { useId } from 'react';
 import type { BoardCard } from '../../worker-client/index.js';
 import { ActionButton, routeOf } from './ActionButton.js';
 import { Button } from './Button.js';
+import { WORKER_WORDS } from './worker-words.js';
 
 // The worker's documented words for a stopped card. Any other build that is paused, stuck or quiet holds its slot.
-const hasNoSlot = (line: string): boolean => line.includes('Stopped before it finished') && !line.includes('holds a slot');
+const hasNoSlot = (line: string): boolean => line.includes(WORKER_WORDS.stopped) && !line.includes(WORKER_WORDS.holds);
 
 function whyNot({ readOnly, line }: BoardCard): string | null {
   if (readOnly) return 'It is built in a terminal, so it cannot be parked here.';

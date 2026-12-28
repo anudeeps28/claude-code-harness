@@ -1,14 +1,14 @@
 // The worker's port: HARNESS_WORKER_PORT, then `port` in <HARNESS_HOME>/settings.json, then 4000.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { harnessHome } from './harness-home.js';
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
 const DEFAULT_PORT = 4000;
 const HIGHEST_PORT = 65535;
 
-const settingsFile = (env: Environment, userHome: string): string =>
-  path.join(env['HARNESS_HOME'] || path.join(userHome, '.harness'), 'settings.json');
+const settingsFile = (env: Environment, userHome: string): string => path.join(harnessHome(env, userHome), 'settings.json');
 
 async function settingsPort(file: string): Promise<unknown> {
   try {

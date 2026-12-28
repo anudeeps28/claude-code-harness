@@ -37,7 +37,8 @@ export interface BoardCard {
     // What an answer to "Is it finished?" names; the first one.
     readonly ids?: readonly string[];
   } | null;
-  readonly control?: 'pausing' | 'paused' | 'parked' | null;
+  // 'pausing', 'paused' or 'parked'; a newer worker may say another word, which shows as no control state.
+  readonly control?: string | null;
   // The number in Up next, from 1; null for a card that has none.
   readonly position?: number | null;
   // A terminal build in Running with no new step for 30 minutes.
@@ -50,7 +51,6 @@ export interface Counts {
   readonly upNext: number;
   readonly running: number;
   readonly inPr: number;
-  readonly merged: number;
   // Absent from an older worker, which has no parked list either: none.
   readonly parked?: number;
 }
@@ -65,16 +65,18 @@ export interface Board {
   readonly projects: readonly (Summary & { readonly id: string })[];
   readonly all: Summary;
   readonly slots: { readonly inUse: number; readonly total: number };
-  readonly columns: Readonly<Record<Exclude<keyof Counts, 'parked'>, readonly BoardCard[]>>
+  readonly columns: Readonly<Record<(typeof COLUMNS)[number], readonly BoardCard[]>>
     & { readonly parked?: readonly BoardCard[] };
 }
 
-const COLUMNS = ['needsYou', 'upNext', 'running', 'inPr', 'merged'] as const;
+// The counts the app shows; it shows none of the merged ones, so none is asked for.
+const COUNTED = ['needsYou', 'upNext', 'running', 'inPr'] as const;
+const COLUMNS = [...COUNTED, 'merged'] as const;
 
 const isAbsentOr = (value: unknown, is: (there: unknown) => boolean): boolean => value === undefined || is(value);
 
 const isSummary = (value: unknown): boolean =>
-  texts(value, 'dot') && numbers(value, 'open') && numbers(object(value)['counts'], ...COLUMNS)
+  texts(value, 'dot') && numbers(value, 'open') && numbers(object(value)['counts'], ...COUNTED)
   && isAbsentOr(object(object(value)['counts'])['parked'], (parked) => typeof parked === 'number');
 
 // The fields that may be null must still be there: a card without them is not one this app can show.
@@ -94,14 +96,14 @@ const isNeed = (value: unknown): boolean =>
 const isStarted = (value: unknown): boolean => value === undefined
   || listOf(value, (each) => texts(each, 'project', 'fid', 'title') && typeof object(each)['canPause'] === 'boolean');
 
-const CONTROLS: ReadonlySet<unknown> = new Set([undefined, null, 'pausing', 'paused', 'parked']);
+const isControl = (value: unknown): boolean => value === undefined || value === null || typeof value === 'string';
 
 const isCard = (value: unknown): boolean => {
   const { stories, readOnly, readOnlyReason, waitsOn, need, started, control, stale, position } = object(value);
   return texts(value, 'project', 'fid', 'title', 'dot', 'status', 'line', 'lane')
     && listOf(stories, (story) => texts(story, 'sid', 'bar'))
     && typeof readOnly === 'boolean' && (readOnlyReason === null || typeof readOnlyReason === 'string')
-    && (stale === undefined || typeof stale === 'boolean') && CONTROLS.has(control)
+    && (stale === undefined || typeof stale === 'boolean') && isControl(control)
     && isAbsentOr(position, (number) => number === null || typeof number === 'number')
     && isWaitsOn(waitsOn) && isNeed(need) && isStarted(started);
 };

@@ -43,21 +43,6 @@ export async function checkClean(project: Project, base: string): Promise<void> 
   if (status.stdout.trim() !== '') throw refuse(`Waiting: ${project.id} has uncommitted changes, commit or remove them`);
 }
 
-// git and ssh must fail rather than ask for a login, in a terminal or in a window.
-async function quietEnv(dir: string): Promise<Readonly<Record<string, string>>> {
-  const own =
-    process.env['GIT_SSH'] !== undefined ||
-    process.env['GIT_SSH_COMMAND'] !== undefined ||
-    (await runGit(dir, ['config', '--get', 'core.sshCommand'])).code === 0;
-  return {
-    GIT_TERMINAL_PROMPT: '0',
-    GCM_INTERACTIVE: 'never',
-    GIT_ASKPASS: '',
-    SSH_ASKPASS: '',
-    ...(own ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
-  };
-}
-
 // The files git lists in the lines it indents, when it will not write over them.
 function inTheWay(said: string): string {
   if (!said.includes('would be overwritten')) return '';
@@ -77,18 +62,14 @@ async function fastForward(project: Project, base: string, tracking: string): Pr
 // `<dir>\n<base>` -> the fetch of it that is on.
 let fetching: ReadonlyMap<string, Promise<GitRun>> = new Map();
 
-async function fetchNow(dir: string, base: string): Promise<GitRun> {
-  const options = { timeoutMs: FETCH_TIMEOUT_MS, env: await quietEnv(dir) };
-  return quietFetch(dir, `+refs/heads/${base}:refs/remotes/origin/${base}`, options, ['-c', 'core.askPass=']);
-}
-
 // Fetches `base` from origin. It moves origin/<base> only: no local branch, not the index, not the working tree. Who asks
 // while a fetch of it is on is given that one, as two at once can fail on the lock of origin/<base>.
 export function fetchBase(dir: string, base: string): Promise<GitRun> {
   const key = `${dir}\n${base}`;
   const on = fetching.get(key);
   if (on !== undefined) return on;
-  const run = fetchNow(dir, base).finally(() => (fetching = new Map([...fetching].filter(([other]) => other !== key))));
+  const fetched = quietFetch(dir, `+refs/heads/${base}:refs/remotes/origin/${base}`, FETCH_TIMEOUT_MS);
+  const run = fetched.finally(() => (fetching = new Map([...fetching].filter(([other]) => other !== key))));
   fetching = new Map([...fetching, [key, run]]);
   return run;
 }

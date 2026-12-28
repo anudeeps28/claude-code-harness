@@ -14,6 +14,7 @@ export default defineConfig({
     root: here('.'),
     include: ['__tests__/unit/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
-    testTimeout: 180_000,
+    // A hang shows soon; a test that waits longer on purpose says its own limit.
+    testTimeout: 20_000,
   },
 });

@@ -280,6 +280,13 @@ test('a waiting feature and a tracker-only one open their run screens (AC4)', as
     await expect(screen(page)).toContainText('Not started.');
     await expect(screen(page)).not.toContainText(/unknown feature|404/);
     await picture(page, 'run-waiting');
+
+    // A task file and no folder of its own: the running "Base feature" is another one.
+    await back(page, 'Board');
+    await cardIn(page, 'Up next', 'Base feature').click();
+    await expect(screen(page)).toContainText('Base feature');
+    await expect(screen(page)).toContainText('Not started.');
+    await expect(screen(page)).not.toContainText(/unknown feature|404/);
   });
 });
 

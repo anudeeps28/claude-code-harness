@@ -110,9 +110,9 @@ export async function appendStep(projectDir: string, fid: string, draft: StepDra
   }
 }
 
-// Calls `onLine` for each whole line from the byte `from` on; returns where the last one ends. Split on newlines only:
-// a record's text may hold other line separators.
-export function eachLine(fd: number, from: number, onLine: (line: string) => void): number {
+// Calls `onLine` for each whole line from the byte `from` on, with where the line ends, until it answers false; returns
+// where the last one given to it ends. Split on newlines only: a record's text may hold other line separators.
+export function eachLine(fd: number, from: number, onLine: (line: string, end: number) => unknown): number {
   const chunk = Buffer.alloc(CHUNK);
   let held: Buffer[] = [];
   let at = from;
@@ -120,10 +120,11 @@ export function eachLine(fd: number, from: number, onLine: (line: string) => voi
   for (let read = fs.readSync(fd, chunk, 0, CHUNK, at); read > 0; read = fs.readSync(fd, chunk, 0, CHUNK, at)) {
     let start = 0;
     for (let stop = chunk.indexOf(NEWLINE); stop !== -1 && stop < read; stop = chunk.indexOf(NEWLINE, start)) {
-      onLine(Buffer.concat([...held, chunk.subarray(start, stop)]).toString('utf8'));
+      const line = Buffer.concat([...held, chunk.subarray(start, stop)]).toString('utf8');
       held = [];
       start = stop + 1;
       end = at + start;
+      if (onLine(line, end) === false) return end;
     }
     // Copied: the chunk is read into again.
     if (start < read) held.push(Buffer.from(chunk.subarray(start, read)));
@@ -135,24 +136,73 @@ export function eachLine(fd: number, from: number, onLine: (line: string) => voi
 // An open handle for reading the Feature's steps, to be closed by the caller; null when there is none to read.
 export const openSteps = (projectDir: string, fid: string): number | null => open(projectDir, fid, READ_FLAGS);
 
-// The records numbered above `after`, at most `limit`. The file is read a chunk at a time; only the page is kept.
+// Where a line of the file ends, with what shows later that the file was only appended to since.
+export interface Place {
+  readonly offset: number;
+  readonly ino: number;
+  // The bytes just before it.
+  readonly tail: Buffer;
+}
+
+const TAIL = 256;
+
+function bytesBefore(fd: number, offset: number): Buffer {
+  const bytes = Buffer.alloc(Math.min(offset, TAIL));
+  fs.readSync(fd, bytes, 0, bytes.length, offset - bytes.length);
+  return bytes;
+}
+
+export const placeAt = (fd: number, offset: number): Place => ({ offset, ino: fs.fstatSync(fd).ino, tail: bytesBefore(fd, offset) });
+
+// False for a file that shrank, was replaced or was written over: it is read from its start.
+export function stillAt(fd: number, place: Place): boolean {
+  const { size, ino } = fs.fstatSync(fd);
+  return ino === place.ino && size >= place.offset && bytesBefore(fd, place.offset).equals(place.tail);
+}
+
+interface Paged {
+  // How far the records are counted, and how many there are to there.
+  readonly counted: Place & { readonly total: number };
+  // Where the last page given out ended: the place of the record numbered `after`.
+  readonly page?: Place & { readonly after: number };
+}
+
+let paged: ReadonlyMap<string, Paged> = new Map();
+
+function countOn(fd: number, held: Paged | undefined): Paged['counted'] {
+  const from = held !== undefined && stillAt(fd, held.counted) ? held.counted : undefined;
+  let total = from?.total ?? 0;
+  const offset = eachLine(fd, from?.offset ?? 0, (line) => void (total += recordOf(line) === null ? 0 : 1));
+  return { ...placeAt(fd, offset), total };
+}
+
+// The records numbered above `after`, at most `limit`. The file is read a chunk at a time, from where the page that
+// ended at `after` did, when that is the one given out last; only the page is kept.
 export function readSteps(projectDir: string, fid: string, after: number, limit: number): StepPage {
   const fd = openSteps(projectDir, fid);
   if (fd === null) return { steps: [], next: null, total: 0 };
+  const key = path.join(projectDir, fid);
   const steps: StepRecord[] = [];
-  let total = 0;
   let more = false;
   try {
-    eachLine(fd, 0, (line) => {
+    const held = paged.get(key);
+    const counted = countOn(fd, held);
+    const last = held?.page?.after === after && stillAt(fd, held.page) ? held.page : undefined;
+    let ended = last?.offset ?? 0;
+    eachLine(fd, ended, (line, end) => {
       const record = recordOf(line);
-      if (record === null) return;
-      total += 1;
-      if (record.n <= after) return;
-      if (steps.length < limit) steps.push(record);
-      else more = true;
+      if (record === null || record.n <= after) return true;
+      more = steps.length === limit;
+      if (more) return false;
+      steps.push(record);
+      ended = end;
+      return true;
     });
+    const newest = steps[steps.length - 1];
+    const page = newest === undefined ? last : { ...placeAt(fd, ended), after: newest.n };
+    paged = new Map(paged).set(key, { counted, ...(page === undefined ? {} : { page }) });
+    return { steps, next: more && newest !== undefined ? newest.n : null, total: counted.total };
   } finally {
     fs.closeSync(fd);
   }
-  return { steps, next: more ? (steps[steps.length - 1] as StepRecord).n : null, total };
 }

@@ -5,7 +5,7 @@
 - **Decided by:** Anudeep Sharma (F73 plan gate, answer 3)
 - **Modules:** implement, build-session
 - **Refined by:** [ADR-0009](0009-worker-starts-and-owns-runs.md): the worker can be the session, refuses a start over another session's live claim, and takes over the claim of a run it started and saw end
-- **Amended by Feature #6j2VQPRQQ8Xff9r2, story #6jG5GQXGgM2jvqH2 (2026-12-27):** a claim is also free at once when the holder's run finished or paused after it claimed and nothing has stirred since; it need not be 30 minutes quiet.
+- **Amended by Feature #6j2VQPRQQ8Xff9r2, story #6jG5GQXGgM2jvqH2 (2026-12-27):** a claim is also free at once when the holder's run finished or paused after it claimed and nothing has stirred since; it need not be 30 minutes quiet. Why: the run says itself that it has stopped, so waiting 30 minutes only kept its own person out; revisit if two sessions ever collide after a pause.
 - **Refines:** [ADR-0004](0004-work-folder-state-folder.md) (work folder and state folder) and the one-terminal rule in `rules/git-worktrees.md`
 
 ## Context

@@ -680,7 +680,7 @@ Pull request operations live in a **separate** `code-platform/` layer, independe
 - `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` — Posts a reply
 - `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` — Resolves a thread
 - `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the session-start worktree cleanup offers a worktree for removal only when its PR is merged; the worker reads it for its history cleanup, and in place of `get-branch-prs.sh` where a harness has none yet)
-- `get-branch-prs.sh <BRANCH>` — Lists every PR of a branch, open, merged or closed (`/implement` reads it too, before each push of a Feature; the worker reads it to show a Feature as In PR or Merged, and starts a waiting Feature only once each Feature it waits for is merged, or has its task closed with no PR and none of its stories on the base branch)
+- `get-branch-prs.sh <BRANCH>` — Lists every PR of a branch, open, merged or closed (`/implement` reads it too, before each push of a Feature; the worker reads it to show a Feature as In PR or Merged, and starts a waiting Feature only once you have said that each Feature it waits for is finished, or, where nothing of one ever came in, its task is closed)
 - `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]` — Lists a PR's CI checks, or prints one check's log (`/implement` waits on it for a suite only CI can run)
 
 Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no platform is configured).
@@ -773,7 +773,7 @@ claude-code-harness/
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
 ├── worker/           ← local background worker (TypeScript): the board, live updates, Feature detail, the Up next list, planning runs, approvals and builds on 127.0.0.1
-├── desktop/          ← desktop app (Electron, Windows and Mac): every project's Features from the worker, read-only but for the answers to "Is it finished?", Pause and Resume; starts the worker and brings it back; keeps logs
+├── desktop/          ← desktop app (Electron, Windows and Mac): every project's Features from the worker, read-only but for the answers to "Is it finished?", Pause, Park and Resume; starts the worker and brings it back; keeps logs
 ├── scripts/          ← maintainer tooling: dogfood links and the boundary checks `npm test` runs
 ├── CONTEXT.md        ← architecture map, domain glossary and codebase conventions
 ├── LICENSE           ← MIT
@@ -801,7 +801,7 @@ Keys, passwords, tokens and patches are left out. The paths of files on your com
 - **File-based state** — `tasks/` files are the source of truth. No database, no external service. Git-friendly, diff-friendly, human-readable.
 - **Adversarial evaluation** — The evaluator agent has a different prompt than the builder. It tries to break things, not defend them. Prevents self-evaluation bias.
 - **Model routing** — Opus for thinking, Sonnet for typing, Haiku for data gathering. Saves cost without sacrificing quality.
-- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles pull requests with its own 5-script interface. Adding a new tracker = implementing 8 shell scripts.
+- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles pull requests with its own 6-script interface. Adding a new tracker = implementing 8 shell scripts.
 
 ---
 

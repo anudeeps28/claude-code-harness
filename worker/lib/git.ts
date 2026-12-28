@@ -201,14 +201,30 @@ export async function streamGit(
 // Set once this git has refused `--no-write-fetch-head`, which it knows from 2.29 on: it is not given it again.
 let lacksNoFetchHead = false;
 
-// Fetches `what` from origin and starts nothing else: no gc, no maintenance, no submodules. Nor is the person's
-// FETCH_HEAD written over, where git can leave it. `config` are further `-c` settings. git speaks English here, so that
-// its refusal of the option can be told from any other failure, which is not tried again.
-export async function quietFetch(cwd: string, what: string, options: GitOptions, config: readonly string[] = []): Promise<GitRun> {
+// git and ssh must fail rather than ask for a login, in a terminal or in a window.
+async function quietEnv(cwd: string): Promise<Readonly<Record<string, string>>> {
+  const own =
+    process.env['GIT_SSH'] !== undefined ||
+    process.env['GIT_SSH_COMMAND'] !== undefined ||
+    (await runGit(cwd, ['config', '--get', 'core.sshCommand'])).code === 0;
+  return {
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+    GIT_ASKPASS: '',
+    SSH_ASKPASS: '',
+    ...(own ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
+  };
+}
+
+// Fetches `what` from origin, asking nobody for a login, and starts nothing else: no gc, no maintenance, no submodules.
+// Nor is the person's FETCH_HEAD written over, where git can leave it. git speaks English here, so that its refusal of
+// the option can be told from any other failure, which is not tried again.
+export async function quietFetch(cwd: string, what: string, timeoutMs: number): Promise<GitRun> {
+  const env = { ...(await quietEnv(cwd)), LC_ALL: 'C' };
   const run = (keep: readonly string[]): Promise<GitRun> => {
-    const settings = [...config, '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+    const settings = ['-c', 'core.askPass=', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
     const args = [...settings, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', ...keep, 'origin', what];
-    return runGit(cwd, args, { ...options, env: { ...options.env, LC_ALL: 'C' } });
+    return runGit(cwd, args, { timeoutMs, env });
   };
   if (lacksNoFetchHead) return run([]);
   const first = await run(['--no-write-fetch-head']);

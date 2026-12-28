@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { watchMainErrors, watchPageErrors } from './app-errors.js';
 import { bringToFront } from './bring-to-front.js';
+import { harnessHome } from './harness-home.js';
 import { NEVER_START_SWITCH } from './launch-flags.js';
 import { type AppLog, createLog } from './log.js';
 import type { Pings } from './pings.js';
@@ -165,19 +166,19 @@ function stopWorkerBeforeQuitting(): void {
   });
 }
 
-const NO_LOG: AppLog = { write: () => {}, place: () => null, noteLastRun: () => {} };
+const NO_LOG: AppLog = { write: () => {}, place: () => null, noteLastRun: () => {}, closeToOthers: () => {} };
 
 // The log lies beside the worker's settings, under HARNESS_HOME. The window the screenshot command opens
 // writes none: it may run beside the app, whose log would then tell of a run that ended badly.
 function openLog(): AppLog {
   if (app.commandLine.hasSwitch(NEVER_START_SWITCH)) return NO_LOG;
-  const home = process.env['HARNESS_HOME'] || path.join(os.homedir(), '.harness');
   const made = createLog({
-    folder: path.resolve(home, 'logs'),
+    folder: path.resolve(harnessHome(process.env, os.homedir()), 'logs'),
     version: app.getVersion(),
     now: () => Date.now(),
   });
   watchMainErrors({ log: made, process, windowOpen: () => loaded, exit: (code) => app.exit(code) });
+  made.closeToOthers();
   made.noteLastRun();
   made.write('app-started', { system: `${process.platform} ${os.release()}`, pid: process.pid });
   // By now the worker the app started has ended: quitting waits for it.

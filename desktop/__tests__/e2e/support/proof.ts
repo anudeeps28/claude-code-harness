@@ -4,7 +4,7 @@ import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import { healthBody, newSession, passFor, pathOf, proofFor, writeKey } from '../../unit/support/prover.js';
 
-export { KEY, newSession, passFor, pathOf, writeKey } from '../../unit/support/prover.js';
+export { KEY, passFor, pathOf, writeKey } from '../../unit/support/prover.js';
 
 // The words of the window while a program cannot prove itself.
 export const NOT_PROVEN = "A program answers in the worker's place, but cannot prove that it is yours. "

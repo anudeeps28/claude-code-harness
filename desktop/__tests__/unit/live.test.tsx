@@ -214,7 +214,8 @@ test('Since you left is asked again when a request is never answered (carried fr
   // Timing is the criterion: the time limit of a request, at most 30 s, then it is asked again.
   await until(() => expect(since()).toContain('story 1 committed'), 40_000);
   expect(worker.activityAsked()).toBeGreaterThan(1);
-});
+  // It waits out a request's own time limit, 15 s.
+}, 60_000);
 
 test('a stream that never gave a board: Reconnecting from its first failure, and Since you left is read again (AC5)', async () => {
   const worker = await standIn(RUNNING);

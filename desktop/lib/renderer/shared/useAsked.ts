@@ -1,6 +1,6 @@
 // One answer of the worker the window is connected to. It is fetched each time the window connects or the
 // path changes, and dropped as soon as either goes, so an old answer is never shown. It is fetched again when
-// `revision` goes up, and the answer held stays in sight meanwhile.
+// `revision` goes up, and the answer held stays in sight meanwhile, and also when it cannot be read again.
 import { useEffect, useRef, useState } from 'react';
 import { createWorkerClient } from '../../worker-client/index.js';
 import { type Asker, createAsker } from './asker.js';
@@ -47,7 +47,12 @@ export function useAsked<T>(
         return false;
       }
       const problem = answer.ok ? `the worker's answer is not ${what} this app understands` : answer.message;
-      setHeld({ from: `${address}${path}`, problem });
+      // What was read before under the same address and path stays beside the problem.
+      setHeld((before) => ({
+        from: `${address}${path}`,
+        problem,
+        ...(before.from === `${address}${path}` && before.data !== undefined ? { data: before.data } : {}),
+      }));
       return true;
     });
     asker.current = made;

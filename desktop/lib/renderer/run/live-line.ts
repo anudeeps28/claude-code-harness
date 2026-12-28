@@ -8,7 +8,7 @@ export interface Live {
 
 export function liveLine(card: BoardCard | null, { featureLine }: FeatureDetail): Live | null {
   if (card === null) return null;
-  if (card.control === 'paused') return { words: 'Paused by you. Resume carries on from there.', moving: false };
+  if (card.control === 'paused') return { words: 'Paused. Resume carries on from there.', moving: false };
   if (card.control === 'parked') return { words: 'Parked by you. Its slot is free.', moving: false };
   // The run bar's pill has the worker's own words; the line says them as something going on.
   if (card.control === 'pausing') return { words: `${card.status.replace(' · ', ': ')} …`, moving: true };

@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "productName": "Harness",
-  "description": "The Harness desktop app: shows every project's Features from the worker, read-only.",
+  "description": "The Harness desktop app: shows every project's Features from the worker, read-only but for the answers to \"Is it finished?\", Pause, Park and Resume.",
   "author": "Harness",
   "main": "dist/main/main.js",
   "engines": {

@@ -183,9 +183,9 @@ async function broughtByPr(evidence: Evidence, seen: readonly Commit[]): Promise
 }
 
 // When the last of the work came in: by git for a commit on the base, by the PR for one that it brought.
-async function lastIn(evidence: Evidence, base: string, commits: readonly Commit[]): Promise<number | null> {
+async function lastIn(evidence: Evidence, commits: readonly Commit[]): Promise<number | null> {
   const onBase = [...new Set(commits.filter((c) => c.onBase).map((c) => c.sha))];
-  const dates = await Promise.all(onBase.map((sha) => entered(evidence.dir, sha, base)));
+  const dates = await Promise.all(onBase.map((sha) => entered(evidence.dir, sha, evidence.bases)));
   const merged = commits.flatMap((c) => c.in.map((head) => Date.parse(head.pr.mergedAt ?? '')));
   const times = [...dates, ...merged].filter((t): t is number => t !== null && !Number.isNaN(t));
   return times.length === 0 ? null : Math.max(...times);
@@ -233,7 +233,7 @@ export async function weigh(dir: string, facts: FeatureFacts, refs: Refs | null,
     broughtByPr: mergedPr && (await broughtByPr(evidence, found.flatMap((s) => s.seen))),
     untold: evidence.untold,
     lacking: evidence.lacking,
-    at: all ? await lastIn(evidence, base, [...found.flatMap((s) => s.commits), ...loose]) : null,
+    at: all ? await lastIn(evidence, [...found.flatMap((s) => s.commits), ...loose]) : null,
     saves: new Map(found.flatMap((s) => (s.save === null ? [] : [[s.sid, s.save] as const]))),
     allRead: sure && !evidence.branchUnread && found.every((s) => s.untold !== true),
     landed: stories.filter((sid) => evidence.baseSaves.some((save) => save.stories.includes(sid))),

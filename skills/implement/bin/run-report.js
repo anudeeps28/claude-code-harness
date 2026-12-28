@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// run-report.js — the run report and combined decisions log for a Feature's one PR (F4 #47;
+// run-report.js — the run report and combined decisions log for a Feature's PR (F4 #47;
 // ARCHITECTURE.md §7). Reads tasks/features/<fid>/feature-state.md and the Feature's one
 // tasks/features/<fid>/decisions-log.md (primary); each story's own tasks/stories/<sid>/decisions-log.md
 // is a fallback for single-story runs and older Feature runs. Prints Markdown for the PR body: the run table,

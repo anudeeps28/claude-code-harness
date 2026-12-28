@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { quietFetch, streamGit } from '../git.js';
 import { atMost, branchesAt, git, limited, noted, once } from './git-cache.js';
-import { mergedAt } from './git.js';
+import { arrivalsAt } from './git-history.js';
 
 const SHA = /^[0-9a-f]{4,40}$/;
 const FULL_SHA = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -193,7 +193,9 @@ export const storySaves = (dir: string, bases: readonly string[]): Promise<reado
 
 // The commits of `tips` that are not on the base, merges left out.
 export const offBase = async (dir: string, tips: readonly string[], bases: readonly string[]): Promise<readonly Save[] | null> =>
-  tips.length === 0 ? [] : log(dir, ['--no-merges', ...[...new Set(tips)].sort(), '--not', ...bases], [...tips, ...bases]);
+  tips.length === 0 || (await allIn(dir, tips, bases))
+    ? []
+    : log(dir, ['--no-merges', ...[...new Set(tips)].sort(), '--not', ...bases], [...tips, ...bases]);
 
 // When the commits on the base were made that say the PR went in there, as GitHub and Azure Repos write it for a merge
 // or a squash: their times in seconds, or null when git cannot say.
@@ -259,9 +261,21 @@ export async function holds(dir: string, sha: string, tip: string): Promise<bool
 export const isIn = async (dir: string, sha: string, tip: string): Promise<boolean> => (await holds(dir, sha, tip)) === true;
 
 // When `sha` reached the base (ms), or null when git gives no date.
-export function entered(dir: string, sha: string, base: string): Promise<number | null> {
-  // mergedAt runs its git programs one after another, so it takes one turn.
-  return once({ dir, key: ['entered', sha, base], of: [sha] }, () => limited(async () => (await mergedAt(dir, sha, base))?.at ?? null));
+// The first of `bases`, full ids, that holds it decides.
+export function entered(dir: string, sha: string, bases: readonly string[]): Promise<number | null> {
+  return once({ dir, key: ['entered', sha, ...bases], of: [sha] }, async () => {
+    for (const tip of bases) {
+      const found = await arrivalsAt(dir, tip);
+      if (found?.has(sha) === true) return found.get(sha) ?? null;
+    }
+    return null;
+  });
+}
+
+// Whether each of `tips` is in the history of one of `bases`, so that none of their commits is off the base.
+async function allIn(dir: string, tips: readonly string[], bases: readonly string[]): Promise<boolean> {
+  const histories = await Promise.all(bases.map((tip) => arrivalsAt(dir, tip)));
+  return tips.every((sha) => histories.some((found) => found?.has(sha) === true));
 }
 
 const fetches = new Map<string, { readonly at: number; readonly done: Promise<boolean> }>();
@@ -273,7 +287,7 @@ export function fetchCommit(dir: string, sha: string, retryMs: number): Promise<
   const key = `${dir}\n${sha}`;
   const before = fetches.get(key);
   if (before !== undefined && Date.now() - before.at < retryMs) return before.done;
-  const done = fromOrigin(() => quietFetch(dir, sha, { timeoutMs: FETCH_TIMEOUT_MS, env: { GIT_TERMINAL_PROMPT: '0' } })).then((run) => {
+  const done = fromOrigin(() => quietFetch(dir, sha, FETCH_TIMEOUT_MS)).then((run) => {
     if (run.code === 0) absent.delete(key);
     else console.warn(`git: commit ${sha.slice(0, 12)} could not be fetched: ${(run.stderr ?? '').trim()}`);
     return run.code === 0;

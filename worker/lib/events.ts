@@ -141,6 +141,7 @@ function createRunNews(options: EventHubOptions, fanout: ReturnType<typeof creat
     },
   });
   return {
+    // For a change of steps.jsonl only.
     step(change: WatchChange): void {
       const fid = STEPS_PATH.exec(change.relPath)?.[1];
       if (fid !== undefined && fanout.size() > 0) spacer.notify({ project: change.project, fid });
@@ -223,7 +224,8 @@ export function createEventHub(options: EventHubOptions): EventHub {
     notify(change) {
       const target = closed ? null : targetOf(change);
       if (target === null) return;
-      news.step(change);
+      // No card shows anything of the saved steps: a run that is quiet or speaks again is told of by the run itself.
+      if (STEPS_PATH.test(change.relPath)) return news.step(change);
       debouncer.notify(target);
     },
     clientCount: () => fanout.size(),

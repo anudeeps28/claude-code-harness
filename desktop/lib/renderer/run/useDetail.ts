@@ -10,6 +10,7 @@ const AGES_MS = 30_000;
 
 export function useDetail(address: string | undefined, run: string, revision: number): Asked<FeatureDetail> {
   const [ticks, setTicks] = useState(0);
+  // useAsked holds nothing while there is no worker to ask; the screen is only hidden then, and keeps its place.
   const [kept, setKept] = useState<{ readonly run: string; readonly data: FeatureDetail }>();
   useEffect(() => {
     const timer = setInterval(() => setTicks((n) => n + 1), AGES_MS);

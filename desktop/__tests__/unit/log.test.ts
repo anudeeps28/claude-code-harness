@@ -94,7 +94,8 @@ test('the folder stays under 4 MB and the oldest file goes first (AC4)', () => {
   expect(kept[0]!, 'the oldest ones are gone').toBeGreaterThan(1);
   expect(kept, 'from app.3.log to app.log: in order, nothing missing, up to the newest')
     .toEqual(Array.from({ length: kept.length }, (_, i) => 10_000 - kept.length + 1 + i));
-});
+  // 10,000 writes to the disk, which a virus scanner on Windows can make many times slower.
+}, 60_000);
 
 test('one entry is 64 KB at most and says when it was cut (AC4)', () => {
   const { log, text } = subject();
@@ -155,6 +156,72 @@ test('a missing HARNESS_HOME is made with the log (AC6)', () => {
   log.write('app-started');
   expect(text()).toContain('app-started');
   expect(log.place()).toBe(file);
+});
+
+// Windows has no such modes: fs.chmod there sets nothing but read-only, and every file reads 666 or 444.
+const NO_MODES = { skip: process.platform === 'win32' };
+const modeOf = (file: string) => (fs.statSync(file).mode & 0o777).toString(8);
+
+// A home as an earlier version left it: open to everybody.
+function openHome(): string {
+  const home = tempHome();
+  fs.mkdirSync(path.join(home, 'logs'));
+  for (const name of ['settings.json', 'logs/app.log', 'logs/app.1.log', 'logs/app.3.log', 'logs/worker.log']) {
+    fs.writeFileSync(path.join(home, name), '');
+    fs.chmodSync(path.join(home, name), 0o644);
+  }
+  for (const folder of [home, path.join(home, 'logs')]) fs.chmodSync(folder, 0o755);
+  return home;
+}
+
+test('a home, a logs folder and a log the app makes are for their owner alone (P1)', NO_MODES, () => {
+  const home = path.join(tempHome(), 'new');
+  const { log, folder, file } = subject(home);
+  log.write('app-started');
+  expect([modeOf(home), modeOf(folder), modeOf(file)]).toEqual(['700', '700', '600']);
+});
+
+test('what an earlier start left open is closed to others, and only that (P1)', NO_MODES, () => {
+  const home = openHome();
+  subject(home).log.closeToOthers();
+  const at = (name: string) => modeOf(path.join(home, name));
+  expect([at('.'), at('logs'), at('logs/app.log'), at('logs/app.1.log'), at('logs/app.3.log')])
+    .toEqual(['700', '700', '600', '600', '600']);
+  expect([at('settings.json'), at('logs/worker.log')], 'not the files the app writes').toEqual(['644', '644']);
+});
+
+test('no link is followed when the home is closed to others (P1)', NO_MODES, () => {
+  const real = openHome();
+  const linked = path.join(tempHome(), 'linked');
+  fs.symlinkSync(real, linked);
+  subject(linked).log.closeToOthers();
+  expect([modeOf(real), modeOf(path.join(real, 'logs'))], 'a linked home').toEqual(['755', '755']);
+
+  const home = openHome();
+  const elsewhere = path.join(tempHome(), 'elsewhere');
+  fs.writeFileSync(elsewhere, '');
+  fs.chmodSync(elsewhere, 0o644);
+  fs.rmSync(path.join(home, 'logs', 'app.log'));
+  fs.symlinkSync(elsewhere, path.join(home, 'logs', 'app.log'));
+  subject(home).log.closeToOthers();
+  expect(modeOf(elsewhere), 'a linked log').toBe('644');
+  expect(modeOf(path.join(home, 'logs', 'app.1.log')), 'companion: the others are closed').toBe('600');
+});
+
+test("another user's files are left as they are (P1)", NO_MODES, () => {
+  const home = openHome();
+  const other = process.getuid!() + 1;
+  vi.spyOn(process, 'getuid').mockReturnValue(other);
+  subject(home).log.closeToOthers();
+  expect([modeOf(home), modeOf(path.join(home, 'logs', 'app.log'))]).toEqual(['755', '644']);
+});
+
+test('a mode that cannot be changed is logged and stops nothing (P1)', NO_MODES, () => {
+  const home = openHome();
+  vi.spyOn(fs, 'fchmodSync').mockImplementation(() => { throw new Error('EPERM: not permitted here'); });
+  const { log, text } = subject(home);
+  expect(() => log.closeToOthers()).not.toThrow();
+  expect(text()).toMatch(/ home-left-open\n {2}Error: EPERM: not permitted here/);
 });
 
 test('the log knows no network (AC3)', () => {

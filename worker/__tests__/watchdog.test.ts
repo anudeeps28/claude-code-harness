@@ -131,8 +131,17 @@ test('AC2 a silent run is stuck after the limit; a changed feature-state.md, a r
     worker.stub.signal('command');
     await cardSaying(worker.port, 'proj', 'F3', STUCK);
 
+    const told = events.parser.frames.length;
     worker.stub.signal('again');
     await eventually(async () => ((await worker.card('F1')).column === 'running' ? true : undefined), 'a new step takes F1 back to Running');
+    // The stream says it too, from the run's own events: the saved steps are not looked at for it.
+    const cleared = await eventually(
+      () => events.parser.frames.slice(told).map((f) => (f.event === 'feature' ? f.data as { fid: string; column: string; card: StuckCard } : null))
+        .find((data) => data?.fid === 'F1' && data.column === 'running'),
+      'the event stream takes F1 back to Running',
+    );
+    assert.doesNotMatch(cleared!.card.status, /No new step/);
+    assert.equal(cleared!.card.dot, 'live');
   } finally {
     events.close();
     await worker.dispose();

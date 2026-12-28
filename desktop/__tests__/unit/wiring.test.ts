@@ -196,7 +196,8 @@ test('the installer never copies desktop/ (AC2)', () => {
     remove(planted);
     remove(target);
   }
-});
+  // A whole install, which is slow on a Windows runner; the program's own limit is 120 s.
+}, 150_000);
 
 // ── AC4: its own package, React and Vite, plain CSS from tokens.css ────────────
 

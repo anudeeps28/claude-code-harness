@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of the one before it. A push to main is in a group of its own, so no
+# run on main is ever cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test & Lint (Node ${{ matrix.node }})
@@ -76,6 +82,8 @@ jobs:
   desktop:
     name: Desktop app (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Without it a hung app or test holds the runner for six hours.
+    timeout-minutes: 60
 
     strategy:
       fail-fast: false

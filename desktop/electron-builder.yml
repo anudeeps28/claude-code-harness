@@ -25,6 +25,7 @@ mac:
   # With the hardened runtime an ad hoc app may not load Electron's own frameworks, and it is not notarised.
   identity: "-"
   hardenedRuntime: false
+  # lib/icon/icon.png is the source picture of icon.icns and icon.ico.
   icon: lib/icon/icon.icns
 win:
   icon: lib/icon/icon.ico

@@ -20,6 +20,8 @@ export interface AppLog {
   readonly place: () => string | null;
   // Notes a run before this one that has no app-closed. Called before this run writes app-started.
   readonly noteLastRun: () => void;
+  // Takes away what others may do with the home, its logs folder and this log's files.
+  readonly closeToOthers: () => void;
 }
 
 const WRITER = 'app';
@@ -61,6 +63,38 @@ function rotate(folder: string): void {
   } catch {
     // Held open: the next rotation replaces it.
   }
+}
+
+// As worker/lib/common.ts has them.
+const OWNER_FOLDER = 0o700;
+const OWNER_FILE = 0o600;
+
+// Takes from one folder or file of ours what others may do with it, and says whether it is ours to go on into. One
+// that is not there, is a link, is of another kind or has another owner is left as it is.
+function ownerOnly(at: string, kind: 'folder' | 'file', own: number): boolean {
+  const found = fs.lstatSync(at, { throwIfNoEntry: false });
+  const isKind = (stats: fs.Stats) => (kind === 'folder' ? stats.isDirectory() : stats.isFile());
+  if (!found || !isKind(found) || found.uid !== own) return false;
+  const keep = kind === 'folder' ? OWNER_FOLDER : OWNER_FILE;
+  if ((found.mode & 0o077) === 0) return true;
+  // Opened without following a link, and looked at again, so that what is changed is what was looked at.
+  const opened = fs.openSync(at, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const stats = fs.fstatSync(opened);
+    if (!isKind(stats) || stats.uid !== own) return false;
+    fs.fchmodSync(opened, stats.mode & keep);
+    return true;
+  } finally {
+    fs.closeSync(opened);
+  }
+}
+
+// An earlier version made these open to everybody. Windows has no such modes.
+function closeToOthers(folder: string): void {
+  const own = process.getuid?.();
+  if (own === undefined) return;
+  if (!ownerOnly(path.dirname(folder), 'folder', own) || !ownerOnly(folder, 'folder', own)) return;
+  for (let older = 0; older <= OLDER_FILES; older += 1) ownerOnly(path.join(folder, nameOf(older)), 'file', own);
 }
 
 // The worker's access key, when the worker keeps one beside the logs.
@@ -151,10 +185,10 @@ export function createLog({ folder, version, now }: LogOptions): AppLog {
   const append = (event: string, rest: string, at: number) => {
     const entry = limited(`${new Date(at).toISOString()} ${WRITER} ${version} ${event}${rest}\n`);
     try {
-      fs.mkdirSync(folder, { recursive: true });
+      fs.mkdirSync(folder, { recursive: true, mode: OWNER_FOLDER });
       const size = sizeOf(file);
       if (size > 0 && size + Buffer.byteLength(entry) > FILE_LIMIT) rotate(folder);
-      fs.appendFileSync(file, entry);
+      fs.appendFileSync(file, entry, { mode: OWNER_FILE });
       written = true;
     } catch (error) {
       written = false;
@@ -185,6 +219,13 @@ export function createLog({ folder, version, now }: LogOptions): AppLog {
     noteLastRun: () => {
       const last = unclosedRun(folder);
       if (last !== undefined) write('app-ended-badly', { 'last-line': last });
+    },
+    closeToOthers: () => {
+      try {
+        closeToOthers(folder);
+      } catch (error) {
+        write('home-left-open', {}, error);
+      }
     },
   };
 }

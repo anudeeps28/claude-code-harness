@@ -247,7 +247,7 @@ test('check 1 checks a require into a skill against its SKILL.md Callable parts 
   }, (root) => assert.deepEqual(checkReadmeCallable(root), []));
 });
 
-test('check 1 scans JS outside the six code modules (AC2)', () => {
+test('check 1 scans JS outside the seven code modules (AC2)', () => {
   inFixture({
     ...allReadmes(),
     'hooks/lib/private.js': 'module.exports = {};\n',

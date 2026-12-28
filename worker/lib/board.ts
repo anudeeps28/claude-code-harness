@@ -1,4 +1,5 @@
-// Builds the /api/board shape of worker/README.md's Interface from each project's files. Nothing is cached.
+// Builds the /api/board shape of worker/README.md's Interface from each project's files, read afresh for each board.
+// What git and the code platform said is kept (readers/git-cache.ts, branch-prs.ts).
 import { loadFeature, featureFolders, unmadeFacts } from './board-files.js';
 import type { Read } from './board-files.js';
 import { place } from './board-place.js';

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findOnPath, resetGitPathCache } from '../lib/git.js';
-import { entered, readRefs, storySaves, usableBase } from '../lib/readers/git-proof.js';
+import { entered, holds, readRefs, storySaves, usableBase } from '../lib/readers/git-proof.js';
 import { cleanup, tempDir } from './helpers.js';
 import { gitAt, repo } from './proof-helpers.js';
 
@@ -124,9 +124,11 @@ test('AC11 no more than 8 git programs run at once for the proofs', { skip: proc
   process.env.PATH = `${bin}${path.delimiter}${before}`;
   resetGitPathCache();
   try {
-    const dates = Promise.all(shas.map((sha) => entered(folder, sha, 'main')));
+    const dates = Promise.all(shas.map((sha) => entered(folder, sha, [shas[23] as string])));
+    const held = Promise.all(shas.map((sha) => holds(folder, sha, shas[23] as string)));
     const names = Promise.all(shas.map((_, i) => usableBase(folder, `base-${i}`)));
     assert.equal((await dates).filter((at) => at !== null).length, 24, 'companion: every commit has its date');
+    assert.equal((await held).filter((is) => is === true).length, 24);
     assert.equal((await names).filter((ok) => ok === true).length, 24);
     const counts = fs.readFileSync(path.join(bin, 'counts.log'), 'utf8').trim().split(/\s+/).map(Number);
     assert.ok(counts.length > 48, `companion: the stand-in was git, ${counts.length} calls`);

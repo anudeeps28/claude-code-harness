@@ -2,7 +2,8 @@
 // and again, so only what was appended since the last look is read.
 import fs from 'node:fs';
 import path from 'node:path';
-import { eachLine, openSteps, recordOf } from './steps-file.js';
+import { eachLine, openSteps, placeAt, recordOf, stillAt } from './steps-file.js';
+import type { Place } from './steps-file.js';
 import type { StepRecord } from './step-record.js';
 
 export interface AgentSteps {
@@ -59,26 +60,12 @@ function after(summary: StepSummary, record: StepRecord): StepSummary {
   };
 }
 
-interface Seen {
-  // Where the last whole line read ends, and the bytes just before it.
-  readonly offset: number;
-  readonly tail: Buffer;
+// What was made of the file up to where its last whole line read ends.
+interface Seen extends Place {
   readonly summary: StepSummary;
 }
 
-const TAIL = 256;
-const NOTHING: Seen = { offset: 0, tail: Buffer.alloc(0), summary: EMPTY };
 let cache: ReadonlyMap<string, Seen> = new Map();
-
-function bytesBefore(fd: number, offset: number): Buffer {
-  const bytes = Buffer.alloc(Math.min(offset, TAIL));
-  fs.readSync(fd, bytes, 0, bytes.length, offset - bytes.length);
-  return bytes;
-}
-
-// The file was only appended to since it was seen: a shorter or rewritten one is read from its start.
-const grown = (fd: number, seen: Seen): boolean =>
-  fs.fstatSync(fd).size >= seen.offset && bytesBefore(fd, seen.offset).equals(seen.tail);
 
 export function stepSummary(projectDir: string, fid: string): StepSummary {
   const fd = openSteps(projectDir, fid);
@@ -86,13 +73,13 @@ export function stepSummary(projectDir: string, fid: string): StepSummary {
   const key = path.join(projectDir, fid);
   try {
     const held = cache.get(key);
-    const seen = held !== undefined && grown(fd, held) ? held : NOTHING;
-    let summary = seen.summary;
-    const offset = eachLine(fd, seen.offset, (line) => {
+    const seen = held !== undefined && stillAt(fd, held) ? held : undefined;
+    let summary = seen?.summary ?? EMPTY;
+    const offset = eachLine(fd, seen?.offset ?? 0, (line) => {
       const record = recordOf(line);
       if (record !== null) summary = after(summary, record);
     });
-    cache = new Map(cache).set(key, { offset, tail: bytesBefore(fd, offset), summary });
+    cache = new Map(cache).set(key, { ...placeAt(fd, offset), summary });
     return summary;
   } finally {
     fs.closeSync(fd);

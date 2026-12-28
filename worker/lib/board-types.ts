@@ -29,7 +29,7 @@ export interface BoardCard {
   readonly line: string;
   // The column the Feature belongs in, whether or not it needs you.
   readonly lane: Lane;
-  // The unmerged Feature it waits on.
+  // The unfinished Feature it waits on.
   readonly waitsOn: WaitsOn | null;
   readonly need: Need | null;
   readonly [NEEDS_READ]?: boolean;

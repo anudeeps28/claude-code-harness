@@ -50,7 +50,8 @@ test('a request that is never answered fails after a time limit (carried from st
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
   }
-});
+  // It waits out a request's own time limit, 15 s, and gives up itself after 30 s.
+}, 40_000);
 
 test('only http://127.0.0.1:<port> is an address of the worker, and the folder stands alone (AC6)', () => {
   expect(() => createWorkerClient('http://127.0.0.1:4123')).not.toThrow();

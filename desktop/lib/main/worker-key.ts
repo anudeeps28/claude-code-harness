@@ -2,6 +2,7 @@
 // that is sent in its place (worker-proof.ts). The page holds neither, and neither is written anywhere.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { harnessHome } from './harness-home.js';
 import { isWorkerRequest } from './requests.js';
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -9,8 +10,7 @@ type Headers = Readonly<Record<string, string>>;
 
 const KEY = /^[0-9a-f]{64}$/i;
 
-export const keyFile = (env: Environment, userHome: string): string =>
-  path.join(env['HARNESS_HOME'] || path.join(userHome, '.harness'), 'token');
+export const keyFile = (env: Environment, userHome: string): string => path.join(harnessHome(env, userHome), 'token');
 
 // Read for every proof, as the worker reads it: it makes the file when it first starts, which may be after the app
 // has. Without a key nothing is proven.

@@ -34,7 +34,7 @@ If you pick option 2 or 3, a follow-up asks which external tracker (GitHub, ADO,
 2. Azure Repos
 3. Nowhere / none
 
-This sets the `codePlatform` field in the manifest and installs the corresponding `code-platform/active/` adapter (3 PR review scripts). The `none` backend fails loudly if you try `/babysit-pr` without a platform.
+This sets the `codePlatform` field in the manifest and installs the corresponding `code-platform/active/` adapter (6 pull-request scripts). The `none` backend fails loudly if you try `/babysit-pr` without a platform.
 
 ### `--yes` defaults (non-interactive installs)
 

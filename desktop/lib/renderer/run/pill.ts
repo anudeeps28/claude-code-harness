@@ -1,5 +1,6 @@
 // The word and colour of the run bar's status pill (prototype lines 2090-2101), from the Feature's board card.
 import type { BoardCard } from '../../worker-client/index.js';
+import { WORKER_WORDS } from '../shared/worker-words.js';
 
 export type Tone = 'ask' | 'bad' | 'live' | 'pr' | 'done' | 'wait';
 
@@ -9,11 +10,7 @@ export interface Pill {
 }
 
 // The worker's own words where the pill shows them.
-const RESUMES = 'Resumes at the next free slot';
-const NO_PR = 'Finished, no PR';
-const PAUSING = 'Pausing';
-const HOLDS = 'holds a slot';
-const STOPPED = 'Stopped before it finished';
+const { resumes: RESUMES, noPr: NO_PR, pausing: PAUSING, holds: HOLDS, stopped: STOPPED } = WORKER_WORDS;
 
 const pill = (words: string, tone: Tone): Pill => ({ words, tone });
 

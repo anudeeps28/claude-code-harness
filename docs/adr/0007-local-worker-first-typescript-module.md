@@ -4,7 +4,7 @@
 - **Date:** 2026-12-15
 - **Decided by:** Anudeep Sharma (Feature 6j2VQM8pQJWxJ7x2 plan gate)
 - **Modules:** worker, scripts
-- **Refined by:** [ADR-0009](0009-worker-starts-and-owns-runs.md): the worker now starts programs, its API needs a token, it appends step files and deletes old history, and it keeps `runs.json`, `queue.json` and a token in its home
+- **Refined by:** [ADR-0009](0009-worker-starts-and-owns-runs.md): the worker now starts programs, its API needs a token, it appends step files and deletes old history, and it keeps `runs.json`, `queue.json` and a token in its home; since Feature #6j2VQPRQQ8Xff9r2 it also keeps `pull-requests.json` and `finished.json` there
 
 ## Context
 
