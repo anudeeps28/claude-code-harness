@@ -36,6 +36,9 @@ question, no unmapped source line, and no `ask:` or `split:` line (an interface 
 An interface change is always something to ask (`rules/modules.md`). With anything to ask, it stops like any other run.
 Nothing else differs.
 
+**A story the person adds** to an approved Feature (`/implement <fid> --add`) has a plan gate of its own: an added
+story at its plan gate is approved like any other, under the same rule.
+
 Autonomy changes *only whether the flow pauses* — it changes nothing about *what work is done*: every
 phase, the goal definition, the e2e gate, local tests, and all safety machinery still run. The PR is
 the human gate at the end.
@@ -85,7 +88,7 @@ An autonomous run stops and asks the human on any of these, regardless of the se
   person's explicit yes allows it. `/implement` first tries to get the suite running.
 - **A push that fails, a password scan that fails twice, or CI that did not answer in time** — `/implement`
   never opens or finishes a PR over one of these.
-- **A PR closed without merging, or merged with work still ahead** — `/implement` asks and pushes nothing.
+- **A PR closed without merging, or merged with only a push still left** — `/implement` asks and pushes nothing.
 - **3-failed-attempts** — the 3-attempt rule fires (route to `/debug`, which itself runs inherited-
   autonomous; see "How `/debug` behaves" below).
 - **Missing dependency** — a skill, agent, script, or tracker adapter the flow names by identity is

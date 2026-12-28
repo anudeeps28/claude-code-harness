@@ -1,10 +1,16 @@
 // The event hub behind GET /api/events: debounces file changes, recomputes the affected card and fans out what changed.
 import type { Writable } from 'node:stream';
 import type { Board } from './board-types.js';
+import type { Project } from './projects.js';
 import { createFanout } from './events-fanout.js';
-import { boardFrame, locate, owedAfter, snapshotOf } from './events-owed.js';
-import type { Owed, Target } from './events-owed.js';
-import { onMergedAnswer } from './merged-prs.js';
+import { createStamps } from './events-detail.js';
+import { createNeedTracker } from './events-need.js';
+import { boardFrame, frame, keysOf, locate, owedAfter } from './events-owed.js';
+import { createSpacer, startLook } from './events-run.js';
+import type { FeatureRef } from './events-run.js';
+import type { Target } from './events-owed.js';
+import { createSent, startRecheck } from './events-recheck.js';
+import { onLookupAnswer } from './platform-lookup.js';
 import type { WatchChange } from './watch.js';
 
 export const DEFAULT_DEBOUNCE_MS = 150;
@@ -16,15 +22,22 @@ export { DRAIN_TIMEOUT_MS, MAX_BACKLOG_FLUSHES, MAX_BUFFERED_BYTES } from './eve
 export interface EventHubOptions {
   // Builds the whole board from the files on disk, every time it is called.
   readonly board: () => Promise<Board>;
+  // The registered projects as they are when called: nothing is told of one that left while its board was built.
+  readonly projects?: () => readonly Project[];
   // Default DEFAULT_DEBOUNCE_MS (150).
   readonly debounceMs?: number;
   // Default DEFAULT_PING_MS (15000).
   readonly pingMs?: number;
+  // The percent of the context a run has used, so that a change of it is told of; null when it is not known.
+  readonly context?: (project: string, fid: string) => number | null;
+  // Which sub-agents of a run are at work, so that a change of it is told of; empty with none.
+  readonly atWork?: (project: string, fid: string) => string;
 }
 
 export interface EventHub {
   // Sends the `event: board` greeting to the client and keeps it for later events; removed when it emits 'close'.
-  addClient(client: Writable): Promise<void>;
+  // `known` are the ids of the needs it was already told of; null when it says nothing of them.
+  addClient(client: Writable, known?: readonly string[] | null): Promise<void>;
   notify(change: WatchChange): void;
   clientCount(): number;
   close(): void;
@@ -36,10 +49,12 @@ interface Pending {
   readonly firstAt: number;
 }
 
-const FEATURE_PATH = /^tasks\/features\/([^/]+)\//;
+// The folder alone too: a removed Feature is not always reported file by file.
+const FEATURE_PATH = /^tasks\/features\/([^/]+)(?:\/|$)/;
 const PHASE_PATH = /^tasks\/stories\/([^/]+)\/phase\.md$/;
 const ISSUE_PATH = /^tasks\/issues\/([^/]+)\.md$/;
 const TASKS_ROOT = /^tasks\/?$/;
+const STEPS_PATH = /^tasks\/features\/([^/]+)\/steps\.jsonl$/;
 
 function targetOf(change: WatchChange): Target | null {
   const { project, relPath } = change;
@@ -57,7 +72,8 @@ function keyOf(target: Target): string {
   if (target.kind === 'feature') return `feature:${target.project}/${target.fid}`;
   if (target.kind === 'story') return `story:${target.project}/${target.sid}`;
   if (target.kind === 'issue') return `issue:${target.project}/${target.id}`;
-  return `project:${target.project}`;
+  // One key for every project's refresh: a flush sends every card that differs, so one board build serves them all.
+  return 'project';
 }
 
 // Debounces the changes: one timer per target key, the last change wins, and the first write is never held past MAX_WAIT_MS.
@@ -85,33 +101,23 @@ function createDebouncer(debounceMs: number, onFire: (target: Target) => void) {
   };
 }
 
-// Builds the board, keeping the newest by the order the builds started (an older build that finishes late never replaces it).
-function createBuilder(source: () => Promise<Board>): () => Promise<Board> {
+// Whether the board holds a project that has been removed since its build began.
+function outdated(board: Board, registered: readonly Project[] | undefined): boolean {
+  return registered !== undefined && board.projects.some((p) => !registered.some((r) => r.id === p.id && r.path === p.path));
+}
+
+// Builds the board, keeping the newest by the order the builds started (an older build that finishes late never replaces
+// it). One that holds a removed project is never given out: it is built again.
+function createBuilder({ board: source, projects }: EventHubOptions) {
   let newest: { readonly seq: number; readonly board: Board } | null = null;
   let started = 0;
-  return async () => {
+  const build = async (): Promise<Board> => {
     const seq = (started += 1);
     const board = await source();
     if (newest === null || seq > newest.seq) newest = { seq, board };
-    return newest.board;
+    return outdated(newest.board, projects?.()) ? build() : newest.board;
   };
-}
-
-// The state of every card as last sent or greeted. A flush advances only the keys it sent; a join adds absent keys.
-function createBaseline() {
-  let known = new Map<string, string>();
-  return {
-    get: (): ReadonlyMap<string, string> => known,
-    advance(owed: readonly Owed[]): void {
-      known = new Map([...known, ...owed.map((o): [string, string] => [o.key, o.state])]);
-    },
-    // The first client seeds the baseline; a later one only adds cards the baseline lacks, so a card another client
-    // is still owed (its flush pending) stays owed.
-    join(board: Board, first: boolean): void {
-      const snapshot = snapshotOf(locate(board));
-      known = first ? snapshot : new Map([...snapshot, ...known]);
-    },
-  };
+  return Object.assign(build, { last: (): Board | undefined => newest?.board });
 }
 
 function startPing(fanout: ReturnType<typeof createFanout>, pingMs: number): NodeJS.Timeout {
@@ -120,10 +126,40 @@ function startPing(fanout: ReturnType<typeof createFanout>, pingMs: number): Nod
   return ping;
 }
 
+// What a run at work writes, told of apart from the board: see lib/events-run.ts.
+function createRunNews(options: EventHubOptions, fanout: ReturnType<typeof createFanout>, board: () => Board | undefined,
+  changed: (feature: FeatureRef) => void) {
+  const spacer = createSpacer((feature) => fanout.send([frame('detail', feature)]), options.debounceMs ?? DEFAULT_DEBOUNCE_MS);
+  const look = startLook({
+    context: options.context ?? (() => null),
+    atWork: options.atWork ?? (() => ''),
+    board,
+    listening: () => fanout.size() > 0,
+    changed: (feature) => {
+      spacer.notify(feature);
+      changed(feature);
+    },
+  });
+  return {
+    // For a change of steps.jsonl only.
+    step(change: WatchChange): void {
+      const fid = STEPS_PATH.exec(change.relPath)?.[1];
+      if (fid !== undefined && fanout.size() > 0) spacer.notify({ project: change.project, fid });
+    },
+    seed: look.seed,
+    close(): void {
+      look.stop();
+      spacer.clear();
+    },
+  };
+}
+
 export function createEventHub(options: EventHubOptions): EventHub {
   const fanout = createFanout();
-  const baseline = createBaseline();
-  const build = createBuilder(options.board);
+  const sent = createSent();
+  const stamps = createStamps();
+  const needs = createNeedTracker();
+  const build = createBuilder(options);
   let joining = 0;
   let closed = false;
 
@@ -132,42 +168,74 @@ export function createEventHub(options: EventHubOptions): EventHub {
     if (fanout.size() === 0 && joining === 0) return;
     const board = await build();
     if (closed) return;
-    const owed = owedAfter(locate(board), target, debouncer.targets(), board.projects, baseline.get());
-    baseline.advance(owed);
-    if (owed.length > 0) fanout.send(owed.map((o) => o.text));
+    const located = locate(board);
+    const pending = debouncer.targets();
+    const owed = owedAfter(located, target, pending, board.projects, sent.cards());
+    // A card or project that left has no event of its own: the whole board tells of it.
+    const gone = sent.gone(board);
+    if (gone) sent.replace(board, keysOf(located, pending));
+    else sent.advance(board, owed);
+    const texts = [
+      ...owed.map((o) => o.text),
+      ...(gone ? [boardFrame(board)] : []),
+      ...stamps.changed(board, target).map((feature) => frame('detail', feature)),
+    ];
+    const waiting = keysOf(located, pending);
+    fanout.send(texts, (client) => needs.news(client, board, waiting));
+  };
+
+  const check = async (): Promise<void> => {
+    if (fanout.size() === 0) return;
+    const board = await build();
+    if (closed) return;
+    const waiting = keysOf(locate(board), debouncer.targets());
+    const differs = sent.differs(board);
+    if (differs) sent.replace(board, waiting);
+    fanout.send(differs ? [boardFrame(board)] : [], (client) => needs.news(client, board, waiting));
   };
 
   const debouncer = createDebouncer(options.debounceMs ?? DEFAULT_DEBOUNCE_MS, (target) => {
     flush(target).catch((error: unknown) => console.warn(`events: ${keyOf(target)}: ${(error as Error).message}`));
   });
   const ping = startPing(fanout, options.pingMs ?? DEFAULT_PING_MS);
-  // The board does not wait for a merge check, so its answer is a change of its own.
-  const stopAnswers = onMergedAnswer((project) => debouncer.notify({ kind: 'project', project }));
+  // A commit moves the card too, so the board is looked at again.
+  const news = createRunNews(options, fanout, build.last, ({ project, fid }) => debouncer.notify({ kind: 'feature', project, fid }));
+  const recheck = startRecheck(check);
+  // The board does not wait for a lookup of PRs, so its answer is a change of its own.
+  const stopAnswers = onLookupAnswer((project) => debouncer.notify({ kind: 'project', project }));
 
-  const addClient = async (client: Writable): Promise<void> => {
+  const addClient = async (client: Writable, known: readonly string[] | null = null): Promise<void> => {
     joining += 1;
     const board = await build().finally(() => {
       joining -= 1;
     });
     // From here to the registration nothing awaits, so no flush can slip between the snapshot and the client.
     if (closed || client.destroyed) return;
-    baseline.join(board, fanout.size() === 0);
-    fanout.write(client, boardFrame(board));
+    const first = fanout.size() === 0;
+    sent.join(board, first);
+    stamps.join(board, first);
+    for (const text of [boardFrame(board), ...needs.join(client, board, known)]) fanout.write(client, text);
     fanout.add(client);
+    if (first) news.seed();
   };
 
   return {
     addClient,
     notify(change) {
       const target = closed ? null : targetOf(change);
-      if (target !== null) debouncer.notify(target);
+      if (target === null) return;
+      // No card shows anything of the saved steps: a run that is quiet or speaks again is told of by the run itself.
+      if (STEPS_PATH.test(change.relPath)) return news.step(change);
+      debouncer.notify(target);
     },
     clientCount: () => fanout.size(),
     close() {
       closed = true;
       clearInterval(ping);
+      clearInterval(recheck);
       stopAnswers();
       debouncer.clear();
+      news.close();
       fanout.close();
     },
   };

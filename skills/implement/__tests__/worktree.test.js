@@ -9,6 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
+const { BRANCH, git: inRepo, commit, originRepo, advanceMain } = require('./origin-repo.js');
+
 const SCRIPT = path.join(__dirname, '..', 'bin', 'worktree.js');
 
 function git(cwd, ...args) {
@@ -604,3 +606,152 @@ test('RemoveScratch_AWorktreeOnABranch_IsNeverRemoved', () => {
   assert.match(c.out, /not a scratch copy/);
   assert.ok(fs.existsSync(r.fwt));
 });
+
+// ── story #6jG5GQXGgM2jvqH2, AC5: a Feature that gets another story ──────────
+// The folder is made ready by `feature --carry-on`, then the existing `catch-up` brings origin's base in.
+
+// The Feature has one commit of its own, and main on origin has moved since; the home repo has not fetched.
+function carried(t) {
+  const r = originRepo();
+  t.after(() => fs.rmSync(r.root, { recursive: true, force: true, maxRetries: 5 }));
+  const work = commit(r.wt, { 'story.txt': 'story 1\n' }, 'feat: story 1');
+  const newest = advanceMain(r, { 'new.txt': 'newer\n' });
+  return { ...r, work, newest };
+}
+
+const carryOn = (r) => run('feature', '--home', r.home, '--path', r.wt, '--branch', BRANCH, '--base', 'main', '--carry-on');
+
+function assertReady(r, { keepsWork = true } = {}) {
+  const made = carryOn(r);
+  assert.equal(made.code, 0, made.out);
+  const caught = run('catch-up', '--path', r.wt, '--branch', BRANCH, '--base', 'main', '--feature', '1', '--root', r.home);
+  assert.equal(caught.code, 0, caught.out);
+  assert.equal(inRepo(r.wt, 'branch', '--show-current'), BRANCH);
+  const listed = inRepo(r.home, 'worktree', 'list', '--porcelain');
+  assert.equal(listed.split('\n').filter((l) => l === `branch refs/heads/${BRANCH}`).length, 1, listed);
+  const log = inRepo(r.wt, 'log', '--format=%H').split('\n');
+  assert.ok(log.includes(r.newest), 'the newest commit of the base branch is in the folder');
+  if (keepsWork) assert.ok(log.includes(r.work), "the Feature's own commit is in the folder");
+  assert.equal(inRepo(r.home, 'branch', '--show-current'), 'main', 'the home folder stays on main');
+}
+
+// The branch is on origin too, and this computer keeps no memory of that.
+function pushThenForget(r) {
+  inRepo(r.wt, 'push', '-q', 'origin', BRANCH);
+  inRepo(r.home, 'worktree', 'remove', r.wt);
+  inRepo(r.home, 'branch', '-q', '-D', BRANCH);
+  inRepo(r.home, 'update-ref', '-d', `refs/remotes/origin/${BRANCH}`);
+}
+
+test('feature --carry-on finds the branch wherever it is: the folder is there (AC5)', (t) => {
+  assertReady(carried(t));
+});
+
+test('feature --carry-on finds the branch wherever it is: the folder has uncommitted work (AC5)', (t) => {
+  const r = carried(t);
+  fs.writeFileSync(path.join(r.wt, 'story.txt'), 'half done\n');
+  fs.writeFileSync(path.join(r.wt, 'untracked.txt'), 'not yet added\n');
+  const made = carryOn(r);
+  assert.equal(made.code, 0, made.out);
+  assert.equal(inRepo(r.wt, 'branch', '--show-current'), BRANCH);
+  assert.equal(fs.readFileSync(path.join(r.wt, 'story.txt'), 'utf8'), 'half done\n');
+  assert.equal(fs.readFileSync(path.join(r.wt, 'untracked.txt'), 'utf8'), 'not yet added\n');
+});
+
+test('feature --carry-on finds the branch wherever it is: only the branch is here (AC5)', (t) => {
+  const r = carried(t);
+  inRepo(r.home, 'worktree', 'remove', r.wt);
+  assertReady(r);
+});
+
+test('feature --carry-on finds the branch wherever it is: the folder was deleted by hand (AC5)', (t) => {
+  const r = carried(t);
+  fs.rmSync(r.wt, { recursive: true, force: true, maxRetries: 5 });
+  assertReady(r);
+});
+
+test('feature --carry-on finds the branch wherever it is: it is only on origin (AC5)', (t) => {
+  const r = carried(t);
+  pushThenForget(r);
+  assertReady(r);
+});
+
+test('feature --carry-on finds the branch wherever it is: it is gone everywhere (AC5)', (t) => {
+  const r = carried(t);
+  pushThenForget(r);
+  inRepo(r.other, 'push', '-q', 'origin', '--delete', BRANCH);
+  assert.equal(inRepo(r.other, 'ls-remote', '--heads', 'origin', BRANCH), '', 'companion: origin no longer has it');
+  assertReady(r, { keepsWork: false });
+  assert.equal(inRepo(r.wt, 'rev-parse', 'HEAD'), r.newest, "made again from the base branch on origin, not from this computer's old main");
+});
+
+// A paused build: work that is staged, unstaged, untracked, and one file both staged and edited again.
+function paused(t, onBase) {
+  const r = originRepo({ 'app.txt': 'line 1\n', 'staged.txt': 'old\n', 'both.txt': 'old\n' });
+  t.after(() => fs.rmSync(r.root, { recursive: true, force: true, maxRetries: 5 }));
+  commit(r.wt, { 'story.txt': 'story 1\n' }, 'feat: story 1');
+  const newest = advanceMain(r, onBase);
+  return { ...r, newest };
+}
+const write = (r, file, text) => fs.writeFileSync(path.join(r.wt, file), text);
+const readIn = (r, file) => fs.readFileSync(path.join(r.wt, file), 'utf8');
+const catchUpKeeping = (r) => run('catch-up', '--path', r.wt, '--branch', BRANCH, '--base', 'main', '--feature', '1', '--root', r.home, '--keep-uncommitted');
+
+test('a paused build gets the newest base code and keeps its uncommitted work (AC5)', (t) => {
+  const r = paused(t, { 'new.txt': 'newer\n' });
+  write(r, 'staged.txt', 'staged work\n');
+  write(r, 'both.txt', 'staged half\n');
+  inRepo(r.wt, 'add', '--', 'staged.txt', 'both.txt');
+  write(r, 'both.txt', 'unstaged half\n');
+  write(r, 'app.txt', 'unstaged work\n');
+  write(r, 'untracked.txt', 'not yet added\n');
+
+  const made = carryOn(r);
+  assert.equal(made.code, 0, made.out);
+  const caught = catchUpKeeping(r);
+  assert.equal(caught.code, 0, caught.out);
+
+  assert.equal(inRepo(r.wt, 'branch', '--show-current'), BRANCH);
+  assert.ok(inRepo(r.wt, 'log', '--format=%H').split('\n').includes(r.newest), 'the newest base commit is in the branch');
+  assert.equal(readIn(r, 'new.txt'), 'newer\n');
+  assert.equal(readIn(r, 'staged.txt'), 'staged work\n');
+  assert.equal(readIn(r, 'both.txt'), 'unstaged half\n');
+  assert.equal(readIn(r, 'app.txt'), 'unstaged work\n');
+  assert.equal(readIn(r, 'untracked.txt'), 'not yet added\n');
+  assert.deepStrictEqual(inRepo(r.wt, 'diff', '--cached', '--name-only').split('\n'), ['both.txt', 'staged.txt'], 'what was staged is staged, and only that');
+  assert.equal(inRepo(r.wt, 'show', ':staged.txt'), 'staged work');
+  assert.equal(inRepo(r.wt, 'show', ':both.txt'), 'staged half');
+});
+
+for (const [name, { onBase, file, stage }] of Object.entries({
+  'an unstaged change': { onBase: { 'app.txt': 'base line\n' }, file: 'app.txt', stage: false },
+  'a staged change': { onBase: { 'staged.txt': 'base line\n' }, file: 'staged.txt', stage: true },
+  'an untracked file': { onBase: { 'added.txt': 'base line\n' }, file: 'added.txt', stage: false },
+})) {
+  test(`new base code on the same lines as ${name} changes nothing and names the file (AC5)`, (t) => {
+    const r = paused(t, onBase);
+    write(r, file, 'my line\n');
+    if (stage) inRepo(r.wt, 'add', '--', file);
+    write(r, 'story.txt', 'no clash here\n');
+    const made = carryOn(r);
+    assert.equal(made.code, 0, made.out);
+    const head = inRepo(r.wt, 'rev-parse', 'HEAD');
+    const status = inRepo(r.wt, 'status', '--porcelain');
+    const staged = inRepo(r.wt, 'diff', '--cached');
+
+    const caught = catchUpKeeping(r);
+    assert.notEqual(caught.code, 0, caught.out);
+    assert.notEqual(caught.code, 2, caught.out);
+    assert.match(caught.out, /clash/i);
+    assert.ok(caught.out.includes(file), `names ${file}: ${caught.out}`);
+    assert.ok(!caught.out.includes('story.txt'), `names only what clashes: ${caught.out}`);
+
+    assert.equal(inRepo(r.wt, 'rev-parse', 'HEAD'), head);
+    assert.equal(inRepo(r.wt, 'status', '--porcelain'), status);
+    assert.equal(inRepo(r.wt, 'diff', '--cached'), staged);
+    assert.equal(readIn(r, file), 'my line\n');
+    assert.equal(readIn(r, 'story.txt'), 'no clash here\n');
+    assert.equal(inRepo(r.wt, 'stash', 'list'), '', 'nothing is put away');
+    assert.notEqual(spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: r.wt }).status, 0, 'no merge is left open');
+  });
+}

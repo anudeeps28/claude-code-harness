@@ -132,3 +132,10 @@ test('Progress_CiEvents_AreAccepted (AC3)', () => withRoot((root) => {
     assert.match(r.out, new RegExp(`event=${event} phase=testing detail="e2e; E2E"`));
   }
 }));
+
+test('Progress_StoryAddedEvent_IsAccepted (story #6jG5GQXGgM2jvqH2, AC1)', () => withRoot((root) => {
+  const r = run(root, ['--feature', '1', '106', 'story-added', 'planning', 'a story the person added']);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /feature=1 story=106 event=story-added phase=planning detail="a story the person added"/);
+  assert.notEqual(run(root, ['--feature', '1', '106', 'story-add', 'planning', 'x']).code, 0, 'companion: a misspelt event is still refused');
+}));

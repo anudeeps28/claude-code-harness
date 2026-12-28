@@ -3,7 +3,7 @@
 - **Status:** accepted (2026-12-22): built in Feature 6j2VQQh68qrqGjfR
 - **Date:** 2026-12-22
 - **Decided by:** Anudeep Sharma (Feature 6j2VQQh68qrqGjfR plan gate)
-- **Modules:** worker, implement
+- **Modules:** worker, implement, desktop
 - **Refines:** [ADR-0007](0007-local-worker-first-typescript-module.md) (the worker) and [ADR-0006](0006-one-session-per-feature.md) (one session per Feature)
 
 ## Context
@@ -50,9 +50,17 @@ approval, on the person's click. A planning run approves nothing: only the perso
 gets no consent to commit or push for such a run. A run that follows a planning run the worker started and saw end
 takes over its claim, as under the amendment above.
 
+**Amendment (2026-12-25, story 6jG87R44CgwPcjR2):** the worker proves itself, and a client need not send the token.
+`GET /api/health?challenge=<64 hex>` answers with the run's `session` and an HMAC-SHA256, keyed with the token,
+over a label, the port the worker listens on, `session` and the challenge. Every other route takes the token or a
+pass, an HMAC with a label of its own over the port and `session`, which ends with that run of the worker. The
+desktop app sends only the pass, so a program of another account that sits on the port never gets the token. This
+does not guard against programs the person runs as themselves, an administrator, a worker home that other accounts
+can read, or made-up answers in the seconds before the app notices that its worker has ended.
+
 ## Consequences
 
-- A client of the API must send the token.
+- A client of the API must send the token, or a pass made from it (amendment of story 6jG87R44CgwPcjR2).
 - A restart of the worker interrupts builds; the person resumes them.
 - On Windows, reading a leftover's command line uses PowerShell and ending a tree uses `taskkill`.
 

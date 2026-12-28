@@ -31,13 +31,13 @@ export async function controlRoute(request: RunRouteRequest, { runs, card }: Con
   return true;
 }
 
-// The control has been done by now, so a card that cannot be read is no error: the answer then names the Feature only.
-async function cardOrKey(card: Controls['card'], project: Project, fid: string): Promise<BoardCard | { project: string; fid: string }> {
+// What was asked for has been done by now, so a card that cannot be read is no error: the answer then names the Feature only.
+export async function cardOrKey(card: Controls['card'], project: Project, fid: string): Promise<BoardCard | { project: string; fid: string }> {
   try {
     const found = await card(project, fid);
     if (found !== undefined) return found;
   } catch (error) {
-    console.warn(`runs: the card of ${fid} could not be read after a control: ${(error as Error).message}`);
+    console.warn(`runs: the card of ${fid} could not be read after a press: ${(error as Error).message}`);
   }
   return { project: project.id, fid };
 }

@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanup } from './helpers.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Compiled to worker/dist/__tests__; the stub and the fixtures stay in worker/__tests__/fixtures.
@@ -176,7 +177,7 @@ export function makeStub(config: StubConfig = {}): Stub {
         if (run.grandchildPid !== null) killQuietly(run.grandchildPid);
         for (const pid of deepPids(run.pid)) killQuietly(pid);
       }
-      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      cleanup(dir);
     },
   };
 }

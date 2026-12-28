@@ -1,0 +1,500 @@
+/* The Board screen, with the prototype's sizes. */
+.board {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.title-row h1 {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.title-row p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.needs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.needs h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.needs-empty {
+  padding: 16px;
+  border: 1px dashed var(--line2);
+  border-radius: 12px;
+  color: var(--muted);
+}
+
+.needs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 10px;
+}
+
+.needs-grid:empty {
+  display: none;
+}
+
+.need {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border: 1px solid var(--amberLine);
+  border-radius: 12px;
+  background: var(--amberSoft);
+  overflow-wrap: anywhere;
+}
+
+.density-compact .need {
+  padding: 12px;
+}
+
+.need-stuck {
+  border-color: var(--redLine);
+  background: var(--redBg);
+}
+
+.need-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--fs-sm);
+}
+
+.need-kind {
+  font-weight: 600;
+  color: var(--amberText);
+}
+
+.need-stuck .need-kind {
+  color: var(--redText);
+}
+
+.need-project {
+  color: var(--dim);
+}
+
+.need .need-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  font-size: var(--fs-md);
+  text-align: left;
+}
+
+.need-ask {
+  line-height: 1.5;
+  font-weight: 500;
+}
+
+/* A run's last message keeps its own lines. */
+.need-waiting .need-ask {
+  white-space: pre-wrap;
+}
+
+.need-body {
+  margin: 0;
+  line-height: 1.5;
+  font-size: 13px;
+  color: var(--text2);
+}
+
+.need-actions,
+.need-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.need .need-button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.need .primary {
+  border-color: var(--inv);
+  background: var(--inv);
+  color: var(--invText);
+  font-weight: 600;
+}
+
+.need .primary-amber {
+  border-color: var(--amber);
+  background: var(--amber);
+  color: var(--amberInk);
+  font-weight: 600;
+}
+
+/* A card's own buttons: in the frame of a card in a column, and at the foot of a Needs-you card. */
+.feature-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* A long Feature name wraps inside the button. */
+.feature-actions .card-button {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.feature-actions .card-button[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.need button:not(:disabled) {
+  cursor: pointer;
+}
+
+.need button[aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+.feature-note,
+.action-problem {
+  flex-basis: 100%;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--text2);
+  overflow-wrap: anywhere;
+}
+
+.action-problem {
+  color: var(--redText);
+}
+
+/* Switched off until the screens and answers of later stories, or until the worker answers a press. */
+.need button:disabled {
+  cursor: not-allowed;
+}
+
+.need .need-button:disabled,
+.need .need-button[aria-disabled='true'] {
+  opacity: 0.6;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 180px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--sunk);
+}
+
+.column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+
+.column-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.column-title .dot {
+  width: 7px;
+  height: 7px;
+}
+
+.column-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.column-hint {
+  padding: 0 4px 4px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--dim);
+}
+
+.column-empty {
+  padding: 14px 4px;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.board-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.density-compact .board-card {
+  gap: 6px;
+  padding: 9px 10px;
+}
+
+.board-card:hover {
+  background: var(--raised);
+}
+
+.board-card-ask {
+  border-color: var(--amberLine);
+}
+
+.board-card-stuck {
+  border-color: var(--redLine);
+}
+
+.board-card.is-linked {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+/* Just moved: the blue edge of prototype lines 1885-1893, over the amber and red ones. */
+.board-card.is-moved,
+.need.is-moved {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+/* tokens.css's rise fills forwards too, which would hold a merged or faded card at full strength while it is marked. */
+.board-card.rise {
+  animation-fill-mode: backwards;
+}
+
+.board-card-merged {
+  opacity: 0.75;
+}
+
+.board-card.is-faded {
+  opacity: 0.55;
+}
+
+.board-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.board-card-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.board-card-position {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--dim);
+}
+
+.board-card-project {
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+
+.board-card-line {
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.board-card-ask .board-card-line {
+  color: var(--amberText);
+}
+
+.board-card-stuck .board-card-line {
+  color: var(--redText);
+}
+
+.board-card-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--blueText);
+}
+
+.board-card-link svg {
+  flex: none;
+}
+
+/* A card with buttons (Card.tsx): the frame is the card, and holds the card's own button and, under it, the others.
+   Without any, the wrapper takes no box. */
+.board-slot {
+  display: contents;
+}
+
+.board-card.board-framed {
+  box-sizing: border-box;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  cursor: default;
+}
+
+/* The frame draws the edge and the background. */
+.board-framed > .board-card {
+  border: 0;
+  background: transparent;
+  padding-bottom: 8px;
+}
+
+.density-compact .board-framed > .board-card {
+  padding-bottom: 6px;
+}
+
+.board-framed > .feature-actions {
+  padding: 0 12px 12px;
+}
+
+.density-compact .board-framed > .feature-actions {
+  padding: 0 10px 9px;
+}
+
+/* The Parked row, under the columns: two entries side by side, one below the other when the window is narrow. */
+.parked {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.parked h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.parked-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(max(340px, calc(50% - 5px)), 100%), 1fr));
+  gap: 10px;
+}
+
+.parked-entry {
+  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sunk);
+  overflow-wrap: anywhere;
+}
+
+.parked-entry.is-moved {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+
+.parked-words {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.parked-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.parked-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.parked-project {
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+
+.parked-line {
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+/* An entry's buttons take a line of their own when the words would get too narrow beside them. */
+.parked-entry > .feature-actions {
+  max-width: 100%;
+}

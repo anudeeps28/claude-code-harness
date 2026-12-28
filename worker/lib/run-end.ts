@@ -4,6 +4,7 @@ import { claimedSince, readClaim } from './claim.js';
 import { gitLocks } from './git-locks.js';
 import { unapprove } from './implement-scripts.js';
 import type { Project } from './projects.js';
+import { lastProof, peekProof } from './proof.js';
 import { parkInQueue } from './queue.js';
 import { readRuns, updateRun } from './runs-file.js';
 import type { RunEntry } from './runs-file.js';
@@ -52,12 +53,21 @@ export async function settlePlan(home: string, project: Project | undefined, ent
   return gateReached(project, entry.fid) ? { reached: true } : {};
 }
 
+// Which lines of the log still count goes by what was proven of the Feature's PRs, and a worker that has just started
+// has proven nothing yet.
+async function readProof(project: Project, fid: string): Promise<void> {
+  if (lastProof(project, fid) !== undefined) return;
+  const facts = loadFeature(project.path, project.id, fid).value;
+  if (facts !== null) await peekProof(project, facts);
+}
+
 // A run that has opened its PR or finished is neither paused nor parked, and nor is a planning run at its gate. Any other is parked when that was asked for,
 // else paused: also one that a stop or a crash of the worker ended. `leftOn`: as `Ended` in lib/spawn.ts gives it.
 export async function settleEnded(home: string, project: Project | undefined, of: RunEntry, leftOn: readonly string[]): Promise<void> {
   if (savedRun(home, of)?.state !== 'running') return;
   const reached = await settlePlan(home, project, of);
-  const over = reached.reached === true || (project !== undefined && of.kind !== 'plan' && nothingLeft(project, of.fid));
+  if (project !== undefined && of.kind !== 'plan') await readProof(project, of.fid);
+  const over = reached.reached === true || (project !== undefined && of.kind !== 'plan' && nothingLeft(project, of.fid, of.startedBy));
   const locks = over || project === undefined ? [] : await gitLocks(project, of.fid);
   // Read after the wait: a control may have been pressed meanwhile.
   const now = savedRun(home, of);

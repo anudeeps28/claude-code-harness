@@ -1,4 +1,4 @@
-// When a Feature's blockers let it start (story 6j2VRh5Jr3ChMJM2: AC3, AC8). get-merged-pr.sh and get-blockers.sh are
+// When a Feature's blockers let it start (story 6j2VRh5Jr3ChMJM2: AC3, AC8; story 6jG5GQRCQP6Hc7H2: AC10). get-merged-pr.sh and get-blockers.sh are
 // stand-ins in the project's .claude/; a Feature queued behind the blocked one shows that the scheduler has run.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,12 +6,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { request, runBash } from './helpers.js';
 import type { Worker } from './helpers.js';
-import { runProject, startRig, taskFile } from './run-helpers.js';
+import { runProject, startRig, taskFile, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import {
-  blockedFeature, blockerFeature, blockersStandIn, built, cardSaying, lookupStandIn, queue, runOf, wake,
+  blockedFeature, blockerFeature, blockersStandIn, built, cardSaying, lookupStandIn, queue, queueItems, runOf, squashOnMain, wake,
 } from './queue-helpers.js';
+import { branchOf, branchPrs, feature, mergeCommit, pr, prOpened, save, shownCard, squash, worktree } from './proof-helpers.js';
 import { waitFor } from './sse.js';
+import { closeTask, heartbeat, mergedFeature, sayYes, waiter } from './finished-helpers.js';
+import { readTrackerItems } from '../lib/readers/tracker-local.js';
 
 const sentinels = (...fids: string[]) => Object.fromEntries(fids.map((fid) => [fid, {}]));
 const WAITS = 'Starts after Base feature is merged';
@@ -61,9 +64,11 @@ test('AC3 waits for the merge, starts after it, never on a failed lookup', async
     assert.ok(lookup.calls().length > askedBefore, 'the open PR was looked up');
     assert.equal(runOf(rig, 'F1'), undefined, 'its PR is not merged yet');
 
+    squashOnMain(project);
     lookup.merged('feature/B1-live');
     await restart();
     await wake(port);
+    await sayYes(port, 'B1');
     await built(rig, 'F1');
     assert.deepEqual(blockers.calls(), ['by-the-test'], 'the worker never calls get-blockers.sh');
   } finally {
@@ -141,8 +146,150 @@ test('AC8 no PR: only a closed task counts', async () => {
     await built(rig, 'F1');
     await sentinel(rig, 'S3');
     assert.deepEqual(waiting(), ['F2', 'F3'], 'the others still wait');
-    assert.ok(!lookup.calls().includes('feature/B1-live'), 'a blocker with no PR is not looked up');
+    // Whether a blocker has a PR is the code platform's word, so one whose log names none is asked about too.
+    assert.ok(lookup.calls().includes('feature/B1-live'), 'a blocker whose log names no PR is looked up');
     await waitFor(() => (lookup.calls().includes('feature/B2-live') ? true : undefined), 20000, 'the blocker with a PR is');
+  } finally {
+    await rig.dispose();
+  }
+});
+
+const FIVE = ['S1', 'S2', 'S3', 'S4', 'S5'];
+const BASE = branchOf('B1');
+
+// F1 waits on B1, a Feature of five stories, each with its save on B1's branch.
+function fiveStories(log: readonly string[] = []) {
+  const project = runProject('proj', sentinels('S8', 'S9'));
+  const shas = FIVE.map((sid) => save(project, BASE, sid));
+  blockedFeature(project, 'B1', []);
+  feature(project, 'B1', { stories: FIVE, log });
+  blockedFeature(project, 'F1', ['B1']);
+  return { project, shas };
+}
+
+const reasonOf = async (port: number, fid: string) => String((await queueItems(port)).find((i) => i.fid === fid)?.reason);
+
+test('AC5 a blocker counts only once all of it is merged', async () => {
+  const { project, shas } = fiveStories([prOpened(41)]);
+  // Four of the five are in; the older script lists the PR that brought them.
+  mergeCommit(project, shas[3] as string);
+  const platform = branchPrs(project);
+  platform.set(BASE, [pr(41, 'merged', shas[3] as string)]);
+  lookupStandIn(project).merged(BASE, shas[3] as string);
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  try {
+    await queue(rig, 'proj', 'F1');
+    await sentinel(rig, 'S8');
+    assert.equal(runOf(rig, 'F1'), undefined, 'four of five is not merged');
+    assert.match(await reasonOf(rig.worker.port, 'F1'), /^Starts after Feature B1 is merged/);
+
+    mergeCommit(project, shas[4] as string);
+    await wake(rig.worker.port);
+    await sayYes(rig.worker.port, 'B1');
+    await built(rig, 'F1');
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC6 the first of two merged PRs frees nobody', async () => {
+  const { project, shas } = fiveStories([prOpened(41)]);
+  squash(project, shas[2] as string);
+  const platform = branchPrs(project);
+  platform.set(BASE, [pr(41, 'merged', shas[2] as string), pr(42, 'open', shas[4] as string)]);
+  assert.deepEqual(platform.listed(BASE).map((p) => p.state), ['merged', 'open'], 'companion: the merged one is listed first');
+  lookupStandIn(project).merged(BASE, shas[2] as string);
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  try {
+    await queue(rig, 'proj', 'F1');
+    await sentinel(rig, 'S8');
+    assert.equal(runOf(rig, 'F1'), undefined, 'the second PR is open');
+    assert.match(await reasonOf(rig.worker.port, 'F1'), /^Starts after Feature B1 is merged/);
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC9 a Feature being built holds the one that waits', async () => {
+  const { project, shas } = fiveStories();
+  // Three of the five are in; the other two are being built, on B1's branch in its own folder.
+  mergeCommit(project, shas[2] as string);
+  worktree(project, BASE);
+  // A terminal session heard 29 minutes ago: somebody is at work on them.
+  heartbeat(project, 'B1', 29);
+  branchPrs(project);
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  try {
+    await queue(rig, 'proj', 'F1');
+    await sentinel(rig, 'S8');
+    // F1 has its approved plan and a slot is free: only B1 holds it.
+    assert.equal(runOf(rig, 'F1'), undefined, 'three of five is not merged');
+    assert.match(await reasonOf(rig.worker.port, 'F1'), /^Starts after Feature B1 is merged/);
+    const base = await shownCard(rig.worker.port, 'proj', 'B1');
+    assert.deepEqual([base.column, base.lane], ['running', 'running']);
+    assert.match(base.line, /^3 of 5 merged · /);
+
+    mergeCommit(project, shas[4] as string);
+    await wake(rig.worker.port);
+    await sayYes(rig.worker.port, 'B1');
+    await built(rig, 'F1');
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC5 a closed task frees nobody while some of its stories are on main', async () => {
+  const project = runProject('proj', sentinels('S8'));
+  // B1 has one of its two stories on main, B2 none; neither has a PR, and both tasks are closed.
+  const first = save(project, branchOf('B1'), 'SA1');
+  save(project, branchOf('B1'), 'SA2');
+  mergeCommit(project, first);
+  save(project, branchOf('B2'), 'SB1');
+  for (const [blocker, stories] of [['B1', ['SA1', 'SA2']], ['B2', ['SB1']]] as const) {
+    blockedFeature(project, blocker, []);
+    feature(project, blocker, { stories });
+    setTask(project, blocker, 'state: open', 'state: closed');
+  }
+  blockedFeature(project, 'F1', ['B1']);
+  blockedFeature(project, 'F2', ['B2']);
+  branchPrs(project);
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  try {
+    await queue(rig, 'proj', 'F1');
+    await queue(rig, 'proj', 'F2');
+    await built(rig, 'F2');
+    await sentinel(rig, 'S8');
+    assert.equal(runOf(rig, 'F1'), undefined, 'part of B1 is on main: closing its task is not enough');
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC10 a closed task is no Yes', async () => {
+  const project = runProject('proj', sentinels('S8'));
+  mergedFeature(project, 'B1', 'Feature B1', ['b-1']);
+  closeTask(project, 'B1');
+  // B2 finished with no PR and none of its stories on main; B3 is no Feature here, only a task.
+  blockedFeature(project, 'B2', []);
+  feature(project, 'B2', { stories: ['two-1'], log: ['event=run-finished phase=shipping'] });
+  save(project, branchOf('B2'), 'two-1');
+  closeTask(project, 'B2');
+  writeTask(project, 'B3', 'A chore');
+  closeTask(project, 'B3');
+  waiter(project, 'F1', 'Waits for merged', ['B1']);
+  waiter(project, 'F2', 'Waits for no PR', ['B2']);
+  waiter(project, 'F3', 'Waits for a chore', ['B3']);
+  branchPrs(project);
+  assert.deepEqual(readTrackerItems(project).filter((i) => ['B1', 'B2', 'B3'].includes(i.id)).map((i) => i.state),
+    ['closed', 'closed', 'closed'], 'the three tasks read as closed');
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  try {
+    for (const fid of ['F1', 'F2', 'F3']) await queue(rig, 'proj', fid);
+    await built(rig, 'F2');
+    await built(rig, 'F3');
+    await sentinel(rig, 'S8');
+    assert.equal(runOf(rig, 'F1'), undefined, 'B1 is merged and its task closed: that is no Yes');
+    assert.match(await reasonOf(rig.worker.port, 'F1'), /^Starts after Feature B1 is /);
   } finally {
     await rig.dispose();
   }

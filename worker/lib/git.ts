@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { childEnv } from './child-env.js';
+import { runScript } from './spawn.js';
 
 export interface GitRun {
   readonly code: number;
@@ -154,6 +155,85 @@ export async function runGit(cwd: string, args: readonly string[], options: GitO
   return { code: run.code, stdout: run.stdout.toString('utf8'), overflow: run.overflow, ...said };
 }
 
+// Far longer than any line that is looked for, unless the caller says otherwise; a longer piece is given as ''.
+const PIECE_MAX = 4096;
+
+// Hands over each piece of a text that comes in parts, cut at NUL and newline; `starts` is true for the first piece and
+// for each one after a NUL.
+function cutter(take: (piece: string, starts: boolean) => void, pieceMax: number): { push(part: string): void; end(): void } {
+  let held = '';
+  let tooLong = false;
+  let starts = true;
+  const give = (nextStarts: boolean): void => {
+    take(tooLong ? '' : held, starts);
+    [held, tooLong, starts] = ['', false, nextStarts];
+  };
+  return {
+    push(part) {
+      // The odd entries are the characters the text was cut at.
+      part.split(/([\0\n])/).forEach((text, i) => {
+        if (i % 2 === 1) return give(text === '\0');
+        tooLong = tooLong || held.length + text.length > pieceMax;
+        held = tooLong ? '' : held + text;
+      });
+    },
+    end() {
+      if (held !== '' || tooLong) give(true);
+    },
+  };
+}
+
+// As runGit, for output of any size: it is not kept but handed to `take` piece by piece; `stdout` is ''.
+export async function streamGit(
+  cwd: string, args: readonly string[], take: (piece: string, starts: boolean) => void,
+  options: GitOptions & { readonly pieceMax?: number } = {},
+): Promise<GitRun> {
+  const executable = gitExecutable();
+  if (executable === null) return { code: FAILED_CODE, stdout: '' };
+  const pieces = cutter(take, options.pieceMax ?? PIECE_MAX);
+  const run = await runScript(executable, ['-C', path.resolve(cwd), '-c', 'core.fsmonitor=false', ...args], {
+    cwd: path.dirname(executable), env: { ...childEnv(), ...options.env }, timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
+    onOutput: pieces.push,
+  });
+  pieces.end();
+  return { code: run.code, stdout: '', stderr: run.stderr };
+}
+
+// Set once this git has refused `--no-write-fetch-head`, which it knows from 2.29 on: it is not given it again.
+let lacksNoFetchHead = false;
+
+// git and ssh must fail rather than ask for a login, in a terminal or in a window.
+async function quietEnv(cwd: string): Promise<Readonly<Record<string, string>>> {
+  const own =
+    process.env['GIT_SSH'] !== undefined ||
+    process.env['GIT_SSH_COMMAND'] !== undefined ||
+    (await runGit(cwd, ['config', '--get', 'core.sshCommand'])).code === 0;
+  return {
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+    GIT_ASKPASS: '',
+    SSH_ASKPASS: '',
+    ...(own ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
+  };
+}
+
+// Fetches `what` from origin, asking nobody for a login, and starts nothing else: no gc, no maintenance, no submodules.
+// Nor is the person's FETCH_HEAD written over, where git can leave it. git speaks English here, so that its refusal of
+// the option can be told from any other failure, which is not tried again.
+export async function quietFetch(cwd: string, what: string, timeoutMs: number): Promise<GitRun> {
+  const env = { ...(await quietEnv(cwd)), LC_ALL: 'C' };
+  const run = (keep: readonly string[]): Promise<GitRun> => {
+    const settings = ['-c', 'core.askPass=', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false'];
+    const args = [...settings, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules', ...keep, 'origin', what];
+    return runGit(cwd, args, { timeoutMs, env });
+  };
+  if (lacksNoFetchHead) return run([]);
+  const first = await run(['--no-write-fetch-head']);
+  if (first.code !== 129 || !(first.stderr ?? '').includes('unknown option')) return first;
+  lacksNoFetchHead = true;
+  return run([]);
+}
+
 // A name is a branch when git says so. One that starts with `-` would be read as an option, and `@{` would
 // be expanded by git (`@{-1}` is "the previous branch"), so neither is a name.
 export async function isBranchName(cwd: string, name: string): Promise<boolean> {
@@ -179,6 +259,14 @@ function parseNumstat(text: string, cutOff: boolean): readonly BranchFile[] {
   });
 }
 
+// The person's git settings may not change what a diff looks like: the screen finds each file's section by these lines.
+const DIFF_SETTINGS = [
+  'core.quotepath=off', 'diff.interHunkContext=0', 'diff.context=3', 'diff.orderFile=/dev/null', 'diff.relative=false',
+  'diff.suppressBlankEmpty=false', 'diff.algorithm=myers',
+].flatMap((setting) => ['-c', setting]);
+// Said on the command, these also beat diff.noprefix, diff.mnemonicPrefix and diff.submodule.
+const DIFF_SHAPE = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short'];
+
 const none = (reason: string): BranchChanges => ({ changes: null, reason });
 
 // The ref the branch's changes are measured from: `base`, or origin's `base` once the branch holds a merge of
@@ -203,8 +291,10 @@ export async function branchChanges(dir: string, base: string, branch: string): 
   const exists = await runGit(dir, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
   if (exists.code !== 0) return none(`branch ${branch} no longer exists`);
   const range = `${await compareBase(dir, base, branch)}...${ref}`;
-  const numstat = await runGit(dir, ['-c', 'core.quotepath=off', 'diff', '--numstat', '--no-textconv', '--no-renames', '--end-of-options', range, '--']);
-  const patch = await runGitBytes(dir, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--end-of-options', range, '--']);
+  const diff = (...what: readonly string[]) => [...DIFF_SETTINGS, 'diff', ...what, ...DIFF_SHAPE, '--end-of-options', range, '--'];
+  const numstat = await runGit(dir, diff('--numstat'));
+  // The same names and the same pairing as the numstat, so every file row finds its own section.
+  const patch = await runGitBytes(dir, diff('--patch'));
   if (numstat.code !== 0 || patch.code !== 0) return none(`git could not compare ${base} and ${branch}`);
   const truncated = patch.stdout.length > PATCH_CAP || patch.overflow || numstat.overflow === true;
   return {

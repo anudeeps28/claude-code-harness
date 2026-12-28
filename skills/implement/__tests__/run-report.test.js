@@ -402,3 +402,41 @@ test('RunReport_PassedInCiOnlyWhileTheLastResultSaysSo (AC2)', () => {
     assert.deepStrictEqual(seen, [[notRun], [notRun], [notRun], [passed], [notRun], [passed], [notRun]], flags[0]);
   }
 });
+
+// Story #6jG5GQg448pJxmJ2: the body of a Feature's later pull request.
+
+test('a later pull request names the earlier one (AC7)', () => {
+  const dir = setup();
+  const file = path.join(dir, 'tasks', 'features', '123', 'feature-state.md');
+  fs.writeFileSync(file, [
+    '# Feature state — 123', '', 'feature: 123', 'feature-branch: feature/123-orders', '', '## Stories', '',
+    'story 201: status=committed title=Add the orders table merged=7',
+    'story 202: status=committed title=Show orders merged=7',
+    'story 203: status=committed title=Export orders merged=7',
+    'story 204: status=committed title=Print orders merged=9',
+    'story 205: status=committed title=Repair rounding merged=9 added=Old_Rounding',
+    'story 206: status=committed title=Mail an order',
+    '',
+  ].join('\n'));
+  const r = run(dir);
+  assert.equal(r.code, 0, r.out);
+
+  const rows = r.out.split('\n').filter((l) => /^\| #\d/.test(l));
+  assert.deepStrictEqual(rows.map((l) => l.split(' ')[1]), ['#206'], 'the run table lists this pull request\'s stories');
+  const start = r.out.indexOf('\n## Merged before\n');
+  assert.notEqual(start, -1, r.out);
+  const before = r.out.slice(start + 1).split(/\n## /)[0];
+  assert.match(before, /#7\b/);
+  assert.match(before, /#9\b/);
+  for (const [id, title] of [['201', 'Add the orders table'], ['202', 'Show orders'], ['203', 'Export orders'], ['204', 'Print orders'], ['205', 'Repair rounding']]) {
+    assert.ok(before.split('\n').some((l) => l.includes(`#${id}`) && l.includes(title)), `#${id} is named as merged before:\n${before}`);
+  }
+  assert.doesNotMatch(before, /#206\b/);
+  assert.doesNotMatch(r.out, /^## Stories added to this Feature$/m, 'the only added story is merged');
+});
+
+test('a first pull request names no earlier one (AC7)', () => {
+  const r = run(setup());
+  assert.match(r.out, /^\| #201 /m);
+  assert.doesNotMatch(r.out, /Merged before/);
+});

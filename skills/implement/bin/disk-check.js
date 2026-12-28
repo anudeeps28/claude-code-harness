@@ -5,7 +5,7 @@
 // Usage: node disk-check.js [--worktrees <n>] [--size-gb <gb>] [--path <dir>] [--feature <fid> [--root <home>]]
 //   --worktrees  default 2: the Feature worktree plus the Prove-it scratch copy
 //   --feature  this Feature's id: every OTHER Feature under <root>/tasks/features with plan-approved: yes, no
-//     run-finished in its progress.log and either no pr-opened there, a story not yet committed (an added one)
+//     run-finished in its progress.log and either no pr-opened there (both as build-over.js counts them), a story not yet committed
 //     or a saved phase of reviewing or testing, adds its Prove-it copy, and its worktree when not made yet (F73 #82, several sessions at once). --root
 //     default the current directory.
 //   --size-gb  per worktree; default the "worktree-size-gb" setting in lessons/notes, else 3
@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { readSettings } = require('./settings.js');
 const { readState } = require('./feature-state.js');
+const { endings } = require('./build-over.js');
 
 const DEFAULT_GB = 3;
 const DEFAULT_WORKTREES = 2;
@@ -43,10 +44,11 @@ function otherFeatures(root, fid) {
     if (!state || state.header['plan-approved'] !== 'yes') continue;
     const log = path.join(dir, name, 'progress.log');
     const events = fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '';
-    if (/ event=run-finished\b/.test(events)) continue;
+    const ended = endings(events, state.stories);
+    if (ended.includes('run-finished')) continue;
     const unfinished = state.stories.some((s) => !['committed', 'skipped'].includes(s.status));
     const proveAhead = unfinished || ['reviewing', 'testing'].includes(state.header.phase);
-    if (/ event=pr-opened\b/.test(events) && !proveAhead) continue;
+    if (ended.includes('pr-opened') && !proveAhead) continue;
     const wt = state.header['feature-worktree'];
     found.push({ fid: name, count: 1 + (wt && fs.existsSync(wt) ? 0 : 1) });
   }

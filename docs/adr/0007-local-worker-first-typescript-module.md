@@ -4,7 +4,7 @@
 - **Date:** 2026-12-15
 - **Decided by:** Anudeep Sharma (Feature 6j2VQM8pQJWxJ7x2 plan gate)
 - **Modules:** worker, scripts
-- **Refined by:** [ADR-0009](0009-worker-starts-and-owns-runs.md): the worker now starts programs, its API needs a token, it appends step files and deletes old history, and it keeps `runs.json`, `queue.json` and a token in its home
+- **Refined by:** [ADR-0009](0009-worker-starts-and-owns-runs.md): the worker now starts programs, its API needs a token, it appends step files and deletes old history, and it keeps `runs.json`, `queue.json` and a token in its home; since Feature #6j2VQPRQQ8Xff9r2 it also keeps `pull-requests.json` and `finished.json` there
 
 ## Context
 
@@ -22,9 +22,12 @@ We will add `worker/`, a local background worker, with these limits:
 - **No runtime dependencies.** `node:` built-ins only.
 - **It listens on 127.0.0.1 only**, guards every request's Host and Origin header (a foreign one is refused with
   `403`), sends no CORS header and makes no outbound network call.
+  Amended by [ADR-0008](0008-desktop-app.md): the one origin `app://harness`, the desktop app's, is allowed and
+  answered with a CORS header. The desktop app also starts the worker and stops it through its standard input
+  (ADR-0008).
 - **It writes almost nothing.** In a project it writes only a new `tasks/features/<fid>/plan.v<n>.md`, only after
   the plan gate was shown, only where git ignores the path, and never edits or deletes one afterwards. Its own
-  state is `<home>/settings.json` and `<home>/projects.json`. One writer per file still holds
+  state is `<home>/settings.json`, `<home>/projects.json` and its log under `<home>/logs/`. One writer per file still holds
   (ARCHITECTURE.md section 4).
 - **It does not follow a symbolic link under a project's `tasks/`** when the link is `tasks/`, `tasks/features/`,
   `tasks/issues/`, a Feature or story folder, or a file it reads in one (including issue files): it is treated as

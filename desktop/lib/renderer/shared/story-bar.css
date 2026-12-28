@@ -1,0 +1,36 @@
+/* One segment per story, on the board's cards and in Focus's Running rows. */
+.bar {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+}
+
+.bar-seg {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--raised);
+  transition: background-color 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-seg {
+    transition: none;
+  }
+}
+
+.bar-seg[data-bar='done'] {
+  background: var(--done);
+}
+
+.bar-seg[data-bar='inProgress'] {
+  background: var(--blue);
+}
+
+.bar-seg[data-bar='question'] {
+  background: var(--amber);
+}
+
+.bar-seg[data-bar='stuck'] {
+  background: var(--red);
+}

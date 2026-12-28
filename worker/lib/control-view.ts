@@ -11,6 +11,8 @@ import type { RunEntry } from './runs-file.js';
 export interface CardControl {
   readonly control: 'pausing' | 'paused' | 'parked';
   readonly status: string;
+  // Of a parked one: the git lock left behind, to end what its card says.
+  readonly note?: string;
 }
 
 // The lock files that are still there, named from the project folder.
@@ -28,7 +30,8 @@ function pausing({ left, finishing }: RunEntry): CardControl {
 function parked(project: Project | undefined, fid: string, entry: RunEntry | undefined): CardControl {
   const facts = project === undefined ? null : loadFeature(project.path, project.id, fid).value;
   const step = facts === null ? undefined : stepWords(facts.state);
-  return { control: 'parked', status: `Parked by you${step === undefined ? '' : ` · ${step}`}${lockNote(project, entry)}` };
+  const note = lockNote(project, entry);
+  return { control: 'parked', status: `Parked by you${step === undefined ? '' : ` · ${step}`}${note}`, note };
 }
 
 // By `<project>/<fid>`. `holders` are the Features that hold a slot.

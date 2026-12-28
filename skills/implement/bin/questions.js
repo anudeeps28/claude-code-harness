@@ -49,7 +49,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { tryTake, judgeStale, breakJudged } = require('./test-lock');
+const { tryTake, judgeStale, breakJudged, release } = require('./test-lock');
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const OPTION_TEXT_FIELDS = ['id', 'label', 'means', 'pickIf', 'skipIf'];
@@ -74,17 +74,6 @@ function tryLock(lock) {
     if (!BUSY_CODES.includes(e.code)) throw e;
     return { taken: false, why: ` (${e.code})` };
   }
-}
-
-// Moved aside first, so that an empty lock folder is never at its path for another process to rename over.
-function releaseLock(lock) {
-  const aside = `${lock}.done-${process.pid}`;
-  let target = lock;
-  try {
-    fs.renameSync(lock, aside);
-    target = aside;
-  } catch { /* a waiter is reading it: removed where it is */ }
-  fs.rmSync(target, { recursive: true, force: true, maxRetries: 10 });
 }
 
 function takesNewFiles(folder) {
@@ -118,7 +107,7 @@ function withQuestionsLock(root, scope, work) {
   try {
     return work();
   } finally {
-    releaseLock(lock);
+    release(lock);
   }
 }
 
@@ -164,13 +153,22 @@ function renameOver(from, to) {
   }
 }
 
-// Writes text to a temp file beside the target, then renames it over the target; the temp file is
-// removed when either step fails. The folder is made when it is missing.
+// The permission bits of a file, or null when there is no file yet.
+function modeOf(file) {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  return stat ? stat.mode & 0o777 : null;
+}
+
+// Writes text to a temp file beside the target, then renames it over the target, so a reader never sees half
+// of it; the target's mode is kept. The temp file is removed when a step fails. The folder is made when it is
+// missing.
 function writeFileAtomic(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   try {
+    const mode = modeOf(file);
     fs.writeFileSync(tmp, text);
+    if (mode !== null) fs.chmodSync(tmp, mode);
     renameOver(tmp, file);
   } catch (e) {
     fs.rmSync(tmp, { force: true });

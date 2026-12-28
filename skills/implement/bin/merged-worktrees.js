@@ -13,10 +13,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { readState } = require('./feature-state.js');
+const { endings, carriedOn } = require('./build-over.js');
+const { defaultPlatformDir, lookupPrs } = require('./platform-prs.js');
 
 // ── the choice ───────────────────────────────────────────────────────
 
-// facts = {path, branch, head, onOrigin, localOnly, feature: {fid, live, idleMinutes, prOpened}
+// facts = {path, branch, head, onOrigin, localOnly, feature: {fid, live, idleMinutes, prOpened, carriedOn}
 // | null, lookup: {ok, prs, error}}, plus an optional behind: the merged heads that already hold `head`.
 function decide(facts) {
   const left = (...why) => `left: ${facts.path}: ${why.join('; ')}`;
@@ -25,12 +28,14 @@ function decide(facts) {
   if (!branch) return left('detached, with no Feature branch to follow');
   if (!lookup.ok) return left(`lookup failed: ${lookup.error}`);
   const behind = facts.behind || [];
-  const pr = lookup.prs.find((p) => p.headSha === facts.head) || lookup.prs.find((p) => behind.includes(p.headSha));
+  // A Feature with stories still to build after its merged PR keeps its folder.
+  const goesOn = !!(feature && feature.carriedOn);
+  const pr = !goesOn && (lookup.prs.find((p) => p.headSha === facts.head) || lookup.prs.find((p) => behind.includes(p.headSha)));
   if (pr) return `offer: ${facts.path} on ${branch}: PR #${pr.number} merged`;
-  if (lookup.prs.length) {
+  if (lookup.prs.length && !goesOn) {
     return left(`PR #${lookup.prs[0].number} is merged, but there are commits made after the merged PR's head (or that head is not known here)`);
   }
-  const why = ['no merged PR'];
+  const why = [goesOn ? 'stories added or left after its merged PR' : 'no merged PR'];
   if (feature && !feature.prOpened) {
     why.push(`unfinished Feature, ${feature.idleMinutes === null ? 'no activity recorded' : `idle ${feature.idleMinutes}m`}`);
   }
@@ -93,31 +98,15 @@ function featureFacts(home, fid) {
   const idle = (r.stdout || '').match(/(\d+)m\b/);
   let log = '';
   try { log = fs.readFileSync(path.join(home, 'tasks', 'features', fid, 'progress.log'), 'utf8'); } catch { /* none */ }
+  const stories = readState(home, fid)?.stories || [];
   // Only a clear "idle" (exit 1) counts as not live.
-  return { fid, live: r.status !== 1, idleMinutes: idle ? Number(idle[1]) : null, prOpened: / event=pr-opened /.test(log) };
-}
-
-function defaultPlatformDir(home) {
-  const installed = path.join(home, '.claude', 'code-platform', 'active');
-  return fs.existsSync(installed) ? installed : path.join(__dirname, '..', '..', '..', 'code-platform', 'active');
-}
-
-// The merged PRs of a branch. Anything but a list of them is a failed lookup, never "none".
-function lookupMerged(platformDir, home, branch) {
-  const script = path.join(platformDir, 'get-merged-pr.sh').replace(/\\/g, '/');
-  const r = run('bash', [script, branch], home);
-  const failure = (text) => ({ ok: false, prs: [], error: String(text).replace(/\s+/g, ' ').trim().slice(0, 200) });
-  if (r.error) return failure(r.error.message);
-  if (r.status !== 0) {
-    const lines = (r.stderr || '').split(/\r?\n/).filter(Boolean);
-    return failure(lines.find((l) => l.includes('"error"')) || lines.pop() || `exit code ${r.status}`);
-  }
-  try {
-    const prs = JSON.parse(r.stdout);
-    return Array.isArray(prs) ? { ok: true, prs, error: '' } : failure('the answer is not a list');
-  } catch {
-    return failure('the answer is not JSON');
-  }
+  return {
+    fid,
+    live: r.status !== 1,
+    idleMinutes: idle ? Number(idle[1]) : null,
+    prOpened: endings(log, stories).includes('pr-opened'),
+    carriedOn: carriedOn(log, stories),
+  };
 }
 
 function factsOf(tree, context) {
@@ -128,7 +117,7 @@ function factsOf(tree, context) {
   // A scratch copy follows its Feature's branch; commits a tool made on the copy are thrown away with it.
   const head = detached && branch ? git(home, ['rev-parse', `refs/heads/${branch}`]).out : tree.head;
   const skip = !branch || (feature && feature.live);
-  const lookup = skip ? { ok: true, prs: [], error: '' } : lookupMerged(platformDir, home, branch);
+  const lookup = skip ? { ok: true, prs: [], error: '' } : lookupPrs(platformDir, 'get-merged-pr.sh', home, branch);
   const count = branch ? git(home, ['rev-list', '--count', `refs/heads/${branch}`, '--not', '--remotes=origin']).out : '';
   return {
     path: tree.path,

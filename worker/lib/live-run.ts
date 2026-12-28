@@ -1,6 +1,7 @@
 // One run the worker has going: its events, its end, and the ending of it that Pause, Stop now and Park ask for.
 import type { AgentRun, AgentStatus } from './agents/adapter.js';
 import type { AgentEvent, RunEvent } from './agents/events.js';
+import type { AtWork } from './at-work.js';
 import { loadFeature } from './board-files.js';
 import { controlOf } from './controls.js';
 import { watchGate } from './gate.js';
@@ -70,6 +71,8 @@ export interface LiveRun {
   // What it shows beyond its Feature's files.
   view(): LiveView | null;
   context(): AgentStatus['context'];
+  // The sub-agents at work in it now.
+  atWork(): readonly AtWork[];
   // Its last open question has been answered: it is asked to end once its turn is over, to be carried on.
   answered(): void;
   wasAnswered(): boolean;
@@ -177,12 +180,15 @@ function saveLeft(options: LiveOptions, { project, fid }: Launch, entry: RunEntr
 }
 
 // Saves what became of a run that has no process left, and lets it go. `leftOn`: as `Ended` in lib/spawn.ts gives it.
-async function saveEnded(options: LiveOptions, launch: Launch, entry: RunEntry, byItself: boolean, leftOn: readonly string[]): Promise<void> {
+async function saveEnded(
+  options: LiveOptions, launch: Launch, entry: RunEntry, byItself: boolean, asks: boolean, leftOn: readonly string[],
+): Promise<void> {
   // A control may have been pressed meanwhile.
   if (byItself && !pending(options.home, entry)) {
     const reached = await settlePlan(options.home, launch.project, entry);
     // Also one pressed while the approval was looked at.
-    if (!pending(options.home, entry)) return endedByItself(options, launch, entry, { ...reached, ...(leftOn.length > 0 ? { leftOn } : {}) });
+    const found = { ...reached, ...(asks ? { asks } : {}), ...(leftOn.length > 0 ? { leftOn } : {}) };
+    if (!pending(options.home, entry)) return endedByItself(options, launch, entry, found);
   }
   await settleEnded(options.home, launch.project, entry, leftOn);
   launch.forget();
@@ -191,8 +197,9 @@ async function saveEnded(options: LiveOptions, launch: Launch, entry: RunEntry, 
 
 // The ending of a run, for a control or of a program that has ended by itself: saved only when nothing of the run is
 // left, so that nothing of it is on when Park or Resume is pressed. It is tried until the run is settled or the worker
-// stops.
-function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: RunEntry) {
+// stops. `asks`: whether the build has stopped at a stuck story or a
+// question, also one that was answered while it was still ending.
+function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: RunEntry, asks: () => boolean) {
   // The program ended with no control pressed and no ending asked for.
   let byItself = false;
   const attempt = async (): Promise<Tried> => {
@@ -200,7 +207,7 @@ function endingOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: 
     // While runs.json cannot be used nothing can be saved, so this throws and the ending is tried again.
     usableRuns(options.home);
     if (why !== null) return saveLeft(options, launch, entry, why);
-    await saveEnded(options, launch, entry, byItself, leftOn);
+    await saveEnded(options, launch, entry, byItself, asks(), leftOn);
     return undefined;
   };
   const tries = oneAtATime(options.retryMs ?? RETRY_MS, attempt, (error) =>
@@ -249,7 +256,7 @@ function handleOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: 
   let unwatch: (() => void) | undefined;
   // The program has ended: no step-finished line comes any more.
   let gone = false;
-  const ending = endingOf(options, launch, agent, entry);
+  const ending = endingOf(options, launch, agent, entry, turn.stopsAtNeed);
   const unwatched = (work: () => Promise<void>): Promise<void> => {
     unwatch?.();
     // Also a watch that was asked for while the run was ending.
@@ -280,7 +287,7 @@ function handleOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: 
     return unwatched(ending.halt);
   };
   const { waiting, answered, wasAnswered } = turn;
-  return { agent, waiting, answered: () => answered(agent), wasAnswered, view: follow.view, context: follow.context, watch, end, halt, exited };
+  return { agent, waiting, answered: () => answered(agent), wasAnswered, view: follow.view, context: follow.context, atWork: follow.atWork, watch, end, halt, exited };
 }
 
 // What follows one run beside its events: its watchdog and the questions it records.
@@ -320,16 +327,23 @@ function masked(event: AgentEvent): AgentEvent {
   return event.kind === 'ended' ? { ...event, reason: maskText(event.reason) } : event;
 }
 
+const openQuestions = ({ project, fid }: Launch): number =>
+  loadFeature(project.path, project.id, fid).value?.openQuestions.length ?? 0;
+
+// A planning run writes its questions before its gate, so only the gate says that it waits.
+const asks = (launch: Launch): boolean =>
+  (launch.planning === undefined ? openQuestions(launch) > 0 : gateReached(launch.project, launch.fid));
+
+const isStuck = ({ project, fid }: Launch): boolean =>
+  loadFeature(project.path, project.id, fid).value?.state.stories.some((story) => story.status === 'stuck') === true;
+
 // What is done with each event and each status of one run. `run` is asked only once the program is on.
-function listenersOf(options: LiveOptions, { project, fid, planning }: Launch, stamp: (event: AgentEvent) => void, watch: ReturnType<typeof watchRun>, run: () => Started) {
+function listenersOf(options: LiveOptions, launch: Launch, stamp: (event: AgentEvent) => void, watch: ReturnType<typeof watchRun>, run: () => Started) {
   // Set for a start that is refused. A program of it that could not be saved is no run, so nothing of it is reported or saved.
   let refused = false;
   let turnOver = false;
   let answered = false;
-  const open = (): number => loadFeature(project.path, project.id, fid).value?.openQuestions.length ?? 0;
-  // A planning run writes its questions before its gate, so only the gate says that it waits.
-  const asks = (): boolean => (planning === undefined ? open() > 0 : gateReached(project, fid));
-  const waiting = (): boolean => watch.follow.settled() || (turnOver && asks());
+  const waiting = (): boolean => watch.follow.settled() || (turnOver && asks(launch));
   const endIfPausing = (): void => {
     if (pending(options.home, run().entry) && waiting()) void run().handle.end();
   };
@@ -362,7 +376,7 @@ function listenersOf(options: LiveOptions, { project, fid, planning }: Launch, s
   };
   // Never in the middle of a turn, and not while another question is open.
   const finishIfAnswered = (agent: AgentRun): void => {
-    if (answered && turnOver && open() === 0) agent.finish();
+    if (answered && turnOver && openQuestions(launch) === 0) agent.finish();
   };
   const onAnswered = (agent: AgentRun): void => {
     answered = true;
@@ -370,6 +384,7 @@ function listenersOf(options: LiveOptions, { project, fid, planning }: Launch, s
   };
   return {
     waiting, onEvent, onStatus, refuse, turnOver: () => turnOver, answered: onAnswered, wasAnswered: () => answered,
+    stopsAtNeed: () => launch.planning === undefined && (answered || asks(launch) || isStuck(launch)),
   };
 }
 

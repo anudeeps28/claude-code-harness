@@ -15,7 +15,7 @@ reaches inside. In this harness the modules are:
 
 | Kind | Modules | Its interface (the only part others may use) |
 |---|---|---|
-| Code module | `hooks`, `trackers`, `code-platform`, `install`, `scripts`, `worker` | What it exports, plus the arguments and output of each script that other modules call |
+| Code module | `hooks`, `trackers`, `code-platform`, `install`, `scripts`, `worker`, `desktop` | What it exports, plus the arguments and output of each script that other modules call |
 | Skill | each `skills/<name>/` | Its frontmatter and usage line, plus the files it reads and writes under `tasks/` |
 | Agent | each `agents/<name>.md` | Its frontmatter, what its brief must contain, and its report (the `STATUS:` line and what follows) |
 
@@ -243,7 +243,7 @@ What the checks do not see, one sentence each:
 
 - Check 6 reads only JS requires and Markdown file pointers: not shell or PowerShell scripts, not a folder
   linked by a literal path (`dogfood-links.js`), and not a code module's Markdown.
-- Checks 1, 5 and 6 read only `.js` files, so the TypeScript of `worker/` (its imports and its `.ts` tests) is not read by them (tracker 6j9XXQw4G64WWjgR).
+- Checks 1, 5 and 6 read only `.js` files, so the TypeScript of `worker/` and `desktop/` (its imports and its `.ts` tests) is not read by them (tracker 6j9XXQw4G64WWjgR).
 - Check 5 does not see a read made by a child process.
 - The pointer scan skips Markdown files over 2 MB.
 

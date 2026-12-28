@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { TASKS_ROOT_PATH, watchProjects } from '../lib/watch.js';
+import { HEALTHY_MS, TASKS_ROOT_PATH, watchProjects } from '../lib/watch.js';
 import type { ProjectWatcher, WatchChange } from '../lib/watch.js';
 import type { Project } from '../lib/projects.js';
 import { cleanup, makeFolder, tempDir } from './helpers.js';
@@ -43,12 +43,107 @@ function collector() {
   return { changes, files, onChange: (change: WatchChange) => changes.push({ change, at: Date.now() }) };
 }
 
+// The tests of what the OS watch reports: no refresh may stand in for it.
+const OS_ONLY = { catchUpMs: [] };
+
+// An OS watch that says nothing, as one that is not live yet does.
+function silentWatcher(): fs.FSWatcher {
+  const w = new EventEmitter() as unknown as fs.FSWatcher;
+  (w as unknown as { close: () => void }).close = () => undefined;
+  return w;
+}
+
+test('after a watch is armed or closed, every watched project is refreshed, for the changes lost then (AC4)', () => {
+  const root = tempDir('worker-watch-');
+  const [a, b] = [project(root, 'a'), project(root, 'b')];
+  const spy = mock.method(fs, 'watch', () => silentWatcher());
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const { changes, onChange } = collector();
+  const watcher = watchProjects([a], onChange);
+  // Which projects were refreshed since the last look, once all the waiting is over.
+  const refreshed = (): string[] => {
+    mock.timers.tick(60_000);
+    const seen = changes.splice(0).map(({ change }) => change);
+    assert.ok(seen.every((c) => c.relPath === 'tasks/'), 'only refreshes, as the watcher itself says nothing');
+    return [...new Set(seen.map((c) => c.project))].sort();
+  };
+  try {
+    assert.deepEqual(refreshed(), ['a'], 'armed at start');
+    watcher.add(b);
+    assert.deepEqual(changes, [], 'not at once: the watch is not live yet');
+    assert.deepEqual(refreshed(), ['a', 'b'], 'the stream the watches share is rebuilt for an added one');
+    watcher.remove('a');
+    assert.deepEqual(refreshed(), ['b'], 'and for a removed one');
+    watcher.add(a);
+    watcher.close();
+    assert.deepEqual(refreshed(), [], 'nothing after close');
+  } finally {
+    watcher.close();
+    mock.timers.reset();
+    spy.mock.restore();
+    cleanup(root);
+  }
+});
+
+test('the refreshes follow at the times given, and none with no times (AC4)', () => {
+  const root = tempDir('worker-watch-');
+  const p = project(root, 'timed');
+  const spy = mock.method(fs, 'watch', () => silentWatcher());
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const given = collector();
+  const none = collector();
+  const watchers = [watchProjects([p], given.onChange, { catchUpMs: [10] }), watchProjects([p], none.onChange, OS_ONLY)];
+  try {
+    mock.timers.tick(60_000);
+    assert.equal(given.changes.length, 1, 'one time, one refresh');
+    assert.equal(none.changes.length, 0, 'no time, no refresh');
+  } finally {
+    for (const watcher of watchers) watcher.close();
+    mock.timers.reset();
+    spy.mock.restore();
+    cleanup(root);
+  }
+});
+
+test('a watch that keeps failing refreshes every project after its first re-arm only (AC4, N5)', () => {
+  const root = tempDir('worker-watch-');
+  const [a, b] = [project(root, 'a'), project(root, 'b')];
+  const armedOn = new Map<string, fs.FSWatcher>();
+  const spy = mock.method(fs, 'watch', (folder: string) => {
+    const watcher = silentWatcher();
+    armedOn.set(folder, watcher);
+    return watcher;
+  });
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { changes, onChange } = collector();
+  const watcher = watchWithWarnings([a, b], onChange, { onWarning: () => undefined });
+  // How often the healthy project `b` is refreshed when the watch of `a` fails, over the re-arm and the refreshes.
+  const failure = (): number => {
+    changes.splice(0);
+    armedOn.get(path.join(a.path, 'tasks'))?.emit('error', new Error('watcher failed'));
+    mock.timers.tick(2_000);
+    mock.timers.tick(5_000);
+    return changes.filter((c) => c.change.project === 'b').length;
+  };
+  try {
+    mock.timers.tick(10_000);
+    assert.deepEqual([failure(), failure(), failure()], [3, 0, 0], 'one streak of failures');
+    mock.timers.tick(HEALTHY_MS + 1);
+    assert.equal(failure(), 3, 'a failure after a healthy run starts a new streak');
+  } finally {
+    watcher.close();
+    mock.timers.reset();
+    spy.mock.restore();
+    cleanup(root);
+  }
+});
+
 test('a removed project stops streaming while a watched one still does (AC4)', async () => {
   const root = tempDir('worker-watch-');
   const a = project(root, 'a');
   const b = project(root, 'b');
   const { changes, files, onChange } = collector();
-  const watcher = watchProjects([a, b], onChange);
+  const watcher = watchProjects([a, b], onChange, OS_ONLY);
   try {
     await sleep(ARM_MS);
     touch(a);
@@ -73,14 +168,15 @@ test('a project whose tasks/ is created later is watched without another edit (A
   const root = tempDir('worker-watch-');
   const p = project(root, 'late', false);
   const { changes, onChange } = collector();
-  const watcher = watchProjects([p], onChange);
+  const watcher = watchProjects([p], onChange, OS_ONLY);
   try {
     await sleep(ARM_MS);
     // One creation, then no further edit: the late-created folder itself must emit a change.
     touch(p, 'created.md', 'once');
     const seen = await waitFor(() => changes[0], 5000, 'an event for the file made in the late-created tasks/');
     assert.equal(seen.change.project, 'late');
-    assert.ok(seen.change.relPath.startsWith('tasks/'), `relPath ${seen.change.relPath} starts with tasks/`);
+    // Nothing watched the folder as the file was made, so only the refresh of the recovered tasks/ can tell of it.
+    assert.equal(seen.change.relPath, 'tasks/');
   } finally {
     watcher.close();
     cleanup(root);
@@ -92,7 +188,7 @@ test('subscribe and unsubscribe add and remove a listener (AC4)', async () => {
   const p = project(root, 'subs');
   const main = collector();
   const extra = collector();
-  const watcher = watchProjects([p], main.onChange);
+  const watcher = watchProjects([p], main.onChange, OS_ONLY);
   try {
     await sleep(ARM_MS);
     const unsubscribe = watcher.subscribe(extra.onChange);
@@ -118,7 +214,7 @@ test('close leaves no further events (AC4)', async () => {
   const root = tempDir('worker-watch-');
   const p = project(root, 'closing');
   const { changes, files, onChange } = collector();
-  const watcher = watchProjects([p], onChange);
+  const watcher = watchProjects([p], onChange, OS_ONLY);
   try {
     await sleep(ARM_MS);
     touch(p);
@@ -139,7 +235,7 @@ test('events resume after tasks/ is deleted and created again (AC4)', async () =
   const root = tempDir('worker-watch-');
   const p = project(root, 'recreated');
   const { changes, files, onChange } = collector();
-  const watcher = watchProjects([p], onChange);
+  const watcher = watchProjects([p], onChange, OS_ONLY);
   try {
     await sleep(ARM_MS);
     touch(p);
@@ -247,11 +343,11 @@ test('a watcher that errors again and again is re-armed with a back-off (AC4, N5
 // A write made just after fs.watch returns can go unreported (macOS), so a new watcher owes one "look at all of tasks/".
 const rootChanges = (changes: readonly { change: WatchChange }[]) => changes.filter((c) => c.change.relPath === 'tasks/').length;
 
-test('a newly armed watcher says once that tasks/ may have changed; a removed or closed one never does (AC4)', async () => {
+test('a newly armed watcher says once for each time given that tasks/ may have changed; a removed or closed one never does (AC4)', async () => {
   const root = tempDir('worker-watch-');
   const kept = collector();
   const gone = collector();
-  const watcher = watchProjects([], kept.onChange);
+  const watcher = watchProjects([], kept.onChange, { catchUpMs: [250] });
   const closed = watchProjects([project(root, 'closed')], gone.onChange);
   try {
     closed.close();
@@ -296,7 +392,7 @@ test('a project added after start is watched at once (K2, AC4)', async () => {
   const p = project(root, 'added');
   const { files, onChange } = collector();
   // Started with no projects, so nothing is armed yet.
-  const watcher = watchProjects([], onChange);
+  const watcher = watchProjects([], onChange, OS_ONLY);
   try {
     const addedAt = Date.now();
     watcher.add(p);

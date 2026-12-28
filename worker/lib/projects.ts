@@ -11,7 +11,8 @@ export interface Project {
 
 // Sent when a project is added: registering it is the consent to run builds in it (ADR-0009).
 export const TRUST_NOTE =
-  "Runs the worker starts in this project, planning runs too, run its hooks and MCP servers, without Claude Code's question whether you trust the folder.";
+  "Runs the worker starts in this project, planning runs too, run its hooks and MCP servers, without Claude Code's question whether you trust the folder. " +
+  'Adding a project also lets the worker run the harness scripts in its .claude folder at once, without a press.';
 
 function projectsFile(home: string): string {
   return path.join(home, 'projects.json');

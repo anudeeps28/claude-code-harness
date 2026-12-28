@@ -99,7 +99,7 @@ function keepSlotFree(target: Target): void {
 async function writeApproval(target: Target): Promise<void> {
   const { project, fid } = target;
   const { questions } = questionsOf(project.path, fid);
-  const typed = notInPlan(questions, headerOf(target)['gate-shown'] === 'yes', savedOf(target));
+  const typed = notInPlan(project, fid, questions, headerOf(target)['gate-shown'] === 'yes', savedOf(target));
   if (typed.length > 0 && openIds(questions).length === 0) {
     throw refuse(`the typed answer to ${typed.join(', ')} is not in the plan yet: update the plan first`);
   }
@@ -117,7 +117,7 @@ async function approve(target: Target): Promise<number> {
     const built = workedOn(project, fid) && savedOf(target)?.unapproved !== true;
     if (featureOver(project, fid) || built) throw refuse(`${fid} is already approved and has been built`);
   }
-  return scheduler.add(project, fid);
+  return scheduler.add(project, fid, undefined, undefined, true);
 }
 
 function answerOf(body: unknown): Answer {

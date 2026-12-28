@@ -1,9 +1,9 @@
 // Code-platform adapter conformance suite.
 //
 // Validates that each code-platform adapter (github, azure-repos, none) honours
-// the 5-script interface defined in code-platform/README.md:
+// the 6-script interface defined in code-platform/README.md:
 //   get-pr-review-threads.sh, reply-pr-thread.sh, resolve-pr-thread.sh, get-merged-pr.sh,
-//   get-pr-checks.sh
+//   get-branch-prs.sh, get-pr-checks.sh
 //
 // The `none` backend must exit non-zero with a helpful message (D16: loud failure).
 //
@@ -90,6 +90,7 @@ describe('code-platform-contract-presence', () => {
     'reply-pr-thread.sh',
     'resolve-pr-thread.sh',
     'get-merged-pr.sh',
+    'get-branch-prs.sh',
     'get-pr-checks.sh',
   ];
 
@@ -145,6 +146,7 @@ describe('code-platform-none-loud-failure', () => {
     'reply-pr-thread.sh',
     'resolve-pr-thread.sh',
     'get-merged-pr.sh',
+    'get-branch-prs.sh',
     'get-pr-checks.sh',
   ];
 
@@ -233,6 +235,57 @@ describe('code-platform-get-merged-pr', () => {
       assert.doesNotMatch(r.stdout, /\[/, 'no array is printed');
     });
   }
+});
+
+// ── get-branch-prs: every PR of one branch ──────────────────────────
+
+// Written here by hand from the stand-ins' data: feature/4-many has a closed, a merged and an open PR, and a fork's open
+// PR from a branch of the same name. The closed one has a close date, which is no merge date.
+const BRANCH_PRS = [
+  { number: 20, state: 'closed', headSha: 'c20c20', base: 'main', createdAt: '2026-02-01T00:00:00Z', mergedAt: null },
+  { number: 21, state: 'merged', headSha: 'a21a21', base: 'main', createdAt: '2026-02-02T00:00:00Z', mergedAt: '2026-02-03T00:00:00Z' },
+  { number: 22, state: 'open', headSha: 'b22b22', base: 'release', createdAt: '2026-02-04T00:00:00Z', mergedAt: null },
+];
+
+describe('code-platform-get-branch-prs', () => {
+  for (const adapter of ['github', 'azure-repos']) {
+    const lookup = (args, options) => runScript(adapter, 'get-branch-prs.sh', args, options);
+    const listed = (branch) => {
+      const r = lookup([branch]);
+      assert.equal(r.exitCode, 0, `${branch}: non-zero exit: ${r.stderr}`);
+      return JSON.parse(r.stdout).sort((a, b) => a.number - b.number);
+    };
+
+    test(`AC12 ${adapter}: get-branch-prs lists open, merged and closed, never a fork's`, () => {
+      assert.deepEqual(listed('feature/4-many'), BRANCH_PRS);
+    });
+
+    test(`AC12 ${adapter}: get-branch-prs prints [] for a branch with no PR`, () => {
+      assert.deepEqual(listed('feature/none'), []);
+    });
+
+    test(`AC12 ${adapter}: get-branch-prs fails, never with a list, when the lookup fails`, () => {
+      const r = lookup(['feature/4-many'], { fixtureMode: 'lookup-fails' });
+      assert.notEqual(r.exitCode, 0, `it must fail: ${r.stdout}`);
+      assert.match(r.stderr, /\{"error":/);
+      assert.doesNotMatch(r.stdout, /\[/, 'a failed lookup is never printed as a list');
+    });
+
+    test(`AC12 ${adapter}: get-branch-prs with no branch, or an option for one, exits 1 with a JSON error`, () => {
+      for (const args of [[], ['--all']]) {
+        const r = lookup(args);
+        assert.equal(r.exitCode, 1, r.stderr);
+        assert.match(r.stderr, /\{"error":/);
+      }
+    });
+  }
+
+  test('AC12 none: get-branch-prs always fails and prints no list', () => {
+    const r = runScript('none', 'get-branch-prs.sh', ['feature/4-many']);
+    assert.notEqual(r.exitCode, 0);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /\{"error": *"No code platform configured/);
+  });
 });
 
 // ── GitHub happy-path ────────────────────────────────────────────────

@@ -130,12 +130,15 @@ planning view).
 - **Stop now** is on the run bar from the start while pausing: it stops immediately, and resume redoes
   that step.
 - **Park:** same as pause, then frees the slot. The card goes back to Up next, unnumbered, "Parked by
-  you".
+  you". *(Replaced: a parked feature is now in the Parked row under the columns, `DESIGN.md` §4.1.)*
 
 ### B3. Queue rule wording
 
 A feature now waits until what it depends on is **merged**, not just in PR. Up next wording: "Starts
 after Team workspaces is merged". The waiting-on hover label stays.
+
+> Replaced (2026-12-25): merged is not enough. The person also says that it is finished ("Is it finished?",
+> DESIGN.md §4.1); until then it reads "Starts after Team workspaces is finished".
 
 ### B4. Plan gate
 
@@ -172,6 +175,8 @@ selected, so you can still change any of them. **Approve and build** stays the s
 - **Follow-up feature:** when a feature merges with stories left over, the Completed card says
   "2 stories moved to *<follow-up name>*", and the follow-up appears in Up next waiting for its own plan
   approval.
+  > Replaced (2026-12-25): no follow-up feature is made by itself; the app asks whether the feature is
+  > finished (DESIGN.md §4.1).
 - **Can't catch up with main:** a Needs-you card, "Main changed the same lines. Your call", with the
   files named.
 

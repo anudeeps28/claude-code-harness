@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const questions = require('./questions');
+const { rawLines, bare, insertAfter } = require('./added-story');
 
 // Where a scope keeps its files: { isFeature, id, dir, qscope }.
 function scopeOf(root, opts) {
@@ -71,18 +72,37 @@ function withRecommended(list) {
 function appendText(file, text) {
   const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   const gap = old === '' || old.endsWith('\n') ? '' : '\n';
-  fs.writeFileSync(file, old + gap + text);
+  questions.writeFileAtomic(file, old + gap + text);
 }
 
 // "<question> → <answer>": the only " → " in the line, so run-report.js knows where the answer starts.
 const answerText = (deps, q) => [q.text, answerLabel(q)].map((t) => deps.clean(t).replace(/→/g, '->')).join(' → ');
 
+// The plan with the lines at the end of its "## Answers" part: a story may have been appended after it.
+function underAnswers(plan, list, line) {
+  const eol = plan.includes('\r\n') ? '\r\n' : '\n';
+  const all = rawLines(plan);
+  const start = all.findIndex((l) => bare(l).trimEnd() === '## Answers');
+  const next = all.findIndex((l, i) => i > start && /^## /.test(l));
+  let end = next === -1 ? all.length : next;
+  const part = all.slice(start, end);
+  const added = list.filter((q) => !part.some((l) => l.startsWith(`- ${q.id} `))).map(line);
+  if (added.length === 0) return plan;
+  while (end > start + 1 && bare(all[end - 1]) === '') end -= 1;
+  return insertAfter(all, end - 1, added, eol).join('');
+}
+
 function writeAnswersToPlan(deps, scope, list) {
   if (list.length === 0) return;
   const file = path.join(scope.dir, 'plan.md');
   const old = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-  if (/^## Answers$/m.test(old)) return;
-  const lines = list.map((q) => `- ${q.id} ${answerText(deps, q)}`);
+  const line = (q) => `- ${q.id} ${answerText(deps, q)}`;
+  if (/^## Answers\r?$/m.test(old)) {
+    const next = underAnswers(old, list, line);
+    if (next !== old) questions.writeFileAtomic(file, next);
+    return;
+  }
+  const lines = list.map(line);
   // appendText adds the newline a file lacks at its end; a blank line sets the section apart from earlier text.
   appendText(file, `${old === '' ? '' : '\n'}## Answers\n\n${lines.join('\n')}\n`);
 }
@@ -126,8 +146,11 @@ function moveFeatureCard(deps, root, fid, trackerDir) {
 
 function markApproved(deps, root, scope, facts) {
   if (scope.isFeature) {
-    const header = { ...facts.state.header, 'plan-approved': 'yes', phase: 'coding' };
-    deps.writeState(root, scope.id, { ...facts.state, header });
+    // An added story waits no longer (added-story.js).
+    const { 'before-add': _before, 'asked-before': _asked, ...rest } = facts.state.header;
+    const header = { ...rest, 'plan-approved': 'yes', phase: 'coding' };
+    const stories = facts.state.stories.map(({ waiting: _waiting, ...story }) => story);
+    deps.writeState(root, scope.id, { header, stories });
     return;
   }
   const file = path.join(scope.dir, 'executor-state.md');
@@ -136,7 +159,14 @@ function markApproved(deps, root, scope, facts) {
   const next = /^plan-approved: .*$/m.test(head)
     ? head.replace(/^plan-approved: .*$/m, 'plan-approved: yes')
     : head.replace(/^(gate-shown: .*)$/m, '$1\nplan-approved: yes');
-  fs.writeFileSync(file, next + text.slice(head.length));
+  questions.writeFileAtomic(file, next + text.slice(head.length));
+}
+
+// The questions of this gate: an added story's gate leaves out the ones answered before the first add
+// ("asked-before", added-story.js), so no earlier answer is written again or called the person's own.
+function ofThisGate(facts, list) {
+  const earlier = new Set(((facts.state && facts.state.header['asked-before']) || '').split(' '));
+  return list.filter((q) => !earlier.has(q.id));
 }
 
 // Writes the answers where an approval records them; returns why it cannot be approved, or nothing to say.
@@ -145,8 +175,8 @@ function recordAnswers(deps, root, scope, facts, takeRecommended) {
   if (refusals.length > 0) return refusals;
   const { list, takenIds } = takeRecommended ? withRecommended(stored) : { list: stored, takenIds: new Set() };
   // questions.json goes last: a crash before it leaves the nulls, so a re-run still knows which answers were taken.
-  writeAnswersToPlan(deps, scope, list);
-  writeAnswersToDecisions(deps, scope, list, takenIds);
+  writeAnswersToPlan(deps, scope, ofThisGate(facts, list));
+  writeAnswersToDecisions(deps, scope, ofThisGate(facts, list), takenIds);
   if (takenIds.size > 0) questions.writeQuestions(root, scope.qscope, list);
   return [];
 }

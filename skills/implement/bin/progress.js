@@ -17,7 +17,7 @@ const EVENTS = new Set([
   'run-started', 'run-resumed', 'run-paused', 'run-finished',
   'phase', 'step', 'review-done', 'branch-pushed', 'pr-opened',
   'tracker-error',
-  'story-started', 'story-committed', 'story-stuck',
+  'story-started', 'story-committed', 'story-stuck', 'story-added',
   'interface-written', 'suite-run', 'ci-waiting', 'ci-result',
 ]);
 const PHASES = new Set(['planning', 'coding', 'testing', 'reviewing', 'shipping']);

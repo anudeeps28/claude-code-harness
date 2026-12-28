@@ -7,7 +7,7 @@ import { readProgressLog } from '../lib/readers/progress-log.js';
 import { readQuestions } from '../lib/readers/questions.js';
 import { readTrackerItems } from '../lib/readers/tracker-local.js';
 import { isAncestor } from '../lib/readers/git.js';
-import { cleanup, fixturesDir, git, tempDir, tempRepoWithBranch } from './helpers.js';
+import { cleanup, fixtureCopy, git, tempDir, tempRepoWithBranch } from './helpers.js';
 
 test('feature-state: quoted values, unknown keys and a malformed line (AC7)', () => {
   const text = [
@@ -75,13 +75,13 @@ test('questions: an unparsable file gives no questions and one warning (AC5)', (
   assert.equal(read.warnings.length, 1, `warnings: ${JSON.stringify(read.warnings)}`);
 });
 
-test('tracker items come from tasks/issues frontmatter, in numeric id order, and an absent folder is empty (AC1)', () => {
-  const items = readTrackerItems(path.join(fixturesDir, 'tracker-only'));
+test('tracker items come from tasks/issues frontmatter, in numeric id order, and an absent folder is empty (AC1)', (t) => {
+  const items = readTrackerItems(fixtureCopy(t, 'tracker-only'));
   assert.deepEqual(items.map((i) => i.id), ['7', '8', '9', '12', '13']);
   assert.deepEqual(items[0], { id: '7', title: 'Tracker feature', state: 'open', status: '', type: 'Feature', labels: ['x', 'y'], blockedBy: [] });
   assert.equal(items[1]?.type, 'Task');
   assert.equal(items[2]?.state, 'closed');
-  const blocked = readTrackerItems(path.join(fixturesDir, 'blocked-by'));
+  const blocked = readTrackerItems(fixtureCopy(t, 'blocked-by'));
   assert.deepEqual(blocked.find((i) => i.id === '21')?.blockedBy, ['20']);
   const empty = tempDir('worker-empty-');
   try {

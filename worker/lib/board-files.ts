@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ID_PATTERN } from './common.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
-import { readFeatureState } from './readers/feature-state.js';
+import { atGate, readFeatureState } from './readers/feature-state.js';
 import type { FeatureState } from './readers/feature-state.js';
 import { readPhaseMarker } from './readers/phase-marker.js';
 import type { PhaseMarker } from './readers/phase-marker.js';
 import { readProgressLog } from './readers/progress-log.js';
 import type { ProgressLine } from './readers/progress-log.js';
 import { readQuestions } from './readers/questions.js';
+import { readReviewStatus } from './readers/review-status.js';
 import type { Question } from './readers/questions.js';
 
 export interface Read<T> {
@@ -28,6 +29,12 @@ export interface FeatureFacts {
   // Times (ms) of the other signs of life `feature-state.js live` counts: the session's heartbeat and the claim.
   readonly signals: readonly number[];
   readonly openQuestions: readonly Question[];
+  // plan.md, read only while the Feature waits at the plan gate; null otherwise.
+  readonly plan: string | null;
+  // Checks of the Feature panel that have reported.
+  readonly checksDone: number;
+  // False when a file the needs come from could not be read: what it lacks may still be there.
+  readonly needsRead: boolean;
 }
 
 const EMPTY_STATE: FeatureState = { header: {}, stories: [], warnings: [] };
@@ -103,6 +110,7 @@ function openQuestionsOf(dir: string, label: string): Read<readonly Question[]> 
 // The facts of a Feature that has no folder yet.
 export const unmadeFacts = (fid: string, title: string): FeatureFacts => ({
   fid, hasState: false, state: { ...EMPTY_STATE, header: { title } }, log: [], markers: [], signals: [], openQuestions: [],
+  plan: null, checksDone: 0, needsRead: false,
 });
 
 // Null (and a warning) when feature-state.md exists but cannot be read, or the folder is or lies behind a symlink;
@@ -121,6 +129,8 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
   const questions = openQuestionsOf(dir, label);
   const beat = heartbeatTime(dir, rel(label, 'heartbeat'));
   const claim = claimTime(dir, rel(label, 'claim.md'));
+  const plan = atGate(state.header) ? readText(path.join(dir, 'plan.md'), rel(label, 'plan.md')) : { value: null, warnings: [] };
+  const review = readReviewStatus(dir, label);
   return {
     value: {
       fid,
@@ -130,6 +140,10 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
       markers: [...own.value, ...stories.value],
       signals: [...beat.value, ...claim.value],
       openQuestions: questions.value,
+      plan: plan.value,
+      checksDone: review.done,
+      // A feature-state.md that is absent or empty is one caught while it was being written.
+      needsRead: questions.warnings.length === 0 && log.warnings.length === 0 && state.stories.length > 0,
     },
     warnings: [
       ...state.warnings.map((w) => `${rel(label, 'feature-state.md')}: ${w}`),
@@ -139,6 +153,8 @@ export function loadFeature(projectDir: string, projectId: string, fid: string):
       ...questions.warnings,
       ...beat.warnings,
       ...claim.warnings,
+      ...plan.warnings,
+      ...review.warnings,
     ],
   };
 }

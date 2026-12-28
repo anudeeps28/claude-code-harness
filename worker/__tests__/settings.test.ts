@@ -37,6 +37,34 @@ test('readSettings names the key of an invalid port (AC4)', () => {
   }
 });
 
+test('slots comes from settings.json, is 5 without it, and the file is left as it is (AC3)', () => {
+  const home = tempHome();
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    const file = path.join(home, 'settings.json');
+    fs.writeFileSync(file, '{"port":4100}');
+    assert.equal(readRunSettings(home).slots, 5, 'the default');
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"port":4100}', 'the file is not rewritten');
+    fs.writeFileSync(file, '{"slots":3}');
+    assert.equal(readRunSettings(home).slots, 3);
+  } finally {
+    cleanup(path.dirname(home));
+  }
+});
+
+test('slots is refused by name when it is not a whole number from 1 to 5 (AC3)', () => {
+  const home = tempHome();
+  try {
+    fs.mkdirSync(home, { recursive: true });
+    for (const bad of ['0', '-1', '1.5', '6', '"many"', 'null']) {
+      fs.writeFileSync(path.join(home, 'settings.json'), `{"slots":${bad}}`);
+      assert.throws(() => readRunSettings(home), /slots/, `slots: ${bad}`);
+    }
+  } finally {
+    cleanup(path.dirname(home));
+  }
+});
+
 test('historyDays is 30, 90 (default), 365 or "forever", and anything else is refused by name (AC2)', () => {
   const home = tempHome();
   try {

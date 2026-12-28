@@ -116,6 +116,11 @@ test('AC8 adding a project answers with a note that builds there run its hooks a
     assert.deepEqual([added['id'], added['path']], ['alpha', folder]);
     const note = Object.values(added).find((v) => typeof v === 'string' && /hooks/i.test(v) && /\bMCP\b/i.test(v));
     assert.ok(note, `a note names the hooks and MCP servers: ${reply.text}`);
+    // Drawing the board runs them with no press at all, which is the person's consent too.
+    assert.ok(
+      String(added['note']).includes(' Adding a project also lets the worker run the harness scripts in its .claude folder at once, without a press.'),
+      `a second sentence names the scripts that run at once: ${reply.text}`,
+    );
   } finally {
     await worker.stop();
     cleanup(path.dirname(home), base);

@@ -6,22 +6,26 @@
 // merge or story removal.
 //
 // Usage:
-//   feature --home <dir> --path <p> --branch <b> [--base main]
+//   feature --home <dir> --path <p> --branch <b> [--base main] [--carry-on]
 //       Feature worktree: a sibling folder on a new branch from the base, so home stays on main.
-//       Already there on that branch (a resumed run): reused.
+//       Already there on that branch (a resumed run): reused. --carry-on (a story added to a Feature): with no
+//       folder, the branch here, else the one on origin, else a new one of the same name from origin's base.
 //   check-branch --path <p> --expect <b>
 //   scratch --home <dir> --path <p> --from <ref>
 //       A scratch copy (Prove it's, or the base branch's for a red test): a detached worktree at <ref> (no
 //       branch). Refuses an existing path.
 //   remove-scratch --home <dir> --path <p>
 //       Removes it only when it is detached and clean: a broken line not put back is refused (exit 1).
-//   catch-up --path <p> --branch <b> --base <base> --feature <fid> --root <home> [--answered]
+//   catch-up --path <p> --branch <b> --base <base> --feature <fid> --root <home> [--answered] [--keep-uncommitted]
 //       Fetches origin/<base> and merges it into the branch (--no-ff; never a rebase). Refuses a dirty tree.
 //       `up-to-date`, or `merged <sha>: <n> commits came in`. A merge that brings something in saves
 //       `recheck: due` in feature-state.md first; the run clears it once its checks pass. On a clash: one `clash: <place>` line per spot,
 //       the common ancestor's, the branch's and the base's commit, and the merge is undone (exit 7). With
 //       --answered, when an answered question of the Feature lists every place, the merge is left open (exit 6).
 //       A merge of origin/<base> left open by a stopped run is undone and started again; any other is refused.
+//       --keep-uncommitted (a paused build): a dirty tree is not refused; the base comes in and what was staged,
+//       unstaged and untracked stays so (keep-uncommitted.js). Where the base clashes with the branch or with
+//       that work, one `clash: <file>` line each and nothing changes (exit 7).
 //       New, uncommitted lines in .gitleaksignore (staged too) are set aside for the merge and put back.
 //   catch-up-finish --path <p> --branch <b> --base <base> --feature <fid> --root <home>
 //       Commits the open merge once its clashes are resolved. Refuses a marker left in, any other changed or
@@ -133,8 +137,40 @@ function existing(p, branch) {
   return 0;
 }
 
+const hasRef = (home, ref) => git(home, ['rev-parse', '-q', '--verify', ref]).code === 0;
+
+// Asked of origin itself: this computer's copy of its branches may be old.
+function onOrigin(home, branch) {
+  const r = git(home, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`]);
+  if (r.code !== 0 && r.code !== 2) die(1, `cannot ask origin for ${branch}: ${hideSignIn(r.err)}`);
+  return r.code === 0;
+}
+
+function fetched(home, branch) {
+  const ref = `refs/remotes/origin/${branch}`;
+  const r = git(home, ['fetch', '-q', 'origin', `+refs/heads/${branch}:${ref}`]);
+  if (r.code !== 0) die(1, `cannot fetch ${branch} from origin: ${hideSignIn(r.err)}`);
+  return ref;
+}
+
+// A Feature that gets another story: the same branch name, from wherever the branch still is.
+function carryOn(o) {
+  // A folder deleted by hand is still registered, and git would refuse the add. This forgets that one entry;
+  // where there is none, git refuses and nothing changes, so the result is not needed.
+  git(o.home, ['worktree', 'remove', o.path]);
+  let from = [o.path, o.branch];
+  if (!hasRef(o.home, `refs/heads/${o.branch}`)) {
+    const source = fetched(o.home, onOrigin(o.home, o.branch) ? o.branch : o.base || 'main');
+    from = ['--no-track', '-b', o.branch, o.path, source];
+  }
+  must(git(o.home, ['worktree', 'add', ...from]), 'git worktree add');
+  out(`created ${o.path} on ${o.branch}`);
+  return 0;
+}
+
 function cmdFeature(o) {
   if (fs.existsSync(o.path)) return existing(o.path, o.branch);
+  if (o.carryOn) return carryOn(o);
   must(git(o.home, ['worktree', 'add', o.path, '-b', o.branch, o.base || 'main']), 'git worktree add');
   out(`created ${o.path} on ${o.branch}`);
   return 0;
@@ -352,9 +388,16 @@ function main() {
     process.exit(cmdGit(rest.slice(1)));
   }
   if (!NEEDS[command]) die(2, `usage: worktree.js ${Object.keys(NEEDS).join('|')}|git ... (see the header of this file)`);
-  const answered = command === 'catch-up' && rest.includes('--answered');
-  if (answered) rest.splice(rest.indexOf('--answered'), 1);
-  const o = { answered };
+  const flag = (of, name) => {
+    if (command !== of || !rest.includes(name)) return false;
+    rest.splice(rest.indexOf(name), 1);
+    return true;
+  };
+  const o = {
+    answered: flag('catch-up', '--answered'),
+    keep: flag('catch-up', '--keep-uncommitted'),
+    carryOn: flag('feature', '--carry-on'),
+  };
   for (let i = 0; i < rest.length; i += 2) {
     if (!rest[i].startsWith('--') || rest[i + 1] === undefined) die(2, `bad argument: ${rest[i]}`);
     o[rest[i].slice(2)] = rest[i + 1];

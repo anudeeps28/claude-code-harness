@@ -115,6 +115,7 @@ e2e gate → PR, with one stop for you at the plan gate (a stop at every step wi
 - `--autonomous` — fully unattended: the plan gate approves itself when it has nothing to ask; an interface change is always something to ask, so with any question (a scope reading or an interface change above all) it stops like any run. NOT `--quick`.
 - `--rework <PR#>` — mode selector (not additive): re-enter an already-open, rejected PR, merge its review comments with optional typed feedback, fix on the same branch, and push so the PR updates. Its own explicit autonomous entry point.
 - `--resume <id>` — carry on a stopped run from its saved step (and review round); a committed story is never redone.
+- `--add '<what you want>'` — with a Feature id: put a story into a Feature whose plan is approved, also after its PR was merged. You approve it at a plan gate like any other, and merged stories are never built again. Stories added or left after the PR was merged go out in a new PR from the same branch.
 - `--standalone` — build a story or bug that has no parent Feature.
 - `--tdd` — kept for old commands; every story is test first (tests, red, then code), so it changes nothing.
 - `--no-ship` — run everything up to the PR, then stop before any git step.
@@ -210,6 +211,7 @@ flowchart LR
 | Build one story, bug or issue | `/implement #42 --standalone` |
 | Build a whole story or issue (always test-first) | `/implement #42 --standalone` |
 | Carry on a run that stopped part-way | `/implement --resume <id>` |
+| Add a story to a Feature | `/implement <feature-id> --add 'export the invoices as PDF'` |
 | Get a queue of small fixes shipped before a demo | `/hackathon` |
 | Adversarially evaluate code before opening a PR | `/evaluate` |
 | Debug a hard or recurring bug | `/debug` (or `/diagnose`) |
@@ -359,7 +361,7 @@ Skills are invoked with `/skill-name` in Claude Code. Each skill is a folder und
 ### Build (both packs)
 | Skill | Usage | What it does |
 |---|---|---|
-| **implement** | `/implement <feature-id>`, `/implement #42 --standalone` or `/implement "add dark mode"` | The one build skill. A Feature: every story one after another on the Feature branch, one review panel, Prove it, one PR. A story, bug or description: plan, execute, evaluate, PR. `--resume` carries on a stopped run; every story is built test first. On the enterprise pack it also keeps the sprint file in step |
+| **implement** | `/implement <feature-id>`, `/implement #42 --standalone` or `/implement "add dark mode"` | The one build skill. A Feature: every story one after another on the Feature branch, one review panel, Prove it, one PR (stories added or left after it is merged go out in a new one). A story, bug or description: plan, execute, evaluate, PR. `--resume` carries on a stopped run; every story is built test first. On the enterprise pack it also keeps the sprint file in step |
 
 ### Solo workflow
 | Skill | Usage | What it does |
@@ -517,7 +519,7 @@ run pauses if it only shows up mid-build. In every mode.
 **Pause-anyway triggers** — the run stops and asks: a contradiction it can't reconcile, an
 irreversible action, a scope change, scope narrowing, a missing dependency, a suite that cannot run, a clash
 with the base branch, a password find, a push that fails or a password scan that fails twice, CI that has
-not answered at the time limit, a PR closed without merging or merged with work still ahead, a big repair of a
+not answered at the time limit, a PR closed without merging or merged with only a push still left, a big repair of a
 test the run did not break, or the 3-failed-attempts rule (routes to `/debug`). A task that still fails after that, or is BLOCKED, also halts the run.
 
 **The PR is the human gate at the end.** It's opened non-draft, and it carries a "Decisions made on your behalf" section rendering the decisions log minus your own answers (those given at the plan gate appear under "Your answers at the plan gate", those given during the run under "Your answers during the run") — so you see every reversible call made without
@@ -673,11 +675,12 @@ To add a new tracker (Linear, Jira): implement these 8 scripts and drop them in 
 
 ### Code-platform adapters (pull requests)
 
-Pull request operations live in a **separate** `code-platform/` layer, independent of the task tracker. Skills like `/babysit-pr` call `code-platform/active/<script>`. Each backend implements the same 5-script interface:
+Pull request operations live in a **separate** `code-platform/` layer, independent of the task tracker. Skills like `/babysit-pr` call `code-platform/active/<script>`. Each backend implements the same 6-script interface:
 - `get-pr-review-threads.sh <PR_ID>` — Returns unresolved review threads
 - `reply-pr-thread.sh <PR_ID> <THREAD_ID> "<text>"` — Posts a reply
 - `resolve-pr-thread.sh <PR_ID> <THREAD_ID>` — Resolves a thread
-- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the worker starts a Feature only once what it waits for is merged, or closed when it has no PR; the session-start worktree cleanup offers a worktree for removal only when its PR is merged)
+- `get-merged-pr.sh <BRANCH>` — Lists the merged PRs of a branch (the session-start worktree cleanup offers a worktree for removal only when its PR is merged; the worker reads it for its history cleanup, and in place of `get-branch-prs.sh` where a harness has none yet)
+- `get-branch-prs.sh <BRANCH>` — Lists every PR of a branch, open, merged or closed (`/implement` reads it too, before each push of a Feature; the worker reads it to show a Feature as In PR or Merged, and starts a waiting Feature only once you have said that each Feature it waits for is finished, or, where nothing of one ever came in, its task is closed)
 - `get-pr-checks.sh <PR_ID> [<CHECK_NAME>]` — Lists a PR's CI checks, or prints one check's log (`/implement` waits on it for a suite only CI can run)
 
 Three backends ship: `github`, `azure-repos`, and `none` (fails loudly when no platform is configured).
@@ -765,11 +768,12 @@ claude-code-harness/
 ├── hooks/            ← 12 hook scripts
 ├── rules/            ← 15 rule files (5 path-scoped)
 ├── trackers/         ← 4 tracker adapters: ado, github, todoist, local (8 scripts each; github is a 15-script superset)
-├── code-platform/    ← 3 PR backends: github, azure-repos, none (5 scripts each)
+├── code-platform/    ← 3 PR backends: github, azure-repos, none (6 scripts each)
 ├── templates/tasks/  ← blank task files for new projects
 ├── examples/         ← filled-in examples (GitHub + .NET)
 ├── install/          ← interactive installer
 ├── worker/           ← local background worker (TypeScript): the board, live updates, Feature detail, the Up next list, planning runs, approvals and builds on 127.0.0.1
+├── desktop/          ← desktop app (Electron, Windows and Mac): every project's Features from the worker, read-only but for the answers to "Is it finished?", Pause, Park and Resume; starts the worker and brings it back; keeps logs
 ├── scripts/          ← maintainer tooling: dogfood links and the boundary checks `npm test` runs
 ├── CONTEXT.md        ← architecture map, domain glossary and codebase conventions
 ├── LICENSE           ← MIT
@@ -782,6 +786,14 @@ claude-code-harness/
 
 ---
 
+## When the desktop app breaks: its logs
+
+The desktop app and the worker each write a log, in `~/.harness/logs/` (`<HARNESS_HOME>/logs/`): `app.log` and `worker.log`, with starts, stops, crashes and errors. When the app cannot recover, the window names the file. Nothing is ever sent anywhere, so when something breaks, send the two files (and their older copies, `app.1.log` and so on) by hand.
+
+Keys, passwords, tokens and patches are left out. The paths of files on your computer, local addresses and the names of functions in error stacks stay in, so whoever you send the logs to sees those.
+
+---
+
 ## Key design decisions
 
 - **Human gates everywhere** — Nothing advances without your explicit "go". Not an autonomous agent — a supervised one. The optional per-run `--autonomous` flag doesn't change that stance — it MOVES the single human gate to the PR (opened non-draft, never auto-merged), it never removes it.
@@ -789,7 +801,7 @@ claude-code-harness/
 - **File-based state** — `tasks/` files are the source of truth. No database, no external service. Git-friendly, diff-friendly, human-readable.
 - **Adversarial evaluation** — The evaluator agent has a different prompt than the builder. It tries to break things, not defend them. Prevents self-evaluation bias.
 - **Model routing** — Opus for thinking, Sonnet for typing, Haiku for data gathering. Saves cost without sacrificing quality.
-- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles pull requests with its own 5-script interface. Adding a new tracker = implementing 8 shell scripts.
+- **Tracker abstraction** — Same 8-script interface across all 4 tracker adapters (ADO, GitHub, Todoist, local). A separate `code-platform/` layer (github, azure-repos, none) handles pull requests with its own 6-script interface. Adding a new tracker = implementing 8 shell scripts.
 
 ---
 

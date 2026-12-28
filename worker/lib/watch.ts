@@ -30,27 +30,32 @@ export const REARM_START_MS = 250;
 export const REARM_MAX_MS = 30000;
 // A watcher that ran this long without an error was healthy: the next error starts the back-off over.
 export const HEALTHY_MS = 60000;
-// The synthetic change: "everything under tasks/ may have changed". Sent for every watched project shortly after the set of
-// armed watchers changes, so also for one whose tasks/ has just come (back), and at once for one re-armed after an error.
+// The synthetic change: "everything under tasks/ may have changed". Sent for every watched project a while after the set of
+// armed watchers changes, and at once for one whose tasks/ has just come (back) or that is re-armed after an error.
 export const TASKS_ROOT_PATH = 'tasks/';
-// On macOS all recursive watchers of a process share one system stream, and arming one (closing one may too) can lose a
-// change made just after, in any watched folder. This long after the last such change of the set, each is sent again.
-const REFRESH_MS = 250;
+// macOS does not say when a watch is live, and arming or closing one rebuilds the stream that all watches share, so a
+// change made just then is never reported. After either, every watched project is refreshed, this long afterwards.
+// Except after a repeated re-arm of a watch that keeps failing, which would go on without end. The recovered project's
+// own refresh still goes out at once on each re-arm and builds the whole board, so the clients get what every project
+// changed up to then; what is changed just after it, or another project's plan copy, can wait for a later change.
+export const CATCH_UP_MS: readonly number[] = [250, 1000, 5000];
 
 export interface WatchOptions {
   // Called with each warning; default console.warn. A failure that is not "tasks/ is missing" warns once per project until it is watched again.
   readonly onWarning?: (message: string) => void;
+  // When, after a watch is armed or closed, the refreshes follow; default CATCH_UP_MS. Tests of the OS watch give [].
+  readonly catchUpMs?: readonly number[];
 }
 
 interface Entry {
   watcher: fs.FSWatcher | null;
   retry: NodeJS.Timeout | null;
   warned: boolean;
-  // The wait before the next re-arm after an error, and when the current watcher was armed.
+  // The wait before the next re-arm after an error, how many errors since a healthy watcher, and when the current
+  // watcher was armed.
   backoff: number;
+  failures: number;
   armedAt: number;
-  // The watcher errored and has not been re-armed since: its project is owed a change as soon as it is.
-  errored: boolean;
 }
 
 function toRelPath(filename: string): string {
@@ -72,47 +77,61 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
     }
   };
 
-  let refresh: NodeJS.Timeout | null = null;
-  // Called when a watcher is armed or closed: one pending refresh, restarted each time, and none while nothing is watched.
-  const watchersChanged = (): void => {
-    if (refresh !== null) clearTimeout(refresh);
-    refresh = null;
+  let catchUps: readonly NodeJS.Timeout[] = [];
+  const cancelCatchUps = (): void => {
+    for (const timer of catchUps) clearTimeout(timer);
+    catchUps = [];
+  };
+  const refreshAll = (): void => {
+    for (const [id, entry] of entries) {
+      if (entry.watcher !== null) emit({ project: id, relPath: TASKS_ROOT_PATH });
+    }
+  };
+  // One pending set, started over each time, and none while nothing is watched.
+  const catchUp = (): void => {
+    cancelCatchUps();
     if (![...entries.values()].some((entry) => entry.watcher !== null)) return;
-    refresh = setTimeout(() => {
-      refresh = null;
-      for (const [id, entry] of entries) if (entry.watcher !== null) emit({ project: id, relPath: TASKS_ROOT_PATH });
-    }, REFRESH_MS);
-    refresh.unref();
+    catchUps = (options.catchUpMs ?? CATCH_UP_MS).map((ms) => {
+      const timer = setTimeout(refreshAll, ms);
+      timer.unref();
+      return timer;
+    });
   };
 
   const stop = (entry: Entry): void => {
     if (entry.retry !== null) clearInterval(entry.retry);
     entry.retry = null;
-    if (entry.watcher === null) return;
-    entry.watcher.close();
+    entry.watcher?.close();
     entry.watcher = null;
-    watchersChanged();
   };
 
   // Starts the watcher, or a retry loop while tasks/ cannot be watched; both are dropped when the entry leaves the map.
-  const start = (project: Project, entry: Entry): void => {
+  // `recovered`: tasks/ was watched before or is being retried, so the listeners are told to refresh once it is armed.
+  // Not left to the later refreshes: a watcher that errors again before they fire would be skipped each time.
+  const start = (project: Project, entry: Entry, recovered: boolean, again = false): void => {
     const live = () => entries.get(project.id) === entry;
     const tasksDir = path.join(project.path, 'tasks');
     const lost = (): void => {
       stop(entry);
-      if (live()) start(project, entry);
+      catchUp();
+      if (live()) start(project, entry, true);
     };
     // The watcher errored: re-arm after a growing wait, so one that fails at once cannot spin.
     const failed = (): void => {
       stop(entry);
       if (!live()) return;
-      entry.errored = true;
-      if (Date.now() - entry.armedAt > HEALTHY_MS) entry.backoff = REARM_START_MS;
+      if (Date.now() - entry.armedAt > HEALTHY_MS) {
+        entry.backoff = REARM_START_MS;
+        entry.failures = 0;
+      }
+      entry.failures += 1;
+      // A watcher that keeps failing is refreshed for after its first re-arm only, not without end.
+      const again = entry.failures > 1;
       const wait = entry.backoff;
       entry.backoff = Math.min(wait * 2, REARM_MAX_MS);
       entry.retry = setTimeout(() => {
         entry.retry = null;
-        if (live()) start(project, entry);
+        if (live()) start(project, entry, true, again);
       }, wait);
       entry.retry.unref();
     };
@@ -137,12 +156,7 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
         entry.watcher = watcher;
         entry.armedAt = Date.now();
         entry.warned = false;
-        watchersChanged();
-        // Not left to the refresh: a watcher that errors again before it fires would be skipped each time.
-        if (entry.errored) {
-          entry.errored = false;
-          emit({ project: project.id, relPath: TASKS_ROOT_PATH });
-        }
+        if (!again) catchUp();
         return true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !entry.warned) {
@@ -152,20 +166,25 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
         return false;
       }
     };
-    if (tryWatch()) return;
+    const armed = (): void => {
+      if (recovered) emit({ project: project.id, relPath: TASKS_ROOT_PATH });
+    };
+    if (tryWatch()) return armed();
+    recovered = true;
     entry.retry = setInterval(() => {
       if (!tryWatch()) return;
       if (entry.retry !== null) clearInterval(entry.retry);
       entry.retry = null;
+      armed();
     }, RETRY_MS);
     entry.retry.unref();
   };
 
   const add = (project: Project): void => {
     if (entries.has(project.id)) return;
-    const entry: Entry = { watcher: null, retry: null, warned: false, backoff: REARM_START_MS, armedAt: 0, errored: false };
+    const entry: Entry = { watcher: null, retry: null, warned: false, backoff: REARM_START_MS, failures: 0, armedAt: 0 };
     entries.set(project.id, entry);
-    start(project, entry);
+    start(project, entry, false);
   };
 
   const remove = (id: string): void => {
@@ -173,6 +192,7 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
     if (entry === undefined) return;
     entries.delete(id);
     stop(entry);
+    catchUp();
   };
 
   for (const project of projects) add(project);
@@ -181,6 +201,7 @@ export function watchProjects(projects: readonly Project[], onChange: WatchListe
     remove,
     close: () => {
       for (const id of [...entries.keys()]) remove(id);
+      cancelCatchUps();
       listeners.clear();
     },
     subscribe: (listener) => {

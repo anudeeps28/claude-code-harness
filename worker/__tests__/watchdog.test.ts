@@ -10,7 +10,7 @@ import { readRunSettings } from '../lib/settings.js';
 import { limitMsOf, viewOf } from '../lib/watchdog.js';
 import { createRunWatch } from '../lib/run-watch.js';
 import type { AgentRun } from '../lib/agents/adapter.js';
-import { cleanup, request, tempHome, useToken } from './helpers.js';
+import { cleanup, ownFolder, request, tempHome, useToken } from './helpers.js';
 import { runProject } from './run-helpers.js';
 import { board, cardOf, cardSaying, eventually } from './queue-helpers.js';
 import { featureState, openEvents, RUNNING_S1, writeProjectsFile } from './sse.js';
@@ -21,7 +21,8 @@ import {
 } from './turn-helpers.js';
 
 const LIMIT_MS = 4000;
-const STUCK = /^No new step for 0 min$/;
+// Any whole number: a test that looks late sees more minutes. The count itself is pinned by the 34 minutes tests.
+const STUCK = /^No new step for \d+ min$/;
 const COMMAND = /^A command is still running( · no origin: .*)?$/;
 
 // Far longer than the limit and than a slow machine needs to get the second run stuck.
@@ -94,6 +95,7 @@ test('AC2 a silent run is stuck after the limit; a changed feature-state.md, a r
   try {
     // A terminal build: its last activity is long past and the worker has no run of it.
     fs.writeFileSync(path.join(worker.project, 'tasks', 'features', 'F6', 'progress.log'), '[harness] ts=2026-12-10T10:00:00Z feature=F6 story=S1 event=story-started phase=coding\n');
+    ownFolder(worker.project, 'feature/F6-live');
     await worker.build('F2', [...working, ...stateChanges('F2'), STAY]);
     await worker.build('F3', [...working, ...emit(commandStarted('toolu_long', 'npm test')), { gate: 'command' }, ...emit(commandEnded('toolu_long')), STAY]);
     await worker.build('F4', [...working, ...emit(RETRY), STAY]);
@@ -131,6 +133,28 @@ test('AC2 a silent run is stuck after the limit; a changed feature-state.md, a r
 
     worker.stub.signal('again');
     await eventually(async () => ((await worker.card('F1')).column === 'running' ? true : undefined), 'a new step takes F1 back to Running');
+  } finally {
+    events.close();
+    await worker.dispose();
+  }
+});
+
+// Alone: another run that writes its state file would have the stream send every card again.
+test('AC4 the event stream takes a stuck run back to Running at its next step', async () => {
+  const worker = await shortLimit(['F1']);
+  const events = await openEvents(worker.port);
+  const sent = (): ReadonlyArray<{ readonly column: string; readonly card: StuckCard }> => events.parser.frames
+    .flatMap((f) => (f.event === 'feature' ? [f.data as { fid: string; column: string; card: StuckCard }] : []))
+    .filter((data) => data.fid === 'F1');
+  try {
+    await worker.build('F1', thenSilent);
+    await eventually(() => sent().find((data) => STUCK.test(data.card.status)), 'the stream tells that F1 is stuck');
+    const told = sent().length;
+    worker.stub.signal('again');
+    // From the run's own events: no file changes.
+    const cleared = await eventually(() => sent().slice(told).find((data) => data.column === 'running'), 'the stream takes F1 back to Running');
+    assert.doesNotMatch(cleared.card.status, /No new step/);
+    assert.equal(cleared.card.dot, 'live');
   } finally {
     events.close();
     await worker.dispose();

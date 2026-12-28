@@ -1,6 +1,7 @@
 // The runs the worker owns: it starts them, pauses and ends them, and after a crash ends what was left.
 import type { AgentStatus } from './agents/adapter.js';
 import type { Waits } from './agents/claude.js';
+import type { AtWork } from './at-work.js';
 import { claimedSince, readClaim } from './claim.js';
 import type { Action } from './controls.js';
 import { typedAnswers } from './gate.js';
@@ -57,6 +58,8 @@ export interface Runs {
   views(): ReadonlyMap<string, LiveView>;
   // The latest token counts of the Feature's run, also of one that has ended since this worker started.
   contextUsed(project: string, fid: string): AgentStatus['context'];
+  // The sub-agents at work in this worker's run of the Feature; null while it has no run of it on.
+  atWork(project: string, fid: string): readonly AtWork[] | null;
   // Whether a run of the Feature is starting or saved as running, by this worker or another on the same home.
   active(project: string, fid: string): boolean;
   // Calls `remove` only while no run of the project is starting or running; an HttpError naming them otherwise.
@@ -318,6 +321,7 @@ export function createRuns(options: RunsOptions): Runs {
     ownedKeys: (projects) => ownedKeys(options.home, registry, projects),
     views: () => views(registry),
     contextUsed: (project, fid) => contextUsed(registry, runKey(project, fid)),
+    atWork: (project, fid) => registry.live.get(runKey(project, fid))?.atWork() ?? null,
     active: (project, fid) => active(options.home, registry, project, fid),
     removeIfIdle: (project, remove) => removeIfIdle(options.home, registry, project, remove),
     cleanUp: () => cleanUp(options.home, registry),

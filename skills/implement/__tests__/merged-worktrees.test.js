@@ -8,6 +8,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const { feature, ok } = require('./wanted-repo.js');
+
 const SCRIPT = path.join(__dirname, '..', 'bin', 'merged-worktrees.js');
 const { decide } = require(SCRIPT);
 const HAS_BASH = spawnSync('bash', ['-c', 'echo ok'], { encoding: 'utf8' }).status === 0;
@@ -167,4 +169,104 @@ test('Rule_AsksOnlyForOfferLines (AC2)', () => {
   const section = rule.match(/^## Lifecycle[\s\S]*?(?=\n## )/m);
   assert.ok(section, 'git-worktrees.md has the Lifecycle section');
   assert.ok(asksOnlyForOfferLines(section[0]), 'the rule asks to remove a worktree only for an offer: line of merged-worktrees.js');
+});
+
+// Story #6jG5GQg448pJxmJ2: a story added after the merge.
+
+// The lines of a log, the first `pr-opened` naming PR #7 and the second PR #8.
+function prLog(events) {
+  let number = 6;
+  return events.map((event) => {
+    if (event === 'pr-opened') number += 1;
+    return `[harness] ts=2026-01-02T03:04:05Z feature=1 story=- event=${event} phase=shipping detail="${event === 'pr-opened' ? `PR #${number}` : 'x'}"\n`;
+  }).join('');
+}
+
+test('a story added after the merge keeps the folder (AC9)', { skip: !HAS_BASH }, (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'merged-added-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'shop');
+  const fwt = path.join(root, 'shop-f1');
+  const bare = path.join(root, 'origin.git');
+  const platform = path.join(root, 'platform');
+  fs.mkdirSync(home);
+  fs.mkdirSync(platform);
+  git(root, 'init', '-q', '--bare', '-b', 'main', bare);
+  git(home, 'init', '-q', '-b', 'main');
+  git(home, 'config', 'user.email', 'test@example.com');
+  git(home, 'config', 'user.name', 'Test');
+  git(home, 'commit', '-q', '--allow-empty', '-m', 'init');
+  git(home, 'remote', 'add', 'origin', bare);
+  git(home, 'push', '-q', 'origin', 'main');
+  git(home, 'worktree', 'add', '-q', fwt, '-b', 'feature/1-x');
+  git(fwt, 'commit', '-q', '--allow-empty', '-m', 'story');
+  git(fwt, 'push', '-q', 'origin', 'feature/1-x');
+  const head = git(fwt, 'rev-parse', 'HEAD');
+  // The merge deleted the branch on origin.
+  git(fwt, 'push', '-q', 'origin', '--delete', 'feature/1-x');
+  fs.writeFileSync(path.join(platform, 'get-merged-pr.sh'),
+    `#!/bin/bash\necho '[{"number":7,"headSha":"${head}","mergedAt":"2026-01-02T03:04:05Z"}]'\n`);
+
+  const folder = path.join(home, 'tasks', 'features', '1');
+  fs.mkdirSync(folder, { recursive: true });
+  const logged = (...events) => fs.writeFileSync(path.join(folder, 'progress.log'), prLog(events));
+  const rows = (...more) => fs.writeFileSync(path.join(folder, 'feature-state.md'),
+    ['feature: 1', 'plan-approved: yes', 'phase: shipping', '', '## Stories', '', 'story 101: status=committed merged=7', ...more, ''].join('\n'));
+  const line = () => {
+    const r = spawnSync(process.execPath, [SCRIPT, '--home', home, '--platform-dir', platform], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return r.stdout.trim();
+  };
+  const unfinished = /^left: .*shop-f1: .*unfinished Feature/;
+
+  rows();
+  logged('pr-opened');
+  assert.match(line(), /^offer: .*PR #7 merged$/, 'companion: without the added story it is offered');
+
+  rows('story 102: status=pending');
+  logged('pr-opened', 'run-finished', 'story-added');
+  assert.match(line(), unfinished, 'added, not built yet: the folder is still at the merged head');
+
+  git(fwt, 'commit', '-q', '--allow-empty', '-m', 'the added story');
+  rows('story 102: status=committed');
+  assert.match(line(), unfinished, 'built, its pull request not open yet');
+
+  // Its own pull request merged: offered again.
+  const second = git(fwt, 'rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(platform, 'get-merged-pr.sh'),
+    `#!/bin/bash\necho '[{"number":8,"headSha":"${second}","mergedAt":"2026-01-03T03:04:05Z"}]'\n`);
+  logged('pr-opened', 'run-finished', 'story-added', 'pr-opened');
+  assert.match(line(), /^offer: .*PR #8 merged$/);
+});
+
+test('stories left over after the merge keep the folder (AC9)', { skip: !HAS_BASH }, (t) => {
+  const h = feature(t, { merged: false, statuses: { 104: 'pending', 105: 'pending' } });
+  for (const sid of ['101', '102', '103']) ok(h.cli('set', '--story', sid, 'merged=7'));
+  h.write('progress.log', prLog(['pr-opened', 'run-finished']));
+  const platform = path.join(h.root, 'platform');
+  fs.mkdirSync(platform);
+  fs.writeFileSync(path.join(platform, 'get-merged-pr.sh'),
+    `#!/bin/bash\necho '[{"number":7,"headSha":"${git(h.wt, 'rev-parse', 'HEAD')}","mergedAt":"2026-01-02T03:04:05Z"}]'\n`);
+  const r = spawnSync(process.execPath, [SCRIPT, '--home', h.home, '--platform-dir', platform], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout.trim(), /^left: .*shop-f1: .*unfinished Feature/);
+});
+
+test('a dropped added story leaves a merged folder offered again (AC9)', { skip: !HAS_BASH }, (t) => {
+  const h = feature(t);
+  h.write('progress.log', prLog(['pr-opened', 'run-finished']));
+  const platform = path.join(h.root, 'platform');
+  fs.mkdirSync(platform);
+  fs.writeFileSync(path.join(platform, 'get-merged-pr.sh'),
+    `#!/bin/bash\necho '[{"number":7,"headSha":"${git(h.wt, 'rev-parse', 'HEAD')}","mergedAt":"2026-01-02T03:04:05Z"}]'\n`);
+  const line = () => spawnSync(process.execPath, [SCRIPT, '--home', h.home, '--platform-dir', platform], { encoding: 'utf8' }).stdout.trim();
+  const offered = /^offer: .*shop-f1 on feature\/1-x: PR #7 merged$/;
+  assert.match(line(), offered, 'companion: before the add');
+  ok(h.add('106'));
+  h.showGate();
+  ok(h.drop('106'));
+  assert.match(h.read('progress.log'), / event=story-added /, 'the log still says a story was added');
+  // A later session: everything the Feature last did is long past.
+  h.write('progress.log', h.read('progress.log').replace(/ ts=\S+/g, ' ts=2026-01-02T03:04:05Z'));
+  assert.match(line(), offered);
 });

@@ -2,10 +2,10 @@
 // Nothing else is ever deleted, and no link is followed or removed.
 import fs from 'node:fs';
 import path from 'node:path';
-import { lastActivity, place, STALE_AFTER } from './board-classify.js';
+import { lastActivity, STALE_AFTER } from './board-classify.js';
 import { featureFolders, loadFeature } from './board-files.js';
 import { checkedFolder } from './feature-file.js';
-import { askMerged, isLookupBranch } from './merged-prs.js';
+import { historyMerged } from './history-merged.js';
 import type { Project } from './projects.js';
 
 export interface Cleanup {
@@ -53,21 +53,12 @@ function remove(file: string): void {
   if (fs.readdirSync(file).length === 0) fs.rmdirSync(file);
 }
 
-// Merged by the board's own reckoning, with every file readable and no sign of a run. Anything unsure is kept.
+// Merged by history's own rule (lib/history-merged.ts), with every file readable and no sign of a run. Anything unsure
+// is kept.
 async function isFinished(project: Project, fid: string, active: Cleanup['active']): Promise<boolean> {
   const loaded = loadFeature(project.path, project.id, fid);
   if (loaded.value === null || loaded.warnings.length > 0) return false;
-  // No task file is given: a Feature without a PR is then never taken for finished.
-  const context = { project: project.id, dir: project.path, now: Date.now() };
-  const placedNow = () => place(loaded.value!, context);
-  let { column } = await placedNow();
-  // Nothing may have been looked up yet: asked and waited for here. Only a "merged" answer changes the column.
-  const branch = loaded.value.state.header['feature-branch'] ?? '';
-  if (column === 'inPr' && isLookupBranch(branch)) {
-    await askMerged(project, branch);
-    ({ column } = await placedNow());
-  }
-  if (column !== 'merged' && column !== 'completed') return false;
+  if (!(await historyMerged(loaded.value, project))) return false;
   // Asked last: nothing is awaited between this answer and the deletion.
   const activity = lastActivity(loaded.value);
   return !active(project.id, fid) && (activity === null || Date.now() - activity >= STALE_AFTER);

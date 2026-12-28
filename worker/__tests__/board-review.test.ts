@@ -8,7 +8,7 @@ import { buildBoard } from '../lib/board.js';
 import type { Board, BoardCard } from '../lib/board.js';
 import { isAncestor } from '../lib/readers/git.js';
 import { readFeatureState } from '../lib/readers/feature-state.js';
-import { FIXTURE_TIME, cleanup, copyFixture, fixturesDir, git, gitFixtureProject, tempDir } from './helpers.js';
+import { FIXTURE_TIME, cleanup, copyFixture, fixtureCopy, git, gitFixtureProject, tempDir } from './helpers.js';
 
 const T0 = Date.parse(FIXTURE_TIME);
 const MINUTE = 60 * 1000;
@@ -175,8 +175,8 @@ test('a started Feature with no log lines and no markers is stale, not live (AC4
   }
 });
 
-test('tracker-only and planning cards are not read-only; a running terminal Feature is (AC2, defect 7)', async () => {
-  const tracker = await build(path.join(fixturesDir, 'tracker-only'), 'tracker-only', T0 + 5 * MINUTE);
+test('tracker-only and planning cards are not read-only; a running terminal Feature is (AC2, defect 7)', async (t) => {
+  const tracker = await build(fixtureCopy(t, 'tracker-only'), 'tracker-only', T0 + 5 * MINUTE);
   const trackerCards = tracker.columns.upNext.filter((c) => c.fid === '7' || c.fid === '13');
   assert.equal(trackerCards.length, 2, 'companion: the tracker cards are there');
   for (const c of trackerCards) {
@@ -192,7 +192,7 @@ test('tracker-only and planning cards are not read-only; a running terminal Feat
   } finally {
     cleanup(path.dirname(folder));
   }
-  const running = await build(path.join(fixturesDir, 'running-terminal'), 'running-terminal', T0 + 5 * MINUTE);
+  const running = await build(fixtureCopy(t, 'running-terminal'), 'running-terminal', T0 + 5 * MINUTE);
   assert.equal(running.columns.running[0]?.readOnly, true);
   assert.equal(running.columns.running[0]?.readOnlyReason, 'started in a terminal');
 });

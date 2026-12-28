@@ -1,0 +1,239 @@
+/* The header and the project rail, with the prototype's sizes. */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.header button,
+.rail button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.header button:disabled,
+.rail button:disabled {
+  cursor: not-allowed;
+  color: var(--dim);
+}
+
+.home,
+.search,
+.new-feature,
+.theme {
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+}
+
+.home {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+}
+
+.header .home {
+  font-weight: 600;
+}
+
+.search {
+  flex: 1 1 240px;
+  max-width: 440px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  background: var(--sunk);
+  text-align: left;
+}
+
+.search span {
+  flex: 1;
+}
+
+.screens {
+  display: flex;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--sunk);
+}
+
+.header .screens button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.header .screens button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+
+.header-end {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.link-state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.link-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hollow);
+}
+
+.link-dot-on {
+  background: var(--blue);
+}
+
+.new-feature {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  background: var(--surface);
+}
+
+.header .need-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--raised);
+  color: var(--text2);
+  font-weight: 500;
+}
+
+.header .need-pill-on {
+  background: var(--amberBg);
+  color: var(--amberText);
+}
+
+.theme {
+  width: 34px;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+}
+
+.rail {
+  flex: 1 1 220px;
+  max-width: 250px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 16px 12px;
+  border-right: 1px solid var(--line);
+  background: var(--rail);
+}
+
+.rail-title {
+  padding: 0 10px 8px;
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+
+.project,
+.new-project,
+.place {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text2);
+  text-align: left;
+}
+
+.project {
+  gap: 10px;
+}
+
+.rail .project[aria-current] {
+  background: var(--sel);
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Where a project's status dot goes. */
+.project-light {
+  width: 8px;
+  flex: none;
+}
+
+.project-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.project-count {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.new-project {
+  gap: 8px;
+  margin-top: 6px;
+  border: 1px dashed var(--line2);
+}
+
+.rail-end {
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+.places {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.place {
+  justify-content: space-between;
+}
+
+.rail .place[aria-current] {
+  background: var(--sel);
+  color: var(--text);
+}
+
+.place-note {
+  color: var(--dim);
+}

@@ -118,11 +118,18 @@ function childEnv(options: SpawnOptions): NodeJS.ProcessEnv {
   return env;
 }
 
+// The built worker's file and environment, for a test that holds the process itself: its standard input, or what is
+// loaded into it. It gets the stand-in claude too.
+export function workerCommand(options: SpawnOptions): { readonly file: string; readonly cwd: string; readonly env: NodeJS.ProcessEnv } {
+  if (options.settings !== false) writeDefaultSettings(options.home);
+  return { file: options.entry ?? mainFile, cwd: workerDir, env: childEnv(options) };
+}
+
 // Spawns the real built entry file and settles when it prints the start line or exits.
 function launch(options: SpawnOptions): Promise<{ worker?: Worker; exited?: Exited }> {
-  if (options.settings !== false) writeDefaultSettings(options.home);
+  const { file, cwd, env } = workerCommand(options);
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [options.entry ?? mainFile], { cwd: workerDir, env: childEnv(options), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [file], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
     let stderr = '';
     let settled = false;
@@ -239,6 +246,22 @@ export function postJson(port: number, urlPath: string, body: unknown): Promise<
   });
 }
 
+// Puts a file in place whole, as the scripts do: a running worker never reads it empty or half-written. Windows
+// refuses the rename while the file is being read, so it is tried again for a moment.
+export function writeWhole(file: string, text: string): void {
+  const temp = `${file}.tmp`;
+  fs.writeFileSync(temp, text);
+  for (let tries = 1; ; tries += 1) {
+    try {
+      fs.renameSync(temp, file);
+      return;
+    } catch (error) {
+      if (tries >= 20) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5 * tries);
+    }
+  }
+}
+
 export function tempDir(prefix = 'worker-test-'): string {
   return fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
@@ -276,6 +299,13 @@ export function copyFixture(name: string, asName: string = name): string {
   return fs.realpathSync.native(target);
 }
 
+// A copy that is removed when the test ends. The fixtures lie inside this repository, where git would answer for them.
+export function fixtureCopy(t: { after(done: () => void): void }, name: string): string {
+  const folder = copyFixture(name);
+  t.after(() => cleanup(path.dirname(folder)));
+  return folder;
+}
+
 // The moment every git fixture's history is dated, so a test's `now` can be written relative to it.
 export const FIXTURE_TIME = '2026-12-10T10:00:00Z';
 
@@ -298,6 +328,13 @@ export function git(folder: string, args: readonly string[], dated = true): stri
   }
   const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', ...NO_AUTO_MAINTENANCE];
   return execFileSync('git', ['-C', folder, ...identity, ...args], { encoding: 'utf8', env }).trim();
+}
+
+// The branch and folder a terminal build has: each branch, new from main, checked out in a folder beside the project.
+export function ownFolder(project: string, ...branches: readonly string[]): void {
+  for (const branch of branches) {
+    git(project, ['worktree', 'add', '-q', '-b', branch, path.join(path.dirname(project), `own-${branch.split('/').join('-')}`), 'main']);
+  }
 }
 
 export interface GitProject {
@@ -345,7 +382,11 @@ export function gitFixtureProject(fixture: string, merged: boolean): GitProject 
   for (const name of Object.keys(files)) {
     if (!name.endsWith('/feature-state.md')) continue;
     const file = path.join(project.folder, ...name.split('/'));
-    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').split('@SHA@').join(project.sha));
+    const text = fs.readFileSync(file, 'utf8').split('@SHA@').join(project.sha);
+    fs.writeFileSync(file, text);
+    // The branch the state file names holds that commit too, as a real Feature's does.
+    const branch = /^feature-branch: (\S+)/m.exec(text)?.[1];
+    if (branch !== undefined) git(project.folder, ['branch', '-q', branch, project.sha]);
   }
   return project;
 }

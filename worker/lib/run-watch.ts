@@ -2,6 +2,8 @@
 // waiting, the files that say it has asked or finished after all.
 import type { AgentAdapter, AgentRun, AgentStatus } from './agents/adapter.js';
 import type { AgentEvent } from './agents/events.js';
+import { createAtWork } from './at-work.js';
+import type { AtWork } from './at-work.js';
 import type { Project } from './projects.js';
 import { featureOver } from './slots.js';
 import { saidByFiles } from './waiting.js';
@@ -40,6 +42,8 @@ export interface RunWatch {
   settled(): boolean;
   view(): LiveView | null;
   context(): AgentStatus['context'];
+  // The sub-agents at work now.
+  atWork(): readonly AtWork[];
   stop(): void;
 }
 
@@ -70,11 +74,12 @@ const beginsTurn = (before: AgentStatus, now: AgentStatus): boolean =>
 function createFinisher({ project, fid, agent, planning }: RunWatchOptions) {
   // What was asked for in this turn: nothing, an end, or an end with nothing left to build.
   let asked: 'no' | 'end' | 'over' = 'no';
+  const began = Date.now();
   return {
     newTurn: (): void => void (asked = 'no'),
     decide: ({ tellsIdle }: AgentStatus, atTurnEnd: boolean): void => {
-      if (asked === 'over' || (tellsIdle && !saidByFiles(project, fid, planning))) return;
-      const over = featureOver(project, fid);
+      if (asked === 'over' || (tellsIdle && !saidByFiles(project, fid, planning, began))) return;
+      const over = featureOver(project, fid, began);
       // Asked again only when there is more to say: each time begins the wait for a shell anew.
       if (asked === 'end' && !over && !atTurnEnd) return;
       asked = over ? 'over' : 'end';
@@ -113,6 +118,7 @@ export function createRunWatch(options: RunWatchOptions): RunWatch {
   let stopped = false;
   const finisher = createFinisher(options);
   const clock = createSilenceClock(options);
+  const helpers = createAtWork((agentId) => options.agent().helperGone?.(agentId));
   const view = (): LiveView | null => (stopped ? null : clock.view(status));
   const tell = (): void => {
     const now = JSON.stringify(view());
@@ -132,6 +138,7 @@ export function createRunWatch(options: RunWatchOptions): RunWatch {
   const timer = setInterval(look, LOOK_MS).unref();
   return {
     event: (event) => {
+      helpers.event(event);
       clock.move((seen) => after(seen, event, options.effectOf));
       if (event.kind === 'turn-ended') finisher.decide(status, true);
       // Only a card that says something of the run is changed by a step.
@@ -147,6 +154,7 @@ export function createRunWatch(options: RunWatchOptions): RunWatch {
     settled: () => status.settled,
     view,
     context: () => status.context,
+    atWork: helpers.list,
     stop: () => {
       stopped = true;
       clearInterval(timer);

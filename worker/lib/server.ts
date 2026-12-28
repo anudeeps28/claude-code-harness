@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -6,12 +7,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Waits } from './agents/claude.js';
 import { allows, HttpError, readJsonBody, sendError, sendJson } from './http-json.js';
+import { recentActivity } from './activity.js';
 import { buildBoard } from './board.js';
-import type { BoardCard } from './board-types.js';
+import { keepPrAnswersIn } from './branch-prs.js';
+import type { Board, BoardCard } from './board-types.js';
 import { controlRoute } from './control-routes.js';
+import { keepFinishedIn } from './finished-file.js';
+import { createFinishedRoutes } from './finished-routes.js';
 import { createGateRoutes } from './gate-routes.js';
 import { entryOf, readRuns } from './runs-file.js';
+import { readingsOnce } from './proof.js';
+import { proveEnded } from './slots.js';
 import { ID_PATTERN } from './common.js';
+import { passOf, proofOf } from './key-proof.js';
 import type { Project } from './projects.js';
 import { addProject, readProjects, removeProject, TRUST_NOTE } from './projects.js';
 import { dropWaitingLookups, keepMergedAnswersFor } from './merged-prs.js';
@@ -31,10 +39,11 @@ import type { Runs } from './runs.js';
 import { ensureToken, tokenMatches } from './token.js';
 import { createEventHub } from './events.js';
 import type { EventHub } from './events.js';
-import { featureDetail } from './detail.js';
+import { featureDetail, percentOf } from './detail.js';
 import { hookPlanSync, syncProject } from './plan-sync.js';
-import { watchProjects } from './watch.js';
+import { TASKS_ROOT_PATH, watchProjects } from './watch.js';
 import type { ProjectWatcher } from './watch.js';
+import { parseKnown } from './need-ids.js';
 
 interface Live {
   readonly hub: EventHub;
@@ -42,6 +51,7 @@ interface Live {
   readonly runs: Runs;
   readonly scheduler: Scheduler;
   readonly gates: ReturnType<typeof createGateRoutes>;
+  readonly finished: ReturnType<typeof createFinishedRoutes>;
   readonly streams: RunStreams;
   readonly steps: Steps;
 }
@@ -53,46 +63,84 @@ export interface RunningServer {
 }
 
 const LOOPBACK_HOST = '127.0.0.1';
+// The desktop app's page (ADR-0008): the one origin beside this server's own that is answered.
+const APP_ORIGIN = 'app://harness';
 const BODY_LIMIT = 64 * 1024;
+// Room for the 200 ids of ?known= on the request line.
+const HEADER_LIMIT = 128 * 1024;
+const CHALLENGE = /^[0-9a-f]{64}$/i;
 const PROJECT_PREFIX = '/api/projects/';
 const FEATURE_PREFIX = '/api/features/';
 // The last events get this long to leave. A fixed wait, not one for each client to have read them: a client that
 // stops reading must not hold up the stop.
 const FLUSH_MS = 50;
 
-function packageVersion(): string {
+export function packageVersion(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
   // dist/lib/server.js: the package.json is two folders up.
   const manifest = JSON.parse(fs.readFileSync(path.join(here, '..', '..', 'package.json'), 'utf8')) as { version: string };
   return manifest.version;
 }
 
-// A request is refused unless its Host (and Origin, when sent) is this server's own loopback name.
+// A request is refused unless its Host is this server's own loopback name, and its Origin, when sent, is that
+// name too or the desktop app's.
 function guard(req: IncomingMessage, port: number): string | null {
   const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
   if (!hosts.includes((req.headers.host ?? '').toLowerCase())) return 'Host is not a loopback address of this worker';
   const origin = req.headers.origin;
-  if (origin !== undefined && !hosts.map((h) => `http://${h}`).includes(origin.toLowerCase())) {
+  if (origin !== undefined && origin !== APP_ORIGIN && !hosts.map((h) => `http://${h}`).includes(origin.toLowerCase())) {
     return 'Origin is not a loopback address of this worker';
   }
   return null;
 }
 
-// ?project=<id> is checked against the id pattern before it is compared to the registered projects.
-async function sendBoard(res: ServerResponse, home: string, query: URLSearchParams, { runs, scheduler }: Live): Promise<void> {
-  let projects = readProjects(home);
+// Set before anything is answered, so that errors and the stream carry them too.
+function letAppRead(req: IncomingMessage, res: ServerResponse): void {
+  if (req.headers.origin !== APP_ORIGIN) return;
+  res.setHeader('access-control-allow-origin', APP_ORIGIN);
+  res.setHeader('vary', 'Origin');
+}
+
+// The board as it is now, with what the worker knows of its own runs and of Up next.
+async function liveBoard(home: string, projects: readonly Project[], { runs, scheduler }: Pick<Live, 'runs' | 'scheduler'>,
+  { only, of }: { readonly only?: string; readonly of?: string } = {}): Promise<Board> {
+  // One reading of each project's branches for the runs and the cards.
+  const readings = readingsOnce();
+  // Before the slots are counted: a Feature merged since its run ended holds none.
+  const saved = readRuns(home);
+  await proveEnded(home, projects, of === undefined ? saved : saved.filter((run) => run.fid === of), readings);
+  return buildBoard(projects, {
+    readings, now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views(),
+    ...(only === undefined ? {} : { only }), ...(of === undefined ? {} : { of }),
+  });
+}
+
+// ?project=<id> is checked against the id pattern before it is compared to the registered projects. `id` is null
+// when all projects are asked for.
+function askedFor(home: string, query: URLSearchParams): { readonly projects: readonly Project[]; readonly id: string | null } {
+  const projects = readProjects(home);
   const id = query.get('project');
   if (id !== null) {
     if (!ID_PATTERN.test(id)) throw new HttpError(400, 'project must be a project id');
-    projects = projects.filter((p) => p.id === id);
-    if (projects.length === 0) throw new HttpError(404, `unknown project: ${id}`);
+    if (!projects.some((p) => p.id === id)) throw new HttpError(404, `unknown project: ${id}`);
   }
-  sendJson(res, 200, await buildBoard(projects, { now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views() }));
+  return { projects, id };
+}
+
+async function sendBoard(res: ServerResponse, home: string, query: URLSearchParams, live: Live): Promise<void> {
+  const { projects, id } = askedFor(home, query);
+  sendJson(res, 200, await liveBoard(home, projects, live, id === null ? {} : { only: id }));
+}
+
+function sendActivity(res: ServerResponse, home: string, query: URLSearchParams): void {
+  const { projects, id } = askedFor(home, query);
+  sendJson(res, 200, { events: recentActivity(projects.filter((p) => id === null || p.id === id)) });
 }
 
 // GET /api/features/<project>/<fid>. The ids come from the raw request path (a URL parser would drop `..`) and are
 // checked against the id pattern before anything is looked up or any path is built.
-async function sendFeature(res: ServerResponse, home: string, rawPath: string, runs: Runs): Promise<void> {
+async function sendFeature(res: ServerResponse, home: string, rawPath: string, live: Pick<Live, 'runs' | 'scheduler'>): Promise<void> {
+  const { runs, scheduler } = live;
   const parts = rawPath.slice(FEATURE_PREFIX.length).split('/').map((p) => decodeURIComponent(p));
   const [projectId, fid] = parts;
   if (parts.length !== 2 || !ID_PATTERN.test(projectId ?? '') || !ID_PATTERN.test(fid ?? '')) {
@@ -102,14 +150,23 @@ async function sendFeature(res: ServerResponse, home: string, rawPath: string, r
   const project = featureOf(home, projectId as string, fid as string, () => true);
   const context = runs.contextUsed(project.id, fid as string);
   const saved = entryOf(readRuns(home), { project: project.id, fid: fid as string });
-  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context, saved));
+  // The board's own card, which also does the proving the board does, so that both give one answer; of this Feature only.
+  const card = await cardOf(home, live, project, fid as string, true);
+  const { planning, controls, starting, stopped, resumes } = scheduler.view();
+  const signs = { planning, controls, starting, stopped, live: runs.views() };
+  sendJson(res, 200, await featureDetail(project, fid as string, {
+    workerRuns: runs.ownedKeys([project]), context, saved, signs, card,
+    resumes: resumes.has(`${project.id}/${fid}`), atWork: runs.atWork(project.id, fid as string),
+  }));
 }
 
-async function openStream(res: ServerResponse, hub: EventHub): Promise<void> {
+async function openStream(res: ServerResponse, hub: EventHub, query: URLSearchParams): Promise<void> {
+  // Refused before the stream's headers are sent.
+  const known = parseKnown(query.get('known'));
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
   res.flushHeaders();
   try {
-    await hub.addClient(res);
+    await hub.addClient(res, known);
   } catch (error) {
     console.error(error);
     res.end();
@@ -139,6 +196,8 @@ function parseRequest(req: IncomingMessage, res: ServerResponse, home: string): 
   return { req, res, home, method, target, pathname, rawPath: target.split('?')[0] as string };
 }
 
+const queryOf = (request: Request): URLSearchParams => new URL(request.target, 'http://127.0.0.1').searchParams;
+
 async function projectsRoute(request: Request, live: Live): Promise<void> {
   if (!allows(request.res, request.method, 'GET', 'POST')) return;
   const { req, res, home } = request;
@@ -149,6 +208,7 @@ async function projectsRoute(request: Request, live: Live): Promise<void> {
   const added = after.find((p) => !before.some((b) => b.id === p.id));
   if (added !== undefined) {
     live.watcher.add(added);
+    live.hub.notify({ project: added.id, relPath: TASKS_ROOT_PATH });
     void syncProject(added);
   }
   sendJson(res, 201, { ...added, note: TRUST_NOTE });
@@ -159,6 +219,7 @@ function removeRoute(request: Request, live: Live): void {
   const id = decodeURIComponent(request.pathname.slice(PROJECT_PREFIX.length));
   live.runs.removeIfIdle(id, () => removeProject(request.home, id));
   live.watcher.remove(id);
+  live.hub.notify({ project: id, relPath: TASKS_ROOT_PATH });
   try {
     live.scheduler.drop(id);
   } catch (error) {
@@ -170,17 +231,22 @@ function removeRoute(request: Request, live: Live): void {
 }
 
 async function featureRoutes(request: Request, live: Live): Promise<void> {
-  const { res, home, method, rawPath, target } = request;
-  const query = new URL(target, 'http://127.0.0.1').searchParams;
-  const asked = { res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query };
+  const { res, home, method, rawPath } = request;
+  const asked = { res, home, method, rest: rawPath.slice(FEATURE_PREFIX.length), query: queryOf(request) };
   if (await runRoute(asked, live.scheduler, live.streams)) return;
   if (await live.gates(asked, request.req)) return;
-  if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(live, project, fid) })) return;
-  if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live.runs);
+  const changed = (project: string, fid: string): void => live.hub.notify({ project, relPath: `tasks/features/${fid}/` });
+  const card = (project: Project, fid: string) => cardOf(home, live, project, fid);
+  if (await live.finished(asked, { scheduler: live.scheduler, card, changed })) return;
+  if (await controlRoute(asked, { runs: live.runs, card: (project, fid) => cardOf(home, live, project, fid) })) return;
+  if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live);
 }
 
-async function cardOf({ runs, scheduler }: Live, project: Project, fid: string): Promise<BoardCard | undefined> {
-  const board = await buildBoard([project], { now: new Date(), workerRuns: runs.ownedKeys([project]), upNext: scheduler.view(), live: runs.views() });
+// `alone`: look at no more Features than this one's card needs.
+async function cardOf(
+  home: string, live: Pick<Live, 'runs' | 'scheduler'>, project: Project, fid: string, alone = false,
+): Promise<BoardCard | undefined> {
+  const board = await liveBoard(home, [project], live, alone ? { of: fid } : {});
   return [...Object.values(board.columns).flat(), ...board.completed].find((card) => card.fid === fid);
 }
 
@@ -189,23 +255,42 @@ interface Server {
   readonly version: string;
   readonly token: string;
   readonly live: Live;
+  // The port listened on, this run's session, and the pass made from the two.
+  readonly port: number;
+  readonly session: string;
+  readonly pass: string;
 }
 
-async function route(req: IncomingMessage, res: ServerResponse, { home, version, token, live }: Server): Promise<void> {
+// GET /api/health. With a challenge it also proves that this worker holds the token, which it does not send.
+function sendHealth(res: ServerResponse, query: URLSearchParams, { version, token, port, session }: Server): void {
+  const asked = query.getAll('challenge');
+  const plain = { ok: true, version };
+  if (asked.length === 0) return sendJson(res, 200, plain);
+  const [challenge] = asked;
+  if (asked.length !== 1 || !CHALLENGE.test(challenge as string)) {
+    throw new HttpError(400, 'challenge must be 64 hex characters, given once');
+  }
+  sendJson(res, 200, { ...plain, session, proof: proofOf(token, port, session, challenge as string) });
+}
+
+async function route(req: IncomingMessage, res: ServerResponse, server: Server): Promise<void> {
+  const { home, token, pass, live } = server;
   const request = parseRequest(req, res, home);
   const { pathname, rawPath } = request;
   if (pathname === '/api/health') {
-    if (allows(res, request.method, 'GET')) sendJson(res, 200, { ok: true, version });
-  } else if (!tokenMatches(req.headers.authorization, token)) {
+    if (allows(res, request.method, 'GET')) sendHealth(res, queryOf(request), server);
+  } else if (!tokenMatches(req.headers.authorization, token, pass)) {
     sendError(res, 401, 'the header Authorization: Bearer <token> is needed, with the token in the worker home');
   } else if (pathname === '/api/projects') {
     await projectsRoute(request, live);
   } else if (pathname === '/api/events') {
-    if (allows(res, request.method, 'GET')) await openStream(res, live.hub);
+    if (allows(res, request.method, 'GET')) await openStream(res, live.hub, queryOf(request));
   } else if (rawPath.startsWith(FEATURE_PREFIX)) {
     await featureRoutes(request, live);
   } else if (pathname === '/api/board') {
-    if (allows(res, request.method, 'GET')) await sendBoard(res, home, new URL(request.target, 'http://127.0.0.1').searchParams, live);
+    if (allows(res, request.method, 'GET')) await sendBoard(res, home, queryOf(request), live);
+  } else if (pathname === '/api/activity') {
+    if (allows(res, request.method, 'GET')) sendActivity(res, home, queryOf(request));
   } else if (pathname === '/api/queue') {
     await queueRoute(request, live.scheduler, BODY_LIMIT);
   } else if (pathname.startsWith(PROJECT_PREFIX) && pathname.length > PROJECT_PREFIX.length) {
@@ -264,11 +349,16 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
   }
   // The board the stream is built from asks the registry, which tells the stream of each start and end.
   const hub: EventHub = createEventHub({
-    board: () => {
-      const projects = readProjects(home);
-      return buildBoard(projects, { now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views() });
+    board: () => liveBoard(home, readProjects(home), { runs, scheduler }),
+    projects: () => readProjects(home),
+    context: (project, fid) => {
+      const used = runs.contextUsed(project, fid);
+      return used === null ? null : percentOf(used);
     },
+    atWork: (project, fid) => (runs.atWork(project, fid) ?? []).map(({ agentId }) => agentId).join(','),
   });
+  keepPrAnswersIn(home);
+  keepFinishedIn(home);
   const streams = createRunStreams();
   const steps = createSteps(streams.step);
   const changed = (project: string, fid: string): void => hub.notify({ project, relPath: `tasks/features/${fid}/` });
@@ -277,7 +367,7 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
   const watcher = watchProjects(initial, (change) => {
     hub.notify(change);
     scheduler.wake();
-  });
+  }, timings.catchUpMs === undefined ? {} : { catchUpMs: timings.catchUpMs });
   // Plan versions (S20): one pass over every Feature now (edits made while the worker was off), then on each change.
   const stopPlanSync = hookPlanSync(watcher, () => {
     try {
@@ -288,11 +378,15 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
   });
   for (const project of initial) void syncProject(project);
   return {
-    live: { hub, watcher, runs, scheduler, gates: createGateRoutes({ home, runs, scheduler }, BODY_LIMIT), streams, steps },
+    live: {
+      hub, watcher, runs, scheduler, gates: createGateRoutes({ home, runs, scheduler }, BODY_LIMIT), finished: createFinishedRoutes(), streams, steps,
+    },
     teardown: () => {
       stopPlanSync();
       watcher.close();
       hub.close();
+      keepPrAnswersIn(null);
+      keepFinishedIn(null);
       streams.close();
     },
   };
@@ -341,15 +435,20 @@ export interface Timings {
   readonly watchdogMs?: number;
   // How long a planning run whose turn goes on is left after the plan gate was shown.
   readonly gateMs?: number;
+  // The watcher's; see WatchOptions.
+  readonly catchUpMs?: readonly number[];
 }
 
 export function startServer(options: { home: string; port: number; timings?: Timings }): Promise<RunningServer> {
   const version = packageVersion();
   const token = ensureToken(options.home);
   const { live, teardown } = startLive(options.home, options.timings ?? {});
-  const context: Server = { home: options.home, version, token, live };
+  const session = randomBytes(32).toString('hex');
+  // Made once the port is known, which is before any request comes in.
+  let context: Server;
   return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
+    const server = http.createServer({ maxHeaderSize: HEADER_LIMIT }, (req, res) => {
+      letAppRead(req, res);
       const refused = guard(req, (server.address() as AddressInfo).port);
       if (refused !== null) {
         sendError(res, 403, refused);
@@ -363,6 +462,7 @@ export function startServer(options: { home: string; port: number; timings?: Tim
     });
     server.listen(options.port, LOOPBACK_HOST, () => {
       const port = (server.address() as AddressInfo).port;
+      context = { home: options.home, version, token, live, port, session, pass: passOf(token, port, session) };
       // Only now: a second worker that cannot listen must not end the first one's runs.
       const running = { url: `http://${LOOPBACK_HOST}:${port}`, port, close: () => closeServer(server, live, teardown) };
       live.runs.cleanUp().then(() => {

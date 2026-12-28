@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { nodeEnv } from './child-env.js';
 import { findOnPath, gitExecutable } from './git.js';
 import { runScript } from './spawn.js';
 import type { ScriptResult } from './spawn.js';
@@ -26,13 +27,19 @@ export function findPlatformScript(projectDir: string, script: string): string |
   return installed(projectDir, (root) => path.join(root, '.claude', 'code-platform', 'active', script));
 }
 
+// The first of `names` that the project's harness has, else the first that ~/.claude has, or null.
+export function findFirstPlatformScript(projectDir: string, names: readonly string[]): string | null {
+  const files = [projectDir, os.homedir()].flatMap((root) => names.map((name) => path.join(root, '.claude', 'code-platform', 'active', name)));
+  return files.find((file) => fs.existsSync(file)) ?? null;
+}
+
 export function runHarnessScript(
   projectDir: string,
   file: string,
   args: readonly string[],
   timeoutMs: number = SCRIPT_TIMEOUT_MS,
 ): Promise<ScriptResult> {
-  return runScript(process.execPath, [file, ...args], { cwd: projectDir, timeoutMs });
+  return runScript(process.execPath, [file, ...args], { cwd: projectDir, timeoutMs, env: nodeEnv() });
 }
 
 // On Windows it is Git for Windows' own bash, found next to git: `bash` on PATH may be another one.

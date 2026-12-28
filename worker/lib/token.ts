@@ -25,8 +25,13 @@ export function ensureToken(home: string): string {
 
 const digest = (text: string): Buffer => createHash('sha256').update(text).digest();
 
-// True when `header` is `Bearer <token>`. Both sides are hashed, so the comparison takes the same time for any guess.
-export function tokenMatches(header: string | undefined, token: string): boolean {
+// True when `header` is `Bearer <token>` or `Bearer <pass>`. All sides are hashed and both are always compared, so
+// the time says nothing about a guess, nor about which of the two it came near.
+export function tokenMatches(header: string | undefined, token: string, pass: string): boolean {
   const given = header?.match(/^Bearer ([^\s]+)$/i)?.[1];
-  return given !== undefined && timingSafeEqual(digest(given), digest(token));
+  if (given === undefined) return false;
+  const hashed = digest(given);
+  const isToken = timingSafeEqual(hashed, digest(token));
+  const isPass = timingSafeEqual(hashed, digest(pass));
+  return isToken || isPass;
 }

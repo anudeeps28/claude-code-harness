@@ -176,12 +176,14 @@ async function script_() {
 }
 
 // `script`: lines to print mixed with things the program does while it runs, one step after another.
-// {emit: line} prints it, {pause: ms} waits, {write: file, text} writes and {remove: file} deletes (from the working folder),
+// {emit: line} prints it, {git: [args]} runs git, {pause: ms} waits, {write: file, text} writes and {remove: file} deletes (from the working folder),
 // {lines: file, count} waits until the file holds that many lines. {gate: name} waits for the test's signal of that name
 // and {append: file, text} adds to a file; in both, `$FID` is the Feature this run was told to build.
 async function play(steps) {
   for (const step of steps ?? []) {
     if (step.claim !== undefined) claim();
+    // {git: [args]} runs git in the working folder; `$FID` stands for the Feature in each.
+    if (step.git !== undefined) execFileSync('git', step.git.map(named), { stdio: 'ignore' });
     // {state: [args]} runs the project's feature-state.js as a child, as /implement does.
     if (step.state !== undefined) execFileSync(process.execPath, [featureState(), ...step.state.map(named), '--root', '.'], { stdio: 'ignore' });
     if (step.emit !== undefined) emit([step.emit]);

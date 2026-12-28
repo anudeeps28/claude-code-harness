@@ -18,7 +18,7 @@ export const COMMITTED = 'story S1: status=committed title=First story blockers=
 
 export const PAUSING_AT_CODE = 'Pausing · finishing write the code first';
 export const PAUSED = 'Paused';
-export const PARKED_AT_CODE = 'Parked by you · write the code';
+export const PARKED_AT_CODE = 'Parked by you · 0 of 1 stories done';
 export const RESUMES = 'Resumes at the next free slot';
 
 // A build that claims its Feature, then stays until it is ended: nothing but a kill makes it go.

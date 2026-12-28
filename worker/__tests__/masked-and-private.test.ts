@@ -21,12 +21,19 @@ const mode = (file: string): number => fs.statSync(file).mode & 0o777;
 
 async function eventOf(kind: string, script: readonly unknown[]) {
   const rig = await startRig({ stub: { script: [{ claim: true }, { gate: 'say' }, ...script] } });
-  await queue(rig, 'proj', 'F1');
-  const stream = await rig.stream('proj', 'F1');
-  await waitFor(() => (rig.stub.runs().length === 1 ? true : undefined), 20000, 'the build starts');
-  rig.stub.signal('say');
-  const event = await waitFor(() => runEvents(stream).find((e) => e['kind'] === kind), 20000, `a ${kind} event`);
-  return { rig, stream, event };
+  let stream: Awaited<ReturnType<typeof rig.stream>> | undefined;
+  try {
+    await queue(rig, 'proj', 'F1');
+    const open = (stream = await rig.stream('proj', 'F1'));
+    await waitFor(() => (rig.stub.runs().length === 1 ? true : undefined), 20000, 'the build starts');
+    rig.stub.signal('say');
+    const event = await waitFor(() => runEvents(open).find((e) => e['kind'] === kind), 20000, `a ${kind} event`);
+    return { rig, stream: open, event };
+  } catch (error) {
+    stream?.close();
+    await rig.dispose();
+    throw error;
+  }
 }
 
 test('the last message is masked on the card and in the run stream', async () => {

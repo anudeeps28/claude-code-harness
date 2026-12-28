@@ -1,0 +1,29 @@
+/* The header above, then the rail beside the content. */
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.app-body {
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.content {
+  flex: 999 1 600px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 22px 24px 32px;
+}
+
+/* Narrower than this the content wraps below the rail, which then keeps its own height. The rail needs
+   245px (220 basis, 24 padding, 1 line) and the content 648px (600 basis, 48 padding): 893px side by side. */
+@media (max-width: 892px) {
+  .app-body {
+    align-content: flex-start;
+  }
+}

@@ -53,6 +53,7 @@ export function createFanout(maxBacklog = MAX_BACKLOG_FLUSHES) {
   };
   // One flush to one client: a client that was already stalled owes one more flush to its backlog.
   const sendTo = (client: Writable, texts: readonly string[]): void => {
+    if (texts.length === 0) return;
     const entry = stalled.get(client);
     for (const text of texts) write(client, text);
     if (entry === undefined || stalled.get(client) !== entry) return;
@@ -73,8 +74,9 @@ export function createFanout(maxBacklog = MAX_BACKLOG_FLUSHES) {
 
   return {
     write,
-    send: (texts: readonly string[]): void => {
-      for (const client of [...clients]) sendTo(client, texts);
+    // `own` gives what only that client is owed, after what all of them get.
+    send: (texts: readonly string[], own?: (client: Writable) => readonly string[]): void => {
+      for (const client of [...clients]) sendTo(client, own === undefined ? texts : [...texts, ...own(client)]);
     },
     add,
     size: (): number => clients.size,

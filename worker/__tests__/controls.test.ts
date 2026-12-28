@@ -89,8 +89,8 @@ test('AC4 park frees the slot and leaves the worktree; un-park puts it last in U
     saveStep(project, 'F1', 'green');
     const parked = await until(port, 'F1', 'parked');
     // The step a resume starts at: the saved step= is now green.
-    assert.equal(parked.status, 'Parked by you · run the tests');
-    assert.deepEqual([parked.column, parked.position], ['upNext', null]);
+    assert.equal(parked.status, 'Parked by you · 0 of 1 stories done');
+    assert.deepEqual([parked.column, parked.position], ['parked', null]);
     await gone(first.pid);
     await newRun(rig, 'F2');
     assert.deepEqual(snapshot(worktree), before);
@@ -134,7 +134,7 @@ test('AC4 park on a paused build parks it at once and frees the slot', async () 
     assert.deepEqual([answer.status, answer.control, answer.position], [PARKED_AT_CODE, 'parked', null]);
     await newRun(rig, 'F2');
     const parked = await card(port, 'F1');
-    assert.deepEqual([parked.column, parked.status, parked.position], ['upNext', PARKED_AT_CODE, null]);
+    assert.deepEqual([parked.column, parked.status, parked.position], ['parked', PARKED_AT_CODE, null]);
   } finally {
     await rig.dispose();
   }

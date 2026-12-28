@@ -10,7 +10,7 @@ import { startOn, getDetail, featureDir, cleanAll } from './detail-helpers.js';
 import type { Detail } from './detail-helpers.js';
 import { runEvents, runProject, startRig } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
-import { built, cardSaying, eventually, queue, STOPPED } from './queue-helpers.js';
+import { built, cardOf, cardSaying, eventually, queue, STOPPED } from './queue-helpers.js';
 import { RUNNING_S1 } from './sse.js';
 import { recordedLines } from './stub.js';
 import { emit, INIT, MODEL, result, said, sessionState, STAY, subAgentSaid } from './turn-helpers.js';
@@ -168,7 +168,7 @@ interface Commit {
   readonly story?: string;
 }
 
-const INTERFACE_KEYS = ['base', 'branch', 'changes', 'commits', 'contextUsed', 'fid', 'gate', 'plan', 'questions', 'readOnly', 'started', 'stories', 'title', 'warnings'];
+const INTERFACE_KEYS = ['activity', 'agents', 'base', 'branch', 'card', 'changes', 'commits', 'contextUsed', 'featureLine', 'fid', 'gate', 'plan', 'questions', 'readOnly', 'started', 'stories', 'tests', 'title', 'todo', 'warnings'];
 
 function stateText(header: Readonly<Record<string, string>>, stories: readonly string[]): string {
   const base: Record<string, string> = { feature: 'F1', title: 'Detail feature', 'plan-approved': 'yes', base: 'main', 'feature-branch': 'feature/F1-x', phase: 'coding', 'gate-shown': 'yes' };
@@ -220,7 +220,7 @@ test('a hostile base or branch is refused: no git option is applied, only the sa
   } finally {
     await worker.stop();
     cleanAll(folder, home);
-    fs.rmSync(out, { recursive: true, force: true });
+    cleanup(out);
   }
 });
 
@@ -231,7 +231,7 @@ test('the detail has exactly the Interface keys; a deleted branch gives changes 
   const { worker } = await startOn(folder, home);
   try {
     const live = await getDetail(worker);
-    assert.deepEqual(Object.keys(live).sort(), INTERFACE_KEYS, 'the keys are the 12 of the Interface');
+    assert.deepEqual(Object.keys(live).sort(), INTERFACE_KEYS, 'the keys are the 20 of the Interface');
     assert.ok(live.changes !== null, 'the branch exists: changes are there');
     assert.equal(live.contextUsed, null, 'a Feature with no run of this worker has no context count');
 
@@ -240,6 +240,49 @@ test('the detail has exactly the Interface keys; a deleted branch gives changes 
     assert.deepEqual(Object.keys(gone).sort(), INTERFACE_KEYS, 'no changesReason or other extra key, even without the branch');
     assert.equal(gone.changes, null, 'a deleted branch gives changes null');
     assert.ok(gone.warnings.some((w) => w.includes('feature/F1-x') && /exist|gone|missing|deleted/i.test(w)), `a warning gives the reason: ${JSON.stringify(gone.warnings)}`);
+  } finally {
+    await worker.stop();
+    cleanAll(folder, home);
+  }
+});
+
+test("the detail gives the board's card and the tests of the story that finished last, null when none has a count (AC1, AC3)", async () => {
+  const folder = featureRepo();
+  const sha1 = git(folder, ['rev-parse', '--short', 'feature/F1-x~1']);
+  const sha2 = git(folder, ['rev-parse', '--short', 'feature/F1-x']);
+  const stories = (first: string, second: string, third = '') => [
+    `story S1: status=committed title=Add alpha blockers= commit=${sha1} attempts=1${first}`,
+    `story S2: status=committed title=Add beta blockers=S1 commit=${sha2} attempts=1${second}`,
+    `story S3: status=pending title=Add gamma blockers=S2 attempts=0${third}`,
+  ];
+  const early = ' finished=2026-10-06T10:25:30Z';
+  const late = ' finished=2026-10-06T11:00:00Z';
+  // The story listed first finished last; the one with no count finished later still and is passed over.
+  writeState(folder, {}, stories(` tests=4150/4151${late}`, ` tests=217/217${early}`, ' finished=2026-10-06T11:10:00Z'));
+  const home = tempHome();
+  const { worker } = await startOn(folder, home);
+  try {
+    const testsNow = async () => ((await getDetail(worker)) as Detail & { tests?: unknown }).tests;
+    const detail = (await getDetail(worker)) as Detail & { card?: unknown; tests?: unknown };
+    // The helper adds the name of the column the card was found in.
+    const { column, ...card } = (await cardOf(worker.port, 'proj', 'F1')) as unknown as Record<string, unknown>;
+    assert.equal(column, 'upNext', 'the board holds the card');
+    assert.deepEqual(detail.card, card);
+    assert.deepEqual(detail.tests, { passed: 4150, total: 4151 });
+
+    writeState(folder, {}, stories(` tests=4150/4151${early}`, ` tests=217/217${late}`));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'the later finish wins');
+    writeState(folder, {}, stories(` tests=4150/4151${late}`, ` tests=217/217${late}`));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'equal times: the later in the file');
+    writeState(folder, {}, stories(` tests=4150/4151${late}`, ' tests=217/217'));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'a time missing: the later in the file');
+    writeState(folder, {}, stories(' tests=4150/4151', ` tests=217/217${early}`));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'a time missing: the later in the file');
+
+    writeState(folder, {}, stories(` tests=217/217${early}`, late));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'a story with no count is passed over');
+    writeState(folder, {}, stories('', ''));
+    assert.equal(await testsNow(), null);
   } finally {
     await worker.stop();
     cleanAll(folder, home);
@@ -310,7 +353,7 @@ test('a feature-worktree outside the project is not used: git runs in the projec
     await worker.stop();
     cleanAll(folder, home);
     cleanAll(other, tempHome());
-    fs.rmSync(plain, { recursive: true, force: true });
+    cleanup(plain);
   }
 });
 
@@ -391,9 +434,9 @@ test('readOnly is false for a run the worker started (workerRuns holds the fid) 
   writeState(folder, {}, ['story S1: status=running step=code title=Add alpha blockers= attempts=1']);
   try {
     const project = { id: 'proj', path: folder };
-    assert.equal((await featureDetail(project, 'F1', new Set())).readOnly, true, 'a run nobody here started is read-only');
-    assert.equal((await featureDetail(project, 'F1', new Set(['proj/F2']))).readOnly, true, 'another Feature\'s run does not count');
-    assert.equal((await featureDetail(project, 'F1', new Set(['proj/F1']))).readOnly, false, 'a run the worker started is not read-only');
+    assert.equal((await featureDetail(project, 'F1', { workerRuns: new Set() })).readOnly, true, 'a run nobody here started is read-only');
+    assert.equal((await featureDetail(project, 'F1', { workerRuns: new Set(['proj/F2']) })).readOnly, true, 'another Feature\'s run does not count');
+    assert.equal((await featureDetail(project, 'F1', { workerRuns: new Set(['proj/F1']) })).readOnly, false, 'a run the worker started is not read-only');
   } finally {
     cleanup(path.dirname(folder));
   }
@@ -514,6 +557,6 @@ test("detail after a merge of main lists only the Feature's commits and changes"
   } finally {
     await worker.stop();
     cleanAll(folder, home);
-    fs.rmSync(root, { recursive: true, force: true });
+    cleanup(root);
   }
 });

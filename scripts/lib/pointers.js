@@ -10,7 +10,7 @@ const { listModules, readModule, readInterface } = require('./interface.js');
 const { PATH_BOUNDARY, skillFolders, checkOptions, exemptSet, pointerSources, mentions } = require('./common.js');
 
 // Folders whose files may point at a skill's files. Tests (__tests__) are not pointers.
-const POINTER_DIRS = ['agents', 'rules', 'skills', 'hooks', 'install', 'templates', 'trackers', 'code-platform', 'worker'];
+const POINTER_DIRS = ['agents', 'rules', 'skills', 'hooks', 'install', 'templates', 'trackers', 'code-platform', 'worker', 'desktop'];
 const MAX_SCAN_BYTES = 2 * 1024 * 1024;
 
 function* walkFiles(dir) {
@@ -104,7 +104,7 @@ function checkCallableParts(root, options = {}) {
 // checkCallableParts. For trackers and code-platform, `<module>/active/<x>` is the adapter script
 // `<x>`; a leading `.claude/` is ignored. A pointer into rules/ is never a problem (rules are not
 // modules, "A module may depend on any rule"), and a path with no file after it names nothing.
-const CODE_POINTER_MODULES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker'];
+const CODE_POINTER_MODULES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker', 'desktop'];
 const FILE_POINTER_RE = new RegExp(
   `${PATH_BOUNDARY}(?:\\.claude\\/)?((?:${CODE_POINTER_MODULES.join('|')})\\/[A-Za-z0-9_./*-]*)`, 'g');
 

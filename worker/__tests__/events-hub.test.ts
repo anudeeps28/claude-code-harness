@@ -28,6 +28,34 @@ function featureFrames(parser: SseParser) {
   return parser.frames.filter((f) => f.event === 'feature');
 }
 
+// A busy run saves several steps a second, and no card shows anything of them: the board of every project is not
+// built for one.
+test('a write to steps.jsonl tells of the step and builds no board', async () => {
+  const folder = tempProject('proj', [PENDING_S1]);
+  const build = boardOf([{ id: 'proj', path: folder }]);
+  let built = 0;
+  const hub: EventHub = createEventHub({ board: () => (built += 1, build()) });
+  const c = client();
+  try {
+    await hub.addClient(c.stream);
+    const before = built;
+    fs.appendFileSync(path.join(folder, 'tasks', 'features', 'F1', 'steps.jsonl'), '{"v":1,"n":1}\n');
+    hub.notify({ project: 'proj', relPath: 'tasks/features/F1/steps.jsonl' });
+    const detail = await waitFor(() => c.parser.frames.find((f) => f.event === 'detail'), 2000, 'the step news');
+    assert.deepEqual(detail.data, { project: 'proj', fid: 'F1' });
+    // Timing is the criterion: a board for this write would have been built by the debounce, long before now.
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(built, before, 'no board was built');
+    // Companion: a write to any other file of the Feature still builds one.
+    hub.notify({ project: 'proj', relPath: 'tasks/features/F1/feature-state.md' });
+    await waitFor(() => (built > before ? true : undefined), 2000, 'the board for the state file');
+  } finally {
+    hub.close();
+    c.stream.destroy();
+    cleanup(path.dirname(folder));
+  }
+});
+
 test('a burst of writes gives one event with the last state (AC5)', async () => {
   const folder = tempProject('proj', [PENDING_S1]);
   const hub: EventHub = createEventHub({ board: boardOf([{ id: 'proj', path: folder }]) });
@@ -462,7 +490,7 @@ function blockedIssue(id: string, title: string, blockedBy: string): string {
   return issueText(id, title).replace('blocked_by: []', `blocked_by: [${blockedBy}]`);
 }
 
-test('a card waiting on a Feature updates live when that Feature is merged (AC1, NEW-1)', async () => {
+test('a Feature that another waits for asks live once it is merged, and the other goes on waiting (AC1, NEW-1)', async () => {
   // F1 is in a PR on a real feature branch; F2 is a tracker item blocked by F1.
   const repo = tempRepoWithBranch({}, false);
   const folder = repo.folder;
@@ -496,13 +524,15 @@ test('a card waiting on a Feature updates live when that Feature is merged (AC1,
     hub.notify({ project: 'proj', relPath: 'tasks/features/F1/progress.log' });
     // This event waits for the project's lookup script (bash and git), which a busy machine can slow past
     // 1000 ms; the 1000 ms limit itself is checked by the AC5 tests in this file, which start no program.
-    const frame = await waitFor(
-      () => c.parser.frames.find((f) => (f.event === 'issue' || f.event === 'feature') && (f.data as { card?: { fid?: string } }).card?.fid === 'F2'),
+    type Shown = { fid?: string; status?: string; need?: { kind?: string } | null };
+    const asks = await waitFor(
+      () => c.parser.frames.map((f) => (f.data as { card?: Shown }).card).find((card) => card?.fid === 'F1' && card.need?.kind === 'finished'),
       5000,
-      'an event for the dependent card F2',
+      'an event for F1 that asks if it is finished',
     );
-    const status = (frame.data as { card: { status: string } }).card.status;
-    assert.ok(!status.startsWith('Starts after'), `F2's status no longer waits, got "${status}"`);
+    assert.equal(asks.fid, 'F1');
+    const now = await boardOf([{ id: 'proj', path: folder }])();
+    assert.match(now.columns.upNext.find((card) => card.fid === 'F2')?.status ?? '', /^Starts after Live feature is /, 'F2 goes on waiting');
   } finally {
     hub.close();
     c.stream.destroy();
@@ -530,6 +560,68 @@ test('the project refresh sends a tracker-only Feature as an issue event and a f
     assert.equal(data.id, '7');
     assert.equal(data.card.fid, '7');
     assert.equal(featureFrames(c.parser).some((f) => (f.data as { fid: string }).fid === '7'), false, 'a tracker-only card is never a feature event');
+  } finally {
+    hub.close();
+    c.stream.destroy();
+    cleanup(path.dirname(folder));
+  }
+});
+
+test('refreshes of several projects at once are one board build, and no change is dropped (AC5)', async () => {
+  const folders = ['one', 'two', 'three'].map((id) => ({ id, path: tempProject(id, [PENDING_S1]) }));
+  let builds = 0;
+  const build = boardOf(folders);
+  const hub = createEventHub({ board: () => { builds += 1; return build(); }, debounceMs: 20 });
+  const c = client();
+  try {
+    await hub.addClient(c.stream);
+    for (const { path: folder } of folders) fs.writeFileSync(featureStatePath(folder), featureState([RUNNING]));
+    builds = 0;
+    for (const { id } of folders) hub.notify({ project: id, relPath: 'tasks/' });
+    await waitFor(() => (featureFrames(c.parser).length === 3 ? true : undefined), 2000, 'a feature event per project');
+    // Timing is the criterion: a further build would start within a debounce or two.
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(featureFrames(c.parser).map((f) => (f.data as { project: string }).project).sort(), ['one', 'three', 'two']);
+    assert.equal(builds, 1);
+  } finally {
+    hub.close();
+    c.stream.destroy();
+    cleanup(...folders.map((f) => path.dirname(f.path)));
+  }
+});
+
+test('a project refresh sends a detail event only for the Feature whose file changed (AC3)', async () => {
+  const folder = tempProject('proj', [PENDING_S1]);
+  addFeature(folder, 'F2', [PENDING_S1]);
+  const inFeature = (fid: string, name: string) => path.join(folder, 'tasks', 'features', fid, name);
+  const hub = createEventHub({ board: boardOf([{ id: 'proj', path: folder }]), debounceMs: 20 });
+  const c = client();
+  const details = () => c.parser.frames.filter((f) => f.event === 'detail').map((f) => f.data);
+  // What the watcher sends after it recovers or catches up: it names no file and no Feature.
+  const refresh = () => hub.notify({ project: 'proj', relPath: 'tasks/' });
+  // Timing is the criterion: an event of this refresh would be here by now.
+  const quiet = () => new Promise<void>((r) => setTimeout(r, 600));
+  try {
+    await hub.addClient(c.stream);
+
+    fs.writeFileSync(inFeature('F1', 'plan.md'), '# Plan\n\nA new line.\n');
+    // The other Feature's heartbeat is written too, and counts for nothing.
+    fs.writeFileSync(inFeature('F2', 'heartbeat'), 'beat\n');
+    refresh();
+    await waitFor(() => details()[0], 1000, 'the detail event after the refresh');
+    await quiet();
+    assert.deepEqual(details(), [{ project: 'proj', fid: 'F1' }]);
+
+    refresh();
+    await quiet();
+    assert.deepEqual(details(), [{ project: 'proj', fid: 'F1' }], 'nothing changed since, so nothing more is sent');
+
+    // The next refresh still finds the next change.
+    fs.writeFileSync(inFeature('F2', 'plan.md'), '# Another plan\n');
+    refresh();
+    await waitFor(() => details()[1], 1000, 'the detail event for the second Feature');
+    await quiet();
+    assert.deepEqual(details(), [{ project: 'proj', fid: 'F1' }, { project: 'proj', fid: 'F2' }]);
   } finally {
     hub.close();
     c.stream.destroy();

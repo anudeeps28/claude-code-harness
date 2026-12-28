@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const gitleaks = require('./gitleaks.js');
+const { keepingMerge, finishKept } = require('./keep-uncommitted.js');
 const { readQuestions, validId } = require('./questions.js');
 
 // The run may add a line here while a merge is open (a password find the person called no secret).
@@ -261,15 +262,17 @@ function commands(tools) {
   function mergeBase(dir, o) {
     if (isOpen(dir)) abort(dir);
     const dirty = git(dir, ['status', '--porcelain', '--', '.', `:(exclude)${IGNORE_FILE}`]).out;
-    if (dirty) die(1, `${dir} is not clean, so nothing was merged:\n${dirty}`);
+    if (dirty && !o.keep) die(1, `${dir} is not clean, so nothing was merged:\n${dirty}`);
     fetch(dir, o.base);
     const incoming = count(dir, `HEAD..${remoteRef(o.base)}`);
     if (incoming === 0) {
+      finishKept({ out }, dir, o);
       out('up-to-date');
       return 0;
     }
     const head = sha(dir, 'HEAD');
     const theirs = sha(dir, remoteRef(o.base));
+    if (dirty) return keepingMerge({ out, die, printable, recheckDue })(dir, o, { head, theirs, incoming });
     const commits = [['common-ancestor', git(dir, ['merge-base', head, theirs]).out], ['branch-commit', head], ['base-commit', theirs]];
     recheckDue(o);
     setAside(dir);

@@ -37,6 +37,10 @@ export interface RunEntry {
   readonly asked?: Readonly<Record<string, string>> | undefined;
   // This planning run has ended at its plan gate, or its slot was given back there.
   readonly reached?: boolean | undefined;
+  // This ended build's slot was freed by what git and the code platform proved: it stays free.
+  readonly freed?: boolean | undefined;
+  // This ended run stopped at a question or a stuck story, so it is to be carried on once the person has dealt with it.
+  readonly asks?: boolean | undefined;
   // This planning run approved its own plan, which was taken back.
   readonly unapproved?: boolean | undefined;
   // Why this ended run could not be carried on after an answer.
@@ -84,6 +88,8 @@ function isEntry(value: unknown): value is RunEntry {
     (entry.kind === undefined || entry.kind === 'plan') &&
     (entry.asked === undefined || (typeof entry.asked === 'object' && entry.asked !== null)) &&
     (entry.reached === undefined || typeof entry.reached === 'boolean') &&
+    (entry.freed === undefined || typeof entry.freed === 'boolean') &&
+    (entry.asks === undefined || typeof entry.asks === 'boolean') &&
     (entry.unapproved === undefined || typeof entry.unapproved === 'boolean') &&
     (entry.why === undefined || typeof entry.why === 'string') &&
     (entry.control === undefined || SAVED_CONTROLS.includes(entry.control)) &&

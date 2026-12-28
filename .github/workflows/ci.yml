@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of the one before it. A push to main is in a group of its own, so no
+# run on main is ever cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test & Lint (Node ${{ matrix.node }})
@@ -72,6 +78,83 @@ jobs:
       # The tests that only run on Windows; they use nothing but Node, so the root folder needs no install.
       - name: Windows-only tests
         run: node --test --test-name-pattern="Lock_WindowsCmdShim" skills/implement/__tests__/test-lock.test.js
+
+  desktop:
+    name: Desktop app (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # Without it a hung app or test holds the runner for six hours.
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    defaults:
+      run:
+        working-directory: desktop
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: npm ci
+        working-directory: worker
+
+      - run: npm run build
+        working-directory: worker
+
+      - run: npm ci
+
+      - run: npx install-electron
+
+      - run: npm test
+
+      - run: npm run build
+
+      - run: npm run e2e
+
+      - run: npm run package
+
+      - name: The window spec against the packaged app
+        run: npm run e2e -- window
+        env:
+          HARNESS_APP: packaged
+
+      - name: The worker spec against the packaged app
+        run: npm run e2e -- worker
+        env:
+          HARNESS_APP: packaged
+
+      - name: The proof spec against the packaged app
+        run: npm run e2e -- proof
+        env:
+          HARNESS_APP: packaged
+
+      # The cases that need a stand-in worker skip themselves here; they run on the built app above.
+      - name: The logs spec against the packaged app
+        run: npm run e2e -- logs
+        env:
+          HARNESS_APP: packaged
+
+      - name: The shell spec against the packaged app
+        run: npm run e2e -- shell
+        env:
+          HARNESS_APP: packaged
+
+      - name: The ping spec against the packaged app
+        run: npm run e2e -- ping
+        env:
+          HARNESS_APP: packaged
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-screenshots-${{ matrix.os }}
+          path: desktop/dist/screenshots
+          if-no-files-found: error
 
   shellcheck:
     name: ShellCheck

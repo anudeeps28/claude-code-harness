@@ -11,7 +11,7 @@
 | Feature, its stories, order, status, commit | `tasks/features/<fid>/feature-state.md` | Header `key: value` lines, then `story <sid>: status=… step=… commit=…` |
 | Live phase of a story | `tasks/stories/<sid>/phase.md` | `phase`, `role`, `updated`, `detail`. Staleness → "No new step for …" |
 | Step position / resume point | `tasks/stories/<sid>/executor-state.md` | `step:`, `round:` |
-| Event feed, story bars | `tasks/features/<fid>/progress.log` | `[harness] ts=… feature=… story=… event=… phase=… detail="…"` |
+| Event feed (story bars come from git's `Story: #<sid>` saves, not from this log) | `tasks/features/<fid>/progress.log` | `[harness] ts=… feature=… story=… event=… phase=… detail="…"` |
 | Plan, coverage | `tasks/features/<fid>/plan.md` (a Feature) or `tasks/stories/<sid>/plan.md` (a story); its `## Coverage` table maps each source requirement line to `#<sid> AC<n>` | Plan gate state: `plan-approved`, `gate-shown` |
 | Questions the run asks | `tasks/features/<fid>/questions.json` (a Feature) or `tasks/stories/<sid>/questions.json` (a story), written only through `skills/implement/bin/questions.js` | The §3.1 shape: options with `means`, `pros`, `cons`, `pickIf`, `skipIf`, one `recommended`; `answer` is null until answered |
 | Story test counts | `tests=<passed>/<total>` on the story line of `tasks/features/<fid>/feature-state.md`; a standalone run's `tests:` line in `tasks/stories/<sid>/executor-state.md` | Written at the story's commit |
@@ -22,8 +22,8 @@
 
 ## 2. Version 1 items still NEW
 
-1. **Slots and queue scheduler** (Settings → Parallel slots, default 5). Starts up to N `/implement <fid>` sessions in Electron's main process and keeps the ordered queue.
-2. **Feature-to-feature dependencies.** A `depends-on:` header line in feature-state.md. **Changed in v2:** a dependent starts only when its dependency is **merged**, not when it reaches its PR.
+1. **Slots and queue scheduler** (Settings → Parallel slots, default 5). Starts up to N `/implement <fid>` sessions in the worker, which keeps the ordered queue.
+2. **Feature-to-feature dependencies.** The `blocked_by:` line of the feature's `tasks/issues/<fid>.md`. **Changed in v2:** a dependent starts only when its dependency is **merged** in full and you said that it is finished, not when it reaches its PR.
 3. **Per-step log for Dig deeper:** `tasks/features/<fid>/steps.jsonl`, `{ts, agent, story, step, tool, input, result, files}`. Reasoning text comes from the session transcript.
 4. **Messages to the orchestrator:** an inbox the orchestrator reads at each step boundary. See §3.2 for read receipts.
 5. **PR watcher:** see §3.8 for the new rules.
@@ -62,7 +62,7 @@ Every place answers appear reads the same shape:
 - A control file the orchestrator checks: `tasks/features/<fid>/control.json`, `{ "request": "pause" | "stop" | "park" | null, "at": ts }`.
 - **pause:** finish the step in flight, save it, then stop. The UI shows "Pausing · finishing <step> first" from the moment the request is written.
 - **stop:** stop at once. Resume redoes the step in flight from executor-state.md.
-- **park:** like pause, then the scheduler frees the slot and puts the feature back in the queue, unnumbered, with `parked: true`. Resume = un-park, so it takes the next free slot.
+- **park:** like pause, then the scheduler frees the slot and puts the feature back in the queue, unnumbered, with `parked: true`; the board shows it in the Parked row, apart from Up next. Resume = un-park, so it takes the next free slot.
 
 ### 3.5 Planning (A1)
 - **A planning session** = one Claude session per idea (counts against "Plans written at once", not slots). Store it in `~/.harness/planning/<id>/` or the project's `tasks/planning/<id>/`:
@@ -94,7 +94,7 @@ Every place answers appear reads the same shape:
 - After each story commit: **push**, and log `event=story-pushed` (the "saved to GitHub" mark).
 - The PR body starts with a **Not done** section: `notDone: [{story, title, trackerUrl}]` in feature-state.md, shown at the top of the in-app PR summary.
 - The watcher polls every 5 min, waits the project's **wait after the last review comment** (default 10 min) before fixing, and only then fixes the whole review.
-- **On merge with notDone stories:** create a follow-up feature (`followUpOf: <fid>`) containing them. It waits for its own plan approval. The merged feature records `movedTo: <follow-up name>` for Completed.
+- **With stories left:** the app asks whether the feature is finished; no follow-up feature is made by itself. After a Yes it is "finished without <n> stories".
 
 ### 3.9 Can't catch up with main (B8)
 When rebasing or merging main into the feature branch hits conflicts on lines the feature changed, the run stops. It writes a question (§3.1 shape) with `kind: "main-changed"` and `files: […]`, and options like "Rebuild on main's version" (recommended) and "Keep this branch's lines".

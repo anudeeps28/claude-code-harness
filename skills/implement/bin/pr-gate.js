@@ -10,11 +10,12 @@
 //   tasks/features/<fid>/feature-state.md      which stories are committed, the base and the Feature worktree
 //                                              (`worktree.js behind` there: no gate while the Feature branch is
 //                                              behind origin, or while `recheck: due` is set)
-//   tasks/features/<fid>/plan.md               each committed story's criteria, from its "## Story #<sid>" section, as <sid>.<n>
+//   tasks/features/<fid>/plan.md               each committed story's (not yet merged=) criteria, from its "## Story #<sid>" section, as <sid>.<n>
 //                                              (a committed story with no section is refused by name)
 //   tasks/features/<fid>/test-strategy.md      Feature-level and carried-over criteria, as F.<n> (optional)
 //   tasks/features/<fid>/prove-it.md           the "## Gate" list Prove it wrote, one line per criterion:
 //       - <ref>: met | partly | not-met | needs-person | waits-for-ci | deferred #<id>  [; broke: red|green|n/a]  [— <note>]
+//                                              and, once a row has merged=, the line `after-pr: #<the last merged PR>`
 //   tasks/features/<fid>/pr-body.md            must link every deferral's #<id>, and hold the line run-report.js prints
 //                                              for every story added to the Feature (a row with added=<test>),
 //                                              in no more characters than GitHub takes (pr-size.js)
@@ -179,7 +180,7 @@ function branchProblems(root, fid, state, runs, body) {
   return [
     ...ciProblems(latestPerSuite(runs), body, branch),
     ...redProblems(root, fid, runs, body),
-    ...state.stories.filter((s) => s.added !== undefined && !listsAddedStory(body, s))
+    ...state.stories.filter((s) => s.added !== undefined && !s.merged && !listsAddedStory(body, s))
       .map((s) => `story ${s.id} was added to repair ${s.added}, but pr-body.md does not list #${s.id} with that test, as run-report.js prints it`),
     behindProblem(behindOf(root, state.header, base), base),
     state.header.recheck === 'due' && `the checks after merging ${base} have not passed (recheck: due)`,
@@ -205,7 +206,8 @@ function gate(root, fid, trackerDir) {
     return list;
   };
   const criteria = [
-    ...state.stories.filter((s) => s.status === 'committed').flatMap(storyCriteria),
+    // A story with merged= went out in an earlier PR and was proven for it.
+    ...state.stories.filter((s) => s.status === 'committed' && !s.merged).flatMap(storyCriteria),
     ...criteriaOf(path.join(dir, 'test-strategy.md'), 'F'),
   ];
 
@@ -214,6 +216,8 @@ function gate(root, fid, trackerDir) {
 
   const proved = readGate(path.join(dir, 'prove-it.md'));
   if (proved === null) refuse('no prove-it.md: Prove it has not run');
+  const oldProof = oldProofProblem(path.join(dir, 'prove-it.md'), state.stories);
+  if (oldProof) refuse(oldProof);
   const body = fs.existsSync(path.join(dir, 'pr-body.md')) ? fs.readFileSync(path.join(dir, 'pr-body.md'), 'utf8') : null;
 
   for (const c of criteria) {
@@ -337,6 +341,15 @@ function testProblems(suites, questions, body, criteria) {
     ...missed.flatMap((r) => didNotRunProblems(r, questions, body, names)),
     ...criteria.map((c) => proofProblem(latest, c)).filter(Boolean),
   ];
+}
+
+// A later PR is proven anew: with a merged row, prove-it.md says which merged PR it was written after, so that the
+// proof of an earlier PR never passes.
+function oldProofProblem(file, stories) {
+  const last = Math.max(0, ...stories.map((s) => Number(s.merged) || 0));
+  if (!last || !fs.existsSync(file)) return null;
+  const marked = fs.readFileSync(file, 'utf8').split('\n').some((l) => l.trim() === `after-pr: #${last}`);
+  return marked ? null : `prove-it.md was not written after PR #${last} was merged: prove the criteria of this PR again and write it anew, with the line "after-pr: #${last}"`;
 }
 
 // Why the gate is closed, given the result {status, stdout} of `worktree.js behind` (null when it could

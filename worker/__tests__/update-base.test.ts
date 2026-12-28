@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { fetchCommit } from '../lib/readers/git-proof.js';
 import { cleanup, git, tempDir } from './helpers.js';
 import { runProject, startRig } from './run-helpers.js';
 import { addOrigin, built, cardSaying, queue, runOf } from './queue-helpers.js';
@@ -75,6 +76,37 @@ test('AC2 the fetch asks no askpass program for a login', async () => {
     server.closeAllConnections();
     server.close();
     cleanup(folder);
+  }
+});
+
+// A board read fetches the last commit of a merged PR that the clone lacks, with nobody at the screen for it.
+test('AC2 the fetch of one commit asks no askpass program either', async (t) => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(401, { 'www-authenticate': 'Basic realm="test"' });
+    res.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const folder = tempDir('worker-askpass-');
+  const log = path.join(folder, 'asked.log');
+  const askpass = (name: string) => shellScript(path.join(folder, name), [`echo ${name} >> '${slashed(log)}'`, 'echo x']);
+  const shop = runProject('shop');
+  git(shop, ['remote', 'add', 'origin', `http://127.0.0.1:${(server.address() as AddressInfo).port}/x.git`]);
+  git(shop, ['config', 'core.askPass', askpass('configured')]);
+  const before = { git: process.env['GIT_ASKPASS'], ssh: process.env['SSH_ASKPASS'] };
+  process.env['GIT_ASKPASS'] = askpass('git-askpass');
+  process.env['SSH_ASKPASS'] = askpass('ssh-askpass');
+  t.mock.method(console, 'warn', () => undefined);
+  try {
+    assert.equal(await fetchCommit(shop, 'a'.repeat(40), 60000), false, 'companion: the fetch was refused');
+    assert.equal(fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '', '');
+  } finally {
+    for (const [name, value] of [['GIT_ASKPASS', before.git], ['SSH_ASKPASS', before.ssh]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    server.closeAllConnections();
+    server.close();
+    cleanup(folder, path.dirname(shop));
   }
 });
 

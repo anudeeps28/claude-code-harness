@@ -7,7 +7,7 @@ const path = require('node:path');
 const { readInterface, PART_LABELS } = require('./interface.js');
 const { checkOptions } = require('./common.js');
 
-const CODE_MODULES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker'];
+const CODE_MODULES = ['hooks', 'trackers', 'code-platform', 'install', 'scripts', 'worker', 'desktop'];
 // Folders the require scan does not enter. node_modules and .git are skipped at any depth. tasks, .claude
 // and _local are skipped only at the repo root, where they hold run state, installed copies and scratch;
 // a nested folder that happens to share the name (skills/x/tasks/) is real code and is scanned.

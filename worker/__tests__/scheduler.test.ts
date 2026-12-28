@@ -1,15 +1,18 @@
-// Which Feature of Up next starts, and when (story 6j2VRh5Jr3ChMJM2: AC1, AC2, AC6, AC9, AC10).
+// Which Feature of Up next starts, and when (story 6j2VRh5Jr3ChMJM2: AC1, AC2, AC6, AC9, AC10; story
+// 6jG5GQRCQP6Hc7H2: AC4, AC5, AC6).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { allGone } from './control-helpers.js';
-import { cleanup, git, request, spawnWorkerExpectExit, tempHome } from './helpers.js';
+import { answer, answerIds, asking, cardWhen, closeTask, DAY_MS, heartbeat, mergedFeature, named, sayYes, waiter, words } from './finished-helpers.js';
+import { branchOf, branchPrs, feature, mergeCommit, saveIn, worktree } from './proof-helpers.js';
+import { cleanup, git, ownFolder, request, spawnWorkerExpectExit, tempHome } from './helpers.js';
 import { features, runProject, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import {
   addOrigin, blockedFeature, blockerFeature, board, built, builtFids, cardOf, cardSaying, eventually, finish, finishingScript, lookedAt,
-  lookupStandIn, NOT_QUEUED, NO_PR, queue, queueFile, queueItems, READY, runOf, wake,
+  lookupStandIn, NOT_QUEUED, NO_PR, putQueue, queue, queueFile, queueItems, READY, runOf, wake,
 } from './queue-helpers.js';
 import { featureState, RUNNING_S1 } from './sse.js';
 import { isAlive } from './stub.js';
@@ -37,7 +40,8 @@ test('AC1 a started Feature leaves the file and is read from its state', async (
     const idle = await cardOf(rig.worker.port, 'proj', 'F3');
     assert.deepEqual([idle.column, idle.status, idle.position], ['upNext', NOT_QUEUED, null]);
 
-    // What runs is read from the Feature's own files: with every worker list gone, it still shows in Running.
+    // What runs is read from git: with every worker list gone, its own branch and folder still show it in Running.
+    git(project, ['worktree', 'add', '-q', '-b', 'feature/F1-live', path.join(path.dirname(project), 'F1-work'), 'main']);
     const state = path.join(project, 'tasks', 'features', 'F1', 'feature-state.md');
     fs.writeFileSync(state, featureState([RUNNING_S1]));
     fs.rmSync(path.join(rig.home, 'queue.json'));
@@ -142,6 +146,7 @@ test('AC2 a run that ends tries again at once a start that was held back', async
 test('AC2 a build started in a terminal takes no slot', async () => {
   const project = runProject('proj', { F1: {}, T1: { story: RUNNING_S1 } });
   fs.writeFileSync(path.join(project, 'tasks', 'features', 'T1', 'progress.log'), `[harness] ts=${new Date().toISOString()} feature=T1 event=story-started phase=coding\n`);
+  ownFolder(project, 'feature/T1-live');
   const rig = await startRig({ stub: { hold: true }, settings: { slots: 1 }, projects: { proj: project } });
   try {
     assert.equal((await cardOf(rig.worker.port, 'proj', 'T1')).column, 'running', 'the terminal build shows as running');
@@ -244,7 +249,7 @@ test('AC2 a main that cannot be fast-forwarded is left alone, with the reason', 
   }
 });
 
-test('AC1 a parked entry stays in Up next with no number and is never started', async () => {
+test('AC1 a parked entry stays in the worker\'s list with no number and is never started', async () => {
   const projects = { proj: runProject('proj', features('F1', 'F2', 'F3')) };
   // With allowCommitPush off at first nothing starts, so the numbers can be read.
   const rig = await startRig({ stub: { hold: true }, settings: { allowCommitPush: false }, projects });
@@ -255,7 +260,7 @@ test('AC1 a parked entry stays in Up next with no number and is never started', 
     fs.writeFileSync(path.join(rig.home, 'queue.json'), JSON.stringify({ items }));
     next = await rig.again();
     const parked = await cardOf(next.port, 'proj', 'F1');
-    assert.deepEqual([parked.column, parked.position], ['upNext', null]);
+    assert.deepEqual([parked.column, parked.position], ['parked', null]);
     const behind = await cardOf(next.port, 'proj', 'F2');
     assert.deepEqual([behind.column, behind.position], ['upNext', 1]);
 
@@ -389,6 +394,158 @@ test('AC10 no task file, no start, and the card says why', async () => {
     writeTask(project, 'F1');
     await built(rig, 'F1');
   } finally {
+    await rig.dispose();
+  }
+});
+
+// B1, "Feature B1", is merged; F2 waits for it.
+function waitsForMerged(when?: number): string {
+  const project = runProject('proj', features('S8', 'S9', 'S10'));
+  mergedFeature(project, 'B1', 'Feature B1', ['b-1'], when);
+  waiter(project, 'F2', 'Dark mode', ['B1']);
+  branchPrs(project);
+  return project;
+}
+
+const reasonOf = async (port: number, fid: string): Promise<string> =>
+  String((await queueItems(port)).find((i) => i.fid === fid)?.reason);
+
+async function reasonBecomes(port: number, fid: string, wanted: RegExp): Promise<void> {
+  let last = '';
+  await eventually(async () => {
+    last = await reasonOf(port, fid);
+    return wanted.test(last) ? true : undefined;
+  }, `${fid} waits saying ${String(wanted)}`, () => `; it says "${last}"`);
+}
+
+// Queues `fid` behind everything and waits for its build: the scheduler has then looked at all that is ahead of it.
+async function sentinel(rig: Rig, fid: string): Promise<void> {
+  await queue(rig, 'proj', fid);
+  await built(rig, fid);
+}
+
+test('AC4 a Yes lets the next one start, with its plan and its turn', async () => {
+  const project = waitsForMerged();
+  waiter(project, 'F3', 'Not approved', ['B1']);
+  writeTask(project, 'B9', 'Other');
+  waiter(project, 'F4', 'Two blockers', ['B1', 'B9']);
+  waiter(project, 'F5', 'No slot', ['B1']);
+  const rig = await startRig({ stub: { hold: true }, settings: { slots: 3 }, projects: { proj: project } });
+  try {
+    const { port } = rig.worker;
+    await queue(rig, 'proj', 'F2');
+    // Two looks of the scheduler, each with a slot free for Dark mode.
+    await sentinel(rig, 'S8');
+    await sentinel(rig, 'S9');
+    assert.equal(runOf(rig, 'F2'), undefined, 'nothing starts without the Yes');
+
+    for (const fid of ['F3', 'F4', 'F5']) await queue(rig, 'proj', fid);
+    const state = path.join(project, 'tasks', 'features', 'F3', 'feature-state.md');
+    fs.writeFileSync(state, fs.readFileSync(state, 'utf8').replace('plan-approved: yes', 'plan-approved: no'));
+    const items = ['F3', 'F4', 'F2', 'F5'].map((fid) => ({ project: 'proj', fid }));
+    assert.equal((await putQueue(port, { items })).status, 200);
+
+    await sayYes(port, 'B1');
+    await built(rig, 'F2');
+    await reasonBecomes(port, 'F3', /the plan of F3 is not approved yet/);
+    await reasonBecomes(port, 'F4', /^Starts after Other is merged/);
+    await reasonBecomes(port, 'F5', new RegExp(`^${READY}$`));
+    const saved = JSON.parse(fs.readFileSync(path.join(rig.home, 'runs.json'), 'utf8')) as { runs: { fid: string }[] };
+    assert.deepEqual(saved.runs.map((r) => r.fid).sort(), ['F2', 'S8', 'S9']);
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC5 a No keeps it waiting until the new story is merged too', async () => {
+  const project = waitsForMerged(Date.now() - 2 * DAY_MS);
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  try {
+    const { port } = rig.worker;
+    await queue(rig, 'proj', 'F2');
+    // Merged two days ago: without the question it would be in Completed.
+    assert.equal((await asking(port, 'B1')).column, 'needsYou');
+
+    await answer(port, 'B1', 'more');
+    const no = await cardWhen(port, 'B1', 'the card says how to add more', (c) => words(c).includes('You want to add more to Feature B1.'));
+    assert.deepEqual([no.column, no.lane], ['needsYou', 'completed']);
+    assert.ok(words(no).includes("/implement B1 --add '<what you want>'"), words(no));
+    assert.ok(answerIds(no).includes('yes'), 'the Yes is still offered');
+    await sentinel(rig, 'S8');
+    assert.equal(runOf(rig, 'F2'), undefined, 'a No starts nothing');
+
+    // The new story is written down and built.
+    const work = worktree(project, branchOf('B1'));
+    feature(project, 'B1', { stories: ['b-1', 'b-2'] });
+    named(project, 'B1', 'Feature B1');
+    heartbeat(project, 'B1', 0);
+    const building = await cardWhen(port, 'B1', 'Feature B1 is being built again', (c) => c.column === 'running');
+    assert.equal(building.need, null);
+    await sentinel(rig, 'S9');
+    assert.equal(runOf(rig, 'F2'), undefined, 'it waits while the new story is built');
+
+    saveIn(work, 'b-2');
+    mergeCommit(project, branchOf('B1'));
+    const again = await asking(port, 'B1');
+    assert.equal(again.need?.text, 'Feature B1 is merged. Is it finished?');
+    await sentinel(rig, 'S10');
+    assert.equal(runOf(rig, 'F2'), undefined, 'the merge alone starts nothing');
+
+    await sayYes(port, 'B1');
+    await built(rig, 'F2');
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC6 no click, no start', async () => {
+  const project = waitsForMerged(Date.now() - 2 * DAY_MS);
+  closeTask(project, 'B1');
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  let next: Awaited<ReturnType<Rig['again']>> | undefined;
+  try {
+    await queue(rig, 'proj', 'F2');
+    await rig.worker.stop();
+    next = await rig.again();
+    const reply = await request(next.port, 'POST', '/api/features/proj/S8/start');
+    assert.equal(reply.status, 202, reply.text);
+    await built(rig, 'S8');
+    assert.equal(runOf(rig, 'F2'), undefined, 'nothing starts without the person');
+    assert.equal(rig.stub.runs().length, 1, 'only the one behind it');
+
+    // It could start all along: the Yes is all it lacked.
+    await sayYes(next.port, 'B1');
+    await built(rig, 'F2');
+  } finally {
+    await next?.stop();
+    await rig.dispose();
+  }
+});
+
+// Story #6jG5GQg448pJxmJ2: a PR or a finish from before the last added story does not end the build.
+test('AC8 a parked build of an added story stays in the worker\'s list, whatever its old pull request says', async () => {
+  // F1 has a story to build beside a merged one; F2 has its only story committed.
+  const project = runProject('proj', {
+    F1: { story: 'story S0: status=committed title=Old blockers= attempts=1 merged=7\nstory S1: status=pending title=New blockers= attempts=0' },
+    F2: { story: 'story S1: status=committed title=First blockers= commit=abc1234 attempts=1' },
+  });
+  const line = (fid: string, event: string): string =>
+    `[harness] ts=2026-12-10T10:00:00Z feature=${fid} event=${event} phase=shipping detail="PR #7"\n`;
+  const log = (fid: string): string => path.join(project, 'tasks', 'features', fid, 'progress.log');
+  fs.writeFileSync(log('F1'), line('F1', 'pr-opened') + line('F1', 'run-finished') + line('F1', 'story-added'));
+  // F2 has no story added since: it is over, so it shows that the parked entries have been looked at.
+  fs.writeFileSync(log('F2'), line('F2', 'story-added') + line('F2', 'pr-opened') + line('F2', 'run-finished'));
+  const rig = await startRig({ stub: { hold: true }, projects: { proj: project } });
+  let next: Awaited<ReturnType<Rig['again']>> | undefined;
+  try {
+    await rig.worker.stop();
+    const items = [{ project: 'proj', fid: 'F1', parked: true }, { project: 'proj', fid: 'F2', parked: true }];
+    fs.writeFileSync(path.join(rig.home, 'queue.json'), JSON.stringify({ items }));
+    next = await rig.again();
+    await eventually(() => (queueFile(rig.home).includes('"F2"') ? undefined : true), 'the one that is over leaves the list');
+    assert.match(queueFile(rig.home), /"F1"/, 'the one with a story added since stays parked');
+  } finally {
+    await next?.stop();
     await rig.dispose();
   }
 });

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// run-report.js — the run report and combined decisions log for a Feature's one PR (F4 #47;
+// run-report.js — the run report and combined decisions log for a Feature's PR (F4 #47;
 // ARCHITECTURE.md §7). Reads tasks/features/<fid>/feature-state.md and the Feature's one
 // tasks/features/<fid>/decisions-log.md (primary); each story's own tasks/stories/<sid>/decisions-log.md
 // is a fallback for single-story runs and older Feature runs. Prints Markdown for the PR body: the run table,
@@ -15,6 +15,9 @@
 // a ci-owed line names that check, and "passed in CI: <check>" once the last CI result says so (ci-checks.js).
 // Both list the red tests this change did not cause
 // (red-tests.json), when there are any.
+//
+// In a later PR the rows with merged=<PR#> are not in the table; "## Merged before" names them and their PRs,
+// and their own "#<sid>:" decision lines, shown in those PRs, are left out.
 //
 // Per story it shows time taken (started → finished), attempts, findings, and the measured agent
 // count, tokens and agents per model the orchestrator recorded from each agent's result (agents=,
@@ -126,9 +129,20 @@ function redTestLines(records) {
 // The stories added to the Feature to repair a test it did not break (`feature-state.js add-story`).
 // [] when there are none.
 function addedStoryLines(stories) {
-  const rows = stories.filter((s) => s.added !== undefined)
+  const rows = stories.filter((s) => s.added !== undefined && !s.merged)
     .map((s) => `${addedStart(s)}${s.title || ''}${repairsPart(s)} points ${s.points || 'not recorded'}; commit ${s.commit || 'none'}`);
   return rows.length ? [ADDED_HEADING, '', ...rows] : [];
+}
+
+// The stories that went out in earlier PRs of the Feature; [] for a first PR.
+function mergedBeforeLines(stories) {
+  const merged = stories.filter((s) => s.merged);
+  if (!merged.length) return [];
+  const prs = [...new Set(merged.map((s) => s.merged))];
+  return [
+    '## Merged before', '', `Earlier ${prs.length === 1 ? 'PR' : 'PRs'} of this Feature: ${prs.map((n) => `#${n}`).join(', ')}.`, '',
+    ...merged.map((s) => `- #${s.id} ${s.title || ''} (PR #${s.merged})`),
+  ];
 }
 
 // Whether a line under that heading of the body, before the next heading, starts so and passes `holds`.
@@ -210,7 +224,8 @@ function report() {
   const lines = ['## Run report', '', '| Story | Status | Time | Attempts | Findings | Agents | Tokens | By model |', '|---|---|---|---|---|---|---|---|'];
   const total = { time: 0, attempts: 0, findings: 0, agents: 0, tokens: 0, noAgents: 0, noTokens: 0 };
   const totalModels = new Map();
-  for (const s of state.stories) {
+  const stories = state.stories.filter((s) => !s.merged);
+  for (const s of stories) {
     // models=sonnet:7,opus:2 -> "sonnet 7, opus 2"
     const models = (s.models || '').split(',').map((p) => p.split(':')).filter(([name, n]) => name && Number.isFinite(Number(n)) && n !== '');
     for (const [name, n] of models) totalModels.set(name, (totalModels.get(name) || 0) + Number(n));
@@ -232,17 +247,20 @@ function report() {
   const tests = testLines(root, { feature: fid });
   if (tests.length) lines.push('', ...tests);
 
-  const added = addedStoryLines(state.stories);
-  if (added.length) lines.push('', ...added);
+  for (const section of [addedStoryLines(stories), mergedBeforeLines(state.stories)]) {
+    if (section.length) lines.push('', ...section);
+  }
 
   const log = emptyLog();
   const featureLog = `tasks/features/${fid}/decisions-log.md`;
   const files = [featureLog];
   // The Feature's own log first (since F72 the main session builds every story and writes here, each
   // line already prefixed "#<sid>:" when it is a story's), shown as written.
-  for (const text of logLines(path.join(root, featureLog))) addLine(log, text, `- ${text}`);
+  const earlier = state.stories.filter((s) => s.merged).map((s) => `#${s.id}:`);
+  const own = logLines(path.join(root, featureLog)).filter((text) => !earlier.some((tag) => text.startsWith(tag)));
+  for (const text of own) addLine(log, text, `- ${text}`);
   // Then any per-story logs (older runs, and /implement's single-story runs).
-  for (const s of state.stories) {
+  for (const s of stories) {
     const storyLog = `tasks/stories/${s.id}/decisions-log.md`;
     const logged = logLines(path.join(root, storyLog));
     if (logged.length) files.push(storyLog);

@@ -1,9 +1,12 @@
-// A run that ended before its PR or its finish keeps its slot, and its card says so (story 6j2VRh5Jr3ChMJM2: AC2).
+// A run that ended before its PR or its finish keeps its slot, and its card says so (story 6j2VRh5Jr3ChMJM2: AC2; story
+// 6jG5GQRCQP6Hc7H2: AC13).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { claimFeature, features, runProject, startRig } from './run-helpers.js';
+import { claimFeature, features, runProject, startRig, writeFeature } from './run-helpers.js';
+import { answer, asking, waiter } from './finished-helpers.js';
+import { branchOf, feature, mergeCommit, save } from './proof-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { request } from './helpers.js';
 import { accepted, gone, HOLDING, messageOf, newRun, PAUSED, pids, running, until } from './control-helpers.js';
@@ -28,6 +31,41 @@ test('AC2 a run that ended with no PR and wrote nothing is in Needs you and says
     claimFeature(project, 'a-terminal-session');
     assert.notEqual((await cardOf(rig.worker.port, 'proj', 'F1')).status, STOPPED);
     assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 0, total: 5 });
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC10 an ended run of a merged Feature gives its slot back', async () => {
+  const project = runProject('proj', {});
+  const five = ['S1', 'S2', 'S3', 'S4', 'S5'];
+  // F1 has its five stories, F2 too: only their saves on main differ.
+  const shas: Record<string, string[]> = {};
+  for (const fid of ['F1', 'F2']) {
+    const stories = five.map((sid) => `${sid}-${fid}`);
+    writeFeature(project, fid);
+    shas[fid] = stories.map((sid) => save(project, branchOf(fid), sid));
+    feature(project, fid, { stories });
+  }
+  const rig = await startRig({ stub: { script: finishingScript(null) }, projects: { proj: project } });
+  try {
+    for (const fid of ['F1', 'F2']) {
+      await queue(rig, 'proj', fid);
+      const record = await built(rig, fid);
+      finish(rig, fid);
+      await gone(record.pid);
+      await cardSaying(rig.worker.port, 'proj', fid, STOPPED);
+    }
+    assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 2, total: 5 });
+
+    // All of F1 comes in; three of the five stories of F2.
+    mergeCommit(project, shas['F1']![4]!);
+    mergeCommit(project, shas['F2']![2]!);
+    await cardSaying(rig.worker.port, 'proj', 'F1', /^Merged/);
+    assert.equal((await cardOf(rig.worker.port, 'proj', 'F1')).column, 'merged');
+    const part = await cardOf(rig.worker.port, 'proj', 'F2');
+    assert.deepEqual([part.column, part.status], ['needsYou', STOPPED], '3 of 5 and no PR open: as before');
+    assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 1, total: 5 });
   } finally {
     await rig.dispose();
   }
@@ -149,4 +187,46 @@ test('AC2 a second session that ends before it claims keeps the slot, although t
   } finally {
     await rig.dispose();
   }
+});
+
+// B1's build is on, with its one story saved; F2 waits for it. `check` runs after the build has ended and B1 is merged.
+async function mergedAfterItsRun(check: (port: number) => Promise<void>): Promise<void> {
+  const project = runProject('proj', {});
+  writeFeature(project, 'B1');
+  const sha = save(project, branchOf('B1'), 'b-1');
+  feature(project, 'B1', { stories: ['b-1'] });
+  waiter(project, 'F2', 'Dark mode', ['B1']);
+  const rig = await startRig({ stub: { script: finishingScript(null) }, projects: { proj: project } });
+  try {
+    await queue(rig, 'proj', 'B1');
+    const record = await built(rig, 'B1');
+    assert.deepEqual((await board(rig.worker.port)).slots, { inUse: 1, total: 5 }, 'it holds one while its run is on');
+    mergeCommit(project, sha);
+    finish(rig, 'B1');
+    await gone(record.pid);
+    await cardSaying(rig.worker.port, 'proj', 'B1', /^Merged/);
+    await check(rig.worker.port);
+  } finally {
+    await rig.dispose();
+  }
+}
+
+const slotsBecomeFree = (port: number): Promise<true> =>
+  eventually(async () => ((await board(port)).slots as { inUse: number }).inUse === 0 || undefined, 'no slot is in use');
+
+test('AC13 a question about a merged Feature holds no slot', async () => {
+  await mergedAfterItsRun(async (port) => {
+    await slotsBecomeFree(port);
+  });
+});
+
+test('AC13 neither answer to the question takes a slot', async () => {
+  await mergedAfterItsRun(async (port) => {
+    await asking(port, 'B1');
+    await slotsBecomeFree(port);
+    await answer(port, 'B1', 'more');
+    assert.deepEqual((await board(port)).slots, { inUse: 0, total: 5 }, 'after the No');
+    await answer(port, 'B1', 'finished');
+    assert.deepEqual((await board(port)).slots, { inUse: 0, total: 5 }, 'after the Yes');
+  });
 });

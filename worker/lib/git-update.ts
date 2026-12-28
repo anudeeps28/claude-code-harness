@@ -1,6 +1,7 @@
 // Brings a project's base branch up to date before a build: a fetch, and a fast-forward of a clean checkout of it.
 // Nothing is stashed, reset, switched or forced.
-import { isBranchName, runGit } from './git.js';
+import { isBranchName, quietFetch, runGit } from './git.js';
+import type { GitRun } from './git.js';
 import { HttpError } from './http-json.js';
 import type { Project } from './projects.js';
 
@@ -42,21 +43,6 @@ export async function checkClean(project: Project, base: string): Promise<void> 
   if (status.stdout.trim() !== '') throw refuse(`Waiting: ${project.id} has uncommitted changes, commit or remove them`);
 }
 
-// git and ssh must fail rather than ask for a login, in a terminal or in a window.
-async function quietEnv(dir: string): Promise<Readonly<Record<string, string>>> {
-  const own =
-    process.env['GIT_SSH'] !== undefined ||
-    process.env['GIT_SSH_COMMAND'] !== undefined ||
-    (await runGit(dir, ['config', '--get', 'core.sshCommand'])).code === 0;
-  return {
-    GIT_TERMINAL_PROMPT: '0',
-    GCM_INTERACTIVE: 'never',
-    GIT_ASKPASS: '',
-    SSH_ASKPASS: '',
-    ...(own ? {} : { GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }),
-  };
-}
-
 // The files git lists in the lines it indents, when it will not write over them.
 function inTheWay(said: string): string {
   if (!said.includes('would be overwritten')) return '';
@@ -73,16 +59,28 @@ async function fastForward(project: Project, base: string, tracking: string): Pr
   throw new CostlyRefusal(`Waiting: ${base} of ${project.id} cannot be fast-forwarded to origin/${base}, bring it up to date`);
 }
 
+// `<dir>\n<base>` -> the fetch of it that is on.
+let fetching: ReadonlyMap<string, Promise<GitRun>> = new Map();
+
+// Fetches `base` from origin. It moves origin/<base> only: no local branch, not the index, not the working tree. Who asks
+// while a fetch of it is on is given that one, as two at once can fail on the lock of origin/<base>.
+export function fetchBase(dir: string, base: string): Promise<GitRun> {
+  const key = `${dir}\n${base}`;
+  const on = fetching.get(key);
+  if (on !== undefined) return on;
+  const fetched = quietFetch(dir, `+refs/heads/${base}:refs/remotes/origin/${base}`, FETCH_TIMEOUT_MS);
+  const run = fetched.finally(() => (fetching = new Map([...fetching].filter(([other]) => other !== key))));
+  fetching = new Map([...fetching, [key, run]]);
+  return run;
+}
+
 // `still` throws when the start is no longer wanted: a fetch can take a minute, and main is then left where it is.
 export async function updateBase(project: Project, base: string, still: () => void): Promise<Updated> {
   const dir = project.path;
   await checkClean(project, base);
   if ((await runGit(dir, ['remote', 'get-url', 'origin'])).code !== 0) return { note: `${NO_ORIGIN}${base}` };
   const tracking = `refs/remotes/origin/${base}`;
-  const fetched = await runGit(dir, ['-c', 'core.askPass=', 'fetch', '--quiet', '--no-tags', 'origin', `+refs/heads/${base}:${tracking}`], {
-    timeoutMs: FETCH_TIMEOUT_MS,
-    env: await quietEnv(dir),
-  });
+  const fetched = await fetchBase(dir, base);
   if (fetched.code !== 0) throw new CostlyRefusal(`Waiting: ${base} of ${project.id} could not be fetched from origin`);
   // The person may have worked in the folder meanwhile, and a merge moves whatever branch is checked out.
   await checkClean(project, base);

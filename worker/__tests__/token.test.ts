@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, readProjectsFile, request, spawnWorker, workerDir } from './helpers.js';
@@ -69,6 +70,98 @@ test('AC7 401 without the token or with a wrong one on every README route but he
     }
   } finally {
     await rig.dispose();
+    cleanup(path.dirname(added));
+  }
+});
+
+// What a client works out for itself from worker/README.md: the pass of one run, on one port.
+const hmac = (key: string, lines: readonly (string | number)[]): string =>
+  createHmac('sha256', key).update(lines.join('\n')).digest('hex');
+
+async function sessionOf(port: number): Promise<{ session: string; proof: string }> {
+  const challenge = randomBytes(32).toString('hex');
+  const reply = await request(port, 'GET', `/api/health?challenge=${challenge}`, { token: null });
+  const body = reply.json as { session?: string; proof?: string };
+  return { session: body.session ?? '', proof: body.proof ?? '' };
+}
+
+const concrete = (route: Route) => route.path.replace('<id>', 'proj').replace('<project>', 'proj').replace('<fid>', 'F1');
+
+async function statusOf(port: number, route: Route, token: string | null, added: string): Promise<number> {
+  const url = concrete(route);
+  // The two streams never end; their status is read and the connection closed.
+  if (route.path === '/api/events' || route.path.endsWith('/stream')) {
+    const client = await openEvents(port, url, token);
+    client.close();
+    return client.status;
+  }
+  const body = route.method === 'POST' && route.path === '/api/projects' ? JSON.stringify({ path: added }) : undefined;
+  return (await request(port, route.method, url, { token, ...(body === undefined ? {} : { body }) })).status;
+}
+
+test("AC7 the token or this run's pass, and nothing else", async () => {
+  const routes = documentedRoutes().filter((route) => route.path !== '/api/health')
+    // DELETE last, so the others still find their project.
+    .sort((a, b) => Number(a.method === 'DELETE') - Number(b.method === 'DELETE'));
+  assert.ok(routes.length >= 20, `companion: the routes were read: ${routes.length}`);
+  const rig = await startRig();
+  const second = await startRig();
+  const added = runProject('added');
+  try {
+    const token = fs.readFileSync(path.join(rig.home, 'token'), 'utf8').trim();
+    // The second worker holds the same token, so only the run and the port set their passes apart.
+    await second.worker.stop();
+    fs.writeFileSync(path.join(second.home, 'token'), token);
+    const other = await spawnWorker({ home: second.home, env: { HOME: second.userHome, USERPROFILE: second.userHome } });
+    const earlier = await sessionOf(rig.worker.port);
+    await rig.worker.stop();
+    // The same port again: only the session tells the two runs apart.
+    const worker = await spawnWorker({
+      home: rig.home, env: { HARNESS_WORKER_PORT: String(rig.worker.port), HOME: rig.userHome, USERPROFILE: rig.userHome },
+    });
+    try {
+      const { port } = worker;
+      const now = await sessionOf(port);
+      const theirs = await sessionOf(other.port);
+      const pass = hmac(token, ['harness-worker-pass', port, now.session]);
+      const refused: readonly (readonly [string, string | null])[] = [
+        ['nothing', null],
+        ['a pass of an earlier run', hmac(token, ['harness-worker-pass', port, earlier.session])],
+        ['a pass of another worker', hmac(token, ['harness-worker-pass', other.port, theirs.session])],
+        ['this session for another port', hmac(token, ['harness-worker-pass', other.port, now.session])],
+        ['a proof used as a pass', now.proof === '' ? hmac(token, ['harness-worker-proof', port, now.session, 'c3'.repeat(32)]) : now.proof],
+        ['a pass too long', `${pass}0`],
+      ];
+      const projectsBefore = readProjectsFile(rig.home);
+      const table: string[] = [];
+      for (const route of routes) {
+        for (const [what, value] of refused) {
+          const status = await statusOf(port, route, value, added);
+          table.push(`${status} ${what}: ${route.method} ${concrete(route)}`);
+          assert.equal(status, 401, `${route.method} ${concrete(route)} with ${what}`);
+        }
+      }
+      assert.equal(readProjectsFile(rig.home), projectsBefore, 'no refused request changed the project list');
+      assert.equal(rig.stub.runs().length, 0, 'no refused request started a program');
+
+      const accepted: string[] = [];
+      for (const [what, value] of [['the pass', pass], ['the token', token]] as const) {
+        // Each credential meets the same project list, which the routes themselves change.
+        fs.writeFileSync(path.join(rig.home, 'projects.json'), projectsBefore as string);
+        for (const route of routes) {
+          const status = await statusOf(port, route, value, added);
+          accepted.push(`${status} ${what}: ${route.method} ${concrete(route)}`);
+        }
+      }
+      console.log([...table, ...accepted].join('\n'));
+      assert.deepEqual(accepted.filter((line) => line.startsWith('401')), [], 'the pass and the token are let in on every route');
+    } finally {
+      await worker.stop();
+      await other.stop();
+    }
+  } finally {
+    await rig.dispose();
+    await second.dispose();
     cleanup(path.dirname(added));
   }
 });

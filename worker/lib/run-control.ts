@@ -93,7 +93,7 @@ function unpark({ context, project, fid, saved }: Target): void {
   const { home, changed } = context.options;
   // First: a run that is not saved as parked would take a slot again.
   if (saved !== undefined) updateRun(home, saved, { control: 'parked' });
-  unparkInQueue(home, { project: project.id, fid, kind: saved?.kind }, featureOver(project, fid));
+  unparkInQueue(home, { project: project.id, fid, kind: saved?.kind }, featureOver(project, fid, saved?.startedBy));
   changed(project.id, fid);
 }
 

@@ -27,6 +27,8 @@ export interface QueueEntry extends QueueKey {
   readonly resume?: boolean;
   // Was finished, or had its PR open, already when it was added: the person asked for it all the same.
   readonly over?: boolean;
+  // Added by the approval of its plan, not by a start.
+  readonly approval?: boolean;
 }
 
 export interface QueueRead {
@@ -97,7 +99,8 @@ export function addToQueue(home: string, added: QueueEntry, refusal: () => strin
     const why = refusal();
     if (why !== null) throw new HttpError(409, why);
     const over = added.over === true ? { over: true } : {};
-    return [...current, { ...newEntry(added), ...over }];
+    const approval = added.approval === true ? { approval: true } : {};
+    return [...current, { ...newEntry(added), ...over, ...approval }];
   });
   return positionsOf(items).get(keyOf(added)) as number;
 }

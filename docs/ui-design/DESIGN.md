@@ -66,18 +66,22 @@ Story bar: one 4px segment per story. Gray = done, blue = in progress, amber = q
    - **Question** (amber): the question, the context, and the answers as buttons, recommended first. Each answer has the **answer detail** (§5), which opens beside the card. Plus "Open chat".
    - **Main changed** (amber): "Main changed the same lines. Your call", naming the files, with the two answers ("Rebuild on main's version · recommended", "Keep this branch's lines") and their detail, plus "Open the run".
    - **Plan gate** (amber): "5 stories, every spec line covered. 1 question still open." → **Review the plan**.
-   - **Stuck** (red): the cause in one line, "I added it · retry", "Park it, free the slot", "Open".
+   - **Is it finished?** (amber): "Team workspaces is merged. Is it finished?" → "Yes, start Dark mode" or "No, I want to add more". Asked only while another feature waits for it. With stories left that nobody works on: "2 stories left", naming them, with "Yes, finished without them" or "No, they are still to come". When the app cannot tell whether all the work is in, it says what it cannot tell. After a No it says how to add a story (`/implement <fid> --add '...'`) and keeps the Yes.
+   - **A story added after a Yes:** the feature goes back to Running, "5 of 6 merged · Dark mode has started already", with "Pause Dark mode" (for a terminal's build, a line that says to pause it there). A paused card has **Resume**.
+   - **Stuck** (red): the cause in one line, "I added it · retry", "Park it, free the slot", "Open". **Park** frees the slot and moves the feature to the Parked row; it also stands on a paused card, beside Resume, and on a red "No new step" or stopped card. On a terminal's build, and on a stopped card with no slot, it is off and says why.
+   - **Waiting on you** (amber): a run that waits for you, with its last message.
    - Empty: dashed box "Nothing needs you. Everything is moving."
 3. **Four columns**, in the order work flows:
    - **Up next**: a numbered queue. Each card says why it's waiting:
      - "Ready · starts at the next free slot"
-     - "Starts after Team workspaces **is merged**"
+     - "Starts after Team workspaces **is merged**", and once it is merged and only your Yes is missing, "Starts after Team workspaces **is finished**"
      - "Plan ready · 1 question open"
      - "Writing its plan · plan gate next"
-     - Unnumbered: "Parked by you", "Planning · grilling", "Planning · map, 3 of 7 decided", "Planning · features ready to create", "Resumes at the next free slot".
+     - Unnumbered: "Planning · grilling", "Planning · map, 3 of 7 decided", "Planning · features ready to create", "Resumes at the next free slot".
    - **Running**: "5 of 5 slots in use. One story at a time inside each." Cards show the story bar and "Story 47 · writing code", or "Light review · 3 of 4 checks".
    - **In PR**: "Checked every 5 min until you merge."
-   - **Merged**: "Moves to Completed after a day."
+   - **Merged**: "Moves to Completed after a day." Not while the app asks whether it is finished: then it also has a card in Needs you, which carries its buttons.
+   - **Parked row**, under the four columns: the features you parked, which are in no column and ask for nothing. Two entries side by side, one below the other in a narrow window, and only while something shown is parked. An entry holds a hollow dot, the name, the project, the story bar, "Parked by you · 3 of 5 stories done" (the stories saved in git; "no plan yet" without a plan) and **Resume**, which puts it last in Up next. The title row ends in "2 parked". An entry also has the card's "Pause <name>" for a feature that started although it waits for this one. A parked feature with an open PR stays in In PR, with **Resume** on its card.
 4. **Card hover / focus** on a waiting card: the feature it waits on gets a blue outline and the label "Blocks <name>". The hovered card says "Waiting on <name>", and unrelated cards fade to 55%. A card that just changed column plays `.rise` with a blue outline for about 2 ticks.
 5. **Density:** comfortable (12px card padding) or compact (9px 10px).
 
@@ -109,7 +113,7 @@ Big headline ("One thing needs you. The rest is moving."), then one decision at 
 | Pause pressed | "Pausing · finishing *write the code* first" (amber), at once | **Stop now** · **Park** |
 | Step saved | Paused (keeps its slot) | **Resume** · **Park** |
 | Stop now | Paused at once; resume redoes that step | **Resume** · **Park** |
-| Park | Same as pause, then the slot is freed and the card goes back to Up next, unnumbered: "Parked by you · <step>" | **Resume** (back in line: "Resumes at the next free slot") |
+| Park | Same as pause, then the slot is freed and the card goes to the Parked row: "Parked by you · 3 of 5 stories done" | **Resume** (to Up next, then Running; until then "Resumes at the next free slot"). With an open PR the card stays in In PR, with the same **Resume** |
 
 #### 4.3.2 Messages to the run
 
@@ -208,7 +212,7 @@ Per project: the vision sentence, any **maps in progress** (with **Work the next
 Table: Feature · Project · PR · Stories · Merged.
 - Each row **expands** to its acceptance record: AC id, text, **Met** / Not met, and the proof kind ("Recording · 0:14", "Response · 200 OK", "Test output", "Signed off by you").
 - When the history setting has removed the proof, it reads "**Proof removed after 90 days**" (in the chosen length, in italics). The met / not met line stays.
-- A feature merged with leftover stories says "**2 stories moved to Dark mode: scheduled themes**" under its name. That follow-up appears in Up next, waiting for its own plan approval.
+- A feature with stories left is in Needs you, "**2 stories left**"; after your Yes its line says "**finished without 2 stories**". No follow-up feature is made by itself.
 
 ### 4.10 New project
 
@@ -276,11 +280,11 @@ Used **wherever answer options appear**: the board's Needs-you card, Focus, the 
 ## 6. Behaviour rules
 
 - **Slots:** up to N features build at once (Settings, default 5). Inside a feature, stories run one at a time. Plans and planning conversations hold no slot. "Plans written at once" caps those separately (default 2).
-- **Queue:** Up next is ordered. A feature starts when (a) a slot is free, (b) its plan is approved, and (c) everything it depends on is **merged**. A stuck run or a paused run keeps its slot; a parked run frees it.
+- **Queue:** Up next is ordered. A feature starts when (a) a slot is free, (b) its plan is approved, and (c) everything it depends on is finished: its stories are in main (those your Yes leaves out aside), no PR of it is open, and you said that it is finished. A closed task counts only where nothing of the feature has come (no story, commit or PR). A stuck run or a paused run keeps its slot; a parked run frees it.
 - **Review panel:** 8 checks. A small change with nothing sensitive gets the **light review** (4 of 8: security, acceptance, made-false, loosened tests). Anything touching a sensitive area gets the **full review**. Findings are fixed, then re-checked: Fixed / Still there.
 - **Push:** each story is pushed to GitHub when it's committed.
-- **PR:** the run stops at the PR, polls checks and comments every 5 minutes, waits the configured time after the last review comment, then fixes the whole review. It moves to Merged when you merge, then to Completed after a day.
-- **Leftover stories:** merging with stories not done creates a **follow-up feature** in Up next, which needs its own plan approval.
+- **PR:** the run stops at the PR, polls checks and comments every 5 minutes, waits the configured time after the last review comment, then fixes the whole review. It moves to Merged when every story is in main, or left out by your Yes, and no PR is open, then to Completed after a day.
+- **Leftover stories:** when stories are left and nobody works on them, the app asks whether the feature is finished; no follow-up feature is made by itself.
 - **Can't catch up with main:** when main changed the same lines, the run stops and asks (Needs you · "Main changed the same lines. Your call", with the files).
 - **History:** recordings, responses and test output are removed after the history setting. The met / not met record is kept forever.
 
@@ -331,5 +335,5 @@ As version 1 (real buttons, links and labelled inputs; `aria-label` on icon butt
 | B5 | "Sent · read at its next step" → "Read" |
 | B6 | Proof per acceptance check; proof removal by history setting |
 | B7 | Accept all recommended |
-| B8 | Review panel size, re-check results, saved to GitHub, Not done, follow-up feature, main-changed card |
+| B8 | Review panel size, re-check results, saved to GitHub, Not done, stories left (asked, no follow-up feature), main-changed card |
 | — | Mac / Windows wording; Electron |

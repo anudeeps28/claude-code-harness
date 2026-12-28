@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { makeFolder, tempDir, tokenFor } from './helpers.js';
+import { makeFolder, tempDir, tokenFor, writeWhole } from './helpers.js';
 
 export interface SseFrame {
   readonly event: string;
@@ -70,11 +70,12 @@ export interface SseClient {
   close(): void;
 }
 
-export function openEvents(port: number, urlPath = '/api/events'): Promise<SseClient> {
+// `given`: null sends no token, a string sends that one; by default the token of this port's worker is sent.
+export function openEvents(port: number, urlPath = '/api/events', given?: string | null): Promise<SseClient> {
   return new Promise((resolve, reject) => {
     const parser = new SseParser();
-    const token = tokenFor(port);
-    const headers = { accept: 'text/event-stream', ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) };
+    const token = given === undefined ? tokenFor(port) : given;
+    const headers = { accept: 'text/event-stream', ...(token === undefined || token === null ? {} : { authorization: `Bearer ${token}` }) };
     const req = http.get({ host: '127.0.0.1', port, path: urlPath, headers }, (res) => {
       res.setEncoding('utf8');
       res.on('data', (chunk: string) => parser.push(chunk, now()));
@@ -129,7 +130,7 @@ export function featureStatePath(folder: string): string {
 export function tempProject(name: string, stories: readonly string[]): string {
   const folder = makeFolder(tempDir('worker-live-'), name);
   fs.mkdirSync(path.join(folder, 'tasks', 'features', 'F1'), { recursive: true });
-  fs.writeFileSync(featureStatePath(folder), featureState(stories));
+  writeWhole(featureStatePath(folder), featureState(stories));
   return folder;
 }
 
@@ -142,7 +143,7 @@ export function writeProjectsFile(home: string, projects: readonly { id: string;
 export function addFeature(folder: string, fid: string, stories: readonly string[]): string {
   const file = path.join(folder, 'tasks', 'features', fid, 'feature-state.md');
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, featureState(stories).replace(/F1/g, fid));
+  writeWhole(file, featureState(stories).replace(/F1/g, fid));
   return file;
 }
 
