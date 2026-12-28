@@ -1,5 +1,5 @@
-// The app's log, read as a file after driving the app. Every test has its own HARNESS_HOME in the system's
-// temporary folder and a free port; nothing here uses port 4000 or the real ~/.harness.
+// The app's log, read as a file after driving the app. Every test has its own home folder in the
+// system's temporary folder and a free port; nothing here uses port 4000 or the real ~/.harness.
 import { expect, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';

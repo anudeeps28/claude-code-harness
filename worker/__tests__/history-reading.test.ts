@@ -10,7 +10,8 @@ import { arrivalsAt } from '../lib/readers/git-history.js';
 import { readRefs, storySaves } from '../lib/readers/git-proof.js';
 import { cleanup, tempDir } from './helpers.js';
 import {
-  branchOf, feature, gitAt, isolateHome, localWorker, mergeCommit, repo, save, shownBoard, stirs,
+  branchOf, branchPrs, feature, gitAt, isolateHome, localWorker, mergeCommit, pr, prOpened, repo, save, settles,
+  shownBoard, stirs,
 } from './proof-helpers.js';
 
 isolateHome();
@@ -162,6 +163,55 @@ test('saves git cannot read: the board says so, tries once, and a Feature known 
     await worker.dispose();
   }
 });
+
+type Platform = ReturnType<typeof branchPrs>;
+
+// One change each to what a Feature known as merged had, and the column it is then shown in.
+const CHANGES: ReadonlyArray<{ what: string; change: (folder: string, platform: Platform) => void; column: string }> = [
+  {
+    what: 'a story is added',
+    change: (folder) => {
+      feature(folder, 'F1', { stories: ['S1', 'S2'] });
+      stirs(folder, 'F1');
+    },
+    column: 'upNext',
+  },
+  {
+    what: 'the log says a PR was opened',
+    change: (folder) => {
+      feature(folder, 'F1', { stories: ['S1'], log: [prOpened(7)] });
+      stirs(folder, 'F1');
+    },
+    column: 'upNext',
+  },
+  {
+    what: 'a PR of its branch is open',
+    change: (folder, platform) => platform.set(branchOf('F1'), [pr(7, 'open', gitAt(folder, ['rev-parse', branchOf('F1')]))]),
+    column: 'inPr',
+  },
+];
+
+for (const { what, change, column } of CHANGES) {
+  test(`saves git cannot read: a Feature known as merged does not stay so once ${what}`, posix, async (t) => {
+    const folder = repo();
+    t.mock.method(console, 'warn', () => undefined);
+    merged(folder);
+    const platform = branchPrs(folder);
+    const saves = standIn(t, SAVES, FAILS);
+    // An answer of the code platform is kept 1 ms, so that a new PR is seen by the next look.
+    const worker = await localWorker({ proj: folder }, 1);
+    try {
+      assert.deepEqual(await seen(worker.port), { column: 'merged', warned: false }, 'companion: proven with git working');
+      saves.set(true);
+      move(folder);
+      assert.deepEqual(await seen(worker.port), { column: 'merged', warned: true }, 'companion: merged with git failing');
+      change(folder, platform);
+      await settles(() => seen(worker.port), { column, warned: true }, what);
+    } finally {
+      await worker.dispose();
+    }
+  });
+}
 
 // Waits 11 s: longer than the 10 s any other reading has.
 test('the saves of a history have longer than 10 s to be read', { ...posix, timeout: 60000 }, async (t) => {

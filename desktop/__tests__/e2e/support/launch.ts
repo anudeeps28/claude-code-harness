@@ -1,5 +1,5 @@
-// Opens the built app, or with HARNESS_APP=packaged the packaged one, with its own --user-data-dir and a
-// temp HARNESS_HOME, reads what it prints, and closes it again, with any worker it started.
+// Opens the built app, or with HARNESS_APP=packaged the packaged one, with its own --user-data-dir and its
+// own home folder in the system's temporary folder, reads what it prints, and closes it again, with any worker it started.
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';

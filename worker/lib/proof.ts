@@ -256,7 +256,8 @@ let allIn: ReadonlyMap<string, Proof> = new Map();
 const same = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean => String(a) === String(b);
 
 // While git cannot read the history, a Feature known to be merged stays so: as long as its branch, its stories and its
-// PRs are as they were then. For what is shown only: nothing is started on it.
+// PRs are as they were then. The board and the slots go by it; whether a blocker is finished is always proven anew
+// (proveFeature).
 function lastGood(look: Look, proof: Proof): Proof {
   const before = allIn.get(keyOf(look.project, look.facts.fid));
   const stands = proof.why === 'log' && before !== undefined && proof.openPr === null && before.prLines === proof.prLines &&
