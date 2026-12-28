@@ -56,7 +56,7 @@ function open(projectDir: string, fid: string, flags: number): number | null {
 }
 
 // A line's record; null for a line a crash left half written.
-function recordOf(line: string): StepRecord | null {
+export function recordOf(line: string): StepRecord | null {
   try {
     const record = JSON.parse(line) as StepRecord | null;
     return Number.isInteger(record?.n) ? record : null;
@@ -110,31 +110,40 @@ export async function appendStep(projectDir: string, fid: string, draft: StepDra
   }
 }
 
-// Calls `onLine` for each whole line. Split on newlines only: a record's text may hold other line separators.
-function eachLine(fd: number, onLine: (line: string) => void): void {
+// Calls `onLine` for each whole line from the byte `from` on; returns where the last one ends. Split on newlines only:
+// a record's text may hold other line separators.
+export function eachLine(fd: number, from: number, onLine: (line: string) => void): number {
   const chunk = Buffer.alloc(CHUNK);
   let held: Buffer[] = [];
-  for (let read = fs.readSync(fd, chunk); read > 0; read = fs.readSync(fd, chunk)) {
-    let from = 0;
-    for (let at = chunk.indexOf(NEWLINE); at !== -1 && at < read; at = chunk.indexOf(NEWLINE, from)) {
-      onLine(Buffer.concat([...held, chunk.subarray(from, at)]).toString('utf8'));
+  let at = from;
+  let end = from;
+  for (let read = fs.readSync(fd, chunk, 0, CHUNK, at); read > 0; read = fs.readSync(fd, chunk, 0, CHUNK, at)) {
+    let start = 0;
+    for (let stop = chunk.indexOf(NEWLINE); stop !== -1 && stop < read; stop = chunk.indexOf(NEWLINE, start)) {
+      onLine(Buffer.concat([...held, chunk.subarray(start, stop)]).toString('utf8'));
       held = [];
-      from = at + 1;
+      start = stop + 1;
+      end = at + start;
     }
     // Copied: the chunk is read into again.
-    if (from < read) held.push(Buffer.from(chunk.subarray(from, read)));
+    if (start < read) held.push(Buffer.from(chunk.subarray(start, read)));
+    at += read;
   }
+  return end;
 }
+
+// An open handle for reading the Feature's steps, to be closed by the caller; null when there is none to read.
+export const openSteps = (projectDir: string, fid: string): number | null => open(projectDir, fid, READ_FLAGS);
 
 // The records numbered above `after`, at most `limit`. The file is read a chunk at a time; only the page is kept.
 export function readSteps(projectDir: string, fid: string, after: number, limit: number): StepPage {
-  const fd = open(projectDir, fid, READ_FLAGS);
+  const fd = openSteps(projectDir, fid);
   if (fd === null) return { steps: [], next: null, total: 0 };
   const steps: StepRecord[] = [];
   let total = 0;
   let more = false;
   try {
-    eachLine(fd, (line) => {
+    eachLine(fd, 0, (line) => {
       const record = recordOf(line);
       if (record === null) return;
       total += 1;

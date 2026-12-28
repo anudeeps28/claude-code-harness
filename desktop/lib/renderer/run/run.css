@@ -1,0 +1,399 @@
+/* The run screen, with the prototype's sizes (lines 519-561 and 743-755). It fills the content edge to edge. */
+.content.content-run {
+  gap: 0;
+  padding: 0;
+}
+
+.content-run > div:not([hidden]),
+.content-run [data-screen='run'],
+.run {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.run-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.run-back button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.run-back button:hover {
+  background: var(--raised);
+}
+
+.run-project {
+  color: var(--dim);
+}
+
+.run-slash {
+  color: var(--hollow);
+}
+
+.run-title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.run-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+
+.run-pill-live { background: var(--blueBg); color: var(--blueText); }
+.run-pill-ask { background: var(--amberBg); color: var(--amberText); }
+.run-pill-bad { background: var(--redBg); color: var(--redText); }
+.run-pill-pr { background: var(--violetBg); color: var(--violetText); }
+.run-pill-done,
+.run-pill-wait { background: var(--raised); color: var(--text2); }
+
+.run-light,
+.agent-light {
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.run-light-live { background: var(--blue); animation: breathe 1.6s var(--ease-in-out) infinite; }
+.run-light-ask { background: var(--amber); animation: pulse 1.8s linear infinite; }
+.run-light-bad { border-radius: 2px; background: var(--red); }
+.run-light-pr { background: var(--violet); }
+.run-light-done { background: var(--done); }
+.run-light-wait { border: 1.5px solid var(--hollow); }
+
+.run-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.run-dig,
+.run-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font: inherit;
+}
+
+.run-dig {
+  border: 1px solid var(--blue);
+  background: var(--blueBg);
+  color: var(--blueText);
+  font-weight: 500;
+}
+
+.run-control {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.run-controls button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.run-body {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.run-side,
+.glance {
+  box-sizing: border-box;
+  flex: 1 1 230px;
+  max-width: 270px;
+  padding: 20px 16px;
+  background: var(--rail);
+}
+
+.run-side {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  border-right: 1px solid var(--line);
+}
+
+.run-centre {
+  flex: 999 1 500px;
+  min-width: 0;
+  padding: 20px;
+}
+
+.run-note {
+  max-width: 780px;
+  margin: 0 auto 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* The feature line: a mark and the wire below it, beside two lines of words. */
+.line {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.line-entry {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.line-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.line-mark {
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  margin-top: 3px;
+  border-radius: 50%;
+}
+
+.line-done .line-mark { background: var(--done); }
+.line-ask .line-mark { background: var(--amber); animation: pulse 1.8s linear infinite; }
+.line-live .line-mark { background: var(--blue); animation: breathe 1.6s var(--ease-in-out) infinite; }
+.line-stuck .line-mark { border-radius: 3px; background: var(--red); }
+.line-pr .line-mark { background: var(--violet); }
+.line-todo .line-mark { border: 1.5px solid var(--hollow); }
+.line-gate .line-mark { border: 1.5px dashed var(--hollow); border-radius: 3px; }
+
+.line-wire {
+  width: 1.5px;
+  min-height: 18px;
+  flex: 1;
+  background: var(--line);
+}
+
+.line-done .line-wire { background: var(--hollow); }
+
+.line-words {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+
+.line-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.line-done .line-label {
+  color: var(--text2);
+}
+
+.line-ask .line-label,
+.line-live .line-label,
+.line-stuck .line-label,
+.line-pr .line-label {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.line-sub {
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+
+.agents {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.agents ul {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agents-head,
+.agents-subhead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 6px;
+  font-size: var(--fs-sm);
+  color: var(--dim);
+}
+
+.agents-head h2 {
+  margin: 0;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.agents-subhead {
+  padding: 12px 8px 4px;
+}
+
+.agents .agents-time {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--blueText);
+  font: inherit;
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.agent {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: var(--text);
+}
+
+.agent-main {
+  background: var(--sel);
+}
+
+.agent .agent-light {
+  width: 8px;
+  height: 8px;
+}
+
+.agent-live .agent-light { background: var(--blue); animation: breathe 1.6s var(--ease-in-out) infinite; }
+.agent-ask .agent-light { background: var(--amber); animation: pulse 1.8s linear infinite; }
+.agent-done .agent-light { background: var(--done); }
+.agent-todo .agent-light { border: 1.5px solid var(--hollow); }
+
+.agent-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.agent-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.agent-line {
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dim);
+}
+
+/* On the chosen row's ground the dimmest colour is too faint. */
+.agent-main .agent-line { color: var(--muted); }
+.agent-live .agent-line { color: var(--blueText); }
+.agent-ask .agent-line { color: var(--amberText); }
+
+.agent svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.glance {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-left: 1px solid var(--line);
+}
+
+.glance h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text2);
+}
+
+.glance dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+
+/* Name and value are cells of the list's own grid. */
+.glance-fact {
+  display: contents;
+}
+
+.glance dt {
+  color: var(--dim);
+}
+
+.glance dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glance-rule {
+  height: 1px;
+  background: var(--line);
+}
+
+.glance p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .run-light,
+  .line-mark,
+  .agent-light {
+    animation: none !important;
+  }
+}

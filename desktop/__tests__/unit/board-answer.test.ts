@@ -24,3 +24,8 @@ test('a card with a wrong `control` or `started` is no board this app can show (
     { started: [{ ...started, canPause: 'yes' }] }, { started: [{ ...started, title: 5 }] },
   ]) expect(read(wrong), JSON.stringify(wrong)).toBeUndefined();
 });
+
+test('a card with no status is no board this app can show: the worker always sends it (AC2)', () => {
+  expect(read({ status: 'Building' })).toBeDefined();
+  for (const status of [undefined, null, 5]) expect(read({ status }), String(status)).toBeUndefined();
+});

@@ -3,8 +3,14 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Board } from '../lib/board-types.js';
+import { createLook, nextWait } from '../lib/events-run.js';
 import { startServer } from '../lib/server.js';
-import { spawnWorker, postJson, request, tempHome, cleanup, useToken } from './helpers.js';
+import { spawnWorker, postJson, request, tempHome, cleanup, useToken, git } from './helpers.js';
+import { cardSaying, queue } from './queue-helpers.js';
+import { runProject, startRig } from './run-helpers.js';
+import { emit, INIT, MODEL, result, said, sessionState, STAY } from './turn-helpers.js';
+import { getDetail } from './detail-helpers.js';
 import { openEvents, waitFor, now, addFeature, featureState, featureStatePath, tempProject, writeProjectsFile, PENDING_S1 } from './sse.js';
 import type { SseClient, SseFrame } from './sse.js';
 
@@ -357,6 +363,94 @@ test('a heartbeat write sends nothing (AC3)', async () => {
   });
 });
 
+test('many steps send few detail events (AC5)', async () => {
+  await detailWorld(async ({ folder, client }) => {
+    const steps = inFeature(folder, 'steps.jsonl');
+    const started = now();
+    // Timing is the criterion: a busy run writes many steps a second, here for three seconds.
+    for (let n = 1; n <= 30; n += 1) {
+      fs.appendFileSync(steps, `${JSON.stringify({ v: 1, n, ts: new Date().toISOString(), agent: 'orchestrator', kind: 'tool' })}\n`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const lastWrite = now() - 100;
+    // Long enough for what is still owed to be sent.
+    await new Promise((r) => setTimeout(r, 3000));
+    const details = framesSince(client, started, 'detail');
+    assert.ok(details.length >= 2 && details.length <= 3, `2 or 3 detail events for 30 steps, got ${details.length}`);
+    for (const frame of details) assert.deepEqual(frame.data, { project: 'proj', fid: 'F1' });
+    assert.ok(details[0]!.at - started <= 2500, `the first came ${details[0]!.at - started} ms after the first step`);
+    assert.ok(details.at(-1)!.at > lastWrite, 'the last step is told of');
+    assert.ok(details.at(-1)!.at - lastWrite <= 2500, `the last came ${details.at(-1)!.at - lastWrite} ms after the last step`);
+    for (let i = 1; i < details.length; i += 1) {
+      assert.ok(details[i]!.at - details[i - 1]!.at >= 1800, `two detail events ${details[i]!.at - details[i - 1]!.at} ms apart`);
+    }
+  });
+});
+
+test('a commit that writes nothing under tasks/ sends a detail event within about two seconds (AC5)', async () => {
+  const home = tempHome();
+  const folder = tempProject('proj', ['story S1: status=running step=code title=First story blockers= attempts=1']);
+  git(folder, ['init', '-q', '-b', 'main']);
+  fs.writeFileSync(path.join(folder, '.gitignore'), 'tasks/\n');
+  git(folder, ['add', '.gitignore']);
+  git(folder, ['commit', '-q', '-m', 'base']);
+  git(folder, ['checkout', '-q', '-b', 'feature/F1-live']);
+  writeProjectsFile(home, [{ id: 'proj', path: folder }]);
+  const server = await watchingServer(home);
+  let client: SseClient | undefined;
+  try {
+    client = await connect(server);
+    await armed();
+    await refreshPassed();
+    const started = now();
+    fs.writeFileSync(path.join(folder, 'work.txt'), 'work\n');
+    git(folder, ['add', 'work.txt']);
+    git(folder, ['commit', '-q', '-m', 'work']);
+    const frame = await frameOf<unknown>(client, 'detail', () => true, started, 2500);
+    assert.deepEqual(frame.data, { project: 'proj', fid: 'F1' });
+  } finally {
+    client?.close();
+    await server.close();
+    cleanup(home, path.dirname(folder));
+  }
+});
+
+test('a change of context used alone sends a detail event (AC5)', async () => {
+  const windows = { [MODEL]: { contextWindow: 200000 } };
+  const usage = (tokens: number) => ({
+    input_tokens: tokens, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1,
+  });
+  // A count with no words and no tool is no step, and the turn ends with the same words: only the count differs.
+  const count = (tokens: number) => {
+    const line = said('', usage(tokens));
+    return { ...line, message: { ...line.message, content: [] } };
+  };
+  const script = [
+    { claim: true },
+    ...emit(sessionState('running'), INIT, said('Which way?', usage(40000)), result('Which way?', windows), sessionState('idle')),
+    { gate: 'more' },
+    ...emit(sessionState('running'), count(78000), result('Which way?', windows), sessionState('idle')),
+    STAY,
+  ];
+  const rig = await startRig({ stub: { script }, projects: { proj: runProject('proj') } });
+  let client: SseClient | undefined;
+  try {
+    await queue(rig, 'proj', 'F1');
+    await cardSaying(rig.worker.port, 'proj', 'F1', 'Waiting on you');
+    client = await connect(rig.worker);
+    // Timing is the criterion: what the run has written so far is told of by now.
+    await new Promise((r) => setTimeout(r, 3000));
+    assert.deepEqual((await getDetail(rig.worker)).contextUsed, { percent: 20, tokens: 40000, window: 200000 });
+    const started = now();
+    rig.stub.signal('more');
+    await frameOf<unknown>(client, 'detail', () => true, started, 2500);
+    assert.deepEqual((await getDetail(rig.worker)).contextUsed, { percent: 39, tokens: 78000, window: 200000 });
+  } finally {
+    client?.close();
+    await rig.dispose();
+  }
+});
+
 test('a removed Feature folder and a removed project send the board again at once (AC4)', async () => {
   const home = tempHome();
   const first = tempProject('proja', [PENDING_S1]);
@@ -476,5 +570,83 @@ test('the refresh after a removal sends nothing unchanged, the lost change, and 
     await server.close();
     lossy.restore();
     cleanup(home, ...folders.map((f) => path.dirname(f.path)));
+  }
+});
+
+test('a sub-agent that starts its first command sends a detail event (AC1, AC5)', async () => {
+  const sub = { parent_tool_use_id: 'toolu_agent', subagent_type: 'story-builder', agent_id: 'agent-1' };
+  const script = [
+    { claim: true }, ...emit(INIT, sessionState('running')), { gate: 'start' },
+    ...emit({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'echo one' } }] }, ...sub }),
+    STAY,
+  ];
+  const rig = await startRig({ stub: { script }, projects: { proj: runProject('proj') } });
+  const client = await connect(rig.worker);
+  try {
+    await queue(rig, 'proj', 'F1');
+    await cardSaying(rig.worker.port, 'proj', 'F1', /^Starting/);
+    // Timing is the criterion: the start's own events are sent first.
+    await new Promise((r) => setTimeout(r, 2600));
+    const started = now();
+    rig.stub.signal('start');
+    await frameOf<unknown>(client, 'detail', () => true, started, 2500);
+  } finally {
+    client.close();
+    await rig.dispose();
+  }
+});
+
+test('after a slow look the next one waits ten times as long (AC5)', () => {
+  assert.deepEqual([nextWait(0), nextWait(100), nextWait(101), nextWait(900)], [1000, 1000, 1010, 9000]);
+});
+
+test("a look works a project's refs folder out once, however many cards it has (AC5)", async (t) => {
+  const folder = tempProject('proj', [PENDING_S1]);
+  git(folder, ['init', '-q', '-b', 'main']);
+  const cards = ['F1', 'F2', 'F3'].map((fid) => {
+    addFeature(folder, fid, [PENDING_S1]);
+    return { project: 'proj', fid, lane: 'running' };
+  });
+  const board = { projects: [{ id: 'proj', path: folder }], columns: { running: cards }, completed: [] } as unknown as Board;
+  const read = t.mock.method(fs.promises, 'readFile');
+  try {
+    await createLook({ context: () => null, board: () => board, listening: () => true, changed: () => {} })();
+    const looked = read.mock.calls.filter((call) => String(call.arguments[0]).endsWith('commondir'));
+    assert.equal(looked.length, 1);
+  } finally {
+    read.mock.restore();
+    cleanup(path.dirname(folder));
+  }
+});
+
+test('a feature whose state cannot be read costs no other feature its detail events, and is logged once (AC5)', async (t) => {
+  const folder = tempProject('proj', [PENDING_S1]);
+  git(folder, ['init', '-q', '-b', 'main']);
+  git(folder, ['commit', '-q', '--allow-empty', '-m', 'base']);
+  git(folder, ['branch', 'feature/B']);
+  const a = addFeature(folder, 'A', [PENDING_S1]);
+  const b = addFeature(folder, 'B', [PENDING_S1]);
+  fs.writeFileSync(b, 'base: main\nfeature-branch: feature/B\n');
+  // A folder in place of the file cannot be read on any system.
+  fs.rmSync(a);
+  fs.mkdirSync(a);
+  const cards = ['A', 'B'].map((fid) => ({ project: 'proj', fid, lane: 'running' }));
+  const board = { projects: [{ id: 'proj', path: folder }], columns: { running: cards }, completed: [] } as unknown as Board;
+  const warned = t.mock.method(console, 'warn', () => {});
+  const told: string[] = [];
+  const look = createLook({ context: () => null, board: () => board, listening: () => true, changed: (f) => void told.push(f.fid) });
+  // As the worker runs it: a look that fails is warned of, and the next one is made.
+  const safely = () => look().catch((error: unknown) => console.warn((error as Error).message));
+  try {
+    await safely();
+    git(folder, ['checkout', '-q', 'feature/B']);
+    git(folder, ['commit', '-q', '--allow-empty', '-m', 'work']);
+    await safely();
+    await safely();
+    assert.deepEqual(told, ['B']);
+    assert.equal(warned.mock.calls.length, 1, warned.mock.calls.map((c) => String(c.arguments[0])).join('\n'));
+  } finally {
+    warned.mock.restore();
+    cleanup(path.dirname(folder));
   }
 });

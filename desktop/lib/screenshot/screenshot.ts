@@ -1,4 +1,5 @@
-// `npm run screenshot -- --out <folder>`: writes a picture of the app as it shows a running worker.
+// `npm run screenshot -- --out <folder> [--feature <project>/<fid>]`: writes pictures of the app as it shows a
+// running worker: board.png, and run.png of the named Feature's run, else of the first one in Running.
 // It never starts a worker, and is not part of the packaged app.
 import { _electron, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -58,7 +59,34 @@ function isBlank(app: ElectronApplication, picture: Buffer): Promise<boolean> {
   }, picture.toString('base64'));
 }
 
-async function takePicture(userData: string): Promise<Buffer> {
+// What opens the named Feature's run on the Board: its card in a column, else its name on its Needs-you card or in the
+// Parked row, where a click anywhere else could press a button.
+function openerOf(feature: string): string {
+  const card = JSON.stringify(`card:${feature}`);
+  const name = JSON.stringify(`name:${feature}`);
+  return `main button[data-place=${card}], main button[data-place=${name}]`;
+}
+
+// Opens the run of the named Feature of the Board, else of the first one in Running; false when none is running.
+async function openRun(page: Page, feature: string | undefined): Promise<boolean> {
+  const board = page.locator('main section[aria-label="Board"]');
+  const card = page.locator(feature === undefined
+    ? 'main section[aria-label="Board"] [aria-label="Running"] button[data-place^="card:"]'
+    : openerOf(feature));
+  await board.waitFor({ state: 'visible', timeout: BOARD_LIMIT_MS });
+  if (await card.count() === 0) {
+    if (feature !== undefined) throw new Error(`the board has no card of the feature ${feature}`);
+    return false;
+  }
+  await card.first().click();
+  await page.locator('main [data-screen="run"]').locator('aside[aria-label="At a glance"], .run-note').first()
+    .waitFor({ state: 'visible', timeout: BOARD_LIMIT_MS });
+  return true;
+}
+
+interface Pictures { readonly board: Buffer; readonly run?: Buffer }
+
+async function takePictures(userData: string, feature: string | undefined): Promise<Pictures> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     // Set by some editors' terminals, it would run Electron as plain Node.
@@ -75,7 +103,8 @@ async function takePicture(userData: string): Promise<Buffer> {
     // A page that drew nothing never says Connected either, and being blank is then the reason.
     if (await isBlank(app, picture)) throw new Error('the picture of the window is blank');
     if (missing !== undefined) throw new Error(missing);
-    return picture;
+    if (!await openRun(page, feature)) return { board: picture };
+    return { board: picture, run: await page.screenshot() };
   } finally {
     await app.close();
   }
@@ -92,7 +121,7 @@ async function writePicture(folder: string, name: string, picture: Buffer): Prom
 }
 
 async function main(): Promise<void> {
-  const { values } = parseArgs({ options: { out: { type: 'string' } } });
+  const { values } = parseArgs({ options: { out: { type: 'string' }, feature: { type: 'string' } } });
   // npm runs the script in desktop/; a relative folder is meant from where the person ran it.
   const folder = path.resolve(process.env['INIT_CWD'] ?? process.cwd(), values.out ?? os.tmpdir());
   await requireWorker(await workerPort(process.env, os.homedir()));
@@ -103,7 +132,10 @@ async function main(): Promise<void> {
   }
   const userData = await mkdtemp(path.join(os.tmpdir(), 'harness-screenshot-'));
   try {
-    console.log(await writePicture(folder, 'board.png', await takePicture(userData)));
+    const pictures = await takePictures(userData, values.feature);
+    console.log(await writePicture(folder, 'board.png', pictures.board));
+    if (pictures.run === undefined) console.log('no feature is running: no run.png (name one with --feature <project>/<fid>)');
+    else console.log(await writePicture(folder, 'run.png', pictures.run));
   } finally {
     await rm(userData, { recursive: true, force: true, maxRetries: 5 });
   }

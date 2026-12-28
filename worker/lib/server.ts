@@ -37,7 +37,7 @@ import type { Runs } from './runs.js';
 import { ensureToken, tokenMatches } from './token.js';
 import { createEventHub } from './events.js';
 import type { EventHub } from './events.js';
-import { featureDetail } from './detail.js';
+import { featureDetail, percentOf } from './detail.js';
 import { hookPlanSync, syncProject } from './plan-sync.js';
 import { TASKS_ROOT_PATH, watchProjects } from './watch.js';
 import type { ProjectWatcher } from './watch.js';
@@ -99,14 +99,16 @@ function letAppRead(req: IncomingMessage, res: ServerResponse): void {
 }
 
 // The board as it is now, with what the worker knows of its own runs and of Up next.
-async function liveBoard(home: string, projects: readonly Project[], { runs, scheduler }: Pick<Live, 'runs' | 'scheduler'>, only?: string): Promise<Board> {
+async function liveBoard(home: string, projects: readonly Project[], { runs, scheduler }: Pick<Live, 'runs' | 'scheduler'>,
+  { only, of }: { readonly only?: string; readonly of?: string } = {}): Promise<Board> {
   // One reading of each project's branches for the runs and the cards.
   const readings = readingsOnce();
   // Before the slots are counted: a Feature merged since its run ended holds none.
-  await proveEnded(home, projects, readRuns(home), readings);
+  const saved = readRuns(home);
+  await proveEnded(home, projects, of === undefined ? saved : saved.filter((run) => run.fid === of), readings);
   return buildBoard(projects, {
     readings, now: new Date(), workerRuns: runs.ownedKeys(projects), upNext: scheduler.view(), live: runs.views(),
-    ...(only === undefined ? {} : { only }),
+    ...(only === undefined ? {} : { only }), ...(of === undefined ? {} : { of }),
   });
 }
 
@@ -124,7 +126,7 @@ function askedFor(home: string, query: URLSearchParams): { readonly projects: re
 
 async function sendBoard(res: ServerResponse, home: string, query: URLSearchParams, live: Live): Promise<void> {
   const { projects, id } = askedFor(home, query);
-  sendJson(res, 200, await liveBoard(home, projects, live, id ?? undefined));
+  sendJson(res, 200, await liveBoard(home, projects, live, id === null ? {} : { only: id }));
 }
 
 function sendActivity(res: ServerResponse, home: string, query: URLSearchParams): void {
@@ -145,11 +147,14 @@ async function sendFeature(res: ServerResponse, home: string, rawPath: string, l
   const project = featureOf(home, projectId as string, fid as string, () => true);
   const context = runs.contextUsed(project.id, fid as string);
   const saved = entryOf(readRuns(home), { project: project.id, fid: fid as string });
-  // What the board goes by, so that both give one answer; of this Feature only.
-  await proveEnded(home, [project], saved === undefined ? [] : [saved]);
-  const { planning, controls, starting, stopped } = scheduler.view();
+  // The board's own card, which also does the proving the board does, so that both give one answer; of this Feature only.
+  const card = await cardOf(home, live, project, fid as string, true);
+  const { planning, controls, starting, stopped, resumes } = scheduler.view();
   const signs = { planning, controls, starting, stopped, live: runs.views() };
-  sendJson(res, 200, await featureDetail(project, fid as string, runs.ownedKeys([project]), context, saved, signs));
+  sendJson(res, 200, await featureDetail(project, fid as string, {
+    workerRuns: runs.ownedKeys([project]), context, saved, signs, card,
+    resumes: resumes.has(`${project.id}/${fid}`), atWork: runs.atWork(project.id, fid as string),
+  }));
 }
 
 async function openStream(res: ServerResponse, hub: EventHub, query: URLSearchParams): Promise<void> {
@@ -234,8 +239,11 @@ async function featureRoutes(request: Request, live: Live): Promise<void> {
   if (allows(res, method, 'GET')) await sendFeature(res, home, rawPath, live);
 }
 
-async function cardOf(home: string, live: Live, project: Project, fid: string): Promise<BoardCard | undefined> {
-  const board = await liveBoard(home, [project], live);
+// `alone`: look at no more Features than this one's card needs.
+async function cardOf(
+  home: string, live: Pick<Live, 'runs' | 'scheduler'>, project: Project, fid: string, alone = false,
+): Promise<BoardCard | undefined> {
+  const board = await liveBoard(home, [project], live, alone ? { of: fid } : {});
   return [...Object.values(board.columns).flat(), ...board.completed].find((card) => card.fid === fid);
 }
 
@@ -323,6 +331,11 @@ function startLive(home: string, timings: Timings): { readonly live: Live; reado
   const hub: EventHub = createEventHub({
     board: () => liveBoard(home, readProjects(home), { runs, scheduler }),
     projects: () => readProjects(home),
+    context: (project, fid) => {
+      const used = runs.contextUsed(project, fid);
+      return used === null ? null : percentOf(used);
+    },
+    atWork: (project, fid) => (runs.atWork(project, fid) ?? []).map(({ agentId }) => agentId).join(','),
   });
   keepPrAnswersIn(home);
   keepFinishedIn(home);

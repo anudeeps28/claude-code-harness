@@ -14,6 +14,8 @@ export interface Feed {
   readonly stream: 'connecting' | 'failing' | 'live' | 'lost';
   // Goes up with every event, for what is read again after one.
   readonly revision: number;
+  // The revision of the last event about each Feature, by "<project>/<fid>"; under '' the last about them all.
+  readonly touched?: Readonly<Record<string, number>>;
 }
 
 export const NO_FEED: Feed = { stream: 'connecting', revision: 0 };
@@ -32,14 +34,15 @@ async function askBoard(client: WorkerClient, store: Store): Promise<boolean> {
   const from = store.epoch;
   const answer = await client.getJson('/api/board');
   if (from !== store.epoch) return false;
-  const { stream, revision } = store.feed();
+  const { stream, revision, touched } = store.feed();
+  const kept = { stream, revision, ...(touched === undefined ? {} : { touched }) };
   const data = answer.ok ? asBoard(answer.data) : undefined;
   if (data !== undefined) {
-    store.tell({ stream, revision, data });
+    store.tell({ ...kept, data });
     return false;
   }
   const problem = answer.ok ? "the worker's answer is not a board this app understands" : answer.message;
-  store.tell({ stream, revision, problem });
+  store.tell({ ...kept, problem });
   return true;
 }
 
@@ -50,19 +53,30 @@ function supersede(store: Store, asker: Asker, feed: Feed): void {
   store.tell(feed);
 }
 
+// The Feature an event is about, '' when it names none: then it is about them all.
+function aboutOf(data: unknown): string {
+  const { project, fid, id } = (data ?? {}) as { project?: unknown; fid?: unknown; id?: unknown };
+  const named = fid ?? id;
+  return typeof project === 'string' && typeof named === 'string' ? `${project}/${named}` : '';
+}
+
+const touchedBy = (feed: Feed, data: unknown, revision: number): Readonly<Record<string, number>> =>
+  ({ ...feed.touched, [aboutOf(data)]: revision });
+
 function onEvent(store: Store, asker: Asker, { name, data }: StreamEvent): void {
   const feed = store.feed();
   const revision = feed.revision + 1;
   if (name === 'board') {
     const board = asBoard(data);
-    if (board !== undefined) return supersede(store, asker, { stream: 'live', revision, data: board });
+    const touched = { '': revision };
+    if (board !== undefined) return supersede(store, asker, { stream: 'live', revision, data: board, touched });
     console.warn("The worker's board event is not a board this app understands.");
     asker.request();
   } else if (ASKS_AGAIN.has(name)) {
-    store.tell({ ...feed, revision });
+    store.tell({ ...feed, revision, touched: touchedBy(feed, data, revision) });
     asker.request();
   } else if (name === 'detail') {
-    store.tell({ ...feed, revision });
+    store.tell({ ...feed, revision, touched: touchedBy(feed, data, revision) });
   }
 }
 

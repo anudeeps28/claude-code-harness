@@ -10,11 +10,18 @@ import type { Board, BoardCard, BoardOptions } from './board-types.js';
 import { readingsOnce } from './proof.js';
 import type { Project } from './projects.js';
 import { readTrackerItemsChecked } from './readers/tracker-local.js';
+import type { TrackerItem } from './readers/tracker-local.js';
 import { DEFAULT_SLOTS } from './settings.js';
 import { stepWarnings } from './steps-file.js';
 import { EMPTY_UP_NEXT } from './up-next-view.js';
 
 export type { Bar, Board, BoardCard, BoardOptions, BoardStory, Dot } from './board-types.js';
+
+// The Feature, those its task says it waits for and those that wait for it.
+function around(fid: string, items: readonly TrackerItem[]): ReadonlySet<string> {
+  const blockers = items.find((i) => i.id === fid)?.blockedBy ?? [];
+  return new Set([fid, ...blockers, ...items.filter((i) => i.blockedBy.includes(fid)).map((i) => i.id)]);
+}
 
 // Numbered cards first, in their order; the others stay as they were.
 const byPosition = (a: BoardCard, b: BoardCard): number => (a.position ?? Number.MAX_SAFE_INTEGER) - (b.position ?? Number.MAX_SAFE_INTEGER);
@@ -27,9 +34,11 @@ async function projectCards(project: Project, options: BoardOptions): Promise<Re
   const upNext = options.upNext ?? EMPTY_UP_NEXT;
   const refs = (options.readings ?? readingsOnce())(project);
   // A Feature that is being planned has its card before it has a folder.
-  const unmade = items.filter((i) => !folders.includes(i.id) && upNext.planning.has(`${project.id}/${i.id}`));
+  const wanted = options.of === undefined ? undefined : around(options.of, items);
+  const isWanted = (fid: string): boolean => wanted?.has(fid) !== false;
+  const unmade = items.filter((i) => !folders.includes(i.id) && upNext.planning.has(`${project.id}/${i.id}`) && isWanted(i.id));
   const loaded = [
-    ...folders.map((fid) => loadFeature(project.path, project.id, fid)),
+    ...folders.filter(isWanted).map((fid) => loadFeature(project.path, project.id, fid)),
     ...unmade.map((i) => ({ value: unmadeFacts(i.id, i.title), warnings: [] })),
   ];
   const placed = await Promise.all(

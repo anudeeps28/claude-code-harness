@@ -7,24 +7,10 @@ import { ID_PATTERN } from './common.js';
 import { cardKey, locate } from './events-owed.js';
 import type { Target } from './events-owed.js';
 import { checkedFolder } from './feature-file.js';
+import { failedStamp, stampOf } from './stamp.js';
 
 const DETAIL_FILES = ['feature-state.md', 'progress.log', 'claim.md', 'questions.json', 'plan.md', 'phase.md'];
 const PLAN_COPY = /^plan\.v\d+\.md$/;
-
-// Empty for a missing file; any other failure is its code, so that a file that stops being readable counts as changed.
-function failed(error: unknown): string {
-  const code = (error as NodeJS.ErrnoException).code ?? 'ERROR';
-  return code === 'ENOENT' ? '' : code;
-}
-
-function stampOf(file: string): string {
-  try {
-    const info = fs.lstatSync(file, { bigint: true });
-    return `${info.mtimeNs}:${info.size}`;
-  } catch (error) {
-    return failed(error);
-  }
-}
 
 function listed(dir: string): readonly string[] {
   try {
@@ -40,7 +26,7 @@ function reviewStamp(dir: string): string {
   try {
     if (!fs.lstatSync(review).isDirectory()) return 'not a folder';
   } catch (error) {
-    return failed(error);
+    return failedStamp(review, error);
   }
   return stampOf(path.join(review, 'status.log'));
 }

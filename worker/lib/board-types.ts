@@ -132,6 +132,8 @@ export interface BoardOptions {
   readonly workerRuns: ReadonlySet<string>;
   // Show only this project; the slots in use are still counted over all of them.
   readonly only?: string;
+  // Make the card of this Feature only, and of those it waits for or that wait for it: no other Feature is looked at.
+  readonly of?: string;
   // What a run of the worker shows beyond its files, by `<project>/<fid>`.
   readonly live?: ReadonlyMap<string, LiveView>;
   // The readings of the projects' branches that were made for this board already.

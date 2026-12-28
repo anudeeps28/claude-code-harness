@@ -134,7 +134,7 @@ test('a parked entry keeps the Pause of a Feature that started although it waits
   });
   await open({ parked: [waitedFor] }, { posted });
   const found = entry('Search filters');
-  expect(within(found).getAllByRole('button').map((b) => tidy(b.textContent))).toEqual(['Pause Dark mode', 'Resume']);
+  expect(within(found).getAllByRole('button').map((b) => tidy(b.textContent))).toEqual(['Search filters', 'Pause Dark mode', 'Resume']);
   fireEvent.click(within(found).getByRole('button', { name: 'Pause Dark mode' }));
   await waitFor(() => expect(posted).toEqual(['/api/features/web-shop/dark/pause']));
 });

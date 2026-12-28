@@ -172,14 +172,12 @@ test('the pill goes to the Board, also when Focus is chosen (AC5)', async () => 
   expect(page.getByRole('button', { name: 'Board' }).getAttribute('aria-pressed')).toBe('true');
 });
 
-test('a click on a card says "Not available yet" until the pointer leaves (AC3)', async () => {
+test('a click on a card opens that feature\'s run (AC6)', async () => {
   await open(board({ running: [running('r1')] }));
-  const found = cardIn('Running', 'Feature r1');
-  expect(tidy(found.textContent)).not.toContain('available');
-  fireEvent.click(found);
-  expect(tidy(one('[role="status"]', found).textContent)).toBe('Not available yet');
-  fireEvent.mouseLeave(found);
-  expect(found.querySelector('[role="status"]')).toBeNull();
+  fireEvent.click(cardIn('Running', 'Feature r1'));
+  const screen = one('main [data-screen]');
+  expect(screen.getAttribute('data-screen')).toBe('run');
+  expect(screen.getAttribute('data-run'), 'which run').toMatch(/\/r1$/);
 });
 
 test('only the question\'s text has the question\'s weight, not its whole card (AC5)', async () => {

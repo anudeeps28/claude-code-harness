@@ -1,11 +1,11 @@
-// One feature on the board. Opening it is not built yet, so a click says so. Its buttons stand in its frame,
-// beside its own button, never inside it.
-import { useState } from 'react';
+// One feature on the board; a click opens its run. Its buttons stand in its frame, beside its own button, never
+// inside it.
+import { useContext } from 'react';
 import type { BoardCard } from '../../worker-client/index.js';
 import { Button } from '../shared/Button.js';
 import { Dot } from '../shared/Dot.js';
 import { LinkIcon } from '../shared/icons.js';
-import { NOT_YET } from '../shared/NotYet.js';
+import { OpenRun } from '../shared/openRun.js';
 import { dotOf } from '../shared/dots.js';
 import { FeatureActions, useHasActions } from '../shared/FeatureActions.js';
 import type { Link } from './hover.js';
@@ -42,13 +42,10 @@ function Position({ at }: { readonly at: number }) {
 
 export function Card(props: CardProps) {
   const { card, link, onPoint } = props;
-  const [asked, setAsked] = useState(false);
+  const openRun = useContext(OpenRun);
   const movedClasses = useMovedClasses(card, 'card');
   const { status, word } = dotOf(card.dot);
-  const leave = () => {
-    setAsked(false);
-    onPoint(false);
-  };
+  const leave = () => onPoint(false);
   const framed = useHasActions(card);
   const look = [classes(props), movedClasses].filter(Boolean).join(' ');
   return (
@@ -65,7 +62,7 @@ export function Card(props: CardProps) {
         className={framed ? 'board-card' : look}
         data-place={`card:${keyOf(card)}`}
         title={card.readOnly ? card.readOnlyReason ?? undefined : undefined}
-        onClick={() => setAsked(true)}
+        onClick={() => openRun(keyOf(card))}
       >
         <span className="board-card-head">
           <Dot status={status} word={word} />
@@ -76,7 +73,6 @@ export function Card(props: CardProps) {
         <StoryBar stories={card.stories} />
         <span className="board-card-line num">{card.line}</span>
         {link.label !== undefined && <span className="board-card-link"><LinkIcon />{link.label}</span>}
-        {asked && <span className="board-card-asked" role="status">{NOT_YET}</span>}
       </Button>
       {framed && <FeatureActions card={card} className="card-button" />}
     </div>

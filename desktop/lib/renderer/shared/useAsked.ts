@@ -9,6 +9,8 @@ export interface Asked<T> {
   readonly data?: T;
   // Why there is no answer although the worker is there.
   readonly problem?: string;
+  // The worker has nothing of that name; told only to who asked for it to be.
+  readonly absent?: boolean;
 }
 
 const NONE = {};
@@ -21,6 +23,8 @@ export function useAsked<T>(
   read: (data: unknown) => T | undefined,
   what: string,
   revision = 0,
+  // A 404 is an answer of its own, not asked again until the revision goes up.
+  mayBeAbsent = false,
 ): Asked<T> {
   const [held, setHeld] = useState<Asked<T> & { readonly from?: string }>(NONE);
   const from = address === undefined ? undefined : `${address}${path}`;
@@ -33,6 +37,10 @@ export function useAsked<T>(
     const made = createAsker(async () => {
       const answer = await client.getJson(path);
       if (over) return false;
+      if (mayBeAbsent && !answer.ok && answer.status === 404) {
+        setHeld({ from: `${address}${path}`, absent: true });
+        return false;
+      }
       const data = answer.ok ? read(answer.data) : undefined;
       if (data !== undefined) {
         setHeld({ from: `${address}${path}`, data });
@@ -49,7 +57,7 @@ export function useAsked<T>(
       made.stop();
       setHeld(NONE);
     };
-  }, [address, path, read, what]);
+  }, [address, path, read, what, mayBeAbsent]);
   useEffect(() => {
     if (askedFor.current === revision) return;
     askedFor.current = revision;

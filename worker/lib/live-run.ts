@@ -1,6 +1,7 @@
 // One run the worker has going: its events, its end, and the ending of it that Pause, Stop now and Park ask for.
 import type { AgentRun, AgentStatus } from './agents/adapter.js';
 import type { AgentEvent, RunEvent } from './agents/events.js';
+import type { AtWork } from './at-work.js';
 import { loadFeature } from './board-files.js';
 import { controlOf } from './controls.js';
 import { watchGate } from './gate.js';
@@ -70,6 +71,8 @@ export interface LiveRun {
   // What it shows beyond its Feature's files.
   view(): LiveView | null;
   context(): AgentStatus['context'];
+  // The sub-agents at work in it now.
+  atWork(): readonly AtWork[];
   // Its last open question has been answered: it is asked to end once its turn is over, to be carried on.
   answered(): void;
   wasAnswered(): boolean;
@@ -284,7 +287,7 @@ function handleOf(options: LiveOptions, launch: Launch, agent: AgentRun, entry: 
     return unwatched(ending.halt);
   };
   const { waiting, answered, wasAnswered } = turn;
-  return { agent, waiting, answered: () => answered(agent), wasAnswered, view: follow.view, context: follow.context, watch, end, halt, exited };
+  return { agent, waiting, answered: () => answered(agent), wasAnswered, view: follow.view, context: follow.context, atWork: follow.atWork, watch, end, halt, exited };
 }
 
 // What follows one run beside its events: its watchdog and the questions it records.

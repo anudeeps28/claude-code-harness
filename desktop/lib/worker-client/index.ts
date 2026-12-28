@@ -10,3 +10,5 @@ export { asBoard } from './board.js';
 export type { Board, BoardCard, CardDot, Counts, NeedKind, Started, StoryBarState, Summary } from './board.js';
 export { asActivity } from './activity.js';
 export type { Activity, ActivityEvent, ActivityKind } from './activity.js';
+export { asDetail } from './detail.js';
+export type { AgentRow, AgentState, FeatureDetail, LineEntry, LineState } from './detail.js';

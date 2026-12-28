@@ -24,6 +24,8 @@ export interface BoardCard {
   readonly readOnlyReason: string | null;
   // The text under the title, in the worker's words.
   readonly line: string;
+  // How it stands, in the worker's words.
+  readonly status: string;
   // The column the Feature belongs in, whether or not it needs you.
   readonly lane: CardLane;
   readonly waitsOn: { readonly project: string; readonly fid: string; readonly title: string } | null;
@@ -96,7 +98,7 @@ const CONTROLS: ReadonlySet<unknown> = new Set([undefined, null, 'pausing', 'pau
 
 const isCard = (value: unknown): boolean => {
   const { stories, readOnly, readOnlyReason, waitsOn, need, started, control, stale, position } = object(value);
-  return texts(value, 'project', 'fid', 'title', 'dot', 'line', 'lane')
+  return texts(value, 'project', 'fid', 'title', 'dot', 'status', 'line', 'lane')
     && listOf(stories, (story) => texts(story, 'sid', 'bar'))
     && typeof readOnly === 'boolean' && (readOnlyReason === null || typeof readOnlyReason === 'string')
     && (stale === undefined || typeof stale === 'boolean') && CONTROLS.has(control)

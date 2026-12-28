@@ -359,8 +359,7 @@
   color: var(--dim);
 }
 
-.board-card-line,
-.board-card-asked {
+.board-card-line {
   font-size: var(--fs-sm);
   line-height: 1.4;
   color: var(--muted);
@@ -441,6 +440,7 @@
 }
 
 .parked-entry {
+  cursor: pointer;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -473,7 +473,14 @@
 }
 
 .parked-name {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-weight: 600;
+  text-align: left;
+  cursor: pointer;
 }
 
 .parked-project {

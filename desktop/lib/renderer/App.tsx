@@ -9,12 +9,14 @@ import { ConnectionView, useShownState } from './connection/Connection.js';
 import { useToldConnection } from './connection/useConnection.js';
 import { Focus, type FocusProps } from './focus/Focus.js';
 import type { Kept } from './focus/place.js';
-import { NOT_YET } from './shared/NotYet.js';
+import { Run } from './run/Run.js';
+import { OpenRun } from './shared/openRun.js';
 import { Buttons, buttonsFor } from './shared/ActionButton.js';
 import { systemName, wording } from './shared/platform.js';
 import { useLook } from './shared/theme.js';
 import type { Asked } from './shared/useAsked.js';
 import { useKeptPlace } from './shared/useKeptPlace.js';
+import { useReturnPlace } from './shared/useReturnPlace.js';
 import { Header, type HomeScreen } from './shell/Header.js';
 import { Rail } from './shell/Rail.js';
 
@@ -76,13 +78,18 @@ export function App() {
   });
   const atHome = view.screen === 'home';
   const goHome = () => setView({ screen: 'home', home: view.home });
+  const keepOpener = useReturnPlace(atHome);
   const chooseProject = (id: string | null) => {
     setScope(id);
     setKept(null);
     goHome();
   };
-  const openRun = (run: string) => setView({ screen: 'run', home: view.home, run });
-  const focus = { address, revision: state.revision, scope, kept, onKeep: setKept, onOpen: openRun };
+  const openRun = (run: string) => {
+    keepOpener();
+    setView({ screen: 'run', home: view.home, run });
+  };
+  const revisionOf = (run: string) => Math.max(state.touched?.[''] ?? 0, state.touched?.[run] ?? 0);
+  const focus = { address, revision: state.revision, scope, kept, onKeep: setKept };
   return (
     <div className="app">
       <Header
@@ -105,15 +112,27 @@ export function App() {
           onScope={chooseProject}
           onHome={goHome}
         />
-        <main className="content">
+        <main className={atHome ? 'content' : 'content content-run'}>
           <ConnectionView {...connection} shown={shown}>
             <div data-screen={atHome ? view.home : view.screen} data-run={view.run}>
               <Buttons.Provider value={buttonsFor(address, board)}>
                 <MovedCards.Provider value={{ ...marks, pointed }}>
-                  <HomeContent state={state} {...(atHome ? { screen: view.home } : {})} focus={focus} />
+                  <OpenRun.Provider value={openRun}>
+                    <HomeContent state={state} {...(atHome ? { screen: view.home } : {})} focus={focus} />
+                  </OpenRun.Provider>
                 </MovedCards.Provider>
               </Buttons.Provider>
-              {!atHome && <p className="connection-box">{NOT_YET}</p>}
+              {!atHome && view.run !== undefined && (
+                <Run
+                  key={view.run}
+                  run={view.run}
+                  homeName={view.home === 'board' ? 'Board' : 'Focus'}
+                  board={board}
+                  address={address}
+                  revision={revisionOf(view.run)}
+                  onBack={goHome}
+                />
+              )}
             </div>
           </ConnectionView>
         </main>

@@ -105,18 +105,18 @@ test('three decisions, one at a time, all reached both ways (AC1)', async () => 
   first();
   const answers = one('[role="group"][aria-label="Answers"]', decision());
   expect(buttons(answers).map((b) => tidy(b.textContent))).toEqual(['Top nav · recommended', 'Settings']);
-  // Read-only: what would answer or open is there and cannot be used.
+  // What would answer or retry is there and cannot be used; what opens the run can.
   const labels = () => buttons(decision()).filter((b) => !b.hasAttribute('aria-label')).map((b) => [tidy(b.textContent), b.disabled]);
-  expect(labels()).toEqual([['Top nav · recommended', true], ['Settings', true], ['Open chat', true]]);
+  expect(labels()).toEqual([['Top nav · recommended', true], ['Settings', true], ['Open chat', false]]);
   // The answer detail and its hint are a later Feature's.
   expect(document.querySelector('main')!.textContent).not.toContain('Point at an answer');
 
   next();
   second();
-  expect(labels()).toEqual([['Review the plan', true]]);
+  expect(labels()).toEqual([['Review the plan', false]]);
   next();
   third();
-  expect(labels()).toEqual([['I added it · retry', true], ['Park it, free the slot', false], ['Open', true]]);
+  expect(labels()).toEqual([['I added it · retry', true], ['Park it, free the slot', false], ['Open', false]]);
   previous();
   second();
   previous();

@@ -6,6 +6,8 @@ import { createFanout } from './events-fanout.js';
 import { createStamps } from './events-detail.js';
 import { createNeedTracker } from './events-need.js';
 import { boardFrame, frame, keysOf, locate, owedAfter } from './events-owed.js';
+import { createSpacer, startLook } from './events-run.js';
+import type { FeatureRef } from './events-run.js';
 import type { Target } from './events-owed.js';
 import { createSent, startRecheck } from './events-recheck.js';
 import { onLookupAnswer } from './platform-lookup.js';
@@ -26,6 +28,10 @@ export interface EventHubOptions {
   readonly debounceMs?: number;
   // Default DEFAULT_PING_MS (15000).
   readonly pingMs?: number;
+  // The percent of the context a run has used, so that a change of it is told of; null when it is not known.
+  readonly context?: (project: string, fid: string) => number | null;
+  // Which sub-agents of a run are at work, so that a change of it is told of; empty with none.
+  readonly atWork?: (project: string, fid: string) => string;
 }
 
 export interface EventHub {
@@ -48,6 +54,7 @@ const FEATURE_PATH = /^tasks\/features\/([^/]+)(?:\/|$)/;
 const PHASE_PATH = /^tasks\/stories\/([^/]+)\/phase\.md$/;
 const ISSUE_PATH = /^tasks\/issues\/([^/]+)\.md$/;
 const TASKS_ROOT = /^tasks\/?$/;
+const STEPS_PATH = /^tasks\/features\/([^/]+)\/steps\.jsonl$/;
 
 function targetOf(change: WatchChange): Target | null {
   const { project, relPath } = change;
@@ -101,7 +108,7 @@ function outdated(board: Board, registered: readonly Project[] | undefined): boo
 
 // Builds the board, keeping the newest by the order the builds started (an older build that finishes late never replaces
 // it). One that holds a removed project is never given out: it is built again.
-function createBuilder({ board: source, projects }: EventHubOptions): () => Promise<Board> {
+function createBuilder({ board: source, projects }: EventHubOptions) {
   let newest: { readonly seq: number; readonly board: Board } | null = null;
   let started = 0;
   const build = async (): Promise<Board> => {
@@ -110,13 +117,40 @@ function createBuilder({ board: source, projects }: EventHubOptions): () => Prom
     if (newest === null || seq > newest.seq) newest = { seq, board };
     return outdated(newest.board, projects?.()) ? build() : newest.board;
   };
-  return build;
+  return Object.assign(build, { last: (): Board | undefined => newest?.board });
 }
 
 function startPing(fanout: ReturnType<typeof createFanout>, pingMs: number): NodeJS.Timeout {
   const ping = setInterval(() => fanout.send([': ping\n\n']), pingMs);
   ping.unref?.();
   return ping;
+}
+
+// What a run at work writes, told of apart from the board: see lib/events-run.ts.
+function createRunNews(options: EventHubOptions, fanout: ReturnType<typeof createFanout>, board: () => Board | undefined,
+  changed: (feature: FeatureRef) => void) {
+  const spacer = createSpacer((feature) => fanout.send([frame('detail', feature)]), options.debounceMs ?? DEFAULT_DEBOUNCE_MS);
+  const look = startLook({
+    context: options.context ?? (() => null),
+    atWork: options.atWork ?? (() => ''),
+    board,
+    listening: () => fanout.size() > 0,
+    changed: (feature) => {
+      spacer.notify(feature);
+      changed(feature);
+    },
+  });
+  return {
+    step(change: WatchChange): void {
+      const fid = STEPS_PATH.exec(change.relPath)?.[1];
+      if (fid !== undefined && fanout.size() > 0) spacer.notify({ project: change.project, fid });
+    },
+    seed: look.seed,
+    close(): void {
+      look.stop();
+      spacer.clear();
+    },
+  };
 }
 
 export function createEventHub(options: EventHubOptions): EventHub {
@@ -163,6 +197,8 @@ export function createEventHub(options: EventHubOptions): EventHub {
     flush(target).catch((error: unknown) => console.warn(`events: ${keyOf(target)}: ${(error as Error).message}`));
   });
   const ping = startPing(fanout, options.pingMs ?? DEFAULT_PING_MS);
+  // A commit moves the card too, so the board is looked at again.
+  const news = createRunNews(options, fanout, build.last, ({ project, fid }) => debouncer.notify({ kind: 'feature', project, fid }));
   const recheck = startRecheck(check);
   // The board does not wait for a lookup of PRs, so its answer is a change of its own.
   const stopAnswers = onLookupAnswer((project) => debouncer.notify({ kind: 'project', project }));
@@ -179,13 +215,16 @@ export function createEventHub(options: EventHubOptions): EventHub {
     stamps.join(board, first);
     for (const text of [boardFrame(board), ...needs.join(client, board, known)]) fanout.write(client, text);
     fanout.add(client);
+    if (first) news.seed();
   };
 
   return {
     addClient,
     notify(change) {
       const target = closed ? null : targetOf(change);
-      if (target !== null) debouncer.notify(target);
+      if (target === null) return;
+      news.step(change);
+      debouncer.notify(target);
     },
     clientCount: () => fanout.size(),
     close() {
@@ -194,6 +233,7 @@ export function createEventHub(options: EventHubOptions): EventHub {
       clearInterval(recheck);
       stopAnswers();
       debouncer.clear();
+      news.close();
       fanout.close();
     },
   };

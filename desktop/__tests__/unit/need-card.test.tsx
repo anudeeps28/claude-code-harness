@@ -26,7 +26,7 @@ const stuck = card('docs', 'stuck', 'Search', { lane: 'running', dot: 'stuck', n
 const nameOf = (button: Element) => tidy(button.textContent);
 const isOff = (button: HTMLButtonElement) => button.disabled || button.getAttribute('aria-disabled') === 'true';
 
-test('the three cards and the empty box, only Park can be pressed (AC5, AC12)', async () => {
+test('the three cards and the empty box, only Park and the open buttons can be pressed (AC5, AC12; 6jFMvcxCQQRv25q2 AC6)', async () => {
   const view = await openBoard(board({ needsYou: [asks, gate, stuck] }));
   close = view.worker.close;
   const cards = Array.from(needs().querySelectorAll('article'));
@@ -51,6 +51,11 @@ test('the three cards and the empty box, only Park can be pressed (AC5, AC12)', 
     for (const button of named) {
       if (nameOf(button) === 'Park it, free the slot') {
         expect(isOff(button), 'Park can be pressed').toBe(false);
+        continue;
+      }
+      // The buttons that open the run can be pressed; answering and retrying are not built yet.
+      if (['Open', 'Open chat', 'Review the plan'].includes(nameOf(button))) {
+        expect(isOff(button), `${nameOf(button)} can be pressed`).toBe(false);
         continue;
       }
       expect(button.disabled, `${nameOf(button)} is disabled`).toBe(true);

@@ -23,7 +23,7 @@ export function writeProject(home: string, id: string): string {
   return project;
 }
 
-const git = (folder: string, ...args: string[]): string => {
+export const git = (folder: string, ...args: string[]): string => {
   const options = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'maintenance.auto=false',
     '-c', 'gc.auto=0', '-c', 'core.fsmonitor=false'];
   const run = spawnSync('git', ['-C', folder, ...options, ...args], { encoding: 'utf8' });
@@ -434,12 +434,13 @@ const turnEndingWith = (text: string): readonly object[] => [
   state('idle'),
 ];
 
-// What a build does once it has claimed its Feature: waits for the person, gets stuck on its first story and ends, or
-// just works on.
-export type Build = { readonly waits: string } | { readonly stuckOn: string } | 'works';
+// What a build does once it has claimed its Feature: waits for the person, gets stuck on its first story and ends,
+// just works on, or does what the stand-in's script says.
+export type Build = { readonly waits: string } | { readonly stuckOn: string } | { readonly script: readonly object[] } | 'works';
 
 function stubConfig(build: Build): object {
   if (build === 'works') return { script: [{ claim: true }, { gate: 'never' }] };
+  if ('script' in build) return { script: build.script };
   if ('waits' in build) return { script: [{ claim: true }, ...turnEndingWith(build.waits), { gate: 'never' }] };
   const stuck = { state: ['set', '--feature', '$FID', '--story', build.stuckOn, 'status=stuck'] };
   return { script: [{ claim: true }, stuck, ...turnEndingWith('I am stuck.')] };
@@ -545,4 +546,44 @@ export function writeQueueWorld(home: string, features: readonly QueueFeature[],
       }
     },
   };
+}
+
+export interface RunWorld {
+  readonly project: string;
+  // git's short id of the commit of the first story.
+  readonly sha: string;
+}
+
+// One project, "billing", whose Feature "usage" is being built in a terminal: a real branch with the first story saved,
+// the tests counted on it, and saved steps in the format of worker/README.md's Interface.
+export function writeRunWorld(home: string): RunWorld {
+  const project = path.join(home, 'fixtures', 'billing');
+  fs.mkdirSync(project, { recursive: true });
+  git(project, 'init', '-q', '-b', 'main');
+  writeFile(path.join(project, '.gitignore'), 'tasks/\n');
+  git(project, 'add', '.gitignore');
+  git(project, 'commit', '-q', '-m', 'base');
+  git(project, 'checkout', '-q', '-b', 'feature/usage-work');
+  writeFile(path.join(project, 's10.txt'), 'work\n');
+  git(project, 'add', 's10.txt');
+  git(project, 'commit', '-q', '-m', 'Work\n\nStory: #s10');
+  const sha = git(project, 'rev-parse', '--short', 'HEAD');
+
+  writeFeature(project, 'usage', {
+    title: 'Usage billing', commit: sha, stories: ['committed', 'running:code', 'pending', 'pending', 'pending'],
+  });
+  const state = path.join(project, 'tasks', 'features', 'usage', 'feature-state.md');
+  fs.writeFileSync(state, fs.readFileSync(state, 'utf8').replace(/(story s10: [^\n]*)/, '$1 tests=41/42'));
+  const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+  const step = (n: number, agent: string, saved: string | null, seconds: number) => JSON.stringify({
+    v: 1, n, ts: ago(seconds), run: 'run-1', agent, agentId: agent === 'orchestrator' ? null : `${agent}-${n}`,
+    story: saved === null ? null : 's20', step: saved, kind: 'tool', tool: 'Bash', input: { command: 'npm test' }, result: 'ok',
+    trimmed: false, isError: false, files: [], thinking: null, ms: 10,
+  });
+  writeFile(path.join(project, 'tasks', 'features', 'usage', 'steps.jsonl'), [
+    step(1, 'orchestrator', null, 600), step(2, 'story-builder', 'tests', 500), step(3, 'suite-runner', 'red', 260),
+    step(4, 'story-builder', 'code', 2),
+  ].map((line) => `${line}\n`).join(''));
+  fs.writeFileSync(path.join(home, 'projects.json'), JSON.stringify({ projects: [{ id: 'billing', path: project }] }));
+  return { project, sha };
 }

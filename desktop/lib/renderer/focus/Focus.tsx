@@ -21,14 +21,13 @@ export interface FocusProps {
   // The decision last shown; null before the first.
   readonly kept: Kept | null;
   readonly onKeep: (kept: Kept | null) => void;
-  readonly onOpen: (run: string) => void;
 }
 
 // What a screen reader is told after a move.
 const spoken = ({ project, title, need }: BoardCard, at: number, count: number): string =>
   `${at + 1} of ${count}. ${kindName(need)}, ${project} · ${title}. ${need === null ? title : need.text}`;
 
-export function Focus({ board, address, revision, scope, kept, onKeep, onOpen }: FocusProps) {
+export function Focus({ board, address, revision, scope, kept, onKeep }: FocusProps) {
   const shown = shownOn(board, scope);
   const count = shown.needs.length;
   const place = placeOf(shown.needs, kept);
@@ -56,7 +55,7 @@ export function Focus({ board, address, revision, scope, kept, onKeep, onOpen }:
         : <Decision card={card} at={place} count={count} onAt={move} />}
       <p className="sr-only" role="status">{said !== undefined && said.key === key ? said.words : ''}</p>
       <div className="focus-lower">
-        <RunningList cards={shown.columns.running} slots={board.slots} onOpen={onOpen} />
+        <RunningList cards={shown.columns.running} slots={board.slots} />
         <SinceYouLeft address={address} project={shown.scope} revision={revision} />
       </div>
     </div>

@@ -4,6 +4,10 @@ import path from 'node:path';
 import { HttpError } from './http-json.js';
 import { loadFeature } from './board-files.js';
 import type { FeatureFacts } from './board-files.js';
+import type { BoardCard } from './board-types.js';
+import { runParts } from './detail-run.js';
+import type { RunParts } from './detail-run.js';
+import type { AtWork } from './at-work.js';
 import { checkedFolder, readFeatureText } from './feature-file.js';
 import { gateOf } from './gate.js';
 import type { GateView } from './gate.js';
@@ -26,7 +30,7 @@ export interface FeatureCommit {
   readonly story?: string;
 }
 
-export interface FeatureDetail {
+export interface FeatureDetail extends RunParts {
   readonly fid: string;
   readonly title: string;
   readonly branch: string;
@@ -125,28 +129,44 @@ async function changesOf(cwd: string, base: string, branch: string): Promise<Bra
   return branchChanges(cwd, base, branch);
 }
 
-const percentOf = ({ tokens, window }: { tokens: number; window: number }): FeatureDetail['contextUsed'] =>
-  ({ percent: Math.round((tokens / window) * 100), tokens, window });
+export interface Tokens {
+  readonly tokens: number;
+  readonly window: number;
+}
 
-// `fid` must already be checked against the id pattern. 404 when the Feature has no folder.
-export async function featureDetail(
-  project: Project,
-  fid: string,
-  workerRuns: ReadonlySet<string> = new Set(),
-  context: { readonly tokens: number; readonly window: number } | null = null,
-  saved?: RunEntry,
-  signs: Omit<RunSigns, 'project'> = {},
-): Promise<FeatureDetail> {
-  const folder = checkedFolder(project.path, 'features', fid);
-  if (folder.dir === null) throw new HttpError(404, `unknown feature: ${fid}`);
-  const dir = folder.dir;
-  const loaded = loadFeature(project.path, project.id, fid);
-  const facts = loaded.value;
-  const header = facts?.state.header ?? {};
+export const percentOf = ({ tokens, window }: Tokens): number => Math.round((tokens / window) * 100);
+
+// What the worker knows of the Feature beyond its files; each is left out where it knows nothing.
+export interface DetailOptions {
+  readonly workerRuns?: ReadonlySet<string>;
+  readonly context?: Tokens | null;
+  readonly saved?: RunEntry | undefined;
+  readonly signs?: Omit<RunSigns, 'project'>;
+  readonly card?: BoardCard | undefined;
+  readonly resumes?: boolean;
+  readonly atWork?: readonly AtWork[] | null;
+}
+
+interface Found {
+  readonly facts: FeatureFacts | null;
+  readonly proof: Proof | null;
+  // The facts put right by the proof.
+  readonly right: FeatureFacts | null;
+  readonly ownRun: boolean;
+  readonly warnings: readonly string[];
+}
+
+async function foundOf(project: Project, fid: string, { workerRuns, signs = {} }: DetailOptions): Promise<Found> {
+  const { value: facts, warnings } = loadFeature(project.path, project.id, fid);
   const proof = facts === null ? null : await peekProof(project, facts);
-  const ownRun = workerRuns.has(`${project.id}/${fid}`);
   const right = facts === null || proof === null
     ? facts : putRight(facts, proof, hasStarted(facts, { ...signs, project: project.id }, proof));
+  return { facts, proof, right, ownRun: workerRuns?.has(`${project.id}/${fid}`) === true, warnings };
+}
+
+// What the branch and the plan's files say.
+async function workOf(project: Project, fid: string, dir: string, { facts, right }: Found) {
+  const header = facts?.state.header ?? {};
   const stories = storiesOf(right);
   const base = header.base ?? '';
   const branch = header['feature-branch'] ?? '';
@@ -155,26 +175,36 @@ export async function featureDetail(
   const changes = await changesOf(cwd, base, branch);
   const plan = readText(path.join(dir, 'plan.md'));
   const started = startedOf(dir, facts?.log ?? []);
+  const commits = await commitsOf(cwd, base, branch, stories);
+  const warnings = [changes.reason, plan.warning, started.warning].filter((why) => why !== undefined);
   return {
-    fid,
-    title: header.title ?? '',
-    branch,
-    base,
-    started: started.started,
-    stories,
-    commits: await commitsOf(cwd, base, branch, stories),
-    plan: { version: numbers[numbers.length - 1] ?? 0, text: plan.text },
-    changes: changes.changes,
+    detail: {
+      fid, title: header.title ?? '', branch, base, started: started.started, stories, commits,
+      plan: { version: numbers[numbers.length - 1] ?? 0, text: plan.text }, changes: changes.changes,
+    },
+    warnings: [...warnings, ...planWarnings(project.path, fid)],
+  };
+}
+
+// `fid` must already be checked against the id pattern. 404 when the Feature has no folder.
+export async function featureDetail(project: Project, fid: string, options: DetailOptions = {}): Promise<FeatureDetail> {
+  const { dir } = checkedFolder(project.path, 'features', fid);
+  if (dir === null) throw new HttpError(404, `unknown feature: ${fid}`);
+  const found = await foundOf(project, fid, options);
+  const { facts, proof, right, ownRun } = found;
+  const work = await workOf(project, fid, dir, found);
+  const { context = null, saved, signs = {}, card, resumes = false, atWork = null } = options;
+  const live = signs.live?.get(`${project.id}/${fid}`);
+  return {
+    ...work.detail,
     readOnly: right !== null && startedInTerminal(right, workBegun(facts as FeatureFacts, proof), ownRun),
-    contextUsed: context !== null && ownRun ? percentOf(context) : null,
+    contextUsed: context !== null && ownRun ? { percent: percentOf(context), tokens: context.tokens, window: context.window } : null,
     gate: gateOf(project, fid, saved),
-    questions: questionsOf(project.path, fid).questions.map(({ id, kind, text, options, answer }) => ({ id, kind, text, options, answer })),
-    warnings: [
-      ...loaded.warnings,
-      ...(changes.reason === undefined ? [] : [changes.reason]),
-      ...(plan.warning === undefined ? [] : [plan.warning]),
-      ...(started.warning === undefined ? [] : [started.warning]),
-      ...planWarnings(project.path, fid),
-    ],
+    questions: questionsOf(project.path, fid).questions.map(({ id, kind, text, options: offered, answer }) =>
+      ({ id, kind, text, options: offered, answer })),
+    ...runParts({
+      projectDir: project.path, facts: right, proof, commits: work.detail.commits, card, saved, signs: { resumes, atWork, live },
+    }),
+    warnings: [...found.warnings, ...work.warnings],
   };
 }
