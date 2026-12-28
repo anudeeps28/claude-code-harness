@@ -332,6 +332,8 @@ test('at the end of a long run the way back, the status and the agents stay in r
       expect(await covered(rows(page, 'echo call-250z')), `the last step at ${width}`).toBe(0);
       const agent = screen(page).getByRole('button', { name: 'Peek at story-builder, view only', exact: true });
       if (width > 700) {
+        const topOf = async (part: string) => (await screen(page).locator(part).boundingBox())!.y;
+        expect(await topOf('.run-side'), `the agents beside the session at ${width}`).toBe(await topOf('.run-centre'));
         const pageAt = await page.evaluate(() => window.scrollY);
         await scrollColumnTo(agent);
         await expect(agent, `an agent at ${width}`).toBeInViewport({ ratio: 1 });

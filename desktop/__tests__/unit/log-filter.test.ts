@@ -197,6 +197,8 @@ function cleaningCost(text: string): number {
 
 // Too short a time to say anything about how it grows: Windows counts in steps of 16 ms.
 const CHEAP = 100;
+// There a measured time may be one whole step short.
+const CLOCK_STEP = process.platform === 'win32' ? 16 : 0;
 
 test('cleaning hostile text of 260 KB takes under a second of processor time, growing in step with the text (AC3)', () => {
   for (const piece of ['key="\\"', 'password: \'\\\'', 'token:', 'Authorization: Basic ', 'Error: ', 'password : ', 'Authorization: ', 'password\\":\\"', '\\',
@@ -223,7 +225,9 @@ test('cleaning hostile text of 260 KB takes under a second of processor time, gr
         large = Math.min(large, cleaningCost(text(260)));
       }
       expect(large, `${what}: ms of processor time`).toBeLessThan(1_000);
-      if (large > CHEAP) expect(large, `${what}: ms for four times the text of ${small} ms`).toBeLessThan(8 * small);
+      if (large > CHEAP) {
+        expect(large, `${what}: ms for four times the text of ${small} ms`).toBeLessThan(8 * (small + CLOCK_STEP));
+      }
     }
   }
 });

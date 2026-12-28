@@ -140,6 +140,8 @@
 .glance {
   box-sizing: border-box;
   flex: 1 1 230px;
+  /* Else a column's own scrollbar, where it takes room, widens it past its line: it would stand above the session. */
+  min-width: 0;
   max-width: 270px;
   background: var(--rail);
 }
