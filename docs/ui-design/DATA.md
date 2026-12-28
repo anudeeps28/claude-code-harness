@@ -22,8 +22,8 @@
 
 ## 2. Version 1 items still NEW
 
-1. **Slots and queue scheduler** (Settings → Parallel slots, default 5). Starts up to N `/implement <fid>` sessions in Electron's main process and keeps the ordered queue.
-2. **Feature-to-feature dependencies.** A `depends-on:` header line in feature-state.md. **Changed in v2:** a dependent starts only when its dependency is **merged** in full and you said that it is finished, not when it reaches its PR.
+1. **Slots and queue scheduler** (Settings → Parallel slots, default 5). Starts up to N `/implement <fid>` sessions in the worker, which keeps the ordered queue.
+2. **Feature-to-feature dependencies.** The `blocked_by:` line of the feature's `tasks/issues/<fid>.md`. **Changed in v2:** a dependent starts only when its dependency is **merged** in full and you said that it is finished, not when it reaches its PR.
 3. **Per-step log for Dig deeper:** `tasks/features/<fid>/steps.jsonl`, `{ts, agent, story, step, tool, input, result, files}`. Reasoning text comes from the session transcript.
 4. **Messages to the orchestrator:** an inbox the orchestrator reads at each step boundary. See §3.2 for read receipts.
 5. **PR watcher:** see §3.8 for the new rules.

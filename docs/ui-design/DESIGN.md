@@ -335,5 +335,5 @@ As version 1 (real buttons, links and labelled inputs; `aria-label` on icon butt
 | B5 | "Sent · read at its next step" → "Read" |
 | B6 | Proof per acceptance check; proof removal by history setting |
 | B7 | Accept all recommended |
-| B8 | Review panel size, re-check results, saved to GitHub, Not done, follow-up feature, main-changed card |
+| B8 | Review panel size, re-check results, saved to GitHub, Not done, stories left (asked, no follow-up feature), main-changed card |
 | — | Mac / Windows wording; Electron |
