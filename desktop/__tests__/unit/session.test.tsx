@@ -158,7 +158,9 @@ test('a run with no saved steps says why, over its events under the story divide
 });
 
 test('a run with saved steps never says its steps are not saved (AC3)', async () => {
-  await openSession({ steps: STEPS, detail: { activity: [event(2, 'Usage billing started story 1')] } }, closers);
+  // A run started in a terminal, the only kind the sentence is said of, whose saved steps reach its last event.
+  const activity = [event(2, 'Usage billing started story 1')];
+  await openSession({ card: inTerminal, steps: STEPS, detail: { readOnly: true, activity } }, closers);
   await tab('Session');
   await until(() => expect(rowsWith('npm test -- meter')).toHaveLength(1));
   expect(words()).not.toContain(TERMINAL);
