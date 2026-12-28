@@ -5,6 +5,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { App } from '../../lib/renderer/App.js';
+import { openSession, tab } from './support/session-worker.js';
 
 function onSystem(platform: 'macOS' | 'Windows'): void {
   Object.defineProperty(window.navigator, 'userAgentData', { value: { platform }, configurable: true });
@@ -115,6 +116,28 @@ test('no prototype-only control (AC4)', () => {
       .flatMap((e) => [nameOf(e), e.getAttribute('title') ?? '']);
     expect(names.filter((n) => /^(Mac|Windows)$|platform wording|review toggle|simulat/i.test(n))).toEqual([]);
     unmount();
+  }
+});
+
+test('no prototype-only control on the run screen either, and what is not built yet is greyed (AC1)', async () => {
+  const closers: (() => Promise<void>)[] = [];
+  try {
+    await openSession({}, closers);
+    // The tabs and the composer are there, so what is missing below is missing on purpose.
+    await tab('Session');
+    await waitFor(() => expect(document.querySelector('textarea'), 'the composer').not.toBeNull(), { timeout: 3_000 });
+    const main = part('main');
+    expect(tidy(main.textContent)).not.toMatch(/Simulate the merge|\(prototype\)/i);
+    const names = buttonsIn(main).map(nameOf);
+    expect(names).toEqual(expect.arrayContaining(['Send', 'Side chat: ask without interrupting the run']));
+    expect(names.filter((n) => /review toggle|simulat/i.test(n))).toEqual([]);
+    for (const later of buttonsIn(main).filter((b) => /^(Send|Side chat|Pause|Park|Dig deeper|See them over time)/.test(nameOf(b)))) {
+      expect(later.disabled, `${nameOf(later)} is disabled`).toBe(true);
+      expect(later.getAttribute('title'), nameOf(later)).toBe('Not available yet');
+    }
+  } finally {
+    cleanup();
+    for (const close of closers) await close();
   }
 });
 

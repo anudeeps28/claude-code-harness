@@ -168,7 +168,7 @@ interface Commit {
   readonly story?: string;
 }
 
-const INTERFACE_KEYS = ['agents', 'base', 'branch', 'card', 'changes', 'commits', 'contextUsed', 'featureLine', 'fid', 'gate', 'plan', 'questions', 'readOnly', 'started', 'stories', 'tests', 'title', 'warnings'];
+const INTERFACE_KEYS = ['activity', 'agents', 'base', 'branch', 'card', 'changes', 'commits', 'contextUsed', 'featureLine', 'fid', 'gate', 'plan', 'questions', 'readOnly', 'started', 'stories', 'tests', 'title', 'todo', 'warnings'];
 
 function stateText(header: Readonly<Record<string, string>>, stories: readonly string[]): string {
   const base: Record<string, string> = { feature: 'F1', title: 'Detail feature', 'plan-approved': 'yes', base: 'main', 'feature-branch': 'feature/F1-x', phase: 'coding', 'gate-shown': 'yes' };
@@ -231,7 +231,7 @@ test('the detail has exactly the Interface keys; a deleted branch gives changes 
   const { worker } = await startOn(folder, home);
   try {
     const live = await getDetail(worker);
-    assert.deepEqual(Object.keys(live).sort(), INTERFACE_KEYS, 'the keys are the 18 of the Interface');
+    assert.deepEqual(Object.keys(live).sort(), INTERFACE_KEYS, 'the keys are the 20 of the Interface');
     assert.ok(live.changes !== null, 'the branch exists: changes are there');
     assert.equal(live.contextUsed, null, 'a Feature with no run of this worker has no context count');
 

@@ -86,3 +86,21 @@ export function EyeIcon() {
     </svg>
   );
 }
+
+// A row that opens (prototype line 599) and the composer's side chat (prototype line 672).
+export function ChevronIcon() {
+  return (
+    <svg className="chev" width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+      <path d="M3.5 2l3 3-3 3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function SideChatIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M1.5 3.5h9v6h-5l-2.5 2v-2h-1.5z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+      <path d="M12.5 6.5h2v6h-1.5v2l-2.5-2h-3.5v-1" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+    </svg>
+  );
+}

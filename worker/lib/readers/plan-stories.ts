@@ -29,6 +29,20 @@ function outsideFences(lines: readonly string[]): readonly string[] {
   return outside;
 }
 
+const INTERFACE = /^\*\*Interface changes:\*\*\s*(.*)$/;
+const NOTHING = /^["']?none\b/i;
+
+// Whether the plan's section of this story changes an Interface.
+export function changesInterface(text: string, sid: string): boolean {
+  const lines = outsideFences(text.split(/\r?\n/));
+  const from = lines.findIndex((line) => PLAN_STORY.exec(line)?.[1] === sid);
+  if (from < 0) return false;
+  const rest = lines.slice(from + 1);
+  const to = rest.findIndex((line) => line.startsWith('## '));
+  const said = rest.slice(0, to < 0 ? undefined : to).flatMap((line) => INTERFACE.exec(line)?.[1] ?? [])[0];
+  return said !== undefined && said !== '' && !NOTHING.test(said);
+}
+
 // The lines of the Feature's plan.md; none when it cannot be read.
 export function planLines(projectDir: string, fid: string): readonly string[] {
   const folder = checkedFolder(projectDir, 'features', fid);

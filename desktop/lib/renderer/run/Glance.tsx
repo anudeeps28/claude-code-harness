@@ -19,21 +19,23 @@ export function Glance({ detail }: { readonly detail: FeatureDetail }) {
   const today = useToday();
   return (
     <aside className="glance" aria-label="At a glance">
-      <h2>At a glance</h2>
-      <dl className="num">
-        {factsOf(detail, today).map(([name, value]) => (
-          <div key={name} className="glance-fact">
-            <dt>{name}</dt>
-            <dd title={value}>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <div className="glance-rule" />
-      <h2>After the PR</h2>
-      <p>
-        The run stops at the PR. Once everything is merged, the feature moves to Merged, and a day later to Completed.
-        If another feature waits for this one, you are asked whether it is finished before it can complete.
-      </p>
+      <div className="run-stick">
+        <h2>At a glance</h2>
+        <dl className="num">
+          {factsOf(detail, today).map(([name, value]) => (
+            <div key={name} className="glance-fact">
+              <dt>{name}</dt>
+              <dd title={value}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <div className="glance-rule" />
+        <h2>After the PR</h2>
+        <p>
+          The run stops at the PR. Once everything is merged, the feature moves to Merged, and a day later to Completed.
+          If another feature waits for this one, you are asked whether it is finished before it can complete.
+        </p>
+      </div>
     </aside>
   );
 }

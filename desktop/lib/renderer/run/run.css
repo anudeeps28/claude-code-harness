@@ -14,6 +14,10 @@
 }
 
 .run-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -129,6 +133,7 @@
   display: flex;
   flex: 1;
   flex-wrap: wrap;
+  container-type: inline-size;
 }
 
 .run-side,
@@ -136,21 +141,70 @@
   box-sizing: border-box;
   flex: 1 1 230px;
   max-width: 270px;
-  padding: 20px 16px;
   background: var(--rail);
 }
 
+/* What stays in sight does not move with the page, so the browser must not hold the reader's place by it. */
+.run-bar,
+.run-tabs,
+.run-side,
+.glance {
+  overflow-anchor: none;
+}
+
+/* The app's rail stands beside all of it and reaches to the end of the page: held by its foot, the page would go down
+   with every row that opens at the end. */
+.app:has(.content-run) .rail {
+  overflow-anchor: none;
+}
+
 .run-side {
+  border-right: 1px solid var(--line);
+}
+
+/* What the two side columns hold. Beside the session it stays in view and, when taller than the window below the
+   run bar, scrolls by itself; useBars puts it under the bar. */
+.run-stick {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 24px;
-  border-right: 1px solid var(--line);
+  padding: 20px 16px;
+}
+
+.glance .run-stick {
+  gap: 14px;
+}
+
+/* The columns are 230, 500 and 230 wide at least: from 730 the left one stands beside the session, and from 960
+   both do. Narrower, they stack and are ordinary. */
+@container (min-width: 730px) {
+  .run-side .run-stick {
+    position: sticky;
+    top: 0;
+    overflow-y: auto;
+  }
+}
+
+@container (min-width: 960px) {
+  .glance .run-stick {
+    position: sticky;
+    top: 0;
+    overflow-y: auto;
+  }
 }
 
 .run-centre {
   flex: 999 1 500px;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  padding: 20px;
+}
+
+/* What stands in the middle with no tabs around it. */
+.run-alone {
+  margin-top: 20px;
+  padding: 0 20px;
 }
 
 .run-note {
@@ -288,13 +342,24 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
   min-height: 44px;
   padding: 6px 8px;
+  border: 0;
   border-radius: 8px;
+  background: transparent;
   color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.agent-main {
+.agent:hover {
+  background: var(--raised);
+}
+
+.agent-on,
+.agent-on:hover {
   background: var(--sel);
 }
 
@@ -330,7 +395,7 @@
 }
 
 /* On the chosen row's ground the dimmest colour is too faint. */
-.agent-main .agent-line { color: var(--muted); }
+.agent-on .agent-line { color: var(--muted); }
 .agent-live .agent-line { color: var(--blueText); }
 .agent-ask .agent-line { color: var(--amberText); }
 
@@ -340,9 +405,6 @@
 }
 
 .glance {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
   border-left: 1px solid var(--line);
 }
 

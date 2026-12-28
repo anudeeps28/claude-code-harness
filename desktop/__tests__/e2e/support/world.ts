@@ -40,6 +40,8 @@ interface Feature {
   readonly stories?: readonly string[];
   // The stories' ids, where they are not s10, s20 and so on.
   readonly sids?: readonly string[];
+  // When each story started.
+  readonly started?: readonly string[];
   readonly minutesAgo?: number;
   readonly commit?: string;
   readonly log?: readonly string[];
@@ -61,7 +63,8 @@ export function writeFeature(project: string, fid: string, f: Feature): void {
   const stories = (f.stories ?? ['pending', 'pending']).map((story, i) => {
     const [status, step] = story.split(':');
     const commit = status === 'committed' ? ` commit=${f.commit ?? 'aaaaaaa'}` : '';
-    return `story ${f.sids?.[i] ?? `s${i + 1}0`}: status=${status}${step ? ` step=${step}` : ''} title=Story title ${i + 1} blockers=${commit} attempts=0`;
+    const started = f.started?.[i] ? ` started=${f.started[i]}` : '';
+    return `story ${f.sids?.[i] ?? `s${i + 1}0`}: status=${status}${step ? ` step=${step}` : ''} title=Story title ${i + 1} blockers=${commit} attempts=0${started}`;
   });
   writeFile(path.join(dir, 'feature-state.md'), [
     `# Feature state — ${fid}`, '', `feature: ${fid}`, `title: ${f.title}`, 'run-mode: autonomous',

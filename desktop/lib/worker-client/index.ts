@@ -11,4 +11,8 @@ export type { Board, BoardCard, CardDot, Counts, NeedKind, Started, StoryBarStat
 export { asActivity } from './activity.js';
 export type { Activity, ActivityEvent, ActivityKind } from './activity.js';
 export { asDetail } from './detail.js';
-export type { AgentRow, AgentState, FeatureDetail, LineEntry, LineState } from './detail.js';
+export type { AgentRow, AgentState, FeatureChanges, FeatureDetail, FeatureStory, LineEntry, LineState, Todo } from './detail.js';
+export { asStepPage, stepsPath } from './steps.js';
+export type { StepRecord } from './steps.js';
+export { openRunStream } from './run-stream.js';
+export type { RunNews } from './run-stream.js';

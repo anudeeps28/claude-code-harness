@@ -1,4 +1,5 @@
-// The worker's event stream, GET /api/events: read with fetch, and opened again by itself when it is lost.
+// The worker's event streams: read with fetch, and opened again by itself when one is lost. Here are the reading both
+// streams share and the app's own stream, GET /api/events; run-stream.ts follows one Feature's run.
 import { checkAddress } from './address.js';
 import { readFrames } from './frames.js';
 import { createKnown, type Known } from './known.js';
@@ -23,6 +24,13 @@ export interface EventStream {
   readonly close: () => void;
 }
 
+export interface Connection {
+  readonly url: string;
+  // The worker has taken the connection.
+  readonly onOpen?: () => void;
+  readonly onEvent: (event: StreamEvent) => void;
+}
+
 type StreamHeaders = Readonly<Record<string, string>>;
 
 const FIRST_WAIT_MS = 1_000;
@@ -39,10 +47,11 @@ const TIMERS: StreamClock = {
 
 // Reads one connection to its end; `heard` is told of every piece that arrives, pings too.
 async function read(
-  url: string, headers: StreamHeaders, signal: AbortSignal, heard: () => void, onEvent: StreamListener['onEvent'],
+  { url, onOpen, onEvent }: Connection, headers: StreamHeaders, signal: AbortSignal, heard: () => void,
 ): Promise<void> {
   const response = await fetch(url, { signal, headers });
   if (!response.ok || response.body === null) throw new Error(`the worker refused the stream (status ${response.status})`);
+  onOpen?.();
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let rest = '';
@@ -54,6 +63,68 @@ async function read(
     rest = frames.rest;
     frames.events.forEach(onEvent);
   }
+}
+
+// `connection` and `headers` are asked for each connection. Nothing is told after `close`.
+export function keepOpen(
+  connection: () => Connection, onLost: () => void, clock: StreamClock = TIMERS,
+  headers: () => StreamHeaders = () => ({}),
+): EventStream {
+  let closed = false;
+  let wait = FIRST_WAIT_MS;
+  // Ends what is going on now: a connection, or the wait for the next one.
+  let stop: () => void = () => undefined;
+
+  const connect = (): void => {
+    const controller = new AbortController();
+    let silence: () => void = () => undefined;
+    let over = false;
+    const end = (): void => {
+      over = true;
+      silence();
+      controller.abort();
+    };
+    const lose = (): void => {
+      if (over) return;
+      end();
+      const delay = wait;
+      wait = Math.min(wait * 2, LONGEST_WAIT_MS);
+      stop = clock.after(delay, connect);
+      onLost();
+    };
+    const listen = (): void => {
+      silence();
+      silence = clock.after(SILENCE_MS, lose);
+    };
+    const heard = (): void => {
+      wait = FIRST_WAIT_MS;
+      listen();
+    };
+    stop = end;
+    listen();
+    const { url, onOpen, onEvent } = connection();
+    const told: Connection = {
+      url,
+      onOpen: () => {
+        if (!closed) onOpen?.();
+      },
+      onEvent: (event) => {
+        if (!closed) onEvent(event);
+      },
+    };
+    read(told, headers(), controller.signal, heard).then(lose, (error: unknown) => {
+      if (!over) console.warn("The worker's event stream was lost:", error);
+      lose();
+    });
+  };
+
+  connect();
+  return {
+    close: () => {
+      closed = true;
+      stop();
+    },
+  };
 }
 
 // The address of the stream, with the needs already known once there was a greeting.
@@ -81,57 +152,15 @@ export function openStream(
   headers: () => StreamHeaders = () => ({}),
 ): EventStream {
   const worker = checkAddress(address);
-  let closed = false;
-  let wait = FIRST_WAIT_MS;
-  // Ends what is going on now: a connection, or the wait for the next one.
-  let stop: () => void = () => undefined;
-
-  const connect = (): void => {
-    const controller = new AbortController();
-    let silence: () => void = () => undefined;
-    let over = false;
-    const end = (): void => {
-      over = true;
-      silence();
-      controller.abort();
-    };
-    const lose = (): void => {
-      if (over) return;
-      end();
-      const delay = wait;
-      wait = Math.min(wait * 2, LONGEST_WAIT_MS);
-      stop = clock.after(delay, connect);
-      listener.onLost();
-    };
-    const listen = (): void => {
-      silence();
-      silence = clock.after(SILENCE_MS, lose);
-    };
-    const heard = (): void => {
-      wait = FIRST_WAIT_MS;
-      listen();
-    };
-    stop = end;
-    listen();
+  // A closed stream notes nothing: what it had not read is announced to the next one.
+  const connection = (): Connection => {
     const ids = known.asked();
     const note = noting(known, ids === null);
-    // A closed stream notes nothing: what it had not read is announced to the next one.
     const onEvent = (event: StreamEvent) => {
-      if (closed) return;
       note(event);
       listener.onEvent(event);
     };
-    read(streamUrl(worker, ids), headers(), controller.signal, heard, onEvent).then(lose, (error: unknown) => {
-      if (!over) console.warn("The worker's event stream was lost:", error);
-      lose();
-    });
+    return { url: streamUrl(worker, ids), onEvent };
   };
-
-  connect();
-  return {
-    close: () => {
-      closed = true;
-      stop();
-    },
-  };
+  return keepOpen(connection, listener.onLost, clock, headers);
 }

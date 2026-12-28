@@ -242,6 +242,14 @@ function parseNumstat(text: string, cutOff: boolean): readonly BranchFile[] {
   });
 }
 
+// The person's git settings may not change what a diff looks like: the screen finds each file's section by these lines.
+const DIFF_SETTINGS = [
+  'core.quotepath=off', 'diff.interHunkContext=0', 'diff.context=3', 'diff.orderFile=/dev/null', 'diff.relative=false',
+  'diff.suppressBlankEmpty=false', 'diff.algorithm=myers',
+].flatMap((setting) => ['-c', setting]);
+// Said on the command, these also beat diff.noprefix, diff.mnemonicPrefix and diff.submodule.
+const DIFF_SHAPE = ['--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', '--submodule=short'];
+
 const none = (reason: string): BranchChanges => ({ changes: null, reason });
 
 // The ref the branch's changes are measured from: `base`, or origin's `base` once the branch holds a merge of
@@ -266,8 +274,10 @@ export async function branchChanges(dir: string, base: string, branch: string): 
   const exists = await runGit(dir, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
   if (exists.code !== 0) return none(`branch ${branch} no longer exists`);
   const range = `${await compareBase(dir, base, branch)}...${ref}`;
-  const numstat = await runGit(dir, ['-c', 'core.quotepath=off', 'diff', '--numstat', '--no-textconv', '--no-renames', '--end-of-options', range, '--']);
-  const patch = await runGitBytes(dir, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--end-of-options', range, '--']);
+  const diff = (...what: readonly string[]) => [...DIFF_SETTINGS, 'diff', ...what, ...DIFF_SHAPE, '--end-of-options', range, '--'];
+  const numstat = await runGit(dir, diff('--numstat'));
+  // The same names and the same pairing as the numstat, so every file row finds its own section.
+  const patch = await runGitBytes(dir, diff('--patch'));
   if (numstat.code !== 0 || patch.code !== 0) return none(`git could not compare ${base} and ${branch}`);
   const truncated = patch.stdout.length > PATCH_CAP || patch.overflow || numstat.overflow === true;
   return {

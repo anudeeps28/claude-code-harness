@@ -1,6 +1,8 @@
 // The Feature detail behind GET /api/features/<project>/<fid>.
 import fs from 'node:fs';
 import path from 'node:path';
+import { featureActivity } from './activity.js';
+import type { ActivityEvent } from './activity.js';
 import { HttpError } from './http-json.js';
 import { loadFeature } from './board-files.js';
 import type { FeatureFacts } from './board-files.js';
@@ -20,6 +22,8 @@ import type { Proof } from './proof.js';
 import { startedInTerminal, workBegun } from './board-classify.js';
 import { hasStarted } from './board-place.js';
 import type { RunSigns } from './board-place.js';
+import { runTodo } from './run-todo.js';
+import type { RunTodo } from './run-todo.js';
 import type { BranchChanges } from './git.js';
 import { copyNumbers, planWarnings } from './plan-versions.js';
 import type { Project } from './projects.js';
@@ -46,6 +50,10 @@ export interface FeatureDetail extends RunParts {
   readonly gate: GateView;
   readonly questions: readonly Question[];
   readonly warnings: readonly string[];
+  // The steps of the story being built; null outside a story.
+  readonly todo: RunTodo | null;
+  // This Feature's events, oldest first.
+  readonly activity: readonly ActivityEvent[];
 }
 
 type Stories = FeatureDetail['stories'];
@@ -206,5 +214,7 @@ export async function featureDetail(project: Project, fid: string, options: Deta
       projectDir: project.path, facts: right, proof, commits: work.detail.commits, card, saved, signs: { resumes, atWork, live },
     }),
     warnings: [...found.warnings, ...work.warnings],
+    todo: runTodo(right?.state.stories ?? [], work.detail.plan.text),
+    activity: facts === null ? [] : featureActivity(project.id, facts),
   };
 }

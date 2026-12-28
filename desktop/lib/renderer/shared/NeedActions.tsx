@@ -7,6 +7,7 @@ import { Button } from './Button.js';
 import { NotYet } from './NotYet.js';
 import { OpenRun } from './openRun.js';
 import { ParkButton } from './ParkButton.js';
+import { answerWords, RETRY } from './need-words.js';
 import { keyOf } from './shown.js';
 
 type Need = NonNullable<BoardCard['need']>;
@@ -24,7 +25,7 @@ const KINDS: Readonly<Record<NeedKind, { readonly name: string; readonly actions
   planGate: { name: 'Plan gate', actions: [{ label: 'Review the plan', className: 'primary-amber', opens: true }] },
   stuck: {
     name: 'Stuck',
-    actions: [{ label: 'I added it · retry', className: 'primary' }, { label: 'Park it, free the slot', parks: true }, { label: 'Open', opens: true }],
+    actions: [{ label: RETRY, className: 'primary' }, { label: 'Park it, free the slot', parks: true }, { label: 'Open', opens: true }],
   },
   finished: { name: 'Is it finished?', actions: [] },
   waiting: { name: 'Waiting on you', actions: [{ label: 'Open', opens: true }] },
@@ -37,13 +38,11 @@ export const kindName = (need: BoardCard['need']): string => (need === null ? 'N
 
 type Answer = Need['answers'][number];
 
-const words = ({ label, recommended }: Answer): string => (recommended ? `${label} · recommended` : label);
-
 // An answer to "Is it finished?" goes to the worker, naming the question that was on the card.
 function answerButton({ project, fid }: BoardCard, need: Need, answer: Answer) {
-  if (need.kind !== 'finished') return <NotYet key={answer.id} className="need-button">{words(answer)}</NotYet>;
+  if (need.kind !== 'finished') return <NotYet key={answer.id} className="need-button">{answerWords(answer)}</NotYet>;
   const route = `${answer.id === 'yes' ? 'finished' : 'more'}?need=${encodeURIComponent(need.ids?.[0] ?? '')}`;
-  return <ActionButton key={answer.id} className="need-button" label={words(answer)} path={routeOf(project, fid, route)} />;
+  return <ActionButton key={answer.id} className="need-button" label={answerWords(answer)} path={routeOf(project, fid, route)} />;
 }
 
 function actionButton(card: BoardCard, { label, className, parks, opens }: Action, openRun: (run: string) => void) {

@@ -89,6 +89,10 @@ function projectEvents(project: Project): readonly Timed[] {
   });
 }
 
+// All the events of one Feature, oldest first, from the log the caller has read already.
+export const featureActivity = (project: string, facts: FeatureFacts): readonly ActivityEvent[] =>
+  [...eventsOf(project, facts)].sort((a, b) => b.at - a.at).reverse().map((timed) => timed.event);
+
 // The newest events of these projects, newest first.
 export function recentActivity(projects: readonly Project[]): readonly ActivityEvent[] {
   return projects

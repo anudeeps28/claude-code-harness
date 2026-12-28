@@ -306,3 +306,47 @@ test('unwrapGitLauncher resolves cmd or bin launchers to the sibling real git bi
     cleanup(root);
   }
 });
+
+// A branch with each kind of file that has no lines, or a name git treats with care.
+function repoOfKinds(): string {
+  const folder = makeFolder(tempDir('worker-git-'), 'proj');
+  const put = (name: string, text: string | Buffer) => fs.writeFileSync(path.join(folder, name), text);
+  git(folder, ['init', '-q', '-b', 'main']);
+  put('old name.txt', 'one\ntwo\nthree\n');
+  put('gone.txt', 'gone\n');
+  put('script.sh', 'echo hi\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['commit', '-q', '-m', 'base']);
+  git(folder, ['checkout', '-q', '-b', 'feature/x']);
+  git(folder, ['mv', 'old name.txt', 'new name.txt']);
+  fs.rmSync(path.join(folder, 'gone.txt'));
+  put('empty.txt', '');
+  put('logo.bin', Buffer.from([0, 1, 2, 0, 255]));
+  put('café über.txt', 'sample\n');
+  git(folder, ['add', '-A']);
+  git(folder, ['update-index', '--chmod=+x', 'script.sh']);
+  git(folder, ['commit', '-q', '-m', 'kinds']);
+  return folder;
+}
+
+test("the person's git settings do not take a file's section out of the patch (AC5)", async () => {
+  const folder = repoOfKinds();
+  try {
+    const settings = [
+      ['diff.noprefix', 'true'], ['diff.mnemonicPrefix', 'true'], ['diff.submodule', 'log'], ['diff.interHunkContext', '50'],
+      ['diff.orderFile', 'no-such-order-file'], ['diff.external', 'no-such-program'], ['diff.algorithm', 'histogram'],
+      ['diff.context', '0'], ['diff.suppressBlankEmpty', 'true'], ['diff.relative', 'true'], ['color.diff', 'always'],
+    ];
+    for (const [name, value] of settings) git(folder, ['config', name as string, value as string]);
+    const result = await branchChanges(folder, 'main', 'feature/x');
+    assert.ok(result.changes, `changes are given: ${result.reason ?? ''}`);
+    const names = result.changes.files.map((file) => file.path);
+    assert.deepEqual([...names].sort(), [
+      'café über.txt', 'empty.txt', 'gone.txt', 'logo.bin', 'new name.txt', 'old name.txt', 'script.sh',
+    ].sort());
+    const lines = result.changes.patch.split('\n');
+    assert.deepEqual(names.filter((name) => !lines.includes(`diff --git a/${name} b/${name}`)), [], 'names with no section');
+  } finally {
+    cleanup(path.dirname(folder));
+  }
+});

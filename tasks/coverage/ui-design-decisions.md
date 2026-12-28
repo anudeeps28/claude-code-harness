@@ -141,7 +141,7 @@ F13 6j2VQj7wVmmf5Mq2 · F14 6j2VQmJ8Qxv2MRP2
 | V2.6 | the New project install screen lists every file it adds (`.claude/`, `tasks/`, the `docs/` house rules, self-check and branding files, the CLAUDE.md pointer); | story 55 (#6j2Vjxx67G88vcmR) AC3 | |
 | V2.7 | board and Focus answer buttons get `aria-pressed`; | story 32 (#6j2VjHHXPjJMgQG2) AC3 | |
 | V2.8 | v1 details the prototype still has (Plan v4 bar, comment on a plan line, "Writing the plan" | story 33 (#6j2VjJHh8qJjhQw2) AC5 | |
-| V2.9 | chat change chips, peek composer wording | story 24 (#6j2VRX4JVGrRFvMR) AC5 | |
+| V2.9 | chat change chips, peek composer wording | peek composer wording: story 24 (#6j2VRX4JVGrRFvMR) AC2; chat change chips: #6j2VjJHh8qJjhQw2 (Feature F7) | |
 | V2.10 | faded Merged cards) are kept; | story 22 (#6j2VRV43PRxxjf5R) AC4 | |
 | V2.11 | prototype-only controls (Simulate the merge, Mac/Windows toggle) are dropped; | story 21 (#6j2VRR7FwxjhFjq2) AC4 | |
 | V2.12 | principle "asks every question at once at the plan gate, then straight to the PR" still holds. | story 33 (#6j2VjJHh8qJjhQw2) AC6 | |
