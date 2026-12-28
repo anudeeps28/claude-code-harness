@@ -30,6 +30,9 @@ async function peekAt(page: Page, name: string): Promise<void> {
 
 type Size = readonly [number, number];
 
+// The content of a window on a small CI display is at most about 645 high: a taller one asked for never comes.
+const HIGH = 640;
+
 async function resize(app: OpenApp, page: Page, [width, height]: Size): Promise<void> {
   await app.app.evaluate(({ BrowserWindow }, size) => {
     BrowserWindow.getAllWindows()[0]!.setContentSize(size[0]!, size[1]!);
@@ -303,10 +306,10 @@ const toEnd = (page: Page) => page.evaluate(() => {
 });
 
 test('at the end of a long run the way back, the status and the agents stay in reach (AC3)', async () => {
-  await onTabs({ size: [1440, 838] }, async (page, _world, _requests, app) => {
+  await onTabs({ size: [1440, HIGH] }, async (page, _world, _requests, app) => {
     await expect(rows(page, 'echo call-250z')).toHaveCount(1, SOON);
     await colours(page, 'light');
-    for (const size of [[1440, 838], [1000, 700], [700, 700]] as const) {
+    for (const size of [[1440, HIGH], [1000, HIGH], [700, HIGH]] as const) {
       const [width] = size;
       await resize(app, page, size);
       await toEnd(page);
@@ -331,7 +334,7 @@ test('at the end of a long run the way back, the status and the agents stay in r
 });
 
 test('in a narrow window a run opens at the end of its session, not past it (AC3)', async () => {
-  await onTabs({ size: [700, 700] }, async (page) => {
+  await onTabs({ size: [700, HIGH] }, async (page) => {
     await expect(rows(page, 'echo call-250z')).toBeInViewport({ ratio: 1, ...SOON });
     await expect(box(page), 'the composer').toBeInViewport({ ratio: 1 });
     await expect(screen(page).getByRole('heading', { name: 'At a glance' })).not.toBeInViewport();
@@ -339,7 +342,7 @@ test('in a narrow window a run opens at the end of its session, not past it (AC3
 });
 
 test('a row reached by keyboard is not behind a bar (AC3)', async () => {
-  await onTabs({ size: [1000, 700] }, async (page) => {
+  await onTabs({ size: [1000, HIGH] }, async (page) => {
     const last = rows(page, 'echo call-250z').locator('summary');
     await expect(last).toBeVisible(SOON);
     await last.focus();
@@ -422,7 +425,8 @@ test('someone at the end is taken along to a new step, and an opened row stays w
     await expect(followed, 'the new step is in sight').toBeInViewport({ ratio: 1, ...SOON });
     const summary = followed.locator('summary');
     await summary.click();
-    await expect(followed.getByText(/output line 12/)).toBeVisible();
+    // In its detail: the row itself says "output line 1" right before a time, which may start with a 2.
+    await expect(followed.locator('pre', { hasText: 'output line 12' })).toBeVisible();
     const y = (await summary.boundingBox())!.y;
     go('two');
     await expect(rows(page, 'echo followed-4z'), 'the later steps').toHaveCount(1, SOON);
@@ -514,7 +518,7 @@ test('in a narrow window what is read below the session stays while running comm
 test('in a narrow window someone at the end of the session stays there while running commands come and go (AC8)', async () => {
   await onBuild(250, async (followed) => {
     const { page, app } = followed;
-    await resize(app, page, [700, 700]);
+    await resize(app, page, [700, HIGH]);
     await screen(page).locator('.run-centre').evaluate((element) => element.scrollIntoView({ block: 'end' }));
     await expect(rows(page, 'echo call-250z')).toBeInViewport(SOON);
     await runHeld(followed, HELD);
@@ -540,7 +544,7 @@ async function holdScrollEvents(page: Page): Promise<() => Promise<void>> {
 test('someone at the end is still taken along when a step is drawn before the scroll event of the row that went (AC8)', async () => {
   await onBuild(250, async (followed) => {
     const { page, app } = followed;
-    await resize(app, page, [1440, 838]);
+    await resize(app, page, [1440, HIGH]);
     await expect(rows(page, 'echo call-250z')).toBeInViewport({ ratio: 1, ...SOON });
     expect(await pageBelow(page), 'companion: it is the end of the page').toBeLessThanOrEqual(1);
     // More than one command: after a single one the browser itself takes the page back to where it was.
@@ -561,7 +565,7 @@ const underBar = (target: Locator) => target.evaluate((element) => {
 });
 
 test('where the columns stack, an agent reached by keyboard is not behind the run bar (AC3)', async () => {
-  await onTabs({ size: [700, 700] }, async (page) => {
+  await onTabs({ size: [700, HIGH] }, async (page) => {
     const before = screen(page).locator('button.agent').first();
     const agent = screen(page).getByRole('button', { name: 'Peek at story-builder, view only', exact: true });
     await expect(agent).toBeVisible(SOON);

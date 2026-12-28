@@ -30,7 +30,7 @@ test('the Parked row stands below the columns, two entries side by side, one bel
     await expect(second).toContainText('Parked by you · 1 of 3 stories done');
     await expect(titleRow(page)).toContainText('2 parked');
     const width = async (pixels: number) => {
-      await app.app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 800), pixels);
+      await app.app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]!.setContentSize(w, 640), pixels);
       await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(pixels);
     };
     for (const theme of ['first', 'second']) {
@@ -246,7 +246,7 @@ test('a parked entry pauses the Feature that started although it waits for it (A
     const entry = parkedEntry(page, 'Sign-in');
     await expect(entry).toContainText('Dark mode has started already · Parked by you · 1 of 2 stories done');
     const pause = entry.getByRole('button', { name: 'Pause Dark mode' });
-    await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(700, 800));
+    await app.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(700, 640));
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(700);
     const inside = await boxOf(entry);
     for (const button of [pause, resume(entry)]) {

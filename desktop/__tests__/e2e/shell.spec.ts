@@ -208,7 +208,7 @@ test('the rail stacks on a narrow window (AC7)', async () => {
     // Gives the width the window took: a display narrower than the one asked for may hold it back.
     const setWidth = (width: number) => opened.app.evaluate(({ BrowserWindow }, w) => {
       const window = BrowserWindow.getAllWindows()[0]!;
-      window.setContentSize(w, 700);
+      window.setContentSize(w, 640);
       return window.getContentSize()[0]!;
     }, width);
     const shows = (width: number) => expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
