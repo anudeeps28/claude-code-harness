@@ -220,7 +220,7 @@ test('a hostile base or branch is refused: no git option is applied, only the sa
   } finally {
     await worker.stop();
     cleanAll(folder, home);
-    fs.rmSync(out, { recursive: true, force: true });
+    cleanup(out);
   }
 });
 
@@ -353,7 +353,7 @@ test('a feature-worktree outside the project is not used: git runs in the projec
     await worker.stop();
     cleanAll(folder, home);
     cleanAll(other, tempHome());
-    fs.rmSync(plain, { recursive: true, force: true });
+    cleanup(plain);
   }
 });
 
@@ -557,6 +557,6 @@ test("detail after a merge of main lists only the Feature's commits and changes"
   } finally {
     await worker.stop();
     cleanAll(folder, home);
-    fs.rmSync(root, { recursive: true, force: true });
+    cleanup(root);
   }
 });

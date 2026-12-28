@@ -169,6 +169,8 @@ export function branchPrs(project: string) {
     ': > "$here/on/$$"',
     'ls "$here/on" | wc -l >> "$here/counts.log"',
     'if [ -f "$here/slow" ]; then sleep "$(cat "$here/slow")"; fi',
+    // Held until released, a minute at most, so that a test that fails leaves nothing behind for good.
+    'i=0; while [ -f "$here/hold" ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done',
     'rm -f "$here/on/$$"',
     'if [ -f "$here/fail" ]; then echo \'{"error": "the lookup failed"}\' >&2; exit 1; fi',
     'name="$(echo "$1" | tr / _)"',
@@ -187,6 +189,10 @@ export function branchPrs(project: string) {
       '',
     ].join('\n')),
     slow: (seconds: number): void => flag('slow', String(seconds)),
+    // Keeps every lookup from answering while it is on.
+    hold: (on: boolean): void => flag('hold', on ? '' : null),
+    // How many lookups have not ended yet; a folder cannot be deleted under one of them on Windows.
+    running: (): number => (fs.existsSync(at('on')) ? fs.readdirSync(at('on')).length : 0),
     calls: (): readonly string[] => linesOf(at('calls.log')),
     // How many were on at once, for each call.
     counts: (): readonly number[] => linesOf(at('counts.log')).map(Number),

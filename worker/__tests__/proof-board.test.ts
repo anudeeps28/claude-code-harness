@@ -299,6 +299,7 @@ test('AC11 forty finished Features cost one git call and no lookup', async (t) =
   const platforms = [branchPrs(first), branchPrs(second)];
   for (const platform of platforms) platform.slow(1);
   const asked = () => platforms.flatMap((p) => p.calls()).sort();
+  const running = () => platforms.reduce((sum, p) => sum + p.running(), 0);
   const home = tempHome();
   writeProjectsFile(home, [{ id: 'first', path: first }, { id: 'second', path: second }]);
   const userHome = tempDir('worker-user-');
@@ -326,15 +327,20 @@ test('AC11 forty finished Features cost one git call and no lookup', async (t) =
     assert.ok(counts.every((n) => n <= 4), `at most 4 at once, saw ${counts.join(',')}`);
 
     // A new worker with nothing kept: the first board shows the forty without waiting for any lookup.
+    await settles(running, 0, 'no lookup is on when the first worker is stopped');
     await worker.stop();
     fs.rmSync(path.join(home, 'pull-requests.json'), { force: true });
-    for (const platform of platforms) platform.slow(8);
+    for (const platform of platforms) platform.hold(true);
     worker = await start();
     const from = Date.now();
     assert.equal(await doneColumns(), finished.length);
     assert.ok(Date.now() - from < 7000, `the first board took ${Date.now() - from} ms`);
     assert.deepEqual(asked().filter((branch) => branch.includes('/done')), [], 'a finished one is never asked about');
+    // Released and waited for, so that nothing holds a script when the folders are deleted.
+    for (const platform of platforms) platform.hold(false);
+    await settles(() => [asked().length, running()], [building.length * 2, 0], 'every lookup has ended');
   } finally {
+    for (const platform of platforms) platform.hold(false);
     await worker.stop();
     cleanup(path.dirname(home), userHome, path.dirname(first), path.dirname(trace));
   }

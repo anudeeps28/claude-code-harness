@@ -13,7 +13,20 @@ export const desktopDir = path.resolve(path.dirname(fileURLToPath(import.meta.ur
 export const repoRoot = path.resolve(desktopDir, '..');
 
 export const tempDir = (prefix: string): string => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-export const removeDir = (dir: string): void => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+// On Windows a program that is still ending holds its files, and maxRetries does not cover every call inside rmSync.
+export function removeDir(dir: string): void {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(code) || Date.now() >= deadline) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    }
+  }
+}
 
 // A project with no Feature yet, listed in the home's projects.json.
 export function writeProject(home: string, id: string): string {

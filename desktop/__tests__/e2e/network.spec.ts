@@ -24,6 +24,8 @@ test("the board is read with a pass made from the worker's key, and the page and
       const page = await opened.app.firstWindow();
       const board = page.locator('main section[aria-label="Board"]');
       await expect(board).toBeVisible();
+      // The address names the worker only once the app is connected.
+      await expect(page.getByText('Connected', { exact: true })).toBeVisible();
       const key = fs.readFileSync(file, 'utf8').trim();
       expect(key).toMatch(/^[0-9a-f]{64}$/);
       const address = new URLSearchParams(new URL(page.url()).hash.slice(1)).get('worker');

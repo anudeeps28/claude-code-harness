@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { git, request, tempDir } from './helpers.js';
+import { cleanup, git, request, tempDir } from './helpers.js';
 import { startRig, writeFeature } from './run-helpers.js';
 import { waitFor } from './sse.js';
 import { answers, calls, DONE, INIT, page, RUNNING_AT_CODE, savedRecords, savedUpTo, says, stepFrames, stepProject, stepsFile, SUB, thinks } from './step-helpers.js';
@@ -169,7 +169,7 @@ test('AC1 in a Feature worktree the files changed are paths relative to the work
     ]);
   } finally {
     await rig.dispose();
-    fs.rmSync(path.dirname(worktree), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    cleanup(path.dirname(worktree));
   }
 });
 

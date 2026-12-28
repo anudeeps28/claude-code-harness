@@ -3,7 +3,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { tempDir, workerCommand } from './helpers.js';
+import { cleanup, tempDir, workerCommand } from './helpers.js';
 
 export interface Crash {
   // 'thrown' and 'rejected': once asked to, nobody catches it. 'at-start': the start itself fails.
@@ -98,7 +98,7 @@ export async function startCrashable(home: string, crash?: Crash, extra: Readonl
     remove: async () => {
       if (child.exitCode === null && child.signalCode === null) child.kill();
       await ended;
-      fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+      cleanup(folder);
     },
   };
 }

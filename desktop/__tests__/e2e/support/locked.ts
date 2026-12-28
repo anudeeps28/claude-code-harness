@@ -97,6 +97,8 @@ const wasStopped = (app: ElectronApplication, url: string) =>
     .some((s) => s.url === u && s.prevented), url);
 
 export async function expectNoNavigation(app: ElectronApplication, page: Page, port: number): Promise<void> {
+  // Read only once the app is connected: until then it moves its own address from state=starting to state=ready.
+  await expect(page.getByText('Connected', { exact: true }), 'the window says Connected').toBeVisible();
   const before = page.url();
   await watchNavigations(app);
   for (const url of [`http://127.0.0.1:${port}/navigated`, 'app://elsewhere/']) {
