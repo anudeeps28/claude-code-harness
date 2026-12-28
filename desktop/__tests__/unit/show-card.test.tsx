@@ -5,6 +5,7 @@ import { createElement } from 'react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { App } from '../../lib/renderer/App.js';
 import { board, boardWorker, card, column, counts, needs, one, project, tidy } from './support/board-worker.js';
+import { liveWorker } from './support/live-worker.js';
 
 let close: (() => Promise<void>) | undefined;
 beforeEach(() => window.localStorage.clear());
@@ -147,4 +148,55 @@ test('after a click, neither a reload of the page nor a worker restart jumps bac
   await until(() => expect(needs().querySelectorAll('article')).toHaveLength(1), 10_000);
   await wait(1_000);
   still();
+});
+
+const calm = card('shop', 'umbrellas', 'Pretend umbrella rental', { lane: 'running', dot: 'live' });
+// The boards before and after the umbrellas ask.
+const CALM = board({ ...WORLD, needsYou: [], running: [calm, settled] });
+const ASKING = board({ ...WORLD, needsYou: [waiting], running: [settled] });
+const inRunning = () => Array.from(column('Running').querySelectorAll('button'))
+  .find((b) => tidy(b.textContent).includes('Pretend umbrella rental'))!;
+
+// The app on that board after a click on the umbrellas' notification, before the next board has come.
+async function clickedOver(first: typeof CALM) {
+  const worker = await liveWorker(first);
+  close = worker.close;
+  window.location.hash = worker.ready;
+  render(createElement(App));
+  await until(onBoard, 10_000);
+  await until(() => expect(worker.streams()).toBe(1));
+  act(() => { window.location.hash = `${worker.ready}&card=${encodeURIComponent('shop/umbrellas')}`; });
+  return (next: typeof CALM) => {
+    worker.set(next);
+    worker.send('board', next);
+  };
+}
+
+test('a click before the board has the need: the Needs-you card gets the keyboard once it comes (AC2)', async () => {
+  const send = await clickedOver(CALM);
+  await until(() => expect(document.activeElement, 'companion: shown in its column first').toBe(inRunning()));
+  send(ASKING);
+  await until(() => expect(needs().querySelectorAll('article')).toHaveLength(1));
+  const found = one('article', needs());
+  await until(() => expect(found.contains(document.activeElement), 'the card has the keyboard').toBe(true), 1_000);
+  expect(found.classList.contains('is-moved'), 'the blue outline').toBe(true);
+});
+
+test('a click just before the need is settled: the card in its column gets the keyboard (AC2)', async () => {
+  const send = await clickedOver(ASKING);
+  await until(() => expect(document.activeElement, 'companion: the Needs-you card first').toBe(one('article', needs())));
+  send(CALM);
+  await until(() => expect(needs().querySelectorAll('article')).toHaveLength(0));
+  await until(() => expect(document.activeElement, 'the card has the keyboard').toBe(inRunning()), 1_000);
+});
+
+test('a need that comes after a click takes the keyboard from nothing the person went to (AC2)', async () => {
+  const send = await clickedOver(CALM);
+  await until(() => expect(document.activeElement, 'companion: the card had it').toBe(inRunning()));
+  const theirs = page.getByRole('button', { name: 'Focus' });
+  act(() => theirs.focus());
+  send(ASKING);
+  await until(() => expect(needs().querySelectorAll('article'), 'companion: the need came').toHaveLength(1));
+  await wait(300);
+  expect(document.activeElement).toBe(theirs);
 });

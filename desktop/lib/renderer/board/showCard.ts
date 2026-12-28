@@ -39,18 +39,43 @@ function useAskedCard() {
   return [asked, () => setAsked(null)] as const;
 }
 
+const elementOf = ({ place, key }: Pointed): HTMLElement | undefined =>
+  Array.from(document.querySelectorAll<HTMLElement>('[data-place]'))
+    .find((element) => element.getAttribute('data-place') === `${place}:${key}`);
+
+// The card of that name where the board has it now: one that needs you has its own card there, and a need settled
+// meanwhile leaves the one in its column.
+function findCard(board: Board, name: string): { readonly card: BoardCard; readonly place: Pointed['place'] } | undefined {
+  const named = (card: BoardCard) => keyOf(card) === name;
+  const needing = board.columns.needsYou.find(named);
+  if (needing !== undefined) return { card: needing, place: 'need' };
+  const card = Object.values(board.columns).flat().find(named);
+  return card === undefined ? undefined : { card, place: 'card' };
+}
+
 // Scrolls to the card, gives it the keyboard and marks it for a while.
 function useOutline(target: Pointed | null, done: () => void): void {
   useLayoutEffect(() => {
     if (target === null) return undefined;
-    const place = `${target.place}:${target.key}`;
-    const found = Array.from(document.querySelectorAll<HTMLElement>('[data-place]'))
-      .find((element) => element.getAttribute('data-place') === place);
+    const found = elementOf(target);
     found?.scrollIntoView?.({ block: 'center' });
     found?.focus({ preventScroll: true });
     const timer = setTimeout(done, SHOWN_MS);
     return () => clearTimeout(timer);
   }, [target]);
+}
+
+// A notification can come before the board that has its need, and a need can be settled just after the click: while the
+// card is outlined, a board that has it in the other place takes the outline and the keyboard there. Not when the
+// person has gone on to something else.
+function useFollowed(board: Board | undefined, target: Pointed | null, follow: (target: Pointed) => void): void {
+  // Read while rendering: after the change is drawn, a card that went has already lost the keyboard.
+  const held = target !== null && elementOf(target)?.contains(document.activeElement) === true;
+  useLayoutEffect(() => {
+    if (!held || target === null || board === undefined) return;
+    const place = findCard(board, target.key)?.place;
+    if (place !== undefined && place !== target.place) follow({ key: target.key, place });
+  }, [board]);
 }
 
 // `reveal` brings the Board to the front; its card is undefined when the board has none of that name. Waits for
@@ -60,14 +85,12 @@ export function useShownCard(board: Board | undefined, reveal: (card: BoardCard 
   const [target, setTarget] = useState<Pointed | null>(null);
   useEffect(() => {
     if (asked === null || board === undefined) return;
-    const named = (card: BoardCard) => keyOf(card) === asked.name;
-    // One that needs you has its own card there; a need settled meanwhile leaves the one in its column.
-    const needing = board.columns.needsYou.find(named);
-    const card = needing ?? Object.values(board.columns).flat().find(named);
-    reveal(card);
-    setTarget(card === undefined ? null : { key: asked.name, place: needing === undefined ? 'card' : 'need' });
+    const found = findCard(board, asked.name);
+    reveal(found?.card);
+    setTarget(found === undefined ? null : { key: asked.name, place: found.place });
     answered();
   }, [asked, board]);
+  useFollowed(board, target, setTarget);
   useOutline(target, () => setTarget(null));
   return target;
 }
