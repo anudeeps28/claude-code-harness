@@ -2,12 +2,17 @@
 // (story 6jFMvcxCQQRv25q2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { BoardCard } from '../lib/board-types.js';
+import type { Proof } from '../lib/proof.js';
 import { runAgents } from '../lib/run-agents.js';
+import { runState } from '../lib/run-state.js';
+import type { RunSigns } from '../lib/run-state.js';
 import type { Worker } from './helpers.js';
 import { cleanAll, startOn } from './detail-helpers.js';
 import { accepted, until } from './control-helpers.js';
-import { built, cardSaying, queue } from './queue-helpers.js';
-import { claimFeature, saveFirstRun, startRig } from './run-helpers.js';
+import { BUSY, taken, WRITING } from './gate-helpers.js';
+import { built, cardSaying, eventually, queue } from './queue-helpers.js';
+import { claimFeature, runProject, saveFirstRun, startRig, writeTask } from './run-helpers.js';
 import type { Rig } from './run-helpers.js';
 import { runDetail, runRepo, saveStory, writeState, writeSteps } from './run-screen-helpers.js';
 import type { AgentRow, State } from './run-screen-helpers.js';
@@ -261,4 +266,56 @@ test('AC1 in a run that is stuck, a sub-agent in its first command is not one th
   assert.deepEqual(shown(agents, 'orchestrator'), ['todo', 'no new step']);
   assert.deepEqual(shown(agents, 'story-builder'), ['todo', 'no new step']);
   assert.deepEqual(shown(agents, 'suite-runner'), ['todo', 'not used yet']);
+});
+
+const PLANNER = { parent_tool_use_id: 'toolu_plan', subagent_type: 'implement-planner-agent', agent_id: 'agent-p' };
+
+test('AC1 a planning run the worker drives reads as working, with and without a sub-agent', async () => {
+  const project = runProject('proj', {});
+  writeTask(project, 'F1');
+  const stories = JSON.stringify([{ id: 'S1', title: 'First story', state: 'OPEN', blockers: [] }]);
+  const script = [
+    ...BUSY,
+    { write: 'tasks/features/$FID/stories.json', text: stories },
+    { state: ['init', '--feature', '$FID', '--title', 'Planned feature', '--stories', 'tasks/features/$FID/stories.json'] },
+    { gate: 'plan' },
+    calls('toolu_plan', 'Agent', { prompt: 'plan' }),
+    calls('t1', 'Bash', { command: 'echo one' }, PLANNER),
+    { gate: 'never' },
+  ];
+  const rig = await startRig({ stub: { script }, projects: { proj: project } });
+  try {
+    await taken(rig.worker.port, 'F1', 'plan');
+    assert.equal((await cardSaying(rig.worker.port, 'proj', 'F1', WRITING)).column, 'upNext');
+    // 404 until the run has made the Feature's folder.
+    await eventually(async () => ((await agentsOf(rig.worker).catch(() => [])).length > 0 ? true : undefined), 'the detail has its agents');
+
+    const alone = await agentsOf(rig.worker);
+    assert.deepEqual(shown(alone, 'orchestrator'), ['live', 'working']);
+
+    rig.stub.signal('plan');
+    const planning = await agentsWhen(rig.worker, (a) => a.some((r) => r.agent === 'implement-planner-agent' && r.state === 'live'));
+    assert.deepEqual(shown(planning, 'orchestrator'), ['live', 'handed off to implement-planner-agent']);
+    assert.deepEqual(shown(planning, 'implement-planner-agent'), ['live', 'working']);
+    const line = (await runDetail(rig.worker)).featureLine!;
+    assert.deepEqual(line.map((e) => e.state), ['todo', 'todo', 'gate', 'gate', 'gate'], 'no story reads as being built');
+  } finally {
+    await rig.dispose();
+  }
+});
+
+test('AC1 a card in Up next is moving exactly while the worker drives a run of it', () => {
+  // Its story and its dot say a build is on: in Up next neither counts.
+  const card = {
+    lane: 'upNext', control: null, need: null, dot: 'live', stale: false, stories: [{ sid: 'S1', title: 'a', bar: 'inProgress' }],
+  } as unknown as BoardCard;
+  const proof = { openPr: null, byLog: false, stories: [], there: [] } as unknown as Proof;
+  const moving = (of: BoardCard, signs: RunSigns) => runState(of, proof, signs).moving;
+
+  assert.equal(moving(card, { atWork: [] }), true, 'driven, with no sub-agent at work');
+  assert.equal(moving(card, { atWork: [{ agent: 'story-builder', agentId: 'agent-1' }] }), true, 'driven, with one');
+  assert.equal(moving(card, { atWork: null }), false, 'the worker drives none');
+  assert.equal(moving(card, {}), false, 'nothing is known of a run');
+  assert.equal(moving({ ...card, control: 'paused' }, { atWork: [] }), false, 'paused wins');
+  assert.equal(moving({ ...card, need: { kind: 'planGate' } } as unknown as BoardCard, { atWork: [] }), false, 'what it asks wins');
 });

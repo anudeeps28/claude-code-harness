@@ -38,9 +38,10 @@ function haltedOf({ control, need, dot, stale }: BoardCard, { resumes, live }: R
   return stale ? 'no new step' : null;
 }
 
-// A card in Up next has no build on, whatever its stories say: the board's rule for where a card stands.
+// A card in Up next has no build on, whatever its stories say (the board's rule for where a card stands): only a run
+// the worker drives now, such as a planning run, works on it.
 function working(card: BoardCard, { atWork }: RunSigns): boolean {
-  if (card.lane === 'upNext') return false;
+  if (card.lane === 'upNext') return Array.isArray(atWork);
   return (atWork?.length ?? 0) > 0 || card.dot === 'live' || card.stories.some((s) => s.bar === 'inProgress');
 }
 

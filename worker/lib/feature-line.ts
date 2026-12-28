@@ -47,14 +47,15 @@ function doneWords(story: StoryState | undefined, commits: LineSource['commits']
   return commits.find(({ sha }) => commit.startsWith(sha) || sha.startsWith(commit))?.sha ?? commit.slice(0, 7);
 }
 
-function storyShown(bar: BoardStory['bar'], story: StoryState | undefined, { run, commits }: LineSource): Shown {
+function storyShown(bar: BoardStory['bar'], story: StoryState | undefined, { card, run, commits }: LineSource): Shown {
   if (bar === 'done') return shown('done', doneWords(story, commits));
   if (run.leftOut) return shown('todo', 'left out');
   if (bar === 'question') return shown('ask', run.asks === 'waiting' ? 'waiting on you' : 'question waiting');
   if (bar === 'stuck') return shown('stuck', 'stuck');
   if (bar === 'empty') return shown('todo', story?.status === 'held' ? 'held' : 'next');
   const step = STEP_WORDS[story?.['step'] ?? ''] ?? 'in progress';
-  return run.moving ? shown('live', step) : shown('todo', run.halted ?? 'not running');
+  // What moves a card in Up next is no build: it is being planned, or its build is only starting.
+  return run.moving && card.lane !== 'upNext' ? shown('live', step) : shown('todo', run.halted ?? 'not running');
 }
 
 function storyEntries(source: LineSource): readonly LineEntry[] {

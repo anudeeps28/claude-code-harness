@@ -1,6 +1,10 @@
 // The feature line of the detail: plan gate, each story, review panel, Prove it, PR (story 6jFMvcxCQQRv25q2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import type { FeatureFacts } from '../lib/board-files.js';
+import type { BoardCard } from '../lib/board-types.js';
+import { featureLine } from '../lib/feature-line.js';
+import type { Proof } from '../lib/proof.js';
 import { git } from './helpers.js';
 import type { Worker } from './helpers.js';
 import { cleanAll, startOn } from './detail-helpers.js';
@@ -153,4 +157,17 @@ test('AC1 a story that the Yes left out reads "left out"', async () => {
     assert.deepEqual([line[3]!.state, line[3]!.sub], ['todo', 'left out']);
     assert.deepEqual(states(line).slice(4), ['done', 'done', 'done']);
   });
+});
+
+test('AC1 a card in Up next shows no story as being built, also while its run is moving', () => {
+  const line = featureLine({
+    facts: {
+      state: { header: { phase: 'planning' }, stories: [{ sid: 'S1', status: 'running', step: 'code' }] }, log: [], checksDone: 0,
+    } as unknown as FeatureFacts,
+    commits: [],
+    card: { lane: 'upNext', stories: [{ sid: 'S1', title: 'Add alpha', bar: 'inProgress' }] } as unknown as BoardCard,
+    proof: { openPr: null } as unknown as Proof,
+    run: { merged: false, leftOut: false, inPr: false, moving: true, halted: null, asks: null },
+  });
+  assert.deepEqual([line[1]!.state, line[1]!.sub], ['todo', 'not running']);
 });
