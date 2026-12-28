@@ -115,6 +115,7 @@ e2e gate → PR, with one stop for you at the plan gate (a stop at every step wi
 - `--autonomous` — fully unattended: the plan gate approves itself when it has nothing to ask; an interface change is always something to ask, so with any question (a scope reading or an interface change above all) it stops like any run. NOT `--quick`.
 - `--rework <PR#>` — mode selector (not additive): re-enter an already-open, rejected PR, merge its review comments with optional typed feedback, fix on the same branch, and push so the PR updates. Its own explicit autonomous entry point.
 - `--resume <id>` — carry on a stopped run from its saved step (and review round); a committed story is never redone.
+- `--add '<what you want>'` — with a Feature id: put a story into a Feature whose plan is approved, also after its PR was merged. You approve it at a plan gate like any other, and merged stories are never built again.
 - `--standalone` — build a story or bug that has no parent Feature.
 - `--tdd` — kept for old commands; every story is test first (tests, red, then code), so it changes nothing.
 - `--no-ship` — run everything up to the PR, then stop before any git step.
@@ -210,6 +211,7 @@ flowchart LR
 | Build one story, bug or issue | `/implement #42 --standalone` |
 | Build a whole story or issue (always test-first) | `/implement #42 --standalone` |
 | Carry on a run that stopped part-way | `/implement --resume <id>` |
+| Add a story to a Feature | `/implement <feature-id> --add 'export the invoices as PDF'` |
 | Get a queue of small fixes shipped before a demo | `/hackathon` |
 | Adversarially evaluate code before opening a PR | `/evaluate` |
 | Debug a hard or recurring bug | `/debug` (or `/diagnose`) |

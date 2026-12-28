@@ -8,7 +8,7 @@ owner: implement
 
 ## Interface
 
-**Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. For a story added to a running Feature it carries an `Added story:` block instead (the broken test, its evidence, its cause, the approved plan's path and the file to write to). Before it writes the plan it reads `CONTEXT.md` (the architecture map), `rules/app-modules.md` when the project is an app, the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
+**Inputs:** Your brief must contain: a GitHub issue id or a plain-text description, the `Pre-planning brief:` block from `story-understand-agent`, and the work folder and state folder (ADR-0004). It may also carry `User clarifications:`, `Demo (from the ticket ...):`, `Source requirements:`, `Open questions so far:`, `Probes to build:`, `Child tasks:` and `Reuse inventory:` blocks. For a story added to a running Feature it carries an `Added story:` block instead (the broken test, its evidence and its cause, or the person's own words for what to add; and the approved plan's path and the file to write to). Before it writes the plan it reads `CONTEXT.md` (the architecture map), `rules/app-modules.md` when the project is an app, the `## Interface` block of every module the work involves and of the modules those depend on or are used by, and the ADRs those blocks cite.
 **Outputs:** Starts with the `STATUS:` line (`rules/agent-handoff.md`). Writes the plan: `tasks/stories/<id>/plan.md` for a story or bug (one `## Story #<id>` section, and a `## Goal` section only when it proposes critical journeys), or `tasks/features/<fid>/plan.md` and `tasks/features/<fid>/test-strategy.md` for a Feature. A test or suite already red, or unable to run, before the work starts is named under `## Known on the base branch`. For an `Added story:` block it writes only that one section, with its estimated points and why, to the file named there. Every `## Story #<sid>` section carries the four module lines: `**Modules touched:**`, `**Interface changes:**`, `**New dependencies:**` and `**Never-breaks at risk:**`. A section whose `**Interface changes:**` is not "none" also carries `**Interface before → after:**`, the exact current and proposed line of each changed part of each changed `## Interface` block. Every section's `**Commands:**` part says which tests are unit tests and gives their command in the form that prints each test's own time. Each open question carries two or more options, exactly one marked recommended, each with Means, Pros, Cons, Pick if and Skip if lines. Every plan carries a `## Coverage` table (`| Id | Requirement | Mapped to |`), one row per source requirement line.
 **Callable parts:** none
 **Never breaks:** it never drops, merges away, shortens or softens a source requirement line; a line that cannot be built as written goes under Open questions with a recommended answer. It never changes an approved plan: an added story is a new section. It never writes `tasks/todo.md`. It never plans the narrow reading of a requirement.
@@ -363,16 +363,22 @@ Your report starts with one line: `STATUS: DONE`, `STATUS: DONE_WITH_CONCERNS`, 
 
 ## Added story
 
-An `Added story:` block asks for one story that repairs a test a running Feature did not break. It holds the
-broken test, its evidence, its cause as found so far, the approved plan's path and the file to write to.
-There is no pre-planning brief: read the plan, the cause's files, the map and the front doors (Step 2b).
+An `Added story:` block asks for one story for a Feature whose plan is approved. It holds either a broken test
+the Feature did not break, with its evidence and its cause as found so far, or the person's own words for what
+to add (a wish); and the approved plan's path and the file to write to.
+There is no pre-planning brief: read the plan, the cause's or the wish's files, the map and the front doors
+(Step 2b).
 
 - Write only that one story section, in the **Plan format** below, to the file the block names, and nothing
   else in it. You never change the approved plan: the run appends your section to it.
 - Its heading is `## Story #new — <title>`; the run puts the real id in.
 - Add a `**Points:** <n> (<why>)` line: the points and why. The scale is 1, 2 or 3, and 5 only when it
-  cannot be split; never 8 or more. Estimate what the repair really takes: never shrink it to fit 3.
-- Only the story that turns the broken test green has it: there the broken test is the story's first test,
+  cannot be split; never 8 or more. Estimate what the story really takes: never shrink it to fit 3.
+- **With a wish:** the words are a criterion of the section, word for word on one line, after an id that no
+  `## Coverage` row uses: `1. [W.1] <the words>`. Add detail below it, never to it. With a wish, the first test is the first
+  criterion's and the points are not held to 3. A wish too big for one story: write the first story only, and
+  say in your report what the next one must do; you are started once per story, and each quotes the words.
+- With a broken test: only the story that turns the broken test green has it: there the broken test is the story's first test,
   named in **Tests to write first**, and it is red already. When the block's cause says a later story of the
   same repair turns it green, this earlier one leaves it out: for it the test stays a base-branch failure,
   not counted.

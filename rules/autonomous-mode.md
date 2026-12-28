@@ -36,6 +36,9 @@ question, no unmapped source line, and no `ask:` or `split:` line (an interface 
 An interface change is always something to ask (`rules/modules.md`). With anything to ask, it stops like any other run.
 Nothing else differs.
 
+**A story the person adds** to an approved Feature (`/implement <fid> --add`) has a plan gate of its own: an added
+story at its plan gate is approved like any other, under the same rule.
+
 Autonomy changes *only whether the flow pauses* — it changes nothing about *what work is done*: every
 phase, the goal definition, the e2e gate, local tests, and all safety machinery still run. The PR is
 the human gate at the end.

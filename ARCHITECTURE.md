@@ -146,8 +146,8 @@ Everything is in the home folder's `tasks/` (gitignored), reached by absolute pa
 | Location | Writer | What lives here | Retention |
 |---|---|---|---|
 | `tasks/features/<fid>/feature-state.md` | orchestrator; the worker through `feature-state.js` | run mode, plan approved yes/no, Feature branch and worktree, current phase. Per story: status (`pending` / `running` / `committed` / `stuck` / `held` / `skipped`), base ref, commit sha, attempts, and `tests=<passed>/<total>` from the story's last scoped run. Saved after every step. Resume checks it against the `Story:` commits on the Feature branch, which win if they disagree | kept |
-| `tasks/features/<fid>/plan.md` | orchestrator; `bin/feature-state.js add-story` appends an added story's section and changes nothing else | story order, Demo, proof and observation per criterion | kept |
-| `tasks/features/<fid>/added-<n>.md` | `implement-planner-agent` (the orchestrator puts the item's id in the heading) | the drafted section of a story added to repair a test the run did not break. `add-story` also adds it to `stories.json` and as a row of `feature-state.md` with `added=<test>` and `points=<n>` | kept |
+| `tasks/features/<fid>/plan.md` | orchestrator; `bin/feature-state.js add-story` appends an added story's section (for one the person added, its `## Coverage` row too) and changes no approved section; `drop-added` removes both again | story order, Demo, proof and observation per criterion | kept |
+| `tasks/features/<fid>/added-<n>.md` | `implement-planner-agent` (the orchestrator puts the item's id in the heading) | the drafted section of a story added to repair a test the run did not break, or for one the person wants (`--add`). `add-story` also adds the story to `stories.json` and as a row of `feature-state.md` with `added=<test>` and `points=<n>` (a wanted one with `waiting=yes` and `points=<n>`) | kept |
 | `tasks/features/<fid>/plan.v<n>.md` | worker only (a new numbered copy of `plan.md`, written once after the plan gate was shown, never edited) | the plan as it stood at each version | kept |
 | `tasks/features/<fid>/phase.md` | orchestrator | Feature-level marker | kept |
 | `tasks/features/<fid>/steps.jsonl` | worker only (appended; ADR-0009) | one record per tool call and message of the runs the worker starts, known key shapes masked, long values cut at 8 KB | until last written more than `historyDays` (90) ago, once the PR is merged and the Feature is idle; so are `evidence/` (as a whole) and `side-chat.jsonl` |
@@ -282,6 +282,7 @@ A fixed single line, printed in the terminal and appended to `tasks/features/<fi
 | `story-started` / `story-committed` / `story-stuck` | each story's lifecycle |
 | `step` | a story step finished; in a Feature `feature-state.js set` writes it when the saved `step=` changes. The worker's Pause waits for it (or `phase`, `review-done`, `story-committed`) |
 | `interface-written` | the approved Interface edit is written (job `interface`), before the story's tests |
+| `story-added` | the person added a story to an approved plan (written by `bin/feature-state.js add-story`) |
 | `review-done` | each panel reviewer, with its finding count |
 | `suite-run` | each whole-suite run, with its duration and result (written only by `bin/suite-runs.js`) |
 | `proof` | each criterion: met / not met / needs-person |

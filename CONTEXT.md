@@ -71,9 +71,9 @@ One row per skill, shared or person agent, and code module. An agent a skill own
 |---|---|
 | Module | A skill, agent or code module that does a lot of work behind a small Interface block (`rules/modules.md`). |
 | Interface | The one place a module's contract is written: an `## Interface` block or a README. Everything below it is private. |
-| Feature | A group of stories built one after another on one branch in one worktree, with one review panel and one PR. |
+| Feature | A group of stories built one after another on one branch in one worktree, with one review panel and one PR. A story the person adds later (`--add`) joins the same plan and branch, after a plan gate of its own. |
 | Story | One unit of work with acceptance criteria, built and committed on its own. |
-| Plan gate | The single point where a person approves the plan, after which an `/implement` run is autonomous. |
+| Plan gate | The single point where a person approves the plan, after which an `/implement` run is autonomous. A story the person adds later (`--add`) has a plan gate of its own. |
 | Worker | The local background process in `worker/` (TypeScript, listens on 127.0.0.1): it shows the board and Feature detail, and starts and owns the Claude Code runs that plan and build a Feature. Not a story-builder or other agent. |
 | Desktop app | The program in `desktop/` (Electron, React), window title "Harness". It shows what the worker returns, sends it the person's button presses, and holds no logic. |
 | Tracker adapter | A script set under `trackers/` that hides which issue tracker (github, ado, todoist, local) is in use. |
