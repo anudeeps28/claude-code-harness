@@ -15,20 +15,26 @@ import { stepSummary } from './step-summary.js';
 export interface RunParts {
   readonly card: BoardCard | null;
   readonly featureLine: readonly LineEntry[];
-  // Summed over the stories that have a count; null when none has.
+  // The count of the story that finished last among those that have one; null when none has. Never added up:
+  // each story's run mostly holds the same tests again.
   readonly tests: { readonly passed: number; readonly total: number } | null;
   readonly agents: readonly AgentRow[];
 }
 
 const COUNT = /^(\d+)\/(\d+)$/;
 
+// Where a finish time is missing or both are equal, the later story in the file wins.
 function testsOf(facts: FeatureFacts): RunParts['tests'] {
-  const counts = facts.state.stories.flatMap((s) => {
-    const found = COUNT.exec(s['tests'] ?? '');
-    return found === null ? [] : [{ passed: Number(found[1]), total: Number(found[2]) }];
-  });
-  if (counts.length === 0) return null;
-  return counts.reduce((sum, c) => ({ passed: sum.passed + c.passed, total: sum.total + c.total }));
+  let last: { readonly tests: RunParts['tests']; readonly at: number } | null = null;
+  for (const story of facts.state.stories) {
+    const found = COUNT.exec(story['tests'] ?? '');
+    if (found === null) continue;
+    const at = Date.parse(story['finished'] ?? '');
+    // False when either time is NaN, so the later story in the file takes over.
+    if (last !== null && at < last.at) continue;
+    last = { tests: { passed: Number(found[1]), total: Number(found[2]) }, at };
+  }
+  return last?.tests ?? null;
 }
 
 export interface RunSource {

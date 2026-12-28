@@ -246,30 +246,43 @@ test('the detail has exactly the Interface keys; a deleted branch gives changes 
   }
 });
 
-test("the detail gives the board's card and the sum of the stories' tests, null when none has any (AC1, AC3)", async () => {
+test("the detail gives the board's card and the tests of the story that finished last, null when none has a count (AC1, AC3)", async () => {
   const folder = featureRepo();
   const sha1 = git(folder, ['rev-parse', '--short', 'feature/F1-x~1']);
   const sha2 = git(folder, ['rev-parse', '--short', 'feature/F1-x']);
-  const stories = (first: string, second: string) => [
+  const stories = (first: string, second: string, third = '') => [
     `story S1: status=committed title=Add alpha blockers= commit=${sha1} attempts=1${first}`,
     `story S2: status=committed title=Add beta blockers=S1 commit=${sha2} attempts=1${second}`,
-    'story S3: status=pending title=Add gamma blockers=S2 attempts=0',
+    `story S3: status=pending title=Add gamma blockers=S2 attempts=0${third}`,
   ];
-  writeState(folder, {}, stories(' tests=12/13', ' tests=28/29'));
+  const early = ' finished=2026-10-06T10:25:30Z';
+  const late = ' finished=2026-10-06T11:00:00Z';
+  // The story listed first finished last; the one with no count finished later still and is passed over.
+  writeState(folder, {}, stories(` tests=4150/4151${late}`, ` tests=217/217${early}`, ' finished=2026-10-06T11:10:00Z'));
   const home = tempHome();
   const { worker } = await startOn(folder, home);
   try {
+    const testsNow = async () => ((await getDetail(worker)) as Detail & { tests?: unknown }).tests;
     const detail = (await getDetail(worker)) as Detail & { card?: unknown; tests?: unknown };
     // The helper adds the name of the column the card was found in.
     const { column, ...card } = (await cardOf(worker.port, 'proj', 'F1')) as unknown as Record<string, unknown>;
     assert.equal(column, 'upNext', 'the board holds the card');
     assert.deepEqual(detail.card, card);
-    assert.deepEqual(detail.tests, { passed: 40, total: 42 });
+    assert.deepEqual(detail.tests, { passed: 4150, total: 4151 });
 
-    writeState(folder, {}, stories(' tests=12/13', ''));
-    assert.deepEqual(((await getDetail(worker)) as Detail & { tests?: unknown }).tests, { passed: 12, total: 13 });
+    writeState(folder, {}, stories(` tests=4150/4151${early}`, ` tests=217/217${late}`));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'the later finish wins');
+    writeState(folder, {}, stories(` tests=4150/4151${late}`, ` tests=217/217${late}`));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'equal times: the later in the file');
+    writeState(folder, {}, stories(` tests=4150/4151${late}`, ' tests=217/217'));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'a time missing: the later in the file');
+    writeState(folder, {}, stories(' tests=4150/4151', ` tests=217/217${early}`));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'a time missing: the later in the file');
+
+    writeState(folder, {}, stories(` tests=217/217${early}`, late));
+    assert.deepEqual(await testsNow(), { passed: 217, total: 217 }, 'a story with no count is passed over');
     writeState(folder, {}, stories('', ''));
-    assert.equal(((await getDetail(worker)) as Detail & { tests?: unknown }).tests, null);
+    assert.equal(await testsNow(), null);
   } finally {
     await worker.stop();
     cleanAll(folder, home);
