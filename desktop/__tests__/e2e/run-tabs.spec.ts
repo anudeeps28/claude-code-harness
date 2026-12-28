@@ -305,6 +305,15 @@ const toEnd = (page: Page) => page.evaluate(() => {
   window.scrollTo(0, window.scrollY + column.bottom - window.innerHeight);
 });
 
+// A side column taller than the window below the run bar scrolls by itself: only it is scrolled, never the page.
+const scrollColumnTo = (target: Locator) => target.evaluate((element) => {
+  const column = element.closest('.run-stick')!;
+  const at = element.getBoundingClientRect();
+  const seen = column.getBoundingClientRect();
+  if (at.bottom > seen.bottom) column.scrollTop += Math.ceil(at.bottom - seen.bottom);
+  else if (at.top < seen.top) column.scrollTop += Math.floor(at.top - seen.top);
+});
+
 test('at the end of a long run the way back, the status and the agents stay in reach (AC3)', async () => {
   await onTabs({ size: [1440, HIGH] }, async (page, _world, _requests, app) => {
     await expect(rows(page, 'echo call-250z')).toHaveCount(1, SOON);
@@ -323,8 +332,11 @@ test('at the end of a long run the way back, the status and the agents stay in r
       expect(await covered(rows(page, 'echo call-250z')), `the last step at ${width}`).toBe(0);
       const agent = screen(page).getByRole('button', { name: 'Peek at story-builder, view only', exact: true });
       if (width > 700) {
+        const pageAt = await page.evaluate(() => window.scrollY);
+        await scrollColumnTo(agent);
         await expect(agent, `an agent at ${width}`).toBeInViewport({ ratio: 1 });
         await agent.click({ trial: true, ...SOON });
+        expect(await page.evaluate(() => window.scrollY), `the page is still at the end at ${width}`).toBe(pageAt);
       } else {
         await expect(agent, 'where the columns stack, the side columns scroll away').not.toBeInViewport();
       }
@@ -546,7 +558,9 @@ test('someone at the end is still taken along when a step is drawn before the sc
     const { page, app } = followed;
     await resize(app, page, [1440, HIGH]);
     await expect(rows(page, 'echo call-250z')).toBeInViewport({ ratio: 1, ...SOON });
-    expect(await pageBelow(page), 'companion: it is the end of the page').toBeLessThanOrEqual(1);
+    // The app may still be about to hear of the new size.
+    await expect.poll(() => pageBelow(page), { message: 'companion: it is the end of the page', ...SOON })
+      .toBeLessThanOrEqual(1);
     // More than one command: after a single one the browser itself takes the page back to where it was.
     const letThrough = await holdScrollEvents(page);
     await runHeld(followed, HELD.slice(0, 7));

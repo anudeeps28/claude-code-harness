@@ -77,15 +77,23 @@ function usePlace(list: RefObject<HTMLDivElement | null>): () => boolean {
   const scrolled = useRef(0);
   const seen = useRef<Seen | null>(null);
 
-  // After every drawing: whatever grew, the end stays in sight for who was there.
-  useLayoutEffect(() => {
+  // Whatever grew, the end stays in sight for who was there: judged by the last place seen, not by how far the end
+  // is now.
+  const keep = useCallback(() => {
     if (leftEnd(list.current, scrolled.current)) following.current = false;
     const to = following.current ? endOf(list.current) : 0;
     if (to > 0) window.scrollTo(0, to);
     else if (!following.current) holdBelow(seen.current, seenIn(list.current), scrolled.current);
     scrolled.current = window.scrollY;
     seen.current = seenIn(list.current);
-  });
+  }, [list]);
+
+  // After every drawing, and when the window is resized, which the browser says before any scroll event of it.
+  useLayoutEffect(keep);
+  useEffect(() => {
+    window.addEventListener('resize', keep);
+    return () => window.removeEventListener('resize', keep);
+  }, [keep]);
 
   return useCallback(() => {
     scrolled.current = window.scrollY;

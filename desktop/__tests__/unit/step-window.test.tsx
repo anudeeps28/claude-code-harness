@@ -17,7 +17,7 @@ const pageHeight = () => columnHeight() + under;
 
 // The place on the page, never past its foot.
 function scrollY(): number {
-  place = Math.max(0, Math.min(place, pageHeight() - WINDOW));
+  place = Math.max(0, Math.min(place, pageHeight() - window.innerHeight));
   return place;
 }
 
@@ -79,5 +79,30 @@ test.each([['wide', 0], ['narrow', 600]])('in a %s window a scroll up as the run
   const read = place;
   draw(100, false);
   draw(101, false);
+  expect(scrollY(), 'what is read stays').toBe(read);
+});
+
+// The window gets another height; the browser says so before any scroll event.
+function resizeTo(height: number): void {
+  vi.stubGlobal('innerHeight', height);
+  window.dispatchEvent(new Event('resize'));
+}
+
+test.each([['wide', 0], ['narrow', 600]])('in a %s window someone at the end stays there when the window is resized (AC8)', (_name, below) => {
+  under = below;
+  openAtEnd();
+  resizeTo(WINDOW - 300);
+  expect(scrollY(), 'at the end of the lower window').toBe(101 * ROW - (WINDOW - 300));
+  resizeTo(WINDOW);
+  expect(scrollY(), 'at the end of the higher window').toBe(101 * ROW - WINDOW);
+});
+
+test.each([['wide', 0], ['narrow', 600]])('in a %s window someone who moved away is not taken to the end by a resize (AC8)', (_name, below) => {
+  under = below;
+  openAtEnd();
+  place -= 300;
+  const read = place;
+  resizeTo(WINDOW - 15);
+  resizeTo(WINDOW + 15);
   expect(scrollY(), 'what is read stays').toBe(read);
 });
