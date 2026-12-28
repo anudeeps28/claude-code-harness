@@ -1,15 +1,18 @@
 // The system notification for each new need, on the built app or, where the criteria are proven, on the
 // packaged one. Each app starts its own worker in a temp home. The notifications are real: the test watches
-// Electron's own Notification in the main process, and closes every one it made.
+// Electron's own Notification in the main process, and closes every one it made. On GitHub's Mac the system shows
+// none of them (support/arrival.ts).
 import { type ElectronApplication, expect, type Page, test } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
+import { arrivalOf, type Where } from './support/arrival.js';
 import { type OpenApp, openApp, type OpenOptions, packaged, packagedExecutable, startedPids } from './support/launch.js';
 import { commandOf } from './support/processes.js';
 import { program } from './support/standins.js';
 import { desktopDir, removeDir, repoRoot, tempDir, writeFeature, writeProject } from './support/world.js';
 
 const kind = packaged ? 'packaged' : 'built';
+const where: Where = { platform: process.platform, githubActions: process.env['GITHUB_ACTIONS'], packaged };
 const picture = (page: Page, name: string) => page.screenshot({
   path: path.join(desktopDir, 'dist', 'screenshots', `ping-${name}-${process.platform}-${kind}.png`),
 });
@@ -54,8 +57,11 @@ const listen = (app: ElectronApplication) => app.evaluate(({ Notification }) => 
 const heard = (app: ElectronApplication): Promise<Heard[]> => app.evaluate(() =>
   ((globalThis as WithPings).pings ?? []).map(({ title, body, shown, failed }) => ({ title, body, shown, failed })));
 
-// Waits until the system has answered for `count` notifications. A CI machine that shows none fails here. Only
-// Electron's own program, from the repo, may be refused by the system, and the test then says so and stops.
+// Waits until the system has answered for `count` notifications. A CI machine that shows none fails here, but for
+// the one refusal of support/arrival.ts. Electron's own program, from the repo, may be refused by the system, and
+// the test then says so and stops.
+// A test may go on to click a refused one: the app lets go of it (lib/main/pings.ts) but takes no listener off, and
+// the one kept here still has the app's.
 async function arrived(app: ElectronApplication, count: number, what: string): Promise<Heard[]> {
   await expect.poll(async () => (await heard(app)).filter((p) => p.shown > 0 || p.failed !== null).length,
     { message: what, timeout: ARRIVES_MS }).toBeGreaterThanOrEqual(count);
@@ -63,8 +69,12 @@ async function arrived(app: ElectronApplication, count: number, what: string): P
   const refused = all.find((p) => p.failed !== null)?.failed;
   test.skip(!packaged && refused !== undefined,
     `the system refuses a notification from Electron's own program (${refused}); the criteria are proven with HARNESS_APP=packaged`);
-  expect(all.map((p) => ({ shown: p.shown, failed: p.failed })), 'the system showed each one')
-    .toEqual(all.map(() => ({ shown: 1, failed: null })));
+  const answers = all.map(({ shown, failed }) => ({ shown, failed }));
+  expect(answers.filter((answer) => arrivalOf(answer, where) === 'wrong'), 'the system showed each one').toEqual([]);
+  const unseen = answers.filter((answer) => arrivalOf(answer, where) === 'not-allowed').length;
+  if (unseen > 0) {
+    console.log(`${what}: NO POP-UP WAS SEEN for ${unseen}: this Mac does not allow notifications (UNErrorDomain error 1.)`);
+  }
   return all;
 }
 
